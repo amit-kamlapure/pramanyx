@@ -28,7 +28,7 @@ import {
   type Fan, type FanKey,
 } from "@/lib/areaMap";
 import {
-  areaPageHref, holdsWords, KIND_TITLES, ownersLine, readAtlasReview, readDiscoverItems, readDiscoverSearch,
+  areaPageHref, KIND_TITLES, ownersLine, readAtlasReview, readDiscoverItems, readDiscoverSearch,
   type AtlasReview, type DiscoverArea,
   type DiscoverAreaPage, type DiscoverItem,
 } from "@/lib/discover";
@@ -74,7 +74,7 @@ export const areaOpened = (area: AreaLike): Opened => ({ key: `area:${area.id}`,
 export const entityOpened = (row: TypeMapRow, connection: { id: string; name: string }): Opened => ({
   key: `entity:${connection.id}:${row.object_type}`, title: row.display_name, what: "entity", row, connection,
 });
-export const itemOpened = (item: DiscoverItem): Opened => ({ key: `item:${item.connection_id}:${item.kind}:${item.id}`, title: item.name, what: "item", item });
+export const itemOpened = (item: DiscoverItem): Opened => ({ key: `item:${item.connection_id}:${item.kind}:${item.id}:${item.href}`, title: item.name, what: "item", item });
 export const learnedOpened = (l: LearnedHere): Opened => ({
   key: `learned:${l.connId}:${l.item.ref || l.item.text}`, title: l.item.text, what: "learned", ...l,
 });
@@ -260,9 +260,9 @@ function KindList({ area, fan, learned, onOpen, workspaceId, many }: {
       </div>
       {fan.key !== "learned" && (here === null ? <Loading what={title.toLowerCase()} />
         : "failed" in here ? <ReadFailed what={title.toLowerCase()} error={here.failed} onRetry={() => setTries((n) => n + 1)} />
-        : here.items.length === 0 ? <Empty>Nothing of this kind stands in this Area.</Empty>
+        : here.items.length === 0 ? <Empty>No {title.toLowerCase()} in this domain yet.</Empty>
         : here.items.map((i) => (
-          <ItemRow key={`${i.kind}:${i.id}`} item={i} many={many} how tone={KIND_TONE[i.kind]} onOpen={(x) => onOpen(itemOpened(x))} />
+          <ItemRow key={JSON.stringify([i.connection_id, i.kind, i.id, i.href])} item={i} many={many} how tone={KIND_TONE[i.kind]} onOpen={(x) => onOpen(itemOpened(x))} />
         )))}
       {fan.key === "learned" && (learned === null ? <Loading what="what was learned here" />
         : learned === "failed" ? <Said lines={["What was learned here could not be read."]} />
@@ -323,6 +323,7 @@ function AreaHealth({ area, workspaceId }: { area: string; workspaceId?: string 
     setScores({ area, by, unread });
     setBusy(false);
   };
+  if (here && "total" in here && !here.total) return null;
   return (
     <section aria-label="Health" data-testid="atlas-area-health" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <span className="aug-fs-xs" style={MUTED}>Health</span>
@@ -330,7 +331,7 @@ function AreaHealth({ area, workspaceId }: { area: string; workspaceId?: string 
         : "failed" in here ? <Said lines={[`Which metrics here have a target could not be read: ${here.failed}`]} />
         : here.targeted.length === 0 ? (
           <span className="aug-fs-sm" style={MUTED}>
-            {`None of the ${formatCount(here.total)} metric${here.total === 1 ? "" : "s"} here has a target yet — a target is set on a metric's page.`}
+            No metric targets set
           </span>
         ) : (
           <>
@@ -376,7 +377,8 @@ const CRUMBS_SHOWN = 3;
  * Metrics", each place a way back to it — and a search over what is in view (the Area's, or every Area's). While a search
  * is typed, what it finds stands where the panel's own content was; a thing found opens on the right.
  */
-export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, children }: {
+export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, children, branch }: {
+  branch?: Fan | null;
   crumbs: Crumb[]; area?: string; workspaceId?: string; onOpen: (o: Opened) => void;
   /** The Areas' names by id, for the chip a found thing carries. */
   areaNames?: Record<string, string>;
@@ -391,24 +393,26 @@ export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, ch
   const box = useRef<HTMLInputElement>(null);
   const asked = searching ? q.trim() : "";
   const restricted = access.blocked(asked);
-  const scope = JSON.stringify([access.key, workspaceId, area, asked]);
+  const kind = branch?.key === "learned" || branch?.key === "certified" ? undefined : branch?.key;
+  const certified = branch?.key === "certified";
+  const scope = JSON.stringify([access.key, workspaceId, area, asked, kind, certified]);
   useEffect(() => {
     if (!asked || restricted) return undefined;
     let live = true;
     const t = setTimeout(() => {
-      readDiscoverSearch({ q: asked, area: area || undefined, workspaceId, limit: PER_PAGE })
+      readDiscoverSearch({ q: asked, area: area || undefined, kind, certified, workspaceId, limit: PER_PAGE })
         .then((r) => { if (live) setFound({ q: scope, items: r.items, total: r.total }); })
         .catch((e) => { if (live) setFound({ q: scope, failed: e instanceof Error ? e.message : String(e) }); });
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [asked, area, workspaceId, scope, restricted]);
+  }, [asked, area, workspaceId, scope, restricted, kind, certified]);
   useEffect(() => { if (searching) box.current?.focus(); }, [searching]);
   const results = asked && !restricted && found?.q === scope ? found : null;
   const hits = results && "items" in results ? results.items.filter(access.item) : [];
   const hidden = crumbs.length > CRUMBS_SHOWN ? crumbs.slice(0, crumbs.length - CRUMBS_SHOWN) : [];
   const shown = crumbs.slice(hidden.length);
   const up = hidden[hidden.length - 1];
-  const where = area ? "this Area" : "every Area";
+  const where = branch && branch.key !== "learned" ? fanTitle(branch).toLowerCase() : area ? "this Area" : "every Area";
   return (
     <>
       <div style={{ ...ROW, gap: 6, justifyContent: "space-between", minHeight: 28 }}>
@@ -457,7 +461,7 @@ export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, ch
                 <span className="aug-fs-xs" style={MUTED}>{hits.length ? `${formatCount(hits.length)} shown in ${where}` : `Nothing in ${where} says “${asked}”.`}</span>
                 <div role="list" style={{ display: "flex", flexDirection: "column", gap: 2, margin: "0 -8px" }}>
                   {hits.map((i) => (
-                    <ItemRow key={`${i.kind}:${i.id}`} item={i} many areaName={areaNames?.[i.area]} tone={KIND_TONE[i.kind]}
+                    <ItemRow key={JSON.stringify([i.connection_id, i.kind, i.id, i.href])} item={i} many areaName={areaNames?.[i.area]} tone={KIND_TONE[i.kind]}
                       onOpen={(x) => onOpen(itemOpened(x))} />
                   ))}
                 </div>
@@ -470,7 +474,9 @@ export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, ch
 }
 
 export function AreaRail({ area, ancestors = [], page, pageFailed, onRetry, connections, fan, kind, onKind, learned, onOpen, onPickArea,
-  onBack, workspaceId }: {
+  onBack, workspaceId, onBrowse, showList = true }: {
+  showList?: boolean;
+  onBrowse?: (id: string) => void;
   area: AtlasArea; page: DiscoverAreaPage | null; pageFailed: string; onRetry: () => void;
   /** The Areas it sits inside, the outermost first — its place in the breadcrumb. */
   ancestors?: AreaLike[];
@@ -479,10 +485,11 @@ export function AreaRail({ area, ancestors = [], page, pageFailed, onRetry, conn
   onPickArea: (a: AreaLike) => void; onBack: () => void; workspaceId?: string;
 }) {
   const chosenFan = kind ? fan.find((f) => f.key === kind) ?? null : null;
-  const on = connections.filter((c) => area.connections.includes(c.id)).map((c) => c.name);
+  const sources = connections.filter(c => area.connections.includes(c.id));
+  const packages = [...new Set(sources.map(c => area.packages?.[c.id]).filter(Boolean))];
   return (
     <div data-testid="atlas-area-panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <RailHead area={area.id} workspaceId={workspaceId} onOpen={onOpen} crumbs={[
+      <RailHead key={JSON.stringify([area.id, kind])} branch={chosenFan} area={area.id} workspaceId={workspaceId} onOpen={onOpen} crumbs={[
         { label: "Ontology", go: onBack },
         ...ancestors.map((a) => ({ label: a.name, go: () => onPickArea(a) })),
         { label: area.name, go: kind ? () => onKind(null) : undefined },
@@ -510,19 +517,25 @@ export function AreaRail({ area, ancestors = [], page, pageFailed, onRetry, conn
         )}
       </span>
       {kind === "review" ? <ReviewList area={area.id} /> : chosenFan ? (
-        <KindList area={area.id} fan={chosenFan} learned={learned} onOpen={onOpen} workspaceId={workspaceId} many={area.connections.length > 1} />
+        <KindList key={chosenFan.key} area={area.id} fan={chosenFan} learned={learned} onOpen={onOpen} workspaceId={workspaceId} many={area.connections.length > 1} />
       ) : (
         <>
           <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 12, borderRadius: "var(--r3)", background: "var(--bg-0)" }}>
             <span className="aug-fs-sm" style={{ color: "var(--t1)" }} data-testid="atlas-area-answers">
               {`${formatCount(area.answers)} answer${area.answers === 1 ? "" : "s"} this month drew on it`}
             </span>
-            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`Holds ${holdsWords(area.counts) || "nothing yet"}`}</span>
+            {area.source === "package" && <span className="aug-fs-sm" style={MUTED}>
+              {packages.length ? `From ${packages.join(" · ")}` : "From a knowledge package"}
+            </span>}
+            {area.source === "organisation" && <span className="aug-fs-sm" style={MUTED}>Defined by your organisation</span>}
             <span style={{ ...ROW, gap: 8, justifyContent: "space-between" }}>
-              <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`Waiting: ${waitingWords(area.review, area.learned)}`}</span>
+              <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{waitingWords(area.review, area.learned)}</span>
               <Button size="xs" variant="secondary" data-testid="atlas-area-review" onClick={() => onKind("review")}>Review</Button>
             </span>
-            {on.length > 0 && <span className="aug-fs-xs" style={MUTED}>{`On ${on.join(", ")}`}</span>}
+            {sources.length > 0 && <details className="aug-fs-xs" style={MUTED}>
+              <summary style={{ cursor: "pointer" }}>{countNoun(sources.length, "connection")}</summary>
+              {sources.map(c => <div key={c.id}>{[c.name, area.packages?.[c.id]].filter(Boolean).join(" · ")}</div>)}
+            </details>}
           </div>
           {pageFailed ? <ReadFailed what="the Area" error={pageFailed} onRetry={onRetry} />
             : !page ? <Loading what="what the Area holds" /> : (
@@ -541,7 +554,7 @@ export function AreaRail({ area, ancestors = [], page, pageFailed, onRetry, conn
                     ))}
                   </section>
                 )}
-                <section style={{ display: "flex", flexDirection: "column", gap: 4 }} aria-label="What it holds">
+                {(showList || !fan.length) && <section style={{ display: "flex", flexDirection: "column", gap: 4 }} aria-label="What it holds">
                   <span className="aug-fs-xs" style={MUTED}>What it holds</span>
                   {fan.length === 0 && <span className="aug-fs-sm" style={MUTED}>Nothing placed in it yet.</span>}
                   {fan.map((f) => (
@@ -551,13 +564,16 @@ export function AreaRail({ area, ancestors = [], page, pageFailed, onRetry, conn
                       <span className="aug-fs-sm" style={{ color: "var(--t1)" }}>{f.words}</span>
                     </Button>
                   ))}
-                </section>
-                {page.said.length > 0 && <span className="aug-fs-xs" style={MUTED}>{page.said.join(" ")}</span>}
+                </section>}
+                {page.said.length > 0 && <details className="aug-fs-xs" style={MUTED}>
+                  <summary style={{ cursor: "pointer" }}>Data freshness and coverage</summary>
+                  {page.said.join(" ")}
+                </details>}
               </>
             )}
           <a href={areaPageHref(area.id)} className="aug-fs-sm"
-            onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openInApp(areaPageHref(area.id)); }}>
-            Open its page in Discover
+            onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (onBrowse) onBrowse(area.id); else openInApp(areaPageHref(area.id)); }}>
+            {onBrowse ? "Open in Browse" : "Open its page in Discover"}
           </a>
         </>
       )}
@@ -595,7 +611,7 @@ export function AreaFan({ area, parent, siblings, fan, subAreas, size, zoom, kin
           <path key={`p${i}`} d={curve(zd(L.parent!), { x: zx(s.x - s.r), y: zy(s.y) })} fill="none"
             stroke={i === chosenAt ? "var(--t3)" : "var(--b1)"} strokeWidth={1} />
         ))}
-        {L.chips.map((c, i) => <path key={`c${i}`} d={curve(chosen, { x: zx(c.x), y: zy(c.y) })} fill="none" stroke={tint(fan[i].tone, 55, "var(--bg-0)")} strokeWidth={1.2} />)}
+        {L.chips.map((c, i) => <path key={`c${i}`} pathLength={1} d={curve(chosen, { x: zx(c.x), y: zy(c.y) })} fill="none" stroke={tint(fan[i].tone, 55, "var(--bg-0)")} strokeWidth={1.2} />)}
         {L.subs.map((d, i) => (
           <path key={`s${i}`} d={curve(chosen, { x: zx(d.x - d.r), y: zy(d.y) })} fill="none" stroke="var(--b1)" strokeWidth={1} strokeDasharray="4 4" />
         ))}
@@ -610,7 +626,7 @@ export function AreaFan({ area, parent, siblings, fan, subAreas, size, zoom, kin
       {fan.map((f, n) => (
         <Button key={f.key} variant="secondary" size="sm" data-testid={`atlas-fan-${f.key}`} aria-pressed={kind === f.key}
           onClick={() => onKind(f.key)}
-          style={{ position: "absolute", left: zx(L.chips[n].x), top: zy(L.chips[n].y) - L.chips[n].h / 2, width: L.chips[n].w,
+          style={{ position: "absolute", animationDelay: `${Math.min(n, 7) * 24 + 80}ms`, left: zx(L.chips[n].x), top: zy(L.chips[n].y) - L.chips[n].h / 2, width: L.chips[n].w,
             height: L.chips[n].h, justifyContent: "flex-start", gap: 8, background: tint(f.tone, 16),
             boxShadow: kind === f.key ? "0 0 0 2px var(--accent)" : undefined }}>
           <span style={{ color: f.tone, lineHeight: 0 }}><Icon name={f.icon} size={14} /></span>

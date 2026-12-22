@@ -27,6 +27,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { MetricInvestigation } from "@/components/agentops/MetricInvestigation";
 import { CreateAgentFlow } from "@/components/agentops/CreateAgentFlow";
+import { PeerReview } from "@/components/agentops/PeerReview";
+import { AgentInstances } from "@/components/agentops/AgentInstances";
 import { AgentMap } from "@/components/agentops/AgentMap";
 import { RunTimeline, type TimelineRun } from "@/components/agentops/RunTimeline";
 import { rangeLabel, rangeParams, type TimeRange } from "@/components/agentops/useTimeRange";
@@ -455,7 +457,7 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
 }) {
   // AO-4 — Doors, Alerts and Spend join the page: the whole agent on its own page, not
   // three other layers to visit for it. Map stays (DS-5, user-approved); Doors is its list.
-  type Tab = "overview" | "runs" | "doors" | "map" | "alerts" | "quality" | "spend" | "setup" | "investigation";
+  type Tab = "overview" | "runs" | "doors" | "map" | "alerts" | "quality" | "spend" | "setup" | "investigation" | "peers";
   const [tab, setTab] = useState<Tab>("overview");
   const [busy, setBusy] = useState(false);
   // PX-5 — grounding is NAMED, in the reader's words: the connection's NAME (an id like
@@ -495,7 +497,9 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
     { id: "quality", label: "Quality" }, { id: "spend", label: "Spend" }, { id: "setup", label: "Setup" },
   ];
 
-  if (agent.connection_id && agent.enabled) TABS.push({ id: "investigation", label: "Metric check" });
+  if (agent.connection_id && agent.enabled) TABS.push(
+    { id: "investigation", label: "Metric check" }, { id: "peers", label: "Peer review" },
+  );
 
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -542,7 +546,10 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
           {tab === "overview" ? (
             <CustomAgentOverview agent={agent} onOpenTrace={onOpenTrace} range={range} />
           ) : tab === "runs" ? (
-            <AgentRuns agent={agent} onOpenTrace={onOpenTrace} range={range} />
+            <>
+              {agent.connection_id && agent.enabled && <AgentInstances key={agent.config_rev} agent={agent} />}
+              <AgentRuns agent={agent} onOpenTrace={onOpenTrace} range={range} />
+            </>
           ) : tab === "doors" ? (
             <AgentDoors agent={agent} onChat={onChatWithAgent && (id => onChatWithAgent(id, agent.connection_id || undefined))}
               onOpenAutomation={onOpenAutomations} onOpenIntegrations={onOpenIntegrations} />
@@ -550,6 +557,8 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
             <AgentAlertRulesPanel agentId={agent.id} agentName={agent.name} />
           ) : tab === "spend" ? (
             <AgentSpend agent={agent} range={range} />
+          ) : tab === "peers" ? (
+            <PeerReview key={agent.id + agent.config_rev} agent={agent} />
           ) : tab === "investigation" ? (
             <MetricInvestigation key={agent.config_rev} connection={agent.connection_id} agent={agent} />
           ) : tab === "quality" ? (
@@ -703,7 +712,7 @@ export function AgentRuns({ agent, onOpenTrace, range }: {
     </p>}
     {runs.length === 0 ? (
       <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-        No entries in this agent’s saved history · {windowLabel(range)}
+        No saved chats or deep analyses · {windowLabel(range)}
       </div>
     ) : (
       ledger

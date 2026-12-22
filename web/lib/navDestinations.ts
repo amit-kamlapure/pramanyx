@@ -60,13 +60,13 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
       help: "The one list of what waits on you — to decide, alerts, and things to look after." },
     { id: "discover",     label: "Discover",  icon: "compass",
       help: "Everything you may open — metrics, tables, apps, saved queries — by area of the business." },
+    { id: "ontology",         label: "Ontology",       icon: "node", blurb: "Object model & relationships",
+      help: "The business's objects and how they relate, by area of the business." },
     { id: "catalog",      label: "Catalog",   icon: "catalog",
       help: "Your connected data — catalogs, schemas, tables and their columns; add a connection here." },
-    { id: "intel-hub",    label: "Business profile",   icon: "eye",
-      help: "What the platform has learned about the business behind a connection: its industry, currency and areas." },
-    // The corpus is global — `index_file` takes no connection — so Documents claims no connection scope of its own.
-    { id: "documents",    label: "Documents", icon: "folder",
-      help: "The files the platform reads to answer questions; upload and search them here." },
+    // Keep the old route for uploaded files and bookmarks.
+    { id: "documents",    label: "Pages", icon: "folder",
+      help: "Write and publish pages, organise folders and search uploaded files." },
   ] },
   // Then a labelled group per kind of work, as the peer's Analytics, Lakehouse, Data Engineering and AI/ML.
   // Analytics: asking, reading and watching the numbers — the Data Canvas, Apps, the SQL Editor, Spreadsheets and the
@@ -95,8 +95,8 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
   { id: "semantics", icon: "node", label: "Semantics", sections: [
     { id: "semantic",         label: "Semantic Layer", icon: "layers",
       help: "How the organisation defines its metrics and words, and the review of what was proposed." },
-    { id: "ontology",         label: "Ontology",       icon: "node", blurb: "Object model & relationships",
-      help: "The business's objects and how they relate, by area of the business." },
+    { id: "intel-hub",    label: "Business profile",   icon: "eye",
+      help: "What the platform has learned about the business behind a connection: its industry, currency and areas." },
     { id: "declared-actions", label: "Actions",        icon: "bolt",
       help: "What Pramanyx may do on a connection, and which runs a person approves first." },
     { id: "memory",           label: "Memory",         icon: "memory",
@@ -119,6 +119,8 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
       help: "Every question asked and deep analysis run, with its answer and how it was reached." },
     { id: "agentic-ops", label: "Agent Ops",  icon: "agents",
       help: "Running the agents: their roster, automations, what waits on them and what they send." },
+    { id: "workers", label: "Workers", icon: "activity",
+      help: "Manage background jobs, worker capacity and maintenance." },
     { id: "ai-factory",  label: "AI Factory", icon: "model",
       help: "Where the organisation's own models are trained, measured and put in service." },
     { id: "evals",       label: "Evals",      icon: "flask",

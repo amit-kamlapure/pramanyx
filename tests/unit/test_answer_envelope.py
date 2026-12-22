@@ -825,3 +825,11 @@ def test_a_conversation_says_the_turn_it_has_under_way_to_the_person_who_asked_i
             inv.get_chat_session_running("s-none")
     finally:
         inv._RUNNING_TURNS.pop("s-run", None)
+
+
+def test_provisional_narrative_is_never_saved_as_a_final_answer():
+    draft = {"type": "narrative_delta", "narrative": "March was the"}
+    frames = [{"type": "headline", "headline": "March led."}, draft]
+    assert fold_frames(frames).body == ""
+    settled = {"type": "narrative", "narrative": "April was second."}
+    assert fold_frames([*frames, settled, draft]).body == "April was second."

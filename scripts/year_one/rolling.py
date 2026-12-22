@@ -1,4 +1,4 @@
-"""Load 52 cumulative, synthetic weekly snapshots through Catalog and reconcile in Notebooks."""
+"""Load 52 cumulative, synthetic weekly snapshots through Catalog and reconcile in SQL Editor."""
 
 import argparse
 import hashlib
@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 from .__main__ import home
 from .business import run
-from .engineering import _catalog, _notebook, _save, _sql, _tab, _upload
+from .engineering import _catalog, _query_editor, _save, _sql, _tab, _upload
 from .report import write
 
 HEADER = "event_id,booked_on,received_week,kind,cents\n"
@@ -64,10 +64,10 @@ SELECT MAX(received_week) AS week, (SELECT COUNT(*) FROM received) AS imported,
             week = expected[0]
             _upload(files, table, csv, replace=week > 1)
             if week == 1:
-                _notebook(page, "Weekly close " + table)
+                _query_editor(page)
             _sql(page, query.format(week=week), [f"{amount:,}" for amount in expected])
             if week % 13 == 0:
-                _save(page)
+                _save(page, "Weekly close " + table)
             file = out / f"W{week:02}.png"
             page.screenshot(path=file, animations="disabled")
             receipts.append(

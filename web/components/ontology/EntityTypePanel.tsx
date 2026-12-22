@@ -1,5 +1,7 @@
 "use client";
 
+import { withUniqueKeys } from "@/lib/listKeys";
+
 /**
  * ON-3b — the entity-type panel (ROADMAP §3.15, amended 2026-09-11): one object type, as the data measured it.
  *
@@ -749,7 +751,7 @@ function DeclareProcess({ detail, connectionId, schema, onOpenProcess, onChanged
           <SelectField style={SELECT} value={s.timestamp} aria-label={`Stage ${i + 1} moment`}
             onChange={(e) => edit(i, { timestamp: e.target.value })}>
             <option value="">moment…</option>
-            {moments.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+            {withUniqueKeys(moments, p => p.name).map(([key, p]) => <option key={key} value={p.name}>{p.name}</option>)}
           </SelectField>
           {i > 0 && (
             <SelectField style={SELECT} value={s.terms} aria-label={`Stage ${i + 1} promise`}
@@ -862,8 +864,8 @@ export function RuleForm({ detail, connectionId, schema, existing, onDone, onCan
         <Field label={`Rows of ${detail.display_name} where`} style={{ minWidth: 160, flex: 1 }}>
           <SelectField value={property} aria-label="Rule property" onChange={(e) => setProperty(e.target.value)}>
             <option value="">choose a property…</option>
-            {(kind === "value_set" ? groupable : detail.properties).map((p) => (
-              <option key={p.name} value={p.name}>{p.name}</option>
+            {withUniqueKeys((kind === "value_set" ? groupable : detail.properties), p => p.name).map(([key, p]) => (
+              <option key={key} value={p.name}>{p.name}</option>
             ))}
           </SelectField>
         </Field>
@@ -1230,7 +1232,7 @@ function DisplaySection({ detail, connectionId, schema, onChanged, readOnly }: {
             <label className="aug-fs-xs" htmlFor={`display-${detail.object_type}`} style={{ color: "var(--t3)" }}>Choose</label>
             <SelectField id={`display-${detail.object_type}`} style={SELECT} value={shown.property}
               disabled={busy} onChange={(e) => act(() => declareDisplayProperty(connectionId, detail.id, e.target.value, schema))}>
-              {choices.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+              {withUniqueKeys(choices, p => p.name).map(([key, p]) => <option key={key} value={p.name}>{p.name}</option>)}
             </SelectField>
           </>
         )}

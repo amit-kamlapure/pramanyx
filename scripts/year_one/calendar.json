@@ -254,7 +254,7 @@
   "W36": {
     "role": "Engineer",
     "event": "Competing changes",
-    "task": "Edit the same notebook and pipeline concurrently.",
+    "task": "Keep parallel SQL drafts separate and check concurrent edits to a pipeline.",
     "acceptance": "Conflict retains both drafts. Bad rerun does not duplicate rows.",
     "priority": "P0"
   },

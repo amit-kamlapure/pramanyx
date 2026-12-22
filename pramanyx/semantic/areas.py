@@ -17,10 +17,13 @@ A read of what is stored; no model, no warehouse.
 from __future__ import annotations
 
 import contextvars
+import os
 import re
 import time
 from contextlib import contextmanager
 from typing import Iterable, Iterator, Optional
+
+from pramanyx.orgsettings.models import AreaDeclaration
 
 KEY = "area"
 MAX_DEPTH = 5
@@ -156,11 +159,67 @@ def curates(area: dict, person: str, *, admin: bool) -> bool:
 EDITABLE = ("name", "question", "description", "business_owners", "technical_owners", "featured", "icon")
 
 
+@contextmanager
+def declaration_write() -> Iterator[None]:
+    """Serialise area read/modify/write operations across workers sharing the settings file."""
+    from pramanyx.orgsettings.store import _PATH
+    _PATH.parent.mkdir(parents=True, exist_ok=True)
+    with _PATH.with_suffix(".areas.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+class AreaExists(ValueError):
+    """Creating an area must never annotate or replace an existing one."""
+
+
+@declaration_write()
+def create_area(area: AreaDeclaration, *, by: str, known: set[str]) -> str:
+    """Append a single organisation declaration, including its page and contacts, in one save."""
+    from pramanyx.orgsettings.models import OrgSettings
+    from pramanyx.orgsettings.store import _PATH, save_org_settings
+    if not by.strip():
+        raise ValueError("a new area says who declared it")
+    # A normal read tolerates a malformed file by returning defaults. Never save over it here.
+    try:
+        settings = OrgSettings.model_validate_json(_PATH.read_bytes()) if _PATH.exists() else OrgSettings()
+    except ValueError as exc:
+        raise ValueError("Could not read organisation settings. No area was created.") from exc
+    if area.id in known or area.id == "other" or any(d.id == area.id for d in settings.areas):
+        raise AreaExists(f"The identifier {area.id!r} is already in use.")
+    if area.featured:
+        raise ValueError("Choose featured items on the area's page after creating it.")
+    if len(area.name) > 200 or len(area.question) > 200:
+        raise ValueError("The display name and subtitle are each at most 200 characters.")
+    if len(area.description) > MAX_DESCRIPTION:
+        raise ValueError(f"A description is at most {MAX_DESCRIPTION} characters.")
+    area = area.model_copy(update={
+        "name": area.name.strip(), "question": area.question.strip(), "description": area.description.strip(),
+        **{key: list(dict.fromkeys(ref.strip() for ref in getattr(area, key) if ref.strip()))
+           for key in ("business_owners", "technical_owners")},
+    })
+    # A different connection's package annotations may have no name of their own.
+    decls = [*settings.areas, area]
+    problems = check_declarations(decls, known=known | {d.id for d in settings.areas})
+    if problems:
+        raise ValueError("; ".join(problems))
+    save_org_settings(settings.model_copy(update={"areas": decls}))
+    _journal_area(area.id, AreaDeclaration(id=area.id).model_dump(), area.model_dump(), by)
+    return area.id
+
+
+@declaration_write()
 def edit_area(area_id: str, changes: dict, *, by: str, known: set[str]) -> dict:
     """Change one Area as its curators write it — its words, its owners, what it puts first — and keep who changed what,
     when, in the ledger (an Area's declaration is published on save; its history is that record). A package's Area is
     annotated under its own id; an Area no connection has is refused. Raises ``ValueError`` with every problem said."""
-    from pramanyx.orgsettings.models import AreaDeclaration, FeaturedThing
+    from pramanyx.orgsettings.models import FeaturedThing
     from pramanyx.orgsettings.store import load_org_settings, save_org_settings
     if not (by or "").strip():
         raise ValueError("a change to an Area says who made it")
@@ -215,7 +274,7 @@ def edit_area(area_id: str, changes: dict, *, by: str, known: set[str]) -> dict:
 def _journal_area(area_id: str, before: dict, after: dict, by: str) -> None:
     """Who changed which of an Area's fields, from what to what. Best effort: the settings file is the authority and the
     change has landed; an unrecorded change is said in the log, never undone."""
-    changed = {k: {"from": before.get(k), "to": after.get(k)} for k in EDITABLE if before.get(k) != after.get(k)}
+    changed = {k: {"from": before.get(k), "to": after.get(k)} for k in (*EDITABLE, "parent") if before.get(k) != after.get(k)}
     if not changed:
         return
     try:

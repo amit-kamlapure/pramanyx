@@ -15,16 +15,16 @@ from pramanyx.util.time import now_iso
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 SECTIONS = {
-    "": "home intelligence now inbox discover catalog intel-hub documents",
+    "": "home intelligence now inbox discover ontology catalog documents",
     "Analytics": "conversations canvases dashboards builder spreadsheets schedules",
-    "Semantics": "semantic ontology declared-actions memory",
+    "Semantics": "semantic intel-hub declared-actions memory",
     "Decisions": "record",
-    "AI": "agentic-ops ai-factory evals",
+    "AI": "agentic-ops workers ai-factory evals",
     "Admin": "spend security",
 }
 TOOLS = set(" ".join(SECTIONS.values()).split())
 ADMIN = {"spend", "security", "ai-factory"}
-BUSINESS = set("home intelligence now inbox discover catalog documents conversations canvases dashboards schedules record agentic-ops".split())
+BUSINESS = set("home intelligence now inbox discover ontology catalog documents conversations canvases dashboards schedules record agentic-ops".split())
 PIN = {"canvas": "canvases", "dashboard": "dashboards", "agent": "agentic-ops"}
 
 
@@ -142,8 +142,8 @@ def template(key, name, items):
 TEMPLATES = {p.id: p for p in [
     template("business", "Business", BUSINESS),
     template("analyst", "Analyst", TOOLS - ADMIN - {"evals"}),
-    template("operator", "AI operations", BUSINESS | set("ai-factory evals declared-actions memory ontology semantic builder".split())),
-    template("admin", "Administration", BUSINESS | ADMIN | {"intel-hub", "evals"}),
+    template("operator", "AI operations", BUSINESS | set("workers ai-factory evals declared-actions memory ontology semantic builder".split())),
+    template("admin", "Administration", BUSINESS | ADMIN | {"intel-hub", "evals", "workers"}),
     template("all", "All tools", TOOLS),
 ]}
 

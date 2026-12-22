@@ -18,7 +18,7 @@ describe("the rail's groups", () => {
   it("are an unlabelled head and a group per kind of work, as a peer product's rail (2026-12-04)", () => {
     expect(NAV_DESTINATIONS.map(d => d.label)).toEqual(["Home", "Analytics", "Semantics", "Decisions", "AI", "Admin"]);
     // the head holds the places everyone opens, whatever their work
-    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Catalog", "Business profile", "Documents"]);
+    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Ontology", "Catalog", "Pages"]);
   });
 
   it("name each screen once", () => {

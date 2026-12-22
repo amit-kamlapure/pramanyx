@@ -26,12 +26,15 @@ import {
 import { useFromAddress } from "@/lib/addressOnce";
 import { useVisiblePoll } from "@/lib/useVisiblePoll";
 
+import { BusinessSuitesTab } from "./BusinessSuitesTab";
 import { CorpusTab } from "./CorpusTab";
 import { EnvironmentsTab } from "./EnvironmentsTab";
 import { ModelsTab } from "./ModelsTab";
 import { OverviewTab } from "./OverviewTab";
 import { PlaygroundTab } from "./PlaygroundTab";
 import { RecipesTab } from "./RecipesTab";
+import { ReliabilityTab } from "./ReliabilityTab";
+import { StudiesTab } from "./StudiesTab";
 import { RunsTab } from "./RunsTab";
 import { ACTIVE, FACTORY_TABS, type FactoryTab } from "./shared";
 
@@ -105,12 +108,15 @@ export function AIFactoryPanel() {
       <Page testId="ai-factory-page">
         {!data.view.allowed && <OffNotice where={data.view.where} onAllowed={reload} />}
         {tab === "overview" && <OverviewTab data={data} go={go} />}
+        {tab === "suites" && <BusinessSuitesTab />}
         {tab === "corpus" && <CorpusTab />}
         {tab === "recipes" && <RecipesTab data={data} go={go} />}
         {tab === "environments" && <EnvironmentsTab data={data} onChanged={reload} />}
         {tab === "runs" && <RunsTab data={data} running={running} onChanged={reload} go={go} />}
         {tab === "models" && <ModelsTab data={data} picked={picked} onPick={setPicked} onChanged={reload} />}
         {tab === "playground" && <PlaygroundTab data={data} />}
+        {tab === "reliability" && <ReliabilityTab allowed={data.view.allowed} />}
+        {tab === "studies" && <StudiesTab />}
       </Page>
     </div>
   );

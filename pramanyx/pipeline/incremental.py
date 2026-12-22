@@ -52,6 +52,7 @@ router = APIRouter(
 )
 _WRITE = [gate_permission(Permission.RESOURCE_WRITE)]
 _CONFLICT = {409: {"description": "Refresh to resolve a conflicting name, revision or automation change."}}
+FABRIC_ENGINES = ("duckdb", "postgres", "local_upload", "sqlite")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _INTEGER = re.compile(r"U?(?:(?:TINY|SMALL|BIG|HUGE)?INT(?:EGER)?|INT[248])")
 _NUMERIC = re.compile(r"DECIMAL|NUMERIC|FLOAT[48]?|REAL|DOUBLE")
@@ -173,7 +174,7 @@ def _owner(request: Request, conn_id: str) -> str:
     return pipeline_scope(conn_id, get_principal(request))
 
 
-def pipeline_scope(conn_id, principal):
+def pipeline_scope(conn_id, principal, *, fabric=False):
     from pramanyx.kernel.registries import object_policies
 
     if (require_identity_enabled() != (principal is not None) or not current_actor()
@@ -188,7 +189,9 @@ def pipeline_scope(conn_id, principal):
     org = principal.org_id if principal else current_org_id()
     user = principal.user_id if principal else local_operator()
     available = scoped_to_workspace(list_connections(org_id=org), key="id")
-    if not any(c["id"] == conn_id and c["conn_type"] in ("duckdb", "postgres", "mssql", "trino", "local_upload") for c in available):
+    engines = FABRIC_ENGINES if fabric else (
+        "duckdb", "postgres", "mssql", "trino", "local_upload")
+    if not any(c["id"] == conn_id and c["conn_type"] in engines for c in available):
         raise HTTPException(404, "Choose an available pipeline connection.")
     if not check(catalog_securable(conn_id), caller_clearances()).allowed:
         raise HTTPException(403, "This catalog is unavailable.")
@@ -489,11 +492,12 @@ class TemporaryRead(HTTPException):
         super().__init__(503, "Source connection lost or timed out. The checkpoint is unchanged.")
 
 
-def _read(db, conn_id, sql, limit):
+def _read(db, conn_id, sql, limit, *, params=None):
     label = "incremental_pipeline"
     if gate_user_sql(conn_id, label, sql) is not None:
         raise Held("The SQL safety check refused this read. Review source permissions.")
-    result = db.execute_bounded(label, sql, limit)
+    result = (db.execute_with_params(label, sql, params, max_rows=limit)
+              if params is not None else db.execute_bounded(label, sql, limit))
     if result.error:
         if result.error_kind in (CONNECTION, TIMEOUT):
             raise TemporaryRead()

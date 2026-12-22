@@ -55,6 +55,28 @@ def _needs_you(scope) -> dict:
     return got
 
 
+def _personal(request, scope):
+    # The shared view has a longer cache horizon than a private source grant.
+    # Never merge private data into its cached dict, including its nested lists.
+    from pramanyx.record.needs_you import read_marks
+    from pramanyx.routers.fabric import waiting_reviews
+
+    view = _needs_you(scope)
+    try:
+        rows = waiting_reviews(request, scope.workspace_id)
+        if not rows:
+            return view
+        marks = read_marks(scope.person)
+    except Exception:  # noqa: BLE001 — keep unrelated queues available
+        return {**view, "said": [*view["said"], "Business reviews unavailable."]}
+    for row in rows:
+        row["read"] = row["key"] in marks
+    unread = sum(not row["read"] for row in rows)
+    lanes = [dict(lane, count=lane["count"] + len(rows), unread=lane["unread"] + unread,
+                  rows=rows + lane["rows"]) if lane["id"] == "decide" else lane for lane in view["lanes"]]
+    return dict(view, lanes=lanes, badge=view["badge"] + unread, waiting=view["waiting"] + len(rows))
+
+
 @router.get("/needs-you")
 def get_needs_you(request: Request, workspace_id: Optional[str] = None) -> dict:
     """What waits on this person across the connections in view: ``lanes`` — to decide (staged proposals, automation
@@ -62,13 +84,13 @@ def get_needs_you(request: Request, workspace_id: Optional[str] = None) -> dict:
     (monitor and agent), what the platform's pages hold to look after, the knowledge review by Area — each row with
     ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on (the one count); ``waiting``,
     how many wait in all."""
-    return _needs_you(_scope(request, workspace_id))
+    return _personal(request, _scope(request, workspace_id))
 
 
 @router.get("/needs-you/count")
 def get_needs_you_count(request: Request, workspace_id: Optional[str] = None) -> dict:
     """The rail's count: what this person has not opened, by lane, and in all."""
-    got = _needs_you(_scope(request, workspace_id))
+    got = _personal(request, _scope(request, workspace_id))
     lanes = {lane["id"]: (lane.get("mine_unread", lane["unread"]) if lane["id"] == "review" else lane["unread"])
              for lane in got["lanes"]}
     return {"badge": got["badge"], "waiting": got["waiting"], "lanes": lanes}
@@ -89,5 +111,8 @@ def mark_needs_you_read(req: Marks, request: Request, workspace_id: Optional[str
     scope = _scope(request, workspace_id)
     marks = mark(scope.person, req.keys, read=req.read)
     if len(marks) > TIDY_AT:
-        marks = mark(scope.person, [], live=set(needs_you(scope, with_live=True)["live"]))
+        from pramanyx.routers.fabric import waiting_reviews
+        live = set(needs_you(scope, with_live=True)["live"])
+        live.update(r["key"] for r in waiting_reviews(request, scope.workspace_id))
+        marks = mark(scope.person, [], live=live)
     return {"marked": len(req.keys), "read": len(marks)}

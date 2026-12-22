@@ -931,3 +931,71 @@ export const VERDICT_WORDS: Record<string, string> = {
 };
 
 export const verdictWords = (v: string | null | undefined) => (v ? VERDICT_WORDS[v] ?? v.replace(/_/g, " ") : "");
+
+// Mission history carries references and dispositions only. Open the source to read it.
+export type MissionEvent = {
+  kind: "mission" | "inquiry" | "run" | "decision" | "outcome";
+  id: string; at: string; status: string; parent?: string; measured_for?: string;
+};
+export const missionHistory = (id: string) =>
+  read<{ events: MissionEvent[]; limited: boolean }>(`/record/missions/${encodeURIComponent(id)}/history`, { cache: "no-store" });
+export const linkMissionInquiry = (id: string, inquiry: string) =>
+  send(`/record/missions/${encodeURIComponent(id)}/inquiries/${encodeURIComponent(inquiry)}`);
+
+export type InstanceResult = { metric: string; value: number; unit: string };
+export type InstanceHistory = {
+  instances: { id: string; name: string; revision: string }[];
+  sessions: { id: string; instance: string; at: string; revision: string; result: InstanceResult | null }[];
+  publications: (InstanceResult & { id: string; measured: string })[];
+  metrics: { id: string; label: string; revision: string }[];
+  traces: boolean;
+};
+
+export function instanceClient(agent: string, connection: string) {
+  const path = (part: string) => `/agents/custom/${encodeURIComponent(agent)}/${part}${qs({ connection_id: connection })}`;
+  return {
+    list: () => read<InstanceHistory>(path("instances"), { cache: "no-store" }),
+    create: (name: string, revision: string) => send<{id: string}>(path("instances"), { name, revision }),
+    run: (id: string, metric: string, revision: string, note: string) =>
+      send(path(`instances/${encodeURIComponent(id)}/sessions`), { metric, revision, note }),
+    transcript: (id: string) =>
+      read<{steps: string[]}>(path(`sessions/${encodeURIComponent(id)}/transcript`), { cache: "no-store" }),
+    publish: (id: string) => send(path(`sessions/${encodeURIComponent(id)}/publish`)),
+  };
+}
+
+export const savePreference = (text: string, replaces: string) => send("/me/memories", { text, replaces });
+export const expirePreference = (id: string) => send(`/me/memories/${encodeURIComponent(id)}/expire`);
+export const searchPreferences = (about: string) =>
+  send<{matches: {id: string; text: string}[]}>("/me/memories/reindex", { about });
+
+export const missionReviews = () => read<{items: {id: string; name: string}[]; withheld: boolean}>(
+  "/catalog/fabric", { cache: "no-store" });
+export const runMissionReview = (id: string, review: string) =>
+  send(`/record/missions/${encodeURIComponent(id)}/reviews/${encodeURIComponent(review)}`);
+
+interface ReviewEntry { id: string; by: string; at: string; revision: number; ref: string }
+export interface OutcomeComparison {
+  question: string; decision: string; source: string; withheld: boolean;
+  outcome: string; measured: string; result: string;
+  actual: number | null; baseline: number | null; delta: number | null; booked_baseline: number | null;
+  limits: (ReviewEntry & { direction: string; cost: number; seconds: number }) | null;
+  usage: (ReviewEntry & { evidence: string; cost: number; seconds: number }) | null;
+  checks: { metric: string; cost: string; service: string };
+}
+interface MissionDiscussion {
+  audience: string; by: string; members: string[]; limited: boolean;
+  posts: (ReviewEntry & { sender: string; text: string })[]; comparisons: OutcomeComparison[];
+}
+const discussionPath = (id: string) => `/record/missions/${encodeURIComponent(id)}/discussion`;
+export const missionDiscussion = (id: string) => read<MissionDiscussion>(discussionPath(id));
+export const postDiscussion = (id: string, audience: string, data: object) =>
+  send(discussionPath(id), { ...data, audience });
+
+interface PreferenceClaim {
+  claim: string; topic: string; revision: string; conflict: boolean;
+  sources: { id: string; at: string; text: string; value: string }[];
+}
+export const preferenceSummary = () => read<{ claims: PreferenceClaim[] }>("/me/memories/summary");
+export const resolvePreference = (keep: string, revision: string) =>
+  send("/me/memories/summary", { keep, revision });

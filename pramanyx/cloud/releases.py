@@ -197,7 +197,7 @@ def release(change: Change):
         return _snapshot(day, data, totals)
 
 
-def charge(assignment=False):
+def charge(assignment=False, *, reserve_read=None):
     with _lock() as (db, org, day, data, totals):
         rules = data.get("production", {}).get("policy", {})
         i = int(assignment)
@@ -214,6 +214,9 @@ def charge(assignment=False):
             totals[2] += rules.get("unit_micros", 0)
             if rules.get("daily_cents") and totals[2] > rules["daily_cents"] * 10000:
                 raise HTTPException(429, "Daily estimated read budget reached.")
+            # Reserve delegated spend at exactly the rate used for the daily charge.
+            if reserve_read is not None and not reserve_read(rules.get("unit_micros", 0)):
+                raise PermissionError("Read delegation unavailable.")
         db.execute(
             """INSERT INTO cloud_daily (org,day_key,reads,assignments,micros) VALUES (?,?,?,?,?)
             ON CONFLICT(org,day_key) DO UPDATE SET reads=excluded.reads,

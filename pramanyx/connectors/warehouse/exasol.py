@@ -127,6 +127,15 @@ class ExasolConnection(Connector):
         except Exception as e:
             return False, str(e)
 
+    reads_one_schema = True
+
+    def catalog_table_names(self):
+        rows = self._conn.execute(
+            "SELECT DISTINCT column_table FROM EXA_ALL_COLUMNS WHERE column_schema = :schema",
+            {"schema": (self._schema_name or "").upper()},
+        ).fetchall()
+        return [(self._schema_name, row[0]) for row in rows]
+
     def get_schema(self) -> str:
         lines: list[str] = []
         try:

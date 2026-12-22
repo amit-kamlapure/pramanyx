@@ -100,14 +100,16 @@ def _answer(root, metric, weekly=False, leave_open=False):
     expect(sources).to_have_count(before + 1, timeout=WAIT)
     value = "0" if weekly else VALUE[metric]
     heading = root.get_by_role(
-        "heading", name=re.compile("^" + metric + r" (was|·|from)")
+        "heading", name=re.compile("^" + metric + r" (was|·|came to|from)")
     ).last
     if weekly:
         start, end = _week()
-        expect(heading).to_have_text(f"{metric} from {start} up to {end} was 0.")
+        expect(heading).to_have_text(
+            re.compile(rf"^{re.escape(metric)} from {start} up to {end} (?:came to|was) 0[.]$")
+        )
     else:
         expect(heading).to_have_text(
-            re.compile(rf"^{metric} (?:was|·) {value.replace('.', '[.]')}[.]?$")
+            re.compile(rf"^{metric} (?:was|came to|·) {value.replace('.', '[.]')}[.]?$")
         )
     sources.last.click()
     drawer = root.get_by_test_id("result-source").filter(visible=True)
@@ -365,9 +367,17 @@ def _briefing(page):
     page.get_by_label("First day", exact=True).fill("2024-01-01")
     page.get_by_label("Last day", exact=True).fill("2026-01-13")
     _button(page, "Show").click()
-    expect(
-        article.get_by_role("row", name=re.compile(r"Returned items 60 .*Final"))
-    ).to_be_visible(timeout=WAIT)
+    # The lead is intentionally excluded from the changes table.
+    lead = article.get_by_test_id("brief-lead-value")
+    row = article.get_by_role("row", name=re.compile(r"Returned items 60 .*Final"))
+    expect(lead.or_(row).first).to_be_visible(timeout=WAIT)
+    is_lead = bool(re.search(r"Returned items\s*·[^\n]+\s*Final\s*60\b", article.inner_text()))
+    if is_lead:
+        expect(lead).to_have_text("60")
+    else:
+        expect(row).to_be_visible()
+    matches = article.get_by_role("row", name=re.compile(r"^Returned items 60\b"))
+    expect(matches).to_have_count(0 if is_lead else 1)
     # Throttle this Chromium tab only. The provider still handles the actual
     # request. No response interception, substitutions or application changes.
     cdp = page.context.new_cdp_session(page)

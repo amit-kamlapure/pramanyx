@@ -11,7 +11,7 @@ import { RemoveAsk } from "@/components/ontology/authoring";
 import { ReleaseStrip } from "@/components/ontology/ReleaseStrip";
 import { Segmented } from "@/components/ui/segmented";
 import { ChromeActions, ChromeFacts, ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
-import { openInApp } from "@/lib/addressOnce";
+import { openInApp, useFromAddress } from "@/lib/addressOnce";
 import { domainScope } from "@/lib/objectTypes";
 import { OverridesDrawer } from "@/components/ontology/OverridesDrawer";
 import { ReadsDrawer } from "@/components/ontology/ReadsDrawer";
@@ -593,6 +593,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   // "Yes, fold Domain") it is the Areas page's Relationships, beside the Areas as in the reference design ("Domains |
   // Relationships"), and no longer a switch of its own.
   const [areasView,         setAreasView]        = useState<"areas" | "relationships">("areas");
+  useFromAddress(["metric_setup"], () => { setAreasMode(false); setView("register"); setPage(null); });
   const domainMode = areasMode && areasView === "relationships";
   // A link to the Graph page asks for the connection's Relationships, on the table it names; each ask once.
   const [relationshipsAsked, setRelationshipsAsked] = useState(0);
@@ -888,7 +889,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
     return (
       <div className="flex-1 flex flex-col overflow-hidden">
         {headerBar}
-        <div className="flex-1 flex overflow-hidden"><AreaMap connectionId={connectionId} /></div>
+        <div className="flex-1 flex overflow-hidden"><AreaMap inlineInspector connectionId={connectionId} /></div>
       </div>
     );
   }

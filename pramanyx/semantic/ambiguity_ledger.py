@@ -161,7 +161,7 @@ def _row_to_res(row: sqlite3.Row) -> AmbiguityResolution:
 
 
 # ── write path (I1) ───────────────────────────────────────────────────────────
-def save_resolution(res: AmbiguityResolution) -> AmbiguityResolution:
+def save_resolution(res: AmbiguityResolution, *, replaces: str = "") -> AmbiguityResolution:
     """Crystallize a resolution (idempotent by natural key). A re-resolution of the same
     dimension updates the same row and **only overwrites the reading if it arrives with >=
     authority** (override-wins: verdict > user > probe) — so a probe never clobbers a human
@@ -172,9 +172,27 @@ def save_resolution(res: AmbiguityResolution) -> AmbiguityResolution:
     with _LOCK:
         c = _conn()
         try:
+            # A stale correction must not create a second live memory. Retire the
+            # source and save its replacement in the same transaction.
+            if replaces and replaces != res.id:
+                changed = c.execute(
+                    "UPDATE ambiguity_resolutions SET superseded_at=?, superseded_why=? "
+                    "WHERE id=? AND person=? AND org_id=? AND dim_facet=? AND superseded_at IS NULL",
+                    (_now(), f"replaced by its person: “{res.resolved_reading}”", replaces,
+                     res.person, res.org_id, MEMORY))
+                if not changed.rowcount:
+                    raise MemoryNotTheirs(replaces)
             existing = c.execute(
                 "SELECT resolution_source, created_at, use_count, superseded_at "
                 "FROM ambiguity_resolutions WHERE id=?", (res.id,)).fetchone()
+            if existing is not None and res.dim_facet == MEMORY and existing["superseded_at"]:
+                # Repeating a retired preference is a new instruction. Keep the old tombstone.
+                if replaces == res.id:
+                    raise MemoryNotTheirs(replaces)
+                if res.resolution_source == "user":
+                    import uuid
+                    res.id = uuid.uuid4().hex
+                    existing = None
             if existing is not None:
                 old_rank = _SOURCE_RANK.get(existing["resolution_source"], 0)
                 new_rank = _SOURCE_RANK.get(res.resolution_source, 0)
@@ -201,6 +219,9 @@ def save_resolution(res: AmbiguityResolution) -> AmbiguityResolution:
                  res.last_used_at, res.use_count, res.superseded_at, res.superseded_why, res.person),
             )
             c.commit()
+        except Exception:
+            c.rollback()
+            raise
         finally:
             c.close()
     _bump(f"ambiguity_ledger.resolved.{res.resolution_source}")
@@ -299,18 +320,14 @@ def remember_for(person: str, text: str, *, org_id: str = "", replaces: str = ""
     said = " ".join((text or "").split())[:500]
     if not (who and said):
         return None
-    old = None
-    if replaces:
-        old = next((m for m in memories_of(who, org_id=org_id) if m.id == replaces), None)
-        if old is None:
-            raise MemoryNotTheirs(replaces)
-    kept = save_resolution(AmbiguityResolution(
+    res = AmbiguityResolution(
         connection_id="", org_id=org_id, dim_kind="AmbiIntent", dim_facet=MEMORY, subject=said, resolved_reading=said,
-        resolution_source="user", person=who, evidence="asked to be remembered by its person"))
-    # The same words again (a reordering lands on the same row) replace nothing: the row is the new memory.
-    if old is not None and kept.id != old.id:
-        supersede_resolution(old.id, f"replaced by its person: “{kept.resolved_reading}”", org_id=old.org_id)
-    return kept
+        resolution_source="user", person=who, evidence="asked to be remembered by its person")
+    mine = memories_of(who, org_id=org_id)
+    if replaces and not any(m.id == replaces for m in mine):
+        raise MemoryNotTheirs(replaces)
+    res.id = next((m.id for m in mine if m.subject_fingerprint == _fingerprint(said)), "")
+    return save_resolution(res, replaces=replaces)
 
 
 def forget_everything_of(person: str, org_id: str = "") -> dict[str, int]:
@@ -340,14 +357,17 @@ def forget_everything_of(person: str, org_id: str = "") -> dict[str, int]:
             "other": len(facets) - facets.count(MEMORY) - facets.count(MEANING), "left": int(left)}
 
 
-def memories_of(person: str, org_id: str = "", *, include_replaced: bool = False) -> list[AmbiguityResolution]:
+def memories_of(person: str, org_id: Optional[str] = None, *, include_replaced: bool = False) -> list[AmbiguityResolution]:
     """What ``person`` asked to be remembered, newest first; the ones they replaced too, only when ``include_replaced``
     (their history — each keeps ``superseded_at`` and ``superseded_why``)."""
     who = (person or "").strip().lower()
     if not who:
         return []
-    return [r for r in list_resolutions("", org_id=org_id, include_superseded=include_replaced)
-            if r.dim_facet == MEMORY and r.person == who]
+    from pramanyx.org.context import current_org_id
+    org = current_org_id() if org_id is None else org_id
+    scopes = {"", org} if org_id is None and org == "default" else {org}
+    return [r for r in list_resolutions("", org_id=org if len(scopes) == 1 else "", include_superseded=include_replaced)
+            if r.dim_facet == MEMORY and r.person == who and r.org_id in scopes]
 
 
 def owner_of(res_id: str) -> Optional[str]:
@@ -581,3 +601,58 @@ def _bump(counter: str) -> None:
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "ledger telemetry bump is best-effort", counter="ambiguity_ledger.bump_fail")
+
+
+def memory_summary(person: str, org: str, *, keep: str = "", revision: str = "") -> list[dict]:
+    """An extractive view of live preferences. Resolve only an exact, reviewed set of sources."""
+    import re
+    from pramanyx.db.metric_snapshot import source_fingerprint
+
+    who = person.strip().lower()
+    if not who:
+        raise MemoryNotTheirs(keep)
+    with _LOCK:
+        c = _conn()
+        try:
+            rows = c.execute(
+                "SELECT id, resolved_reading, created_at FROM ambiguity_resolutions "
+                "WHERE person=? AND org_id=? AND dim_facet=? AND superseded_at IS NULL ORDER BY created_at DESC, id",
+                (who, org, MEMORY)).fetchall()
+            groups = {}
+            for row in rows:
+                text = row["resolved_reading"]
+                assignment = re.fullmatch(r"([^:=]{1,120}?)\s*[:=]\s*(.+)", text)
+                topic, value = assignment.groups() if assignment else ("", text)
+                key = ("topic", topic.casefold()) if topic else ("source", row["id"])
+                group = groups.setdefault(key, dict(topic=topic, sources=[]))
+                group["sources"].append(dict(id=row["id"], text=text, at=row["created_at"], value=value))
+            for group in groups.values():
+                sources = group["sources"]
+                group["revision"] = source_fingerprint(sources)
+                group["conflict"] = len({s["value"] for s in sources}) > 1
+                group["claim"] = "" if group["conflict"] else sources[0]["text"]
+            if keep:
+                selected = next((g for g in groups.values() if g["conflict"] and g["revision"] == revision
+                                 and any(s["id"] == keep for s in g["sources"])), None)
+                if not selected:
+                    raise MemoryNotTheirs(keep)
+                for source in sorted(selected["sources"], key=lambda s: s["id"]):
+                    # Guard the winner too, so concurrent resolutions cannot retire both winners.
+                    retiring = source["id"] != keep
+                    cur = c.execute(
+                        "UPDATE ambiguity_resolutions SET superseded_at=?, superseded_why=? "
+                        "WHERE id=? AND person=? AND org_id=? AND dim_facet=? AND resolved_reading=? "
+                        "AND superseded_at IS NULL",
+                        (_now() if retiring else None, f"Preference resolved in favor of {keep}" if retiring else "",
+                         source["id"], who, org, MEMORY, source["text"]))
+                    if cur.rowcount != 1:
+                        raise MemoryNotTheirs(keep)
+                c.commit()
+                _bump("ledger.superseded")
+                return []
+            return sorted(groups.values(), key=lambda g: not g["conflict"])
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.close()

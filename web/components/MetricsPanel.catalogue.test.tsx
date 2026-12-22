@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CatalogueMetric } from "@/lib/api";
 
+const status = vi.fn();
 const getMetrics = vi.fn();
 const getMetricCatalogue = vi.fn();
 const materialiseMetric = vi.fn();
@@ -28,6 +29,7 @@ const removeProposal = vi.fn();
 const restoreProposal = vi.fn();
 
 vi.mock("@/lib/api", () => ({
+  getExplorationStatus: (...a: unknown[]) => status(...a),
   getMetrics: (...a: unknown[]) => getMetrics(...a),
   getMetricCatalogue: (...a: unknown[]) => getMetricCatalogue(...a),
   materialiseMetric: (...a: unknown[]) => materialiseMetric(...a),
@@ -99,10 +101,17 @@ describe("the list is scoped to the connection", () => {
     expect(getMetricCatalogue).toHaveBeenCalledWith("c1", "uber_ncr");
   });
 
+  it("shows progress on a fresh, queued connection", async () => {
+    status.mockResolvedValueOnce({ phase: "pending", started_at: "2026-01-01" });
+    getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [], counts: {} });
+    render(<MetricsPanel connId="c1" />);
+    expect(await screen.findByText(/Analysing this data/)).toBeInTheDocument();
+  });
+
   it("says nothing applies rather than showing another connection's metrics", async () => {
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [], counts: {} });
     render(<MetricsPanel connId="c1" />);
-    expect(await screen.findByText(/Nothing applies to this connection yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/No metrics yet/)).toBeInTheDocument();
   });
 });
 

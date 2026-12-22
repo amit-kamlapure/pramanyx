@@ -352,8 +352,10 @@ class EnvelopeFolder:
         elif kind == "headline_delta":
             if not self._headline_final:
                 self._headline = str(p.get("headline") or self._headline)
-        elif kind in ("narrative", "narrative_delta"):
-            self._narrative = str(p.get("narrative") or self._narrative)
+        elif kind == "narrative":
+            # Deltas are display-only. The final answer can legitimately omit
+            # a draft after grounding or removing a repetition of the title.
+            self._narrative = str(p.get("narrative") or "")
         elif kind == "answer_parts":
             self._parts = [x for x in (p.get("parts") or []) if isinstance(x, dict) and x.get("kind")]
         elif kind == "answer_report":

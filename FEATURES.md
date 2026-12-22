@@ -197,6 +197,15 @@ Deterministic, execution-grounded guards over model-written SQL. A guard that fi
 
 ## 4. Business intelligence layer (ontology · metrics · glossary)
 
+**Business Fabric** lives in Catalog. Connect a read-only field or record a reported event, review
+identity links and select which source governs a disputed field. Compare the current assessment
+with the exact evidence at approval. In Coworker, Ask or Data Canvas, choose `/review` to inspect
+the same evidence privately. Relevant questions also surface matching reviews. In Inbox,
+approve or reject the exact revision and check how a correction affects it.
+Assign a monitor to a field or record dissent before approval. Select **Evidence at** to
+inspect related objects and compare two policies against the same historical evidence.
+[Workflows, limits and UI tests](docs/BUSINESS_FABRIC.md#local-p2-workflows).
+
 - **Business ontology** (`pramanyx/ontology/`) — entities, relationships, lifecycles, processes and
   actions, built per schema and refreshed by exploration. It opens on the organisation's **Areas**; the
   findings promoted to the whole organisation and the map of stores sit on its Overview.
@@ -457,12 +466,22 @@ Deployment variables an operator may set are documented in `.env.example`.
 
 Next.js, React, TypeScript, Tailwind and Radix Themes (`web/`). The left rail is `web/lib/navDestinations.ts`:
 
-- **Home** (unlabelled head) — Home · Briefing · Now · Inbox · Discover · Catalog · Profile · Documents
-- **Analytics** — Data Canvas · Apps · SQL Editor · Spreadsheets · Monitors
-- **Semantics** — Semantic Layer · Ontology · Actions · Memory
-- **Decisions** — Record · Evidence
-- **AI** — Agent runs · Agent Ops · AI Factory · Evals
-- **Admin** — Health · Delivery · Spend · Security & Audit
+- **Home** (unlabelled head) — Home · Briefing · Now · Inbox · Discover · Ontology · Catalog · Pages
+- **Analytics** — Answer history · Data Canvas · Apps · SQL Editor · Spreadsheets · Monitors · Schedules & alerts
+- **Semantics** — Semantic Layer · Business profile · Actions · Memory
+- **Decisions** — Decision log · Evidence
+- **AI** — Agent runs · Agent Ops · Workers · AI Factory · Evals
+- **Admin** — Scorecard · Delivery · Spend · Security & Audit
+
+In **Pages**, organise knowledge in nested folders, save private drafts and publish rich text with
+related assets and sources. Find imported documents under **Uploaded files**. A folder organises
+pages for readers. A domain groups relevant assets by business purpose, independently of folders.
+The ontology describes business objects and their relationships.
+
+Open **Discover → Ontology** from Coworker or the platform. Hover over or focus a domain to
+learn about it, then select its circle to see its assets. Use **Add** in the details panel to
+create a domain, write a page, define a metric, create an agent or assign an existing asset.
+Available actions depend on your profile and permissions. **All areas** returns to the map.
 
 Settings sits at the rail's foot. A design layer of tokens → `ui/*` primitives → composites is held by the
 six lint gates named in §13; charts are Vega-Lite; numbers and dates render through `web/lib/format.ts`.

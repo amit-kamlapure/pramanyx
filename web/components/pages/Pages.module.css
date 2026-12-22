@@ -1,0 +1,30 @@
+.home, .space:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.home { container-type: inline-size; color: var(--t1); }
+.tabs, .tools, .tools span, .item, .row { display: flex; align-items: center; gap: 6px; }
+.tabs { padding: 10px 16px; border-bottom: 1px solid var(--divide); }
+.tabs button[aria-pressed=true], .row[data-active=true] { background: color-mix(in srgb, var(--blue4) 13%, transparent); color: var(--blue4); }
+.tabs span { color: var(--t2); margin-left: auto; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tools { flex-wrap: wrap; }
+.tools span { min-width: 0; max-width: 100%; }
+.tools span button { white-space: normal; overflow-wrap: anywhere; height: auto; text-align: left; }
+.library { display: grid; grid-template-columns: clamp(230px,24%,320px) minmax(0,1fr); min-height: 0; flex: 1; }
+.library[data-writing=true] { grid-template-columns: minmax(0,1fr); }
+.library[data-writing=true] .tree { display: none; }
+.tree, .content { display: flex; flex-direction: column; overflow: auto; padding: 16px; gap: 14px; }
+.tree { border-right: 1px solid var(--divide); background: var(--bg-1); }
+.content { padding: 18px clamp(14px,4vw,56px); }
+.content > * { flex-shrink: 0; }
+.empty, .form { width: min(100%,540px); margin: 6vh auto 0; display: grid; gap: 14px; justify-items: start; color: var(--t2); }
+.content h2 { font-size: 20px; font-weight: 600; color: var(--t1); }
+.item.item { justify-content: flex-start; margin: 0; height: auto; min-width: 0; padding: 8px; text-align: left; gap: 9px; flex: 1; cursor: pointer; font-size: 14px; }
+.content .item { flex: none; width: 100%; }
+.item span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.item svg { flex: none; color: var(--t2); }
+.item small { margin-left: auto; color: var(--t2); }
+.item, .row { border-radius: 6px; }
+.item:hover { background: var(--bg-3); }
+@container (max-width: 680px) {
+  .library { grid-template-columns: minmax(0,1fr); }
+  .library[data-detail=true] .tree, .library[data-detail=false] .content { display: none; }
+  .tree { border: 0; }
+}

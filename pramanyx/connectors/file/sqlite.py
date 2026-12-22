@@ -215,6 +215,10 @@ class SQLiteConnection(Connector):
     def table_info(self, table: str):
         return self._conn.execute("SELECT * FROM pragma_table_info(?)", (table,)).fetchall()
 
+    def catalog_table_names(self):
+        """Discover names without counting rows before exploration visibility checks."""
+        return [("main", name) for name in self._list_tables()]
+
     def catalog_tables(self):
         for table in self._list_tables():
             identifier = '"' + table.replace('"', '""') + '"'

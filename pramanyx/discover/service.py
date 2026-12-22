@@ -38,7 +38,12 @@ def _gather_key(scope: Scope, kinds: tuple) -> Optional[tuple]:
     """Everything a reading depends on of who asks and over what; None when it cannot be told (then it is not kept)."""
     try:
         homes = None if scope.homes is None else tuple(sorted((k, tuple(v)) for k, v in scope.homes.items()))
-        return (scope.person, tuple(sorted(scope.connections.items())), scope.workspace_id, bool(scope.curator), homes,
+        from pramanyx.custom_agents.context import agent_doc_ids
+        from pramanyx.govern.retrieval_trim import caller_clearances
+        from pramanyx.org.context import current_org_id
+        docs = agent_doc_ids()
+        return (current_org_id(), frozenset(caller_clearances()), None if docs is None else frozenset(docs),
+                scope.person, tuple(sorted(scope.connections.items())), scope.workspace_id, bool(scope.curator), homes,
                 scope.tools, tuple(kinds))
     except Exception:  # noqa: BLE001
         return None
@@ -111,6 +116,13 @@ def areas_in_view(scope: Scope) -> dict[str, dict]:
     """``id → area`` over every connection in view, the same id on two connections being one Area."""
     from pramanyx.semantic.areas import areas_for
     from pramanyx.semantic.metric_map import OTHER_QUESTION
+    from pramanyx.packs.knowledge import packages
+    try:
+        labels = {p.pack_id: p.name for p in packages() if p.name}
+    except Exception as exc:  # noqa: BLE001 — organisation areas still work without package metadata
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "discover: package names unavailable", counter="discover.package_names")
+        labels = {}
     out: dict[str, dict] = {}
     for conn in scope.connections:
         try:
@@ -122,6 +134,10 @@ def areas_in_view(scope: Scope) -> dict[str, dict]:
         for a in listed:
             have = out.setdefault(a["id"], {**a, "connections": []})
             have["connections"].append(conn)
+            # A shared domain can be supplied by different packages on different connections.
+            label = labels.get(a.get("pack_id"))
+            if label:
+                have.setdefault("packages", {})[conn] = label
     out[OTHER] = {"id": OTHER, "name": "Everything else", "question": OTHER_QUESTION, "parent": "",
                   "business_owners": [], "technical_owners": [], "source": "platform", "pack_id": "",
                   "connections": list(scope.connections)}
@@ -143,6 +159,7 @@ def area_view(a: dict, held: list[Item]) -> dict:
             "parent": a.get("parent", ""), "icon": a.get("icon", ""),
             "business_owners": a.get("business_owners", []), "technical_owners": a.get("technical_owners", []),
             "source": a.get("source", ""), "connections": a.get("connections", []),
+            "packages": a.get("packages", {}),
             "counts": {k: counts[k] for k in KINDS if counts[k]}, "total": len(held),
             "deprecated": sum(1 for i in held if i.state == "deprecated"
                               or (i.certification or {}).get("status") == "deprecated")}

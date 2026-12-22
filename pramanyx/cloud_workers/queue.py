@@ -28,7 +28,7 @@ _FILE = "cloud_workers.db"
 _LOCK = 1747820961
 
 
-def digest(*values):
+def content_hash(*values):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
@@ -77,10 +77,10 @@ def _save(db, job):
                (job["due"], json.dumps(job), job["id"]))
 
 
-def _event(job, now, status, message):
+def _event(job, now, status, message, *, actor=None):
     job["status"] = status
     job["events"].append(dict(at=now, status=status, message=message, attempt=job["attempt"],
-                              worker=job["worker"]))
+                              worker=job["worker"], actor=actor))
 
 
 def _used(db, tenant, now):
@@ -88,9 +88,14 @@ def _used(db, tenant, now):
                       (tenant, now - 3600)).fetchone()[0]
 
 
-def submit(owner, auth, spec):
-    identifier = digest(owner, spec["request_id"])
-    tenant = digest(auth["org"])
+def _binding(auth, spec):
+    # A grant can only deliver an approved calculation to its submitter's own board.
+    return dict(action="cloud_metric", recipient=auth["person"], evidence=spec["plan"])
+
+
+def submit(owner, auth, spec, *, unit_micros=0):
+    identifier = content_hash(owner, spec["request_id"])
+    tenant = content_hash(auth["org"])
     with _transaction() as (db, now):
         prior = _find(db, identifier)
         if prior:
@@ -101,9 +106,13 @@ def submit(owner, auth, spec):
                              (tenant,)).fetchone()[0]
         if pending >= MAX_PENDING or _used(db, tenant, now) + spec["samples"] > HOURLY:
             raise HTTPException(429, "The organisation's queue or hourly read budget is full. Try again later.")
-        job = dict(id=identifier, owner=owner, tenant=tenant, created=now, auth=auth, spec=spec,
+        reads = spec.get("read_limit", spec["samples"] * (1 + spec["retries"]))
+        grant = dict(**_binding(auth, spec), read_limit=reads, reads=0, spent_micros=0,
+                     limit_micros=spec.get("limit_micros", reads * unit_micros if unit_micros else None),
+                     revoked=False)
+        job = dict(grant=grant, id=identifier, owner=owner, tenant=tenant, created=now, auth=auth, spec=spec,
                    due=now, attempt=0, worker=None, heartbeat=None, deadline=None, events=[], samples=[], charged=0)
-        _event(job, now, "Queued", "Approved metric read requested.")
+        _event(job, now, "Queued", "Approved metric read requested.", actor=auth["person"])
         db.execute("INSERT INTO worker_jobs (id,owner,tenant,created,due,payload) VALUES (?,?,?,?,?,?)",
                    (identifier, owner, tenant, now, now, json.dumps(job)))
     return identifier
@@ -118,8 +127,53 @@ def cancel(owner, identifier):
             return
         if job["due"] is None:
             raise HTTPException(409, "This job has already finished.")
-        _event(job, now, "Cancelled", "Cancelled by the submitter. No further samples can be saved.")
+        _event(job, now, "Cancelled", "Cancelled by the submitter. No further samples can be saved.",
+               actor=job["auth"]["person"])
         job["due"] = None
+        _save(db, job)
+
+
+def control(owner, auth, identifier, command, revision):
+    """Only an explicit owner command can return a held session to the queue."""
+    with _transaction() as (db, now):
+        job = _find(db, identifier)
+        if not job or job["owner"] != owner:
+            raise HTTPException(404, "Job unavailable.")
+        if job["due"] is None or revision != len(job["events"]):
+            raise HTTPException(409, "Session changed or finished. Refresh before retrying.")
+        if not job.get("grant") and command != "stop":
+            raise HTTPException(409, "This earlier job has no grant. Stop it and submit a new request.")
+        status = job["status"]
+        held = status in ("Paused", "Manual")
+        expires = job["created"] + QUEUE_TTL
+        if command in ("stop", "revoke"):
+            job["due"] = None
+            if command == "revoke":
+                job["grant"]["revoked"] = True
+                status, message = "Revoked", "Grant revoked. No more reads or results allowed."
+            else:
+                status, message = "Stopped", "Session stopped permanently."
+        elif command in ("pause", "takeover"):
+            # Held jobs stay in the pending budget and are only due for expiry.
+            if held and (command == "pause" or status == "Manual"):
+                raise HTTPException(409, "Session already held.")
+            job["due"] = expires
+            if command == "pause":
+                status, message = "Paused", "Paused at the last saved sample. Earlier workers cannot publish."
+            else:
+                status, message = "Manual", "Taken over. Each further step needs your request."
+        elif ((command == "resume" and held) or (command == "step" and status == "Manual")
+              or (command == "handoff" and job["worker"] and (held or status == "Running"))):
+            if job["auth"] != auth or now >= expires or job["grant"]["revoked"]:
+                raise HTTPException(409, "Session expired or access changed. Submit a new request.")
+            job.update(due=now, single=command == "step",
+                       exclude=job["worker"] if command == "handoff" else None)
+            status = "Queued"
+            message = {"step": "Requested one sample.", "resume": "Resumed from checkpoint.",
+                       "handoff": "Previous worker fenced. Waiting for a different worker."}[command]
+        else:
+            raise HTTPException(409, "Command unavailable in this state.")
+        _event(job, now, status, message, actor=auth["person"])
         _save(db, job)
 
 
@@ -174,8 +228,10 @@ def drain(worker, auth):
 
 
 def _fail(job, now, message, retry):
-    delay = 2 ** job["attempt"]
-    if retry and job["attempt"] <= job["spec"]["retries"] and now + delay < job["created"] + QUEUE_TTL:
+    retries = job.get("retried", 0)
+    delay = 2 ** (retries + 1)
+    if retry and not job.get("single") and retries < job["spec"]["retries"] and now + delay < job["created"] + QUEUE_TTL:
+        job["retried"] = retries + 1
         job["due"] = now + delay
         _event(job, now, "Retrying", f"{message} Retry in {delay} seconds.")
     else:
@@ -199,21 +255,25 @@ def claim(worker, announce=True, *, local_owner=None):
             # installations and other organisations untouched.
             org, person = local_owner
             rows = db.execute("""SELECT payload FROM worker_jobs WHERE tenant=? AND due<=?
-                                 ORDER BY due, created, id""", (digest(org), now)).fetchall()
+                                 ORDER BY due, created, id""", (content_hash(org), now)).fetchall()
         for row in rows:
             job = json.loads(row[0])
             if local_owner is not None:
                 auth = job["auth"]
                 if (auth["org"], auth["person"], auth["verified_by"]) != (org, person, "sign-in off"):
                     continue
-            remaining = job["spec"]["samples"] - len(job["samples"])
-            if job["status"] == "Draining":
+            remaining = 1 if job.get("single") else job["spec"]["samples"] - len(job["samples"])
+            if not job.get("grant") or job["grant"]["revoked"]:
+                _fail(job, now, "No valid delegation. Submit a new request.", False)
+            elif job["status"] == "Draining":
                 _fail(job, now, "Drained worker's lease expired.", True)
             elif job["status"] == "Running":
                 reason = "Attempt timed out." if now >= job["deadline"] else "Worker lease expired."
                 _fail(job, now, reason, True)
             elif now >= job["created"] + QUEUE_TTL:
                 _fail(job, now, "Queue deadline passed.", False)
+            elif job.get("exclude") == worker:
+                continue
             elif _used(db, job["tenant"], now) + remaining > HOURLY:
                 _fail(job, now, "Hourly read budget exhausted.", False)
             else:
@@ -223,7 +283,7 @@ def claim(worker, announce=True, *, local_owner=None):
                                [(job["tenant"], now)] * remaining)
                 job["charged"] += remaining
                 deadline = now + job["spec"]["seconds"]
-                job.update(worker=worker, attempt=job["attempt"] + 1, heartbeat=now,
+                job.update(worker=worker, exclude=None, dispatch=None, attempt=job["attempt"] + 1, heartbeat=now,
                            deadline=deadline, due=min(deadline, now + LEASE))
                 if not announce:
                     _presence(db, worker, now)
@@ -238,9 +298,42 @@ def _owned(db, now, claim):
     job = _find(db, claim["id"])
     if (job and job["status"] == "Running" and job["attempt"] == claim["attempt"]
             and job["worker"] == claim["worker"] and job["due"] > now and job["deadline"] > now
+            and job["auth"] == claim["auth"] and job["spec"] == claim["spec"]
+            and job.get("grant") and claim.get("grant") and not job["grant"]["revoked"]
+            and all(job["grant"].get(key) == claim["grant"].get(key) == value
+                    for key, value in _binding(claim["auth"], claim["spec"]).items())
             and not _drained_until(db, job["worker"], now)):
         return job
     return None
+
+
+def reserve_read(claim, index, unit_micros):
+    """Called under the production rate lock after admission. Never refund an uncertain dispatch."""
+    with _transaction() as (db, now):
+        job = _owned(db, now, claim)
+        if not job or len(job["samples"]) != index or job.get("dispatch") is not None:
+            return False
+        grant = job["grant"]
+        cap = grant["limit_micros"]
+        if grant["reads"] >= grant["read_limit"]:
+            reason = "Delegated read limit reached."
+        elif cap is not None and not unit_micros:
+            reason = "No price available to enforce the spending limit."
+        elif cap is not None and grant["spent_micros"] + unit_micros > cap:
+            reason = "Delegated spending limit reached."
+        elif cap is None and unit_micros:
+            reason = "Read pricing changed. Approve a spending limit."
+        else:
+            grant["reads"] += 1
+            grant["spent_micros"] += unit_micros
+            job["dispatch"] = index
+            _event(job, now, "Running", f"Grant checked for sample {index + 1}.")
+            _save(db, job)
+            return True
+        job["due"] = None
+        _event(job, now, "Blocked", reason)
+        _save(db, job)
+        return False
 
 
 def may_read(claim):
@@ -264,12 +357,18 @@ def checkpoint(claim, index, value):
     """The last checkpoint and terminal state publish in one transaction."""
     with _transaction() as (db, now):
         job = _owned(db, now, claim)
-        if not job or len(job["samples"]) != index:
+        if not job or len(job["samples"]) != index or job.get("dispatch") != index:
             return False
+        job["dispatch"] = None
         job["samples"].append(dict(at=now, value=value, attempt=job["attempt"]))
         if len(job["samples"]) == job["spec"]["samples"]:
             job["due"] = None
             _event(job, now, "Succeeded", "All samples verified against the approved plan.")
+        elif job.get("single"):
+            job["due"] = job["created"] + QUEUE_TTL
+            _event(job, now, "Manual", f"Sample {index + 1} saved. Waiting for your next step.")
+        else:
+            _event(job, now, "Running", f"Sample {index + 1} saved.")
         _save(db, job)
         return True
 
@@ -285,7 +384,7 @@ def fail(claim, error, retry=False):
 def dashboard(owner, auth, *, admin=False):
     with _transaction() as (db, now):
         rows = db.execute("""SELECT payload FROM worker_jobs WHERE owner=?
-                             ORDER BY created DESC, id LIMIT 30""", (owner,)).fetchall()
+                             ORDER BY (due IS NULL), created DESC, id LIMIT 30""", (owner,)).fetchall()
         drains = dict(db.execute("SELECT worker,until_at FROM worker_drains WHERE until_at>?", (now,)).fetchall())
         presence = db.execute("""SELECT worker,seen FROM worker_presence WHERE seen>? ORDER BY worker""",
                               (now - MAINTENANCE - LEASE,)).fetchall()
@@ -297,5 +396,5 @@ def dashboard(owner, auth, *, admin=False):
                        for worker, seen in presence if worker in drains or seen > now - LEASE]
         return dict(now=now, online=online, shared=is_postgres(), lease=LEASE, heartbeat=BEAT,
                     workers=workers, can_drain=admin, maintenance_seconds=MAINTENANCE,
-                    used=_used(db, digest(auth["org"]), now), hourly=HOURLY,
+                    used=_used(db, content_hash(auth["org"]), now), hourly=HOURLY,
                     jobs=[json.loads(row[0]) for row in rows])

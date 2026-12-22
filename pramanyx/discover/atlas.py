@@ -353,11 +353,13 @@ def atlas(scope, *, wait: bool = False) -> dict:
                 "review": None if slow is None else {k: int(waits.get(k, 0)) for k in ("gap", "candidate", "conflict")},
                 "learned": None if not show_learned else int(waits.get("learned", 0))}
 
+    # A domain a curator explicitly created belongs on the map from the start.
+    # Leave only unused industry templates in the collapsed list.
     shown = [row(a_id, a) for a_id, a in areas.items()
-             if a_id != OTHER and (held.get(a_id) or month["per_area"].get(a_id))]
+             if a_id != OTHER and (a.get("source") == "organisation" or held.get(a_id) or month["per_area"].get(a_id))]
     shown.sort(key=lambda r: (-r["answers"], -r["total"], r["name"]))
-    quiet = [{"id": a_id, "name": a["name"], "question": a.get("question", "")} for a_id, a in areas.items()
-             if a_id != OTHER and not held.get(a_id) and not month["per_area"].get(a_id)]
+    quiet = [{"id": a_id, "name": a["name"], "question": a.get("question", ""), "parent": a.get("parent", "")} for a_id, a in areas.items()
+             if a_id != OTHER and a.get("source") != "organisation" and not held.get(a_id) and not month["per_area"].get(a_id)]
     declared = [a for a_id, a in areas.items() if a_id != OTHER]
     suggested: list[dict] = []
     if scope.curator and (getattr(scope, "tools", None) is None or scope.allows("semantic", "catalog")):

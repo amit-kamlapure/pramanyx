@@ -19,6 +19,7 @@ _WHERE = "org_id=? AND workspace_id=? AND owner_id=? AND policy=?"
 # Curated benchmarks use hex UUIDs. Production replays share the private
 # report store but have a different evidence contract and no export door.
 PRODUCTION_PREFIX = "prod-"
+RELIABILITY_PREFIX = "rel-"
 
 
 def public_run(run: dict) -> dict:
@@ -83,9 +84,9 @@ def recent(reader: Access) -> list[dict]:
     agents = {a.id: a for a in scoped_to_workspace(list_agents()) if a.enabled}
     with closing(store._connect()) as db:
         rows = db.execute(f"SELECT id, created_at, connection_id, agent_id, total, passed, scored "
-                          f"FROM eval_benchmark_reports WHERE {_WHERE} AND id NOT LIKE ? "
+                          f"FROM eval_benchmark_reports WHERE {_WHERE} AND id NOT LIKE ? AND id NOT LIKE ? "
                           "ORDER BY created_at DESC, id DESC LIMIT 100",
-                          (*reader.scope, PRODUCTION_PREFIX + "%")).fetchall()
+                          (*reader.scope, PRODUCTION_PREFIX + "%", RELIABILITY_PREFIX + "%")).fetchall()
     out = []
     for row in rows:
         conn, aid = row["connection_id"], row["agent_id"]
@@ -155,7 +156,7 @@ def read(reader: Access, conn: str, run_id: str) -> dict:
     from pramanyx.govern.guardrails import policy_for
 
     unavailable = HTTPException(404, "Report unavailable or access has changed.")
-    if run_id.startswith(PRODUCTION_PREFIX):
+    if run_id.startswith((PRODUCTION_PREFIX, RELIABILITY_PREFIX)):
         raise unavailable
     with closing(store._connect()) as db:
         row = db.execute(f"SELECT agent_id, evidence FROM eval_benchmark_reports WHERE {_WHERE} "

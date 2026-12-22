@@ -319,7 +319,14 @@ def metrics(scope: Scope) -> Found:
     from pramanyx.routers.metrics import get_metrics
     found = Found()
     for conn, name in scope.connections.items():
-        rows = [m for m in get_metrics(conn) if str(m.get("connection") or "") == conn]
+        # A registry can contain multiple entries for one navigable definition.
+        # Match get_metric's first match and keep same-name datasets distinct.
+        destinations = {}
+        for metric in get_metrics(conn):
+            if str(metric.get("connection") or "") == conn:
+                key = (metric["name"], metric.get("home_schema") or "")
+                destinations.setdefault(key, metric)
+        rows = destinations.values()
         if not rows:
             continue
         _tables, placed, _schema = _coverage_placements(scope, conn)
@@ -506,6 +513,19 @@ def documents(scope: Scope) -> Found:
             owner=str((d.get("access") or {}).get("owner") or ""), updated_at=str(d.get("uploaded_at") or ""),
             certification=marks.get(doc_id), href=_href("/", tab="documents", doc=doc_id)),
             scope, placed=placed.get(doc_id)))
+
+    from pramanyx.knowledge.pages import published_pages
+    for conn, page in published_pages(scope.connections):
+        ref = "page:" + page.id
+        if allowed is not None and ref not in allowed:
+            continue
+        found.items.append(Item(
+            kind="document", id=ref, name=page.title, line=page.description, body=page.body,
+            connection_id=conn, connection_name=scope.connections[conn], owner=page.owner,
+            area=page.domain, area_how="its own" if page.domain else "", updated_at=page.updated_at,
+            state="published", certification=marks.get(ref),
+            detail={"page_id": page.id, "synonyms": page.synonyms},
+            href=_href("/", tab="documents", conn=conn, page_id=page.id)))
     return found
 
 

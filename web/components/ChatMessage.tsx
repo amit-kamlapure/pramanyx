@@ -1267,6 +1267,7 @@ export function ChatMessage({
   const unsupportedTools = turn.errorDetail?.reason === "tools_unsupported" || /declares tool calling but returned no tool call/i.test(turn.error || "");
   const missingKey = turn.errorDetail?.reason === "bad_key" || /missing API key for this backend/i.test(turn.error || "");
   const setupNeeded = missingKey || unsupportedTools || turn.errorDetail?.recovery === "fix_config";
+  const missingOntology = turn.error?.startsWith("This metric needs an ontology.");
   const missingModel = /No model configured for the ['"]([^'"]+)['"] role/i.exec(turn.error || "");
   const harness = useHarness();
   const deep = answersDeep(turn);
@@ -1428,13 +1429,17 @@ export function ChatMessage({
           kind={missingModel || setupNeeded ? "Model setup needed" : "Answer failed"}
           style={{ margin: "4px 0" }}
           what={missingKey ? "The selected provider needs a valid API key." : missingModel ? `This question needs a model for the ${missingModel[1]} role.` : unsupportedTools ? "The selected model returned no tool call." : turn.error}
-          means={missingKey ? undefined : missingModel ? "Choose a model in Settings, then ask again." : unsupportedTools ? "Enable JSON output for this model if available, or choose a model that supports tool calls." : [
+          means={missingOntology ? (ready && allows("ontology") ? "Build or select the matching ontology, then ask again." : "Ask your data steward to check the metric setup.") : missingKey ? undefined : missingModel ? "Choose a model in Settings, then ask again." : unsupportedTools ? "Enable JSON output for this model if available, or choose a model that supports tool calls." : [
             turn.errorDetail?.hint,
             turn.errorDetail?.recovery === "switch_model"
               ? "Switching the model in Settings → Models is the other way through."
               : null,
           ].filter(Boolean).join(" ") || undefined}
-          doors={missingModel || setupNeeded ? [{ label: "Open Models", primary: true, onClick: () => {
+          doors={missingOntology ? (ready && allows("ontology") ? [{label: "Open Ontology", primary: true, onClick: () => {
+            const path = "/?tab=ontology&metric_setup=1" + (connectionId ? "&conn=" + encodeURIComponent(connectionId) : "");
+            if (window.location.pathname === "/coworker") window.location.assign(path);
+            else openInApp(path);
+          }}] : undefined) : missingModel || setupNeeded ? [{ label: "Open Models", primary: true, onClick: () => {
             const url = new URL(window.location.href);
             url.search = "?tab=settings&layer=models";
             if (connectionId) url.searchParams.set("conn", connectionId);

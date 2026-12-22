@@ -188,7 +188,7 @@ def decide(system: str, prompt: str) -> tuple[str, dict]:
     return raw, usage
 
 
-class _LocalError(RuntimeError):
+class LocalInferenceError(RuntimeError):
     """Only fixed, user-facing CLI diagnostics may cross the request boundary."""
 
 
@@ -281,7 +281,7 @@ def structured(
             )
         metering.check_budget()
         return raw, schema.model_validate_json(raw), usage
-    except _LocalError:
+    except LocalInferenceError:
         raise
     except RuntimeError:
         raise RuntimeError(
@@ -401,12 +401,12 @@ def _local_plan(
             ("invalid type", "CLI configuration mismatch"),
         ]:
             if key in msg:
-                raise _LocalError(f"Personal inference · {hint}.")
+                raise LocalInferenceError(f"Personal inference · {hint}.")
         if "limit" in msg or "429" in msg:
-            raise _LocalError(
+            raise LocalInferenceError(
                 "Inference usage limit reached. Check your plan before retrying."
             )
-        raise _LocalError(
+        raise LocalInferenceError(
             "Personal inference did not finish. Check its sign-in and model access."
         )
     answer, usage, ref = None, None, None

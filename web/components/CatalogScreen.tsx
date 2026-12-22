@@ -36,6 +36,7 @@ import { Icon } from "@/components/ui/icon";
 import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { CatalogHome } from "@/components/catalog/CatalogHome";
+import { Fabric } from "@/components/catalog/Fabric";
 import { CatalogScope } from "@/components/catalog/CatalogScope";
 import { CatalogTable } from "@/components/catalog/CatalogTable";
 import { recents } from "@/components/catalog/CatalogTools";
@@ -167,6 +168,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   const [treeError, setTreeError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set(["section:connections", "catalog:workspace", "schema:workspace:ecommerce"]));
   const [sel, setSel]           = useState<Sel>(null);
+  const [fabric, setFabric] = useState(false);
   // The table a link names (`?table=`, under `?schema=` and the app's `?conn=`): read when this screen mounts, and again
   // when a link names one while it is open (`lib/addressOnce.ts`), then opened in the tree this screen holds, or on the
   // tree's next answer when it holds none yet. Its connection: the link's, else the page's chosen one — the page writes
@@ -459,7 +461,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
     } else if (sel.level === "schema") openCatalog(sel.connId);
     else setSel(null);
   };
-  useChromeBack(inShell && sel && !showAddData ? goUp : null);
+  useChromeBack(inShell && fabric ? () => setFabric(false) : inShell && sel && !showAddData ? goUp : null);
 
   const renderDetail = () => {
     if (!sel) return (
@@ -488,6 +490,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
     );
   };
 
+  if (fabric) return <Fabric key={workspaceId} tree={tree} close={() => setFabric(false)} />;
   if (showAddData) {
     return (
       <AddDataPanel
@@ -521,6 +524,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
             onMouseEnter={e => (e.currentTarget as HTMLElement).style.color = "var(--t1)"}
             onMouseLeave={e => (e.currentTarget as HTMLElement).style.color = sel ? "var(--t3)" : "var(--t1)"}
           >Catalog</Button>
+          <Button variant="secondary" onClick={() => setFabric(true)}>Business Fabric</Button>
           <Button variant="plain" onClick={() => setShowAddData(true)} title="Add data"
             className={`h-auto p-0 ${SVG_SIZE_AUTO}`}
             style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 22, height: 22, borderRadius: 4, cursor: "pointer", background: "var(--blue1)", color: "var(--blue5)", padding: 0 }}

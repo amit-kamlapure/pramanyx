@@ -12,6 +12,7 @@ const aliases: Record<string, string[]> = {
   schedules: ["alerts", "monitors", "monitoring", "delivery"],
   semantic: ["metrics", "definitions", "semantic layer"],
   record: ["decisions", "evidence"],
+  workers: ["worker capacity", "background jobs", "compute", "job queue"],
   "agentic-ops": ["agents", "agent operations", "automations"],
   "ai-factory": ["model training"],
   security: ["audit"],

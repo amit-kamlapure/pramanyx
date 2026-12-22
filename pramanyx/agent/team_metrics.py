@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import sys
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -235,6 +235,37 @@ def _summable(metric: MetricDefinition) -> bool:
     return isinstance(node, (exp.Count, exp.Sum)) and not node.find(exp.Distinct)
 
 
+def _unambiguous_metric(group: list[MetricDefinition]) -> MetricDefinition | None:
+    """Resolve an explicit dataset registration alongside its legacy SQL-inferred copy.
+
+    The explicit version can add stewardship metadata, never change computation,
+    drop restrictions or disambiguate conflicting approvals. All other collisions
+    stay unavailable. The selected definition still goes through normal access,
+    compilation, revision and execution checks.
+    """
+    if len(group) == 1:
+        return group[0]
+    if len(group) != 2:
+        return None
+    legacy, named = sorted(group, key=lambda m: bool(m.schema_name))
+    if legacy.schema_name or not named.schema_name or home_schema(legacy) == ALL_DATASETS:
+        return None
+    if home_schema(legacy) != named.schema_name or named.status != "approved":
+        return None
+    old, new = legacy.model_dump(), named.model_dump()
+    additions = {
+        "target_period", "target_direction", "target_value", "warning_threshold",
+        "critical_threshold", "benchmark_source", "freshness_check_sql", "freshness_sla",
+        "quality_tests", "wrong_usage_examples",
+    }
+    for field, value in old.items():
+        if field in {"schema_name", "owner"} or value == new[field]:
+            continue
+        if field not in additions or value not in (None, [], ""):
+            return None
+    return named
+
+
 def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
     """Resolve IDs only against the live scoped registry. Keep graph and dependencies local to this call."""
     from pramanyx.routers.ontology import served_ontology_graph
@@ -254,14 +285,18 @@ def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
             else "m_" + source_fingerprint([home, m.name])
         )
 
-    counts = Counter(identifier(m).casefold() for m in metrics)
+    candidates = defaultdict(list)
     for metric in metrics:
+        candidates[identifier(metric).casefold()].append(metric)
+    for group in candidates.values():
+        metric = _unambiguous_metric(group)
+        if metric is None:
+            continue
         key = identifier(metric)
         if selected is not None and key != selected:
             continue
         if (
             not metric.name.strip()
-            or counts[key.casefold()] != 1
             or metric.status != "approved"
             or metric.window
             or (agent and excluded_measure(agent.instructions, metric))

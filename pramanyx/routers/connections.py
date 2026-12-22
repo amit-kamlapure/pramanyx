@@ -157,6 +157,11 @@ async def seed_demo_connection():
         ensure_catalogs_for_connections()
     except Exception as exc:
         logger.warning("demo seeded but its catalog entry could not be created: %s", exc)
+    if not existed:
+        try:
+            _kickoff_exploration(BUILTIN_ID, auto=True)
+        except Exception:
+            logger.warning("demo discovery could not start", exc_info=True)
     return {"id": BUILTIN_ID, "seeded": not existed,
             "message": "Demo dataset ready" if existed else "Demo dataset created"}
 
@@ -655,7 +660,7 @@ async def connection_schema_rich(conn_id: str, schema_name: str | None = None):
         if schema_name:
             from pramanyx.routers.catalog import quick_schemas
             kind, _ = get_dsn(conn_id)
-            if kind not in ("duckdb", "postgres") or not re.fullmatch(r"[\w]+", schema_name):
+            if kind not in ("duckdb", "postgres", "bigquery", "local_upload") or not re.fullmatch(r"[\w]+", schema_name):
                 raise HTTPException(400, "Unsupported schema selection")
             available = quick_schemas(conn_id, kind)
             if available is None:

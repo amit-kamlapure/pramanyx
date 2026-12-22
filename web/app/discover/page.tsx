@@ -9,7 +9,7 @@
  */
 import { use, useEffect, useMemo, useState } from "react";
 
-import { DiscoverPage } from "@/components/discover/DiscoverPage";
+import { Discovery } from "@/components/discover/Discovery";
 import { DiscoverHost, askWords, shellOrigin, type DiscoverHostDoors } from "@/components/discover/host";
 import { getConnections } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
@@ -47,9 +47,9 @@ export default function DiscoverRoute({ searchParams }: {
   }), [shell]);
 
   return (
-    <main style={{ height: "100vh", overflow: "auto", background: "var(--bg-0)" }}>
+    <main style={{ display: "flex", flexDirection: "column", height: "100vh", overflow: "auto", background: "var(--bg-0)" }}>
       <DiscoverHost.Provider value={doors}>
-        <DiscoverPage openId={openId} onOpenArea={setOpenId} onName={() => {}} connections={connections} ready />
+        <Discovery conn={one(query.conn)} openId={openId} onOpenArea={setOpenId} connections={connections} />
       </DiscoverHost.Provider>
     </main>
   );

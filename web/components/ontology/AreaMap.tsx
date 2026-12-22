@@ -8,8 +8,15 @@
  * governed knowledge, the share placed in an Area, who answers for the Areas, what is used most — and, on its Review tab,
  * what waits in each Area. A bubble chosen turns the panel into that Area's. One colour, as every tile on the platform.
  */
-import { Popover } from "@radix-ui/themes";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import styles from "@/components/discover/Discovery.module.css";
+import { inPlace } from "@/components/discover/parts";
+import { SuggestedCard } from "@/components/discover/DiscoverPage";
+import { useMapMotion, usePanelMotion } from "./useMapMotion";
+import dynamic from "next/dynamic";
+import { useExperience } from "@/lib/profiles";
+import { forgetDiscoverReads, OTHER, type DiscoverKind } from "@/lib/discover";
+import { DropdownMenu, Popover } from "@radix-ui/themes";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { MUTED, ROW } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
@@ -21,12 +28,13 @@ import { AreaRelationships } from "@/components/ontology/AreaRelationships";
 import { PromotedFindings, WhereItLives } from "@/components/ontology/AtlasKnows";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import {
-  AreaFan, AreaRail, areaOpened, entityOpened, RailHead, readLearnedIn, ReviewList, withOpened, type AreaLike, type LearnedHere, type Opened,
+  AreaFan, AreaRail, areaOpened, entityOpened, itemOpened, RailHead, readLearnedIn, ReviewList, withOpened, type AreaLike, type LearnedHere, type Opened,
 } from "@/components/ontology/AreaDrill";
 import { OpenPanel, subjectOf, type OpenedContext } from "@/components/ontology/OpenedPages";
 import { useInShell } from "@/components/shell/PageChrome";
 import { useInspector } from "@/components/shell/Inspector";
 import { ResizeGrip, useKeptWidth } from "@/components/ui/resize-grip";
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { areaIcon } from "@/lib/areaIcons";
 import {
   areaTone, bounds, changeWords, fanOf, packBubbles, radiusFor, R_MIN, share, waiting, waitingWords, type Atlas, type AtlasArea, type FanKey,
@@ -35,6 +43,10 @@ import { AREA_CHANGED_EVENT, readAtlas, readDiscoverArea, usageLine, type Discov
 import { countNoun, formatCount } from "@/lib/format";
 import { getActiveWorkspace, WORKSPACE_EVENT } from "@/lib/workspace";
 
+const DomainCreator = dynamic(() => import("./DomainCreator").then(m => m.DomainCreator), {ssr:false, loading: () => <span role="status">Loading…</span>});
+const DomainAssets = dynamic(() => import("./DomainAssets").then(m => m.DomainAssets), {ssr:false, loading: () => <span role="status">Loading…</span>});
+const PanelPage = dynamic(() => import("../pages/PanelPage").then(m => m.PanelPage), {ssr:false, loading: () => <span role="status">Loading…</span>});
+type Creation = "domain" | "page" | "agent" | "metric" | "asset";
 const SUGGESTED = "suggested:";
 /** The left panel's width: as it was (about 360px) until dragged, never so narrow a row's name cannot read. */
 const RAIL_MIN = 260, RAIL_MAX = 640, RAIL_DEFAULT = 360;
@@ -52,8 +64,12 @@ function Figure({ value, label, sub, testId }: { value: string; label: string; s
 
 /** The month, then where what the platform knows lives and what was promoted to the organisation — the Brain map and
  *  Org, pages of their own until 2026-11-25 (the plan's §7, decision 1). */
-function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: string | null; workspaceId?: string }) {
+function Overview({ atlas, standing, workspaceId, onOpen }: { atlas: Atlas; onOpen?: (o: Opened) => void; standing?: string | null; workspaceId?: string }) {
   const f = atlas.figures;
+  const access = useSearchVisibility();
+  const mostUsed = Array.from(new Map(atlas.most_used.filter(access.item).map(i =>
+    [JSON.stringify([i.connection_id, i.kind, i.id, i.href]), i] as const)));
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 14, borderRadius: "var(--r3)", background: "var(--bg-0)" }}>
@@ -82,10 +98,10 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <span className="aug-fs-xs" style={MUTED}>Used most this month</span>
-        {atlas.most_used.length === 0 ? (
+        {mostUsed.length === 0 ? (
           <span className="aug-fs-sm" style={MUTED}>Nothing was opened or used in an answer this month.</span>
-        ) : atlas.most_used.map((i) => (
-          <a key={`${i.kind}:${i.id}`} href={i.href || undefined} style={{ display: "flex", flexDirection: "column", gap: 1, color: "var(--t1)" }}>
+        ) : mostUsed.map(([key, i]) => (
+          <a key={key} href={i.href || undefined} onClick={onOpen ? e => inPlace(e, () => onOpen(itemOpened(i))) : undefined} style={{ display: "flex", flexDirection: "column", gap: 1, color: "var(--t1)" }}>
             <span className="aug-fs-sm">{i.name}</span>
             <span className="aug-fs-xs" style={MUTED}>{[i.kind, usageLine(i.use)].filter(Boolean).join(" · ")}</span>
           </a>
@@ -136,7 +152,10 @@ function Review({ atlas, onPick }: { atlas: Atlas; onPick: (id: string) => void 
   );
 }
 
-export function AreaMap({ connectionId, ask }: {
+export function AreaMap({ connectionId, ask, inlineInspector = false, target, onBrowse }: {
+  target?: { id: string };
+  onBrowse?: (id: string) => void;
+  inlineInspector?: boolean;
   ask?: (question:string,connection:string)=>void;
   /** The connection the page stands on (the bar above): its stores are counted first on the Overview. */
   connectionId?: string | null;
@@ -167,33 +186,78 @@ export function AreaMap({ connectionId, ask }: {
   const [railWidth, keepRailWidth] = useKeptWidth("pramanyx_areas_rail_width", RAIL_DEFAULT, RAIL_MIN, RAIL_MAX);
   const closeAll = inspector.closeAll;
 
+  const atlasRequest = useRef(0);
+  const pageRequest = useRef(0);
+  const learnedRequest = useRef(0);
+  const [expanded, expand] = useState(false);
+  const [proposal, preview] = useState<string | null>(null);
+  const access = useSearchVisibility();
+  const {canDeclareDomains} = useExperience();
+  const [creating, create] = useState<Creation | null>(null);
+  const snapshot = useMapMotion(canvas, picked);
+  const panel = usePanelMotion(JSON.stringify([picked, proposal, kind, active, tab, expanded, pane, creating]),
+    Number(!!(picked || proposal)) + Number(!!kind) + Number(!!open.length) + Number(expanded), inlineInspector);
+  const rail = useRef<HTMLElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+  const inspecting = inlineInspector && open.length > 0;
+  useLayoutEffect(() => {
+    if (inspecting) back.current?.focus({ preventScroll: true });
+    else if (trigger.current) {
+      trigger.current.focus({ preventScroll: true });
+      trigger.current = null;
+    }
+  }, [inspecting]);
+  useLayoutEffect(() => {
+    if (rail.current) rail.current.scrollTop = 0;
+  }, [picked, proposal, kind, tab]);
   const load = useCallback((fresh = false) => {
-    readAtlas<Atlas>(getActiveWorkspace() || undefined, fresh).then((a) => { setAtlas(a); setFailed(""); })
-      .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
+    const request = ++atlasRequest.current;
+    readAtlas<Atlas>(getActiveWorkspace() || undefined, fresh).then((a) => { if (request !== atlasRequest.current) return; setAtlas(a); setFailed(""); })
+      .catch((e) => request === atlasRequest.current && setFailed(e instanceof Error ? e.message : String(e)));
   }, []);
   useEffect(() => { load(); }, [load]);
   // the workspace chosen (or changed) after the map was read: read it again for that workspace, and close what was open,
   // which belonged to the other one
   useEffect(() => {
-    const again = () => { setPicked(null); setOpen([]); setActive(null); setPage(null); closeAll(); load(); };
+    const again = () => {
+      ++pageRequest.current;
+      ++learnedRequest.current;
+      create(null); preview(null); setChildren(new Map()); setAtlas(null); setKind(null); setLearned(null); expand(false);
+      setPicked(null); setOpen([]); setActive(null); setPage(null); closeAll(); load();
+    };
     window.addEventListener(WORKSPACE_EVENT, again);
     return () => window.removeEventListener(WORKSPACE_EVENT, again);
   }, [load, closeAll]);
   const readPage = useCallback((id: string, fresh = false) => {
+    const request = ++pageRequest.current;
     setPage(null); setPageFailed("");
     readDiscoverArea(id, "", getActiveWorkspace() || undefined, fresh, true)
       .then((p) => {
+        if (request !== pageRequest.current) return;
         if (!p) { setPageFailed("No connection in view holds this Area."); return; }
         setPage(p);
         setChildren((m) => new Map([...m, ...p.children.map((c) => [c.id, c] as const)]));
       })
-      .catch((e) => setPageFailed(e instanceof Error ? e.message : String(e)));
+      .catch((e) => request === pageRequest.current && setPageFailed(e instanceof Error ? e.message : String(e)));
   }, []);
   /** Open an Area — or, with null, go back to all of them: its kind list closed, what was learned in it read afresh. */
   const pick = useCallback((id: string | null) => {
-    setPicked(id); setKind(null); setLearned(null); setZoom(1);
-    if (id) readPage(id);
-  }, [readPage]);
+    ++learnedRequest.current;
+    ++pageRequest.current;
+    if (inlineInspector) {
+      setPane(id ? "details" : "map");
+      setOpen([]); setActive(null); expand(false); setView("holds");
+    }
+    create(null); preview(null); setPicked(id); setKind(null); setLearned(null); setZoom(1);
+    if (id) readPage(id); else setPage(null);
+  }, [readPage, inlineInspector]);
+  useEffect(() => {
+    if (!target) return;
+    // Let the hidden canvas regain its dimensions before focusing the Browse selection.
+    const next = window.requestAnimationFrame(() => pick(target.id));
+    return () => window.cancelAnimationFrame(next);
+  }, [target, pick]);
   // an Area changed on its own page (its words, its owners, what it holds — Discover, where an Area is edited): the map
   // and the Area open here read it again, so coming back shows what was saved without a refresh
   useEffect(() => {
@@ -204,7 +268,7 @@ export function AreaMap({ connectionId, ask }: {
   useEffect(() => {
     const root = frame.current;
     if (!root || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => { if (entry.contentRect.width) setWidth(entry.contentRect.width); });
     observer.observe(root);
     return () => observer.disconnect();
   }, [atlas, failed]);
@@ -212,19 +276,25 @@ export function AreaMap({ connectionId, ask }: {
   useEffect(() => {
     const el = canvas.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
-    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
+    const ro = new ResizeObserver(([e]) => { if (e.contentRect.width && e.contentRect.height) setSize({ w: e.contentRect.width, h: e.contentRect.height }); });
     ro.observe(el);
     return () => ro.disconnect();
   }, [atlas, failed]);
 
+  const unassigned = useMemo(() => {
+    const other = atlas?.everything_else;
+    if (!other?.total) return null;
+    return { ...other, name: "Unassigned", review: null, learned: null };
+  }, [atlas]);
   const placed = useMemo(() => {
     const labels = new Map<string, string>();
     for (const { label } of atlas?.suggested ?? []) labels.set(label.trim().toLowerCase(), label.trim());
     return packBubbles([
       ...(atlas?.areas ?? []).map((a) => ({ id: a.id, r: radiusFor(a.answers) })),
+      ...(!atlas?.areas.length && unassigned ? [{ id: unassigned.id, r: radiusFor(unassigned.answers) }] : []),
       ...Array.from(labels.values(), (name) => ({ id: SUGGESTED + name, r: R_MIN })),
     ]);
-  }, [atlas]);
+  }, [atlas, unassigned]);
 
   if (failed) return <ReadFailed what="the Areas" error={failed} onRetry={load} />;
   if (!atlas) return <Loading what="the Areas of the business" />;
@@ -237,26 +307,41 @@ export function AreaMap({ connectionId, ask }: {
     top: (size.h - 40) / 2 + 20 + (p.y - (box.minY + box.height / 2)) * scale,
   });
   const byId = new Map(atlas.areas.map((a) => [a.id, a]));
-  const child = picked ? children.get(picked) : undefined;
+  if (unassigned) byId.set(unassigned.id, unassigned);
+  const child = picked ? (page?.area?.id === picked ? page.area : children.get(picked)) : undefined;
   const chosen: AtlasArea | null = !picked ? null : byId.get(picked)
     ?? (child ? { ...child, answers: 0, review: null, learned: null } : null);
+  const proposals = proposal ? atlas.suggested.filter(s => s.label.trim().toLowerCase() === proposal.toLowerCase()) : [];
   const other = atlas.everything_else;
-  const fan = chosen && page ? fanOf(page, chosen.learned) : [];
-  const conns = chosen ? atlas.connections.filter((c) => chosen.connections.includes(c.id)) : [];
-  const compact = width !== null && width < (open.length ? 1040 : RAIL_MIN + 480);
+  // The atlas can span multiple connections. Never silently write to a different one.
+  const writeConn = connectionId && atlas.connections.some(c => c.id === connectionId) ? connectionId : "";
+  const canAdd = inlineInspector && !!writeConn && access.can("ontology") && access.can("discover");
+  const onDomain = !!chosen && chosen.id !== OTHER && chosen.connections.includes(writeConn);
+  const creatable: DiscoverKind[] = canAdd && onDomain && access.write
+    ? (["document", "metric", "agent"] as const).filter(k => access.kind(k)) : [];
+  const fan = chosen && page ? fanOf(page, chosen.learned, creatable) : [];
+  const conns = chosen ? atlas.connections.filter(c => chosen.connections.includes(c.id)) : [];
+  conns.sort((a, b) => Number(b.id === connectionId) - Number(a.id === connectionId));
+  const compact = width !== null && width < (inlineInspector ? 680 : open.length ? 1040 : RAIL_MIN + 480);
   const visible = pane === "open" && !open.length ? "details" : pane;
   const chooseKind = (k: FanKey | null) => {
+    create(null);
+    if (inlineInspector) { setOpen([]); setActive(null); expand(false); }
     setKind(k);
     if (k) setPane("details");
     if (k === "learned" && chosen && learned === null) {
-      readLearnedIn(chosen.id, conns).then(setLearned).catch(() => setLearned("failed"));
+      const request = ++learnedRequest.current;
+      readLearnedIn(chosen.id, conns)
+        .then(result => { if (request === learnedRequest.current) setLearned(result); })
+        .catch(() => { if (request === learnedRequest.current) setLearned("failed"); });
     }
   };
   // Inside the app a thing opens as a tab of the shell's one side panel, a page of its own (the user, 2026-11-25: "several
   // artefacts … open up in the right panel in the form of tabs"); outside it the Areas keep a panel of their own.
   const openOne = (o: Opened) => {
-    if (inShell) { inspector.inspect(subjectOf(o, openedCtx)); return; }
-    setPane("open");
+    if (inShell && !inlineInspector) { inspector.inspect(subjectOf(o, openedCtx)); return; }
+    if (inlineInspector && !open.length) trigger.current = document.activeElement as HTMLElement | null;
+    setPane(inlineInspector ? "details" : "open");
     setOpen((xs) => withOpened(xs, o)); setActive(o.key);
   };
   const closeOne = (key: string) => {
@@ -265,7 +350,7 @@ export function AreaMap({ connectionId, ask }: {
   };
   // every Area this page knows — on the map, opened as a sub-Area, or holding nothing — for an opened Area's parent and
   // its siblings: the canvas opens to one side of the parent (the user, 2026-11-25)
-  const known = new Map<string, AreaLike>([...atlas.quiet.map((q) => [q.id, { id: q.id, name: q.name, question: q.question }] as const),
+  const known = new Map<string, AreaLike>([...atlas.quiet.map((q) => [q.id, q] as const),
     ...[...children.values()].map((c) => [c.id, c] as const), ...atlas.areas.map((a) => [a.id, a] as const)]);
   // what a page opened on the right reads of this one: the Areas by id (for their chips), the connections by id
   const openedCtx: OpenedContext = { areas: [...known.values()], connections: atlas.connections };
@@ -273,11 +358,12 @@ export function AreaMap({ connectionId, ask }: {
   // the Areas it sits inside, the outermost first — its place in the breadcrumb
   const ancestors: AreaLike[] = [];
   for (let up = parentOf; up && !ancestors.some((a) => a.id === up?.id); up = up.parent ? known.get(up.parent) ?? null : null) ancestors.unshift(up);
-  const stackedFan = size.w < (parentOf ? 620 : 510);
+  const stackedFan = size.w < (parentOf ? 620 : 398)
+    || fan.length * 44 + (page?.children.length ?? 0) * 86 > size.h - 84;
   const siblings = parentOf ? [...known.values()].filter((a) => a.parent === parentOf.id) : [];
   /** A circle clicked: that Area opened, and its tab on the right with what it is (the user: "panels on the right side
    *  with the artefact/circle clicked upon"). */
-  const focused = open.find(o=>o.key===active);
+  const focused = open.find(o => o.key === active) ?? open.at(-1);
   const scope = focused?.what==="learned" ? focused.connId : focused?.what==="entity" ? focused.connection.id :
     focused?.what==="item" ? focused.item.connection_id : chosen?.connections.length===1 ? chosen.connections[0] :
     connectionId && chosen?.connections.includes(connectionId) ? connectionId : null;
@@ -288,31 +374,131 @@ export function AreaMap({ connectionId, ask }: {
         <Button size="sm" variant="ghost" onClick={()=>openArea(a)}>{a.name}</Button>
         {branch(a.id,[...path,a.id])}
       </div>);
-  const openArea = (a: AreaLike) => { pick(a.id); openOne(areaOpened(known.get(a.id) ?? a)); };
+  const openArea = (a: AreaLike) => { snapshot(); pick(a.id); if (!inlineInspector) openOne(areaOpened(known.get(a.id) ?? a)); };
+
+  const begin = (action: Creation) => {
+    create(action);
+    setOpen([]); setActive(null); setPane("details");
+    expand(action === "page" && !compact);
+  };
+  const cancel = () => { create(null); expand(false); };
+  const refresh = () => {
+    forgetDiscoverReads();
+    window.dispatchEvent(new CustomEvent(AREA_CHANGED_EVENT));
+  };
+  const newDomain = (id: string) => {
+    cancel(); refresh(); pick(id);
+  };
+  const added = (addedKind: DiscoverKind) => {
+    cancel();
+    chooseKind(addedKind);
+    refresh();
+  };
+  const shortcut: Creation | undefined = kind === "document" && creatable.includes("document") ? "page"
+    : kind === "metric" && creatable.includes("metric") ? "metric"
+    : kind === "agent" && creatable.includes("agent") ? "agent" : undefined;
+  const canDeclare = canAdd && canDeclareDomains;
+  const canAttach = canAdd && onDomain && access.write;
+  const actions = (canDeclare || canAttach) && !proposal && !creating && !focused && (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger>
+        <Button size="sm" variant="outline"><Icon name="plus" size={14}/>Add<Icon name="chevd" size={12}/></Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content size="2" align="start">
+        {canDeclare && <DropdownMenu.Item onSelect={() => begin("domain")}>Create domain</DropdownMenu.Item>}
+        {creatable.includes("document") && <DropdownMenu.Item onSelect={() => begin("page")}>New page</DropdownMenu.Item>}
+        {creatable.includes("metric") && <DropdownMenu.Item onSelect={() => begin("metric")}>Create metric</DropdownMenu.Item>}
+        {creatable.includes("agent") && <DropdownMenu.Item onSelect={() => begin("agent")}>Create agent</DropdownMenu.Item>}
+        {canAttach && <DropdownMenu.Item onSelect={() => begin("asset")}>Add existing asset</DropdownMenu.Item>}
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
+  );
+  const resetMap = () => {
+    const origin = proposal ? SUGGESTED + proposal : picked;
+    snapshot();
+    pick(null);
+    setTab("overview");
+    setView("holds");
+    setPane("map");
+    setOpen([]);
+    setActive(null);
+    requestAnimationFrame(() => {
+      const circles = canvas.current?.querySelectorAll<HTMLElement>("[data-area-id]");
+      const button = circles && Array.from(circles).find(circle => circle.dataset.areaId === origin);
+      (button ?? canvas.current)?.focus({ preventScroll: true });
+    });
+  };
+  const allAreas = (picked || proposal) && (
+    <Button size="sm" variant="outline" onClick={resetMap} data-testid="atlas-all-areas">
+      <Icon name="chevl" size={15} />All areas
+    </Button>
+  );
 
   return (
-    <div ref={frame} data-testid="area-map" style={{ flex: 1, minHeight: 0, display: "flex", minWidth: 0,
-      flexDirection: compact ? "column" : "row", overflow: "hidden" }}>
+    <div ref={frame} className={inlineInspector ? styles.map : undefined} onKeyDown={e => {
+      if (!inlineInspector || e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("input,textarea,[role=dialog]")) return;
+      if (creating) return;
+      if (expanded) expand(false);
+      else if (open.length) { setActive(null); setOpen([]); }
+      else if (kind) chooseKind(null);
+      else if (view === "relationships") setView("holds");
+      else if (picked || proposal) resetMap();
+    }} data-testid="area-map" style={{ flex: 1, minHeight: 0, display: "flex", minWidth: 0,
+      flexDirection: compact ? "column" : inlineInspector ? "row-reverse" : "row", overflow: "hidden" }}>
       {compact && (
         <div style={{ ...ROW, padding: 8, flexWrap: "wrap" }}>
           <Segmented<"map" | "details" | "open"> label="Ontology panels" value={visible} onChange={setPane}
             options={[{ value: "map", label: "Map" }, { value: "details", label: "Details" },
-              ...(open.length ? [{ value: "open" as const, label: "Inspector" }] : [])]} />
-          {chosen && <Button size="sm" variant="ghost" onClick={() => { pick(null); setPane("map"); }}>All areas</Button>}
+              ...(!inlineInspector && open.length ? [{ value: "open" as const, label: "Inspector" }] : [])]} />
+          {allAreas}
+          {visible === "map" && actions}
         </div>
       )}
-      {/* the left panel, as wide as the reader drags it (the user, 2026-11-26: "Keep the left panel also adjustable") */}
+      {/* Discover keeps one inspector on the right as the reader drills into an area. */}
       <div style={{ position: "relative", flex: compact ? 1 : "0 0 auto", minHeight: 0,
-        width: compact ? "100%" : railWidth, maxWidth: compact ? "100%" : `max(${RAIL_MIN}px, 100% - 580px)`,
+        width: compact || expanded ? "100%" : railWidth, maxWidth: compact || expanded ? "100%" : inlineInspector ? "max(260px, 100% - 400px)" : `max(${RAIL_MIN}px, 100% - 580px)`,
         maxHeight: "100%", display: !compact || visible === "details" ? "flex" : "none" }}>
-      <aside aria-label="The Areas at a glance" style={{ flex: 1, minWidth: 0, maxHeight: "100%", background: "var(--bg-2)",
-        padding: "14px 16px 20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", boxSizing: "border-box" }}>
-        {ask && scope && (focused||chosen) && <Button variant="outline" size="sm"
+      <div ref={panel} data-testid="area-inspector" style={{ display: "flex", flex: 1, minWidth: 0, flexDirection: "column", overflow: "hidden" }}>
+      {inlineInspector && <div style={{ ...ROW, padding: "6px 12px", gap: 8, flexWrap: "wrap" }}>
+        {!compact && expanded && allAreas}
+        {actions}
+        {shortcut && !creating && !focused && <Button size="xs" variant="ghost" onClick={() => begin(shortcut)}>
+          {shortcut === "page" ? "New page" : "Create " + shortcut}
+        </Button>}
+        {creating && <Button size="xs" variant="ghost" onClick={cancel}><Icon name="chevl" size={12}/>
+          {chosen?.name ?? "All domains"}</Button>}
+        {focused ? <Button ref={back} size="xs" variant="ghost" onClick={() => { setActive(null); setOpen([]); }}>
+          Back to {fan.find(f => f.key === kind)?.words ?? chosen?.name ?? "overview"}
+        </Button> : null}
+        <div className="flex-1" />
+        {!creating && ask && scope && <Button variant="ghost" size="xs"
+          onClick={() => ask("Explain " + (focused?.title || chosen?.name) + " and show the evidence.", scope)}>Ask Coworker</Button>}
+        {!compact && <Button size="icon-xs" variant="ghost" aria-label={expanded ? "Show map" : "Expand details"}
+          aria-pressed={expanded} onClick={() => expand(!expanded)}><Icon name="expand" size={15} /></Button>}
+      </div>}
+      {creating && <section className={styles.creator} key={writeConn + creating} aria-label="Create in domain">
+        <div className={styles.scope}>{atlas.connections.find(c => c.id === writeConn)?.name}</div>
+        {creating === "domain" ? <DomainCreator connectionId={writeConn} parent={onDomain ? chosen?.id : undefined}
+          onCreated={newDomain} onCancel={cancel}/> :
+          chosen && (creating === "page" ? <PanelPage connection={writeConn} domain={chosen.id} onCancel={cancel}/> :
+            <DomainAssets connectionId={writeConn} domain={chosen.id} mode={creating} onSaved={added} onCancel={cancel}/>)}
+      </section>}
+      {inlineInspector && open.length > 0 && <OpenPanel fill open={open} active={active} onActive={setActive} onClose={closeOne} ctx={openedCtx} />}
+      <aside ref={rail} aria-label="The Areas at a glance" style={{ flex: 1, minWidth: 0, maxHeight: "100%", background: "var(--bg-2)",
+        padding: "14px 16px 20px", display: creating || (inlineInspector && open.length) ? "none" : "flex", flexDirection: "column", gap: 16, overflowY: "auto", boxSizing: "border-box" }}>
+        {!inlineInspector && ask && scope && (focused||chosen) && <Button variant="outline" size="sm"
           onClick={()=>ask("Explain "+(focused?.title||chosen?.name)+" and show the evidence.",scope)}>Ask Coworker</Button>}
-        {chosen ? (
-          <AreaRail area={chosen} ancestors={ancestors} page={page} pageFailed={pageFailed} onRetry={() => readPage(chosen.id, true)}
+        {proposals.length ? <>
+          <h2 className="aug-fs-h1">{proposal}</h2>
+          {proposals.map(s => access.write && access.kind("table") && access.kind("definition") ?
+            <SuggestedCard key={s.connection_id + s.id} s={s} many preview onDone={() => pick(null)} /> :
+            <span key={s.connection_id + s.id} style={MUTED}>{s.connection_name}</span>)}
+        </> : picked && !chosen ? (pageFailed ? <>
+          <ReadFailed what="the Area" error={pageFailed} onRetry={() => readPage(picked, true)} />
+        </> : <Loading what="the Area" />) : chosen ? (
+          <AreaRail showList={!inlineInspector || compact || expanded || view !== "holds"} onBrowse={onBrowse} area={chosen} ancestors={ancestors} page={page} pageFailed={pageFailed} onRetry={() => readPage(chosen.id, true)}
             connections={atlas.connections} fan={fan} kind={kind} onKind={chooseKind} learned={learned} onOpen={openOne}
-            onPickArea={openArea} onBack={() => pick(null)} workspaceId={workspaceId} />
+            onPickArea={openArea} onBack={resetMap} workspaceId={workspaceId} />
         ) : (
           <RailHead crumbs={[{ label: "Ontology" }]} workspaceId={workspaceId} onOpen={openOne}
             areaNames={Object.fromEntries([...atlas.areas, ...atlas.quiet].map((x) => [x.id, x.name]))}>
@@ -325,20 +511,22 @@ export function AreaMap({ connectionId, ask }: {
                 </Button>
               ))}
             </div>
-            {tab === "overview" ? <Overview atlas={atlas} standing={connectionId} workspaceId={workspaceId} /> : <Review atlas={atlas} onPick={(id) => { pick(id); setKind("review"); }} />}
+            {tab === "overview" ? <Overview atlas={atlas} onOpen={inlineInspector ? openOne : undefined} standing={connectionId} workspaceId={workspaceId} /> : <Review atlas={atlas} onPick={(id) => { pick(id); setKind("review"); }} />}
           </RailHead>
         )}
       </aside>
-      {!compact && <ResizeGrip edge="right" width={railWidth} min={RAIL_MIN} max={RAIL_MAX} onWidth={keepRailWidth} label="Resize the left panel" />}
       </div>
-      <section ref={canvas} aria-label="The Areas of the business" style={{
-        display: !compact || visible === "map" ? "block" : "none", flex: compact ? 1 : "1 0 480px", minWidth: 0, minHeight: 0, maxHeight: "100%", position: "relative",
+      {!compact && !expanded && <ResizeGrip edge={inlineInspector ? "left" : "right"} width={railWidth} min={RAIL_MIN} max={RAIL_MAX} onWidth={keepRailWidth} label={inlineInspector ? "Resize details" : "Resize the left panel"} />}
+      </div>
+      <section ref={canvas} tabIndex={-1} aria-label="The Areas of the business" style={{
+        display: (compact ? visible === "map" : !expanded) ? "block" : "none", flex: compact ? 1 : inlineInspector ? "1 0 400px" : "1 0 480px", minWidth: 0, minHeight: 0, maxHeight: "100%", position: "relative",
         overflow: "hidden", backgroundColor: "var(--bg-0)", backgroundImage: "radial-gradient(var(--bg-hover) 1px, transparent 1px)",
         backgroundSize: "18px 18px" }}>
-        {chosen && (
-          <div style={{ position: "absolute", left: 14, top: 12, zIndex: 3 }}>
-            <Segmented<"holds" | "relationships"> label="What the Area shows" value={view} onChange={setView}
-              options={[{ value: "holds", label: "What it holds" }, { value: "relationships", label: "Relationships" }]} />
+        {(picked || proposal) && (
+          <div style={{ ...ROW, gap: 12, position: "absolute", left: 12, top: 12, zIndex: 3 }}>
+            {!compact && !expanded && allAreas}
+            {chosen && <Segmented<"holds" | "relationships"> label="What the Area shows" value={view} onChange={setView}
+              options={[{ value: "holds", label: "What it holds" }, { value: "relationships", label: "Relationships" }]} />}
           </div>
         )}
         {chosen && view === "holds" && stackedFan && (
@@ -368,7 +556,7 @@ export function AreaMap({ connectionId, ask }: {
           </div>
         )}
         {chosen && view === "holds" && !stackedFan && (
-          <AreaFan area={chosen} parent={parentOf} siblings={siblings} fan={fan} subAreas={page?.children ?? []} size={size} zoom={zoom}
+          <AreaFan key={chosen.id} area={chosen} parent={parentOf} siblings={siblings} fan={fan} subAreas={page?.children ?? []} size={size} zoom={zoom}
             kind={kind} onKind={chooseKind} onPickArea={openArea} />
         )}
         {chosen && view === "relationships" && (
@@ -377,11 +565,14 @@ export function AreaMap({ connectionId, ask }: {
             <AreaRelationships key={chosen.id} area={chosen.id} connections={conns} onOpenEntity={(row, c) => openOne(entityOpened(row, c))} />
           </div>
         )}
-        {!chosen && other.total > 0 && (
-          <span className="aug-fs-xs" data-testid="atlas-everything-else" style={{ position: "absolute", left: 14, top: 12, zIndex: 2,
+        {!chosen && !placed.length && (
+          <div role="status" className="grid h-full place-items-center">No mapped items yet</div>
+        )}
+        {!picked && !proposal && unassigned && atlas.areas.length > 0 && (
+          <Button size="xs" variant="ghost" onClick={() => openArea(unassigned)} className="aug-fs-xs" data-testid="atlas-everything-else" style={{ position: "absolute", left: 14, top: 12, zIndex: 2,
             padding: "4px 10px", borderRadius: 12, background: "var(--bg-2)", color: "var(--t2)" }}>
             {`Outside areas · ${countNoun(other.total, "item")}${other.answers ? ` · ${countNoun(other.answers, "answer")}` : ""}`}
-          </span>
+          </Button>
         )}
         {!chosen && placed.map((p) => {
           const area = byId.get(p.id);
@@ -391,7 +582,13 @@ export function AreaMap({ connectionId, ask }: {
               area={area ?? { id: p.id, name: p.id.slice(SUGGESTED.length) }}
               testId={area ? `atlas-bubble-${area.id}` : "atlas-bubble-suggested"}
               note={area ? `${countNoun(area.answers, "answer")} this month · ${countNoun(area.total, "item")}` : undefined}
-              onClick={area ? () => openArea(area) : undefined} />
+              proposed={!area} chosen={!area && proposal === p.id.slice(SUGGESTED.length)}
+              onClick={area ? () => openArea(area) : () => {
+                const label = p.id.slice(SUGGESTED.length);
+                pick(null);
+                preview(label === proposal ? null : label);
+                setPane("details");
+              }} />
           );
         })}
         {!chosen && atlas.quiet.length > 0 && (
@@ -405,7 +602,8 @@ export function AreaMap({ connectionId, ask }: {
             </Popover.Trigger>
             <Popover.Content side="top" align="start" aria-label="Empty areas">
               <div className="aug-fs-sm" style={{ display: "grid", gap: 6, maxHeight: 260, overflowY: "auto" }}>
-                {atlas.quiet.map((q) => <span key={q.id}>{q.name}</span>)}
+                {atlas.quiet.map(q => <Popover.Close key={q.id}><Button variant="ghost" size="sm"
+                  onClick={() => openArea(q)}>{q.name}</Button></Popover.Close>)}
               </div>
             </Popover.Content>
           </Popover.Root>
@@ -416,7 +614,7 @@ export function AreaMap({ connectionId, ask }: {
           <Button size="icon-sm" variant="secondary" aria-label="Fit the map" onClick={() => setZoom(1)}><Icon name="expand" size={14} /></Button>
         </div>}
       </section>
-      {open.length > 0 && (!compact || visible === "open") && (
+      {!inlineInspector && open.length > 0 && (!compact || visible === "open") && (
         <OpenPanel open={open} active={active} onActive={setActive} onClose={closeOne} ctx={openedCtx} />
       )}
     </div>

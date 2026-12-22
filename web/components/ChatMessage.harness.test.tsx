@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { render } from "@/lib/testingProfile";
 /**
  * The Ask panel's answer, laid out the coworker's way (Stage 1, the user, 2026-11-19). An answer states its figure once in
  * words and once in the exhibit: the summary computed from the rows stands in only when no figure is shown. Seen live — a
  * restored "How many rows does netflix_titles have?" read "…contains 8,807 rows", then "Row Count: 8.8K", then 8.8K.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { ChatMessage } from "@/components/ChatMessage";
 import { HarnessContext } from "@/components/chat/harnessLook";
@@ -59,7 +60,10 @@ describe("an answer in the Ask panel", () => {
   it("keeps a chart's exhibit, with no SQL or evidence of its own beside the foot's source", () => {
     inPanel({ ...TURN, columns: ["type", "titles"], rows: [["Movie", 6131], ["TV Show", 2676]],
       headline: "Movies outnumber TV shows" } as ChatTurn);
-    expect(screen.getByTestId("answer-exhibit")).toHaveTextContent("2 rows");   // the chart card's source line
+    // The exhibit shows the records. The count is no longer repeated in a source line.
+    const exhibit=screen.getByTestId("answer-exhibit");
+    expect(exhibit).toHaveTextContent("Movie6,131");
+    expect(exhibit).toHaveTextContent("TV Show2,676");
     expect(screen.queryByText("Show the SQL")).not.toBeInTheDocument();
     expect(screen.queryByText("Evidence")).not.toBeInTheDocument();
   });
@@ -95,6 +99,12 @@ describe("an answer in the Ask panel", () => {
 
 describe("the time a finished turn took", () => {
   // 2026-12-10: "Completed in 12m 31s · 7 steps" sat over "Answer failed" on a deep analysis the provider had refused
+  it("does not recommend a blind retry for a missing ontology", () => {
+    inPanel({ ...TURN, status:"error", error:"This metric needs an ontology.", errorDetail:{retryable:true} } as unknown as ChatTurn);
+    expect(screen.queryByText(/Retrying is usually safe/)).not.toBeInTheDocument();
+    expect(screen.getByText(/matching ontology|data steward/)).toBeInTheDocument();
+  });
+
   it("says a failed turn stopped, and an answered one completed", () => {
     const steps = [{ tool: "run_sql", label: "Ran a query", status: "done" }];
     inPanel({ ...TURN, status: "error", error: "Stopped before answering", elapsedMs: 751_000, converseSteps: steps } as unknown as ChatTurn);

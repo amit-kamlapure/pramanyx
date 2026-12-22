@@ -4,7 +4,7 @@
  * offers the connection's tables and metrics, read only once one is started; a command at the start changes how the next
  * question is answered; ↑ in an empty box brings back what was asked. The chat transport is a double: no network.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as mount, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +38,17 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 import { dashboardSubject, setAskSubject } from "@/lib/askSubject";
 
 import { ChatPanel } from "./ChatPanel";
+import { ExperienceContext, makeProfile } from "@/lib/profiles";
+
+function render(children: React.ReactElement, catalog = true) {
+  const profile = makeProfile();
+  return mount(<ExperienceContext.Provider value={{
+    profile, base:profile, actor:"ana", org:"demo", workspace:"default", scope:"demo/ana",
+    canAnalyze:true, canWrite:true, canConnect:true, ready:true, managed:true,
+    signedIn:true, selected:true, canManage:false, error:"", choices:[],
+    allows:tool => catalog || tool !== "catalog", choose:async () => {}, refresh:() => {},
+  }}>{children}</ExperienceContext.Provider>);
+}
 
 beforeEach(() => {
   sent.length = 0;
@@ -235,4 +246,12 @@ describe("the Ask composer", () => {
     expect(sent[0]).not.toHaveProperty("messageId");
     expect(questions()).toEqual(["how many customers?", "how many orders?"]);
   });
+});
+
+it.each([true, false])("offers private review only with Catalog access (%s)", async catalog => {
+  render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" harness beside /></QueryClientProvider>, catalog);
+  await act(async () => {});
+  type(screen.getByRole("textbox") as HTMLTextAreaElement, "/review");
+  expect(Boolean(screen.queryByRole("option", { name: /\/review/ }))).toBe(catalog);
+  expect(sent).toHaveLength(0);
 });

@@ -203,7 +203,10 @@ def _figure_sentence(caption: str, columns: list, rows: list, question: str = ""
         if agg.lower() in _AGG_SAID and thing:
             return f"{_AGG_SAID[agg.lower()]} {thing}{period} was {n}."
         what = what or str((columns or ["the figure"])[-1]).replace("_", " ")
-        return f"{what[:1].upper()}{what[1:]}{period} was {n}."
+        # A saved label may read as a plural or a singular name. Avoid guessing
+        # agreement or implying that a measurement counts individual records.
+        verb = "came to" if what.casefold().endswith("s") else "was"
+        return f"{what[:1].upper()}{what[1:]}{period} {verb} {n}."
     if len(rows) > 1 and len(columns) >= 2:
         best = max(((num(r[-1]), r) for r in rows if r and num(r[-1]) is not None), default=(None, None), key=lambda x: x[0])
         if best[0] is not None:

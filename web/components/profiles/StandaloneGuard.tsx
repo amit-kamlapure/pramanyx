@@ -22,7 +22,7 @@ const owners = new Map<string, string>([
   ["definitions", "semantic"], ["metrics", "semantic"],
   ["sheets", "spreadsheets"], ["questions", "dashboards"],
   ["documents", "documents"], ["discover", "discover"], ["intelligence", "intelligence"],
-  ["chat", "conversations"], ["coworker", "conversations"], ["coworker-chat", "conversations"],
+  ["chat", "conversations"], ["coworker", "coworker"], ["coworker-chat", "conversations"],
   ["chart", "conversations"], ["report", "conversations"], ["receipt", "conversations"],
 ]);
 

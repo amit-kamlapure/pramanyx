@@ -16,13 +16,14 @@ export const aliases: Record<string, string[]> = {
   catalog: ["connections", "connection", "data catalog", "catalogue", "add connection", "add a data source", "data sources", "tables"],
   schedules: ["schedules", "alerts", "delivery", "monitors", "monitor", "new monitor"],
   spreadsheets: ["spreadsheet", "sheets"],
-  documents: ["document", "upload document"],
+  documents: ["document", "documents", "pages", "upload document"],
   evals: ["eval", "evaluations"],
   semantic: ["metric", "metrics", "metrics catalog", "semantic layer", "definitions"],
   discover: ["search everything"],
   "declared-actions": ["kinetic"],
   ontology: ["brain", "org", "objects", "relationships", "graph", "brain map", "promoted findings", "org intel"],
   record: ["inquiries", "decisions", "missions", "claims", "corrections", "evidence"],
+  workers: ["worker capacity", "background jobs", "compute", "job queue"],
   "agentic-ops": ["agent ops", "agentic operations", "custom agents", "agent builder", "create agent", "new agent", "agents", "agent", "fleet", "automation", "automations", "action centre", "developer", legacyAgentOpsId.replace("-", " "), "help ao"],
   security: ["security", "audit log", "activity"],
   settings: ["integrations", "playbook"],
@@ -125,7 +126,10 @@ function matchesDestination(k: DiscoverKind, href: string, id: string, conn: str
         p.get("kind") === "custom" && p.get("agent") === id;
       case "schedule": return scoped && tab === "agentic-ops" && layer === "automations" &&
         linked("automation", "layer") && p.get("automation") === id;
-      case "document": return tab === "documents" && linked("doc") && p.get("doc") === id;
+      case "document": return tab === "documents" && (
+        (linked("doc") && p.get("doc") === id) ||
+        (scoped && linked("page_id") && id === "page:" + p.get("page_id"))
+      );
       case "sheet": return tab === "spreadsheets" && linked("sheet") && p.get("sheet") === id;
       case "trusted_query": return scoped && linked("trusted", "layer") && id === `${conn}/${p.get("trusted")}` &&
         ((tab === "intelligence" && layer === "memory") || (tab === "memory" && !layer));

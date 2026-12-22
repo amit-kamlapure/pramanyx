@@ -306,7 +306,7 @@ function Centre({
       {error && <p role="alert">{error}</p>}
       {seen.has("Areas") && (
         <div hidden={tab !== "Areas"} className={s.body}>
-          <AreaMap connectionId={id} ask={shell ? undefined : ask} />
+          <AreaMap inlineInspector connectionId={id} ask={shell ? undefined : ask} />
         </div>
       )}
       {!conn && tab !== "Areas" && (

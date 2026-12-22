@@ -90,9 +90,13 @@ def migrate_uploads_to_org_layout(org_id: str = DEFAULT_ORG_ID) -> bool:
         atomic rename, and only then is the marker written.
     """
     root = STORAGE_ROOT
-    if not root.exists():
-        return False
     marker = root / _LAYOUT_MARKER
+    if not root.exists():
+        # First boot precedes the first upload. Without this marker a restart
+        # mistakes the newly created tenant directory for a legacy connection.
+        root.mkdir(parents=True, exist_ok=True)
+        marker.write_text(org_id)
+        return False
     if marker.exists():
         return False
 

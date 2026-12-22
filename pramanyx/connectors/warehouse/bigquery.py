@@ -367,6 +367,12 @@ class BigQueryConnection(Connector):
         except Exception as e:
             return False, str(e)
 
+    def catalog_table_names(self):
+        """Enumerate the same datasets as Catalog, without reading table contents."""
+        datasets = [self._dataset] if self._dataset else self.datasets()
+        return [(dataset, ref.table_id) for dataset in datasets
+                for ref in self._client.list_tables(f"{self._project}.{dataset}")]
+
     def get_schema(self) -> str:
         lines: list[str] = []
         try:

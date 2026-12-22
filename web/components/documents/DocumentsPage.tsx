@@ -1,5 +1,7 @@
 "use client";
 
+import { withUniqueKeys } from "@/lib/listKeys";
+
 /**
  * Documents — the corpus every agent, canvas and prompt can search, redone to `pramanyx-v2/CLARITY.md` (2026-10-13).
  *
@@ -67,7 +69,8 @@ function hostOf(endpoint: string): string {
   try { return new URL(endpoint).host || endpoint; } catch { return endpoint; }
 }
 
-export function DocumentsPage({ connectionId, connections = [] }: {
+export function DocumentsPage({ connectionId, connections = [], initialDoc }: {
+  initialDoc?: string;
   /** The connection a memo's numbers are checked against. */
   connectionId: string;
   /** Every connection, so a compiled schema document is named by its connection rather than its id. */
@@ -95,14 +98,17 @@ export function DocumentsPage({ connectionId, connections = [] }: {
     requestAnimationFrame(() => toolRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
   };
 
-  const [openDocId, setOpenDocId] = useState<string | null>(null);
+  const [openDocId, setOpenDocId] = useState<string | null>(initialDoc ?? null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteFailed, setDeleteFailed] = useState<{ docId: string; error: string } | null>(null);
   const [purging, setPurging] = useState(false);
   const [purgeNote, setPurgeNote] = useState("");
   // The purge is read first, as a dry run, and runs only when the person confirms what it will delete.
   const [purgePlan, setPurgePlan] = useState<{ chunks: number; documents: number } | null>(null);
-  const [showSchemaDocs, setShowSchemaDocs] = useState(false);
+  const [showSchemaDocs, setShowSchemaDocs] = useState(!!initialDoc?.startsWith("doctree::"));
+  useEffect(() => {
+    if (initialDoc) showWhenDrawn(`[data-doc-id="${CSS.escape(initialDoc)}"]`, 40);
+  }, [initialDoc]);
   // `?doc=<id>` opens that document's preview (Discover links to each, 2026-11-23) — on arrival, and when a link names one
   // while this page is open (`lib/addressOnce.ts`); a schema's compiled document is folded under the uploads, so its fold
   // opens with it (its id is `doctree::…`, as the server tells them).
@@ -581,12 +587,12 @@ function RowMenu({ doc, name, removing, onRemove }: { doc: DocumentEntry; name: 
         )}
         {formats === null ? (
           <DropdownMenu.Item disabled>Reading the formats…</DropdownMenu.Item>
-        ) : formats.map(f => (f.available ? (
-          <DropdownMenu.Item key={f.format} asChild>
+        ) : withUniqueKeys(formats, f => f.format).map(([key, f]) => (f.available ? (
+          <DropdownMenu.Item key={key} asChild>
             <a href={documentConvertUrl(doc.doc_id, f.format)}>Download as {f.label}</a>
           </DropdownMenu.Item>
         ) : (
-          <DropdownMenu.Item key={f.format} disabled title="This deployment cannot render that format — the export extra is not installed.">
+          <DropdownMenu.Item key={key} disabled title="This deployment cannot render that format — the export extra is not installed.">
             Download as {f.label} · not installed
           </DropdownMenu.Item>
         )))}

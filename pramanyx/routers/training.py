@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from pramanyx.evals import benchmark_history, cohort, reliability, studies
 from pramanyx.security.authz import caller
 
 router = APIRouter(tags=["ai-factory"])
@@ -236,3 +237,45 @@ def post_ask(number: int, body: AskBody):
         raise _refused(exc)
     except serve.ServingUnavailable as exc:
         raise _refused(exc, 503)
+
+
+def _reliability_access(request: Request):
+    from pramanyx.routers.profiles import allowed_tools
+
+    reader = benchmark_history.access(request)
+    if not reader.traces or "ai-factory" not in allowed_tools(request):
+        raise HTTPException(403, "AI Factory administration is required in this workspace and profile.")
+    return reader
+
+
+@router.post("/ai-factory/reliability/check")
+def check_cohort(request: Request, body: cohort.Cohort):
+    _reliability_access(request)
+    return cohort.inspect(body)[0]
+
+
+@router.post("/ai-factory/reliability/run")
+def run_cohort(request: Request, body: cohort.Trial):
+    reader = _reliability_access(request)
+    _allowed()
+    return reliability.run(reader, body)
+
+
+@router.post("/ai-factory/reliability/verify")
+def verify_cohort(request: Request, body: reliability.Claim):
+    return reliability.verify(_reliability_access(request), body)
+
+
+@router.post("/ai-factory/studies")
+def start_study(request: Request, body: studies.Forecast | studies.Prompts):
+    return studies.run(_reliability_access(request), body, _allowed)
+
+
+@router.get("/ai-factory/studies")
+def recent_studies(request: Request):
+    return studies.recent(_reliability_access(request))
+
+
+@router.get("/ai-factory/studies/{study_id}")
+def get_study(request: Request, study_id: str):
+    return studies.read(_reliability_access(request), study_id)

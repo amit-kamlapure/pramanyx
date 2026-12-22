@@ -1,5 +1,6 @@
 "use client";
 
+import { lazy, Suspense } from "react";
 import { toast } from "@/components/ui/toast";
 import { continuesReview, workRoute } from "@/lib/workRoute";
 import { COMPOSER_TEXT } from "@/lib/typeRoles";
@@ -859,6 +860,10 @@ function AgentLandingBlock({ agent, connectionName }: { agent: UserAgent; connec
   );
 }
 
+const ForecastEntry = lazy(() => import("@/components/aiFactory/ForecastEntry").then(m => ({ default: m.ForecastEntry })));
+const RelatedReviews = lazy(() => import("@/components/catalog/Fabric").then(m => ({ default: m.RelatedReviews })));
+const ReviewDialog = lazy(() => import("@/components/catalog/Fabric").then(m => ({ default: m.ReviewDialog })));
+
 export function ChatPanel(props: Props) {
   const { ready, allows, scope } = useExperience();
   if (!ready) return null;
@@ -895,6 +900,8 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   const { profile, allows, scope } = experience;
   const access = useMemo(() => searchVisibility(experience), [experience]);
   const [override, choose] = useState<{ key: string; value: string }>();
+  const [reviewId,setReviewId] = useState("");
+  const [reviewKey, setReviewKey] = useState("");
   const preferenceKey = JSON.stringify([scope, profile.id, profile.revision, sessionId]);
   const choice = override?.key === preferenceKey ? override.value : "";
   const perspective = (choice === "neutral" ? "" : choice || profile.perspective).trim().slice(0, 240);
@@ -1567,12 +1574,14 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   const objects = useMemo(() => offers?.key === mentionKey
     ? offers.items.filter(o => !access.blocked(o.label) && !access.blocked(o.value) && !access.blocked(o.hint)) : [],
     [offers, mentionKey, access]);
+  const reviewAllowed = experience.ready && experience.canAnalyze && allows("catalog");
   const assist = useMemo(() => {
     if (!harness) return undefined;
     const commands: Offer[] = [
       { value: "quick", label: "/quick", hint: "answer quickly" },
       { value: "agent", label: "/agent", hint: "run a deep analysis" },
       { value: "teams", label: "/teams", hint: "check independent measures" },
+      ...(reviewAllowed ? [{ value: "review", label: "/review", hint: "inspect private Business Fabric evidence" }] : []),
       ...(onNew ? [{ value: "new", label: "/new", hint: "a new conversation" }] : []),
       { value: "clear", label: "/clear", hint: "clear this conversation" },
     ];
@@ -1580,12 +1589,13 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
       if (value === "quick") { setMode("ask"); quickOnce.current = true; }
       else if (value === "agent") { quickOnce.current = false; setMode(DEEP_ANALYSIS_MODE); }
       else if (value === "teams") { quickOnce.current = false; setMode("ask"); setInput("/teams "); requestAnimationFrame(() => textareaRef.current?.setSelectionRange(7,7)); }
+      else if (value === "review" && reviewAllowed) {setReviewId("");setReviewKey(preferenceKey);}
       else if (value === "new") onNew?.();
       else if (value === "clear") clear();
     };
     return { objects, commands, onCommand, history: askedBefore(turns.map(t => t.turn.question)).filter(q => !access.blocked(q)),
       onWantObjects: () => setWantsObjects(true) };
-  }, [harness, objects, onNew, clear, turns, access, setMode, setInput]);
+  }, [harness, objects, onNew, clear, turns, access, setMode, setInput, reviewAllowed, preferenceKey]);
 
   // An override belongs to this conversation only. A recommendation fills the
   // composer for review and never starts a run or selects a bound agent.
@@ -1660,11 +1670,15 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     </p>
   );
 
+  const forecast = experience.ready && experience.canAnalyze && experience.canWrite && allows("ai-factory")
+    && !attachedFile && !busy && input.trim() && !access.blocked(input)
+    ? <Suspense fallback={null}><ForecastEntry question={input} /></Suspense> : null;
   const conversationOf = { sessionId: messages.length ? sessionId : undefined, connectionId: connectionId || undefined };
   return (
     <HarnessContext.Provider value={harnessLook}>
     {/* which conversation an answer is in, for "Continue in coworker" under each one (audit R10) */}
     <ConversationOf.Provider value={conversationOf}>
+    {reviewAllowed && reviewKey === preferenceKey && <Suspense fallback={null}><ReviewDialog initialId={reviewId} close={() => setReviewKey("")} /></Suspense>}
     {harness && wantsObjects && <MentionObjects connectionId={connectionId} onObjects={setObjects} />}
     <div
       data-testid="chat-drop"
@@ -1781,6 +1795,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
             {owner}
             <InputBox {...inputBoxProps} multiline />
 
+            {forecast}
             {quickReads}
             {!canvasId && <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>}
 
@@ -1933,6 +1948,10 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                         answer view (`answer/AnswerView`, drawn by ChatMessage) ends every answer with them, whichever layout
                         the conversation wears (the plan of record, 2026-11-27). "Why this number" is under the source's SQL
                         (`chat/AnswerFoot`'s SourceFoot), and the ONE feedback control (2026-10-22) is still drawn once. */}
+                    {reviewAllowed && !busy && i === turns.length - 1 && !access.blocked(turn.question) && (
+                      <Suspense fallback={null}><RelatedReviews key={preferenceKey+turn.id} connection={connectionId || ""}
+                        question={turn.question} open={id=>{setReviewId(id);setReviewKey(preferenceKey);}} /></Suspense>
+                    )}
                     {sheetEntriesAfter(i + 1)}
                   </div>
                 ))}
@@ -1993,7 +2012,8 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                   </div>
                 )}
                 <InputBox {...inputBoxProps} />
-                {quickReads}
+                {forecast}
+            {quickReads}
             {!canvasId && <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>}
               </div>
             </div>

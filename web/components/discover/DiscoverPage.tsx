@@ -28,6 +28,7 @@ import { SelectField } from "@/components/ui/select";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { openInApp, useFromAddress } from "@/lib/addressOnce";
 import { declarationsOf, readAreas, saveAreas, setNotAnArea } from "@/lib/areas";
+import { AREA_CHANGED_EVENT, forgetDiscoverReads } from "@/lib/discover";
 import { useDiscoverHost } from "@/components/discover/host";
 import {
   KINDS, KIND_TITLES, OTHER, holdsWords, ownersLine, readDiscover,
@@ -55,6 +56,7 @@ const AREA_ROWS = 8;
 type DiscoverProps = {
   /** The Area open, from the address (`?id=`); null for Discover itself. */
   openId: string | null;
+  onAddress?: (id: string | null) => void;
   onOpenArea: (id: string | null) => void;
   /** The name the tab says: the Area's on its page, else none (the tab then says Discover). */
   onName: (name: string | null) => void;
@@ -72,15 +74,21 @@ export function DiscoverPage(props: DiscoverProps) {
   return <DiscoverSession key={access.key} {...props} />;
 }
 
-function DiscoverSession({ openId, onOpenArea, onName, connections, workspaceId = "", ready = true }: DiscoverProps) {
+function DiscoverSession({ openId, onOpenArea, onAddress, onName, connections, workspaceId = "", ready = true }: DiscoverProps) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // `?q=` — ⌘K's "Search everything" opens Discover on the words typed there (`lib/addressOnce.ts`)
-  useFromAddress(["q"], ({ q }) => setFilters(f => ({ ...NO_FILTERS, conn: f.conn, q })));
+  useFromAddress(["q"], ({ q }) => {
+    onAddress?.(null);
+    setFilters(f => ({ ...NO_FILTERS, conn: f.conn, q }));
+  });
   // `?edit=<area>` — the Ontology's "Edit on its page" opens the Area here with its editor open (the user, 2026-11-26:
   // an Area is edited on its own page). Each ask draws the page afresh, so asking again while it is open opens the
   // editor again; leaving the Area lets the ask go, so coming back to it later opens it to read.
   const [editAsk, setEditAsk] = useState<{ area: string; n: number } | null>(null);
-  useFromAddress(["edit"], ({ edit }) => setEditAsk(a => ({ area: edit, n: (a?.n ?? 0) + 1 })));
+  useFromAddress(["edit"], ({ edit }) => {
+    onAddress?.(edit);
+    setEditAsk(a => ({ area: edit, n: (a?.n ?? 0) + 1 }));
+  });
   const [shownArea, setShownArea] = useState(openId);
   if (shownArea !== openId) {
     setShownArea(openId);
@@ -131,6 +139,11 @@ function HomeView({ filters, setFilters, onOpenArea, onName, connections, worksp
   const home = raw && homeFor(raw, access);
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setTick(t => t + 1);
+    window.addEventListener(AREA_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(AREA_CHANGED_EVENT, refresh);
+  }, []);
   useEffect(() => { onName(null); }, [onName]);
   useEffect(() => {
     let alive = true;
@@ -540,7 +553,7 @@ function AreaView({ areaId, conn, workspaceId, startEditing = false, onBack, onO
     <Page testId="discover-area">
       <BackHeader from="Discover" onBack={onBack} title={a.name} chips={<>
         <IconSquare name={areaIcon(a.icon)} size={20} title={`${a.name}'s icon`} testId="discover-area-page-icon" />
-        {a.source === "package" && <Chip>From the industry package</Chip>}
+        {a.source === "package" && <Chip>{[...new Set(Object.values(a.packages ?? {}))].join(" · ") || "Knowledge package"}</Chip>}
         {a.source === "organisation" && <Chip>Declared by your organisation</Chip>}
         {a.total > 0 && <Chip>{formatCount(a.total)} {a.total === 1 ? "thing" : "things"}</Chip>}
         {a.deprecated > 0 && <Chip tone="amber">{formatCount(a.deprecated)} deprecated</Chip>}
@@ -631,7 +644,7 @@ function AreaCard({ area, onOpen, quiet = false }: { area: DiscoverArea; onOpen:
   );
 }
 
-function SuggestedCard({ s, many, onDone }: { s: SuggestedInView; many: boolean; onDone: () => void }) {
+export function SuggestedCard({ s, many, onDone, preview }: { preview?: boolean; s: SuggestedInView; many: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState<"" | "declare" | "refuse">("");
   const [err, setErr] = useState("");
   const act = async (what: "declare" | "refuse") => {
@@ -644,16 +657,18 @@ function SuggestedCard({ s, many, onDone }: { s: SuggestedInView; many: boolean;
       } else {
         await setNotAnArea(s.connection_id, s.label);
       }
+      forgetDiscoverReads();
+      window.dispatchEvent(new CustomEvent(AREA_CHANGED_EVENT));
       onDone();
     } catch (e) { setErr(String((e as Error)?.message ?? e)); setBusy(""); }
   };
-  const tables = s.tables.slice(0, 4).join(", ") + (s.tables.length > 4 ? ` and ${formatCount(s.tables.length - 4)} more` : "");
+  const tables = preview ? s.tables.join(", ") : s.tables.slice(0, 4).join(", ") + (s.tables.length > 4 ? ` and ${formatCount(s.tables.length - 4)} more` : "");
   return (
-    <div className="aug-discover-area is-suggested" data-testid={`discover-suggested-${s.id}`}>
-      <span className="head" style={{ flexWrap: "wrap" }}>
+    <div className={preview ? "grid gap-3" : "aug-discover-area is-suggested"} data-testid={`discover-suggested-${s.id}`}>
+      {!preview && <span className="head" style={{ flexWrap: "wrap" }}>
         <IconSquare name={areaIcon("")} size={28} />
         <span className="name aug-fs-ui">{s.label}</span><Chip tone="accent">Suggested by the model</Chip>
-      </span>
+      </span>}
       <span className="q aug-fs-sm">{many ? `${s.connection_name} · ` : ""}{tables ? `Read from ${tables}` : "Read from its tables"}</span>
       {err && <span className="aug-fs-xs" style={{ color: "var(--red4)" }}>{err}</span>}
       <span style={{ display: "flex", gap: 6, marginTop: "auto" }}>

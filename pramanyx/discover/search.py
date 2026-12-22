@@ -268,12 +268,12 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
     evidence: dict[str, dict] = {}
     for i in items:
         score, why = words_score(i, asked)
-        if i.kind == "definition" and i.body and asked:
+        if (i.kind == "definition" or i.detail.get("page_id")) and i.body and asked:
             body_score, _ = words_score(Item(i.kind, i.id, "", line=i.body), asked)
             if body_score:
                 evidence[_key(i)] = {"excerpt": excerpt(i.body, asked)}
                 if body_score > score:
-                    score, why = body_score, "its definition"
+                    score, why = body_score, "its definition" if i.kind == "definition" else "document text"
         if score:
             scored.append((score, i, why))
     scored.sort(key=lambda t: (-t[0], order_key(t[1])))

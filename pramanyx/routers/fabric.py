@@ -1,0 +1,622 @@
+"""Personal, read-only business reviews over explicitly granted source fields."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from pramanyx.db.admission import reserve
+from pramanyx.db.connection import result_cache_tenancy
+from pramanyx.db.registry import get_conn_type
+from pramanyx.org.context import current_org_id
+from pramanyx.pipeline import fabric
+from pramanyx.pipeline.cdc import Held
+from pramanyx.pipeline.incremental import (
+    FABRIC_ENGINES,
+    _catalog,
+    _digest,
+    _NAME,
+    _read,
+    _source,
+    _visible,
+    pipeline_scope,
+)
+from pramanyx.rbac.agent_gate import is_agent_request
+from pramanyx.rbac.deps import gate_permission
+from pramanyx.rbac.permissions import Permission
+from pramanyx.routers.profiles import allowed_tools
+from pramanyx.security.authz import (
+    caller,
+    connection_owner_guard,
+    get_principal,
+    require_identity_enabled,
+)
+from pramanyx.security.service_principals import headers_present
+from pramanyx.workspace.context import current_workspace_id
+
+
+def _session(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    if (
+        is_agent_request(request)
+        or headers_present(request)
+        or "catalog" not in allowed_tools(request, current_workspace_id())
+        or require_identity_enabled() != (get_principal(request) is not None)
+    ):
+        raise HTTPException(403, "Business Fabric requires a personal Catalog session.")
+    return _digest(
+        [current_org_id(), current_workspace_id(), caller(), result_cache_tenancy()]
+    )
+
+
+router = APIRouter(
+    prefix="/catalog/fabric",
+    tags=["Business Fabric"],
+    dependencies=[
+        Depends(connection_owner_guard),
+        gate_permission(Permission.RESOURCE_READ),
+        gate_permission(Permission.ANALYSIS_RUN),
+    ],
+)
+
+
+class Change(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    op: Literal[
+        "create",
+        "observe",
+        "report",
+        "link",
+        "authority",
+        "rule",
+        "approve",
+        "reject",
+        "refresh",
+        "withdraw",
+        "assign",
+        "unassign",
+        "dissent",
+    ]
+    revision: int = Field(ge=0, strict=True)
+    name: str = Field("", max_length=90)
+    object_type: str = Field("Customer", max_length=50)
+    conn_id: str = Field("", max_length=80)
+    table: str = Field("", max_length=200)
+    key: str = Field("", max_length=80)
+    column: str = Field("", max_length=80)
+    external_id: str = Field("", max_length=100)
+    field: str = Field("", max_length=80)
+    record: str = Field("", max_length=64)
+    relation: Literal["Same object", "Related payer", "Separate", "Review"] = "Review"
+    reason: str = Field("", max_length=240)
+    event_id: str = Field("", max_length=100)
+    value: str = Field("", max_length=200)
+    version: str = Field("1", max_length=32)
+    effective: datetime | None = None
+    remap: bool = False
+    disproof: str = Field("", max_length=240)
+    citation: int = Field(0, ge=0, strict=True)
+    conditions: dict[str, str] = Field(default_factory=dict, max_length=8)
+
+
+def require(valid, why):
+    if not valid:
+        raise HTTPException(422, why)
+
+
+def _check(request, source):
+    conn = source["conn_id"]
+    if not conn:
+        return
+    if pipeline_scope(conn, get_principal(request), fabric=True) != source[
+        "scope"
+    ] or not _visible(conn, source):
+        raise HTTPException(
+            403, "Evidence withheld. Review the source grants and policies."
+        )
+
+
+def _events(request, owner, object_id):
+    events = fabric.history(owner, object_id)
+    if not events:
+        raise HTTPException(404, "Review unavailable.")
+    if events[-1]["kind"] == "Withdrawn":
+        raise HTTPException(410, "Review access was withdrawn.")
+    checked = set()
+    for event in events:
+        source = event.get("source")
+        if source and _digest(source) not in checked:
+            _check(request, source)
+            checked.add(_digest(source))
+    return events
+
+
+def _columns(db, conn, table):
+    parts = table.split(".")
+    require(
+        len(parts) == 2 and all(_NAME.fullmatch(p) for p in parts),
+        "Choose a supported table.",
+    )
+    if not _visible(conn, {"table": table}):
+        raise HTTPException(403, "Table withheld.")
+    if get_conn_type(conn) == "sqlite":
+        require(parts[0] == "main", "Choose the main schema.")
+        return {
+            row[1]: row[2] for row in db.table_info(parts[1]) if _NAME.fullmatch(row[1])
+        }
+    return next(
+        (
+            s["types"]
+            for s in _catalog(db, conn, all_tables=True)
+            if s["table"] == table
+        ),
+        {},
+    )
+
+
+@router.get("/columns/{conn_id}")
+def columns(
+    request: Request, conn_id: str, table: str, owner: str = Depends(_session)
+) -> list[str]:
+    pipeline_scope(conn_id, get_principal(request), fabric=True)
+    with _source(conn_id) as db:
+        return [
+            c
+            for c in _columns(db, conn_id, table)
+            if _NAME.fullmatch(c)
+            and _visible(conn_id, dict(table=table, key=c, measure=c))
+        ]
+
+
+def _snapshot(request, events, body):
+    conn, table, key, column = body.conn_id, body.table, body.key, body.column
+    require(
+        conn and body.external_id and body.field, "Select a record and business field."
+    )
+    scope = pipeline_scope(conn, get_principal(request), fabric=True)
+    origin = _digest([scope, table, key])
+    source = dict(
+        origin=origin,
+        record=_digest([origin, body.external_id])[:24],
+        conn_id=conn,
+        table=table,
+        key=key,
+        measure=column,
+        external_id=body.external_id,
+        scope=scope,
+    )
+    _check(request, source)
+    with _source(conn) as db:
+        cols = _columns(db, conn, table)
+        types = [cols.get(key), cols.get(column)]
+        issue = ""
+        value = ""
+        if None in types:
+            issue = "Mapped column missing. Choose a replacement."
+        else:
+            name = ".".join(f'"{part}"' for part in table.split("."))
+            # Bind the requested key in the source and detect non-unique keys.
+            sql = f'SELECT CAST("{key}" AS TEXT), "{column}" FROM {name} WHERE CAST("{key}" AS TEXT) = :record_id LIMIT 2'
+            try:
+                rows = _read(db, conn, sql, 2, params={"record_id": body.external_id})
+            except Held as exc:
+                raise HTTPException(409, str(exc)) from None
+            matches = [
+                v
+                for k, v in rows
+                if k is not None and str(k) != "NULL" and str(k) == body.external_id
+            ]
+            if (
+                len(matches) != 1
+                or matches[0] is None
+                or str(matches[0]) in ("", "NULL")
+            ):
+                issue = "Expected one key with a non-empty value. Check the source."
+            else:
+                value = str(matches[0])
+                require(len(value) <= 500, "Choose a short scalar field.")
+    _check(request, source)
+    return fabric.observation(
+        events,
+        source,
+        body.field,
+        value,
+        " / ".join(t or "missing" for t in types),
+        "",
+        "",
+        body.remap,
+        issue,
+    )
+
+
+def _change(request, events, body):
+    state = fabric.project(events)
+    effective = ""
+    if body.effective:
+        require(
+            body.effective.tzinfo is not None
+            and body.effective <= datetime.now(timezone.utc),
+            "Effective time must include a time zone and cannot be in the future.",
+        )
+        effective = body.effective.astimezone(timezone.utc).isoformat()
+    if body.op == "report":
+        require(
+            all(
+                [
+                    body.name,
+                    body.external_id,
+                    body.event_id,
+                    body.value,
+                    body.field,
+                    body.version,
+                ]
+            ),
+            "Supply a source, record, event ID, field, value and schema version.",
+        )
+        origin = _digest(["reported", body.name])
+        source = dict(
+            record=_digest([origin, body.external_id])[:24],
+            origin=origin,
+            conn_id="",
+            table=body.name,
+            external_id=body.external_id,
+            measure=body.field,
+        )
+        return fabric.observation(
+            events,
+            source,
+            body.field,
+            body.value,
+            body.version,
+            body.event_id,
+            effective,
+            body.remap,
+        )
+    if body.op == "observe":
+        return _snapshot(request, events, body)
+    if body.op == "refresh":
+        item = next(
+            (e for e in reversed(events) if e.get("token") == body.record), None
+        )
+        require(
+            item and body.conn_id and item["source"]["conn_id"] == body.conn_id,
+            "Choose a connected observation.",
+        )
+        s = item["source"]
+        return _snapshot(
+            request,
+            events,
+            body.model_copy(
+                update=dict(
+                    conn_id=s["conn_id"],
+                    table=s["table"],
+                    key=s["key"],
+                    column=s["measure"],
+                    external_id=s["external_id"],
+                    field=item["field"],
+                    remap=False,
+                )
+            ),
+        )
+    if body.op == "link":
+        require(
+            body.record in state["records"] and body.reason,
+            "Select a source and give the review reason.",
+        )
+        return dict(
+            kind="Relationship",
+            effective=effective,
+            record=body.record,
+            relation=body.relation,
+            reason=body.reason,
+        )
+    if body.op == "authority":
+        require(
+            body.field in state["fields"]
+            and (
+                not body.record
+                or any(
+                    i["field"] == body.field
+                    and i["source"]["record"] == body.record
+                    and state["records"][body.record]["relation"] == "Same object"
+                    for i in state["facts"]
+                )
+            ),
+            "Choose a linked source for this field.",
+        )
+        return dict(kind="Authority", field=body.field, record=body.record)
+    if body.op == "rule":
+        require(
+            body.conditions
+            and all(
+                k in state["fields"] and v.strip() and len(v) <= 500
+                for k, v in body.conditions.items()
+            ),
+            "Choose fields and expected values.",
+        )
+        return dict(kind="Rule", conditions=body.conditions)
+    if body.op == "assign":
+        require(body.name and body.value and body.field in state["fields"]
+                and body.field not in state["agents"], "Choose an unassigned field, agent name and expected value.")
+        return dict(kind="Assigned", field=body.field, name=body.name, expected=body.value)
+    if body.op == "unassign":
+        require(body.field in state["agents"], "No agent for this field.")
+        return dict(kind="Unassigned", field=body.field)
+    if body.op == "dissent":
+        require(body.reason and body.disproof and body.reason.casefold() != body.disproof.casefold()
+                and state["status"] == "Review required" and not state["approval"] and not state["rejection"],
+                "Provide a distinct alternative and a way to test it before deciding.")
+        field = next((k for k in state["rule"] if state["fields"][k]["revision"] == body.citation), None)
+        require(field, "Cite a current input to this decision.")
+        # Check whether the match survives without the record relied upon.
+        record = events[body.citation - 1]["source"]["record"]
+        without = dict(kind="Relationship", revision=len(events)+1, relation="Separate",
+                       reason="Alternative", record=record)
+        return dict(kind="Dissent", evidence=state["evidence"], field=field,
+                    reason=body.reason, disproof=body.disproof, citation=body.citation,
+                    without=fabric.project([*events, without])["status"])
+    if body.op in ("approve", "reject"):
+        require(
+            state["status"] == "Review required"
+            and not state["approval"]
+            and not state["rejection"],
+            "No review awaiting approval.",
+        )
+        refs = [e["revision"] for e in state["dissent"]]
+        if body.op == "reject":
+            require(body.reason, "Record a reason for rejecting this review.")
+            return dict(kind="Rejected", dissent=refs, evidence=state["evidence"], reason=body.reason)
+        return dict(kind="Approved", dissent=refs, evidence=state["evidence"])
+    raise HTTPException(422, "Choose a review operation.")
+
+
+def _view(object_id, events, through=None):
+    # Project copies so that preparing a response cannot remove replay guards.
+    events = [dict(e, source=dict(e["source"])) if "source" in e else e for e in events]
+    visible = events[:through]
+    if not visible or (through and through > len(events)):
+        raise HTTPException(404, "Revision unavailable.")
+    clock = (
+        datetime.fromisoformat(visible[-1]["received"].replace("Z", "+00:00"))
+        if through
+        else None
+    )
+    view = dict(
+        id=object_id,
+        name=events[0]["name"],
+        object_type=events[0]["object_type"],
+        revision=len(events),
+        timeline=events,
+        **fabric.project(visible, clock),
+    )
+    # Connection fingerprints are server-side guards, not part of field lineage.
+    for event in events:
+        if "source" in event:
+            event["source"].pop("scope", None)
+            event["source"].pop("origin", None)
+            event.pop("signature", None)
+    return view
+
+
+@router.get("")
+def reviews(request: Request, owner: str = Depends(_session)) -> dict:
+    with fabric.journal() as db:
+        ids = db.execute(
+            "SELECT object_id FROM fabric_events WHERE owner=? AND revision=1", (owner,)
+        ).fetchall()
+    items = []
+    withheld = False
+    for (key,) in ids:
+        try:
+            events = _events(request, owner, key)
+            first = events[0]
+            items.append(
+                dict(
+                    id=key,
+                    name=first["name"],
+                    object_type=first["object_type"],
+                    created=first["received"],
+                    connections=sorted(
+                        {
+                            e["source"]["conn_id"]
+                            for e in events
+                            if e.get("source", {}).get("conn_id")
+                        }
+                    ),
+                    subjects=list(
+                        dict.fromkeys(
+                            e["source"]["table"].split(".")[-1]
+                            for e in events
+                            if e.get("source")
+                        )
+                    ),
+                )
+            )
+        except HTTPException as exc:
+            if exc.status_code != 410:
+                withheld = True
+    items.sort(key=lambda row: row["created"], reverse=True)
+    return dict(
+        items=items,
+        withheld=withheld,
+        contract=dict(
+            engines=FABRIC_ENGINES,
+            read="Record key and one field",
+            listen_seconds=30,
+            map="Reviewed links",
+            act=False,
+            verify="Read source again",
+            valid_hours=24,
+        ),
+    )
+
+
+@router.get("/reviews/{object_id}")
+def review(
+    object_id: str,
+    request: Request,
+    through: int | None = None,
+    owner: str = Depends(_session),
+) -> dict:
+    require(through is None or through >= 1, "Choose a positive revision.")
+    return _view(object_id, _events(request, owner, object_id), through)
+
+
+async def _admit_read(request: Request, body: Change, owner: str = Depends(_session)):
+    if body.op in ("observe", "refresh"):
+        from contextlib import asynccontextmanager
+
+        async with asynccontextmanager(reserve)(request):
+            yield
+    else:
+        yield
+
+
+@router.post(
+    "/reviews/{object_id}",
+    dependencies=[gate_permission(Permission.RESOURCE_WRITE), Depends(_admit_read)],
+)
+def change(
+    object_id: str, body: Change, request: Request, owner: str = Depends(_session)
+) -> dict:
+    if body.op == "create":
+        require(
+            body.name
+            and body.object_type
+            and object_id == "new"
+            and body.revision == 0,
+            "Name the new object and choose its type.",
+        )
+        events, object_id = [], uuid4().hex
+        event = dict(kind="Created", name=body.name, object_type=body.object_type)
+    else:
+        events = _events(request, owner, object_id)
+        if body.revision != len(events):
+            raise HTTPException(409, "This review changed. Refresh before continuing.")
+        if body.op == "withdraw":
+            fabric.append(owner, object_id, events, {"kind": "Withdrawn"}, caller())
+            return {"withdrawn": True}
+        event = _change(request, events, body)
+    return _view(object_id, fabric.append(owner, object_id, events, event, caller()))
+
+
+@router.get("/reviews/{object_id}/relationships")
+def relationships(
+    object_id: str,
+    request: Request,
+    effective: datetime,
+    known: datetime | None = None,
+    owner: str = Depends(_session),
+) -> dict:
+    events = _events(request, owner, object_id)
+    now = datetime.now(timezone.utc)
+    known = known or now
+    require(
+        effective.tzinfo and known.tzinfo and effective <= known <= now,
+        "Use zoned times from the past. Knowledge time must follow effective time.",
+    )
+    return dict(
+        revision=len(events),
+        effective=effective,
+        known=known,
+        edges=fabric.compare_relationships(events, effective, known),
+    )
+
+
+def waiting_reviews(request, workspace):
+    """Re-evaluate the owner's subscriptions outside the shared Inbox cache.
+    A new receipt replaces the one pending signal. An old decision cannot follow it.
+    """
+    from pramanyx.rbac.deps import require_permission
+
+    if workspace and workspace != current_workspace_id():
+        return []
+    try:
+        owner = _session(request, Response())
+        if "inbox" not in allowed_tools(request, current_workspace_id()):
+            return []
+        for perm in (
+            Permission.RESOURCE_READ,
+            Permission.ANALYSIS_RUN,
+            Permission.RESOURCE_WRITE,
+        ):
+            require_permission(perm)(request)
+    except HTTPException:
+        return []
+    with fabric.journal() as db:
+        ids = db.execute(
+            "SELECT object_id FROM fabric_events WHERE owner=? AND revision=1", (owner,)
+        ).fetchall()
+    rows = []
+    for (key,) in ids:
+        try:
+            events = _events(request, owner, key)
+        except HTTPException:
+            continue
+        state = fabric.project(events)
+        if (
+            state["status"] != "Review required"
+            or state["approval"]
+            or state["rejection"]
+        ):
+            continue
+        first = events[0]
+        since = events[state["evidence"] - 1]["received"]
+        rows.append(
+            dict(
+                source="fabric_review",
+                lane="decide",
+                id=key,
+                title=first["name"],
+                line=f"{first['object_type']} · Review evidence #{state['evidence']}",
+                connection_id=None,
+                connection_name="",
+                since=since,
+                waiting_ms=None,
+                resolve=dict(
+                    revision=str(len(events)), evidence=str(state["evidence"])
+                ),
+                key=f"fabric_review:{key}:{state['evidence']}",
+            )
+        )
+    return sorted(rows, key=lambda r: r["since"], reverse=True)
+
+
+@router.get("/reviews/{object_id}/replay")
+def replay(object_id: str, through: int, left: int, right: int, request: Request,
+           owner: str = Depends(_session)) -> dict:
+    return fabric.replay(_events(request, owner, object_id), through, left, right)
+
+
+@router.get("/reviews/{object_id}/twin")
+def twin(object_id: str, through: int, request: Request, owner: str = Depends(_session)) -> dict:
+    anchor = _events(request, owner, object_id)
+    require(1 <= through <= len(anchor), "Choose an existing revision.")
+    received = anchor[through - 1]["received"]
+    at = datetime.fromisoformat(received.replace("Z", "+00:00"))
+    objects = []
+    withheld = False
+    for key, revision in fabric.cuts(owner, object_id, through).items():
+        try:
+            # Authorize the entire live history before looking back in time.
+            events = _events(request, owner, key)[:revision]
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 409, 410):
+                raise
+            withheld = True
+            continue
+        state = fabric.project(events, at)
+        objects.append(dict(
+            id=key, name=events[0]["name"], type=events[0]["object_type"], revision=revision,
+            status=state["status"], rule=state["rule"], fields=state["fields"],
+            approval=state["approval"], rejection=state["rejection"],
+            agents={k:v["name"] for k,v in state["agents"].items()},
+            links=[dict(record=k, table=v["source"]["table"], key=v["source"]["external_id"],
+                        relation=v["relation"], reason=v.get("reason",""))
+                   for k,v in state["records"].items()]))
+    objects.sort(key=lambda o: (o["id"] != object_id, o["name"], o["id"]))
+    return dict(through=through, received=received, objects=objects, withheld=withheld)

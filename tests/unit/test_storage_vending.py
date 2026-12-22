@@ -63,8 +63,15 @@ def _legacy_file(root, conn, schema, name):
 
 
 class TestMigration:
-    def test_no_root_is_noop(self, storage_root):
+    def test_first_upload_survives_second_boot(self, storage_root):
         assert migrate_uploads_to_org_layout() is False  # nothing to migrate
+        folder = vend_storage("workspace", org_id="default").root / "main"
+        folder.mkdir(parents=True)
+        upload = folder / "sales.csv"
+        upload.write_text("amount\n12")
+        assert migrate_uploads_to_org_layout() is False
+        assert upload.read_text() == "amount\n12"
+        assert not (storage_root / "default" / "default").exists()
 
     def test_flat_layout_moves_under_org_subtree(self, storage_root):
         _legacy_file(storage_root, "workspace", "main", "sales.csv")

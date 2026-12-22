@@ -1,0 +1,60 @@
+.map [data-testid="area-inspector"] {
+  border-left: 1px solid var(--divide);
+  background: var(--bg-2);
+}
+
+.switcher { display: flex; align-items: center; gap: 4px; padding: 9px 16px; border-bottom: 1px solid var(--divide); }
+.switcher button { border-radius: 7px; color: var(--t2); }
+.switcher button[aria-pressed="true"] { color: var(--blue4); background: color-mix(in srgb, var(--blue4) 13%, transparent); }
+.switcher button:last-child:not([aria-pressed]) { margin-left: auto; }
+.surface:not([hidden]), .results { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.surface { position: relative; overflow: hidden; container-type: inline-size; }
+.results :global(.aug-discover-row):has([aria-current=true]) {
+  background: color-mix(in srgb, var(--blue4) 10%, transparent);
+  box-shadow: inset 2px 0 var(--blue4);
+}
+.inspector {
+  display: flex; flex-direction: column; width: clamp(340px, 36%, 480px); flex: none;
+  background: var(--bg-2); border-left: 1px solid var(--divide); outline: none;
+}
+.inspector[data-expanded="true"] { width: 100%; }
+.actions { display: flex; gap: 6px; align-items: center; padding: 10px; border-bottom: 1px solid var(--divide); }
+.actions button:first-child { margin-right: auto; }
+.detail { padding: 18px; overflow-y: auto; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@container (max-width: 790px) {
+  .inspector { position: absolute; inset: 0; width: 100%; z-index: 5; }
+  .actions button:last-child { display: none; }
+}
+.map [data-testid="atlas-area-fan"] button:not([data-area-id]) { border-radius: 8px; }
+.map [data-testid="atlas-area-fan"] [aria-pressed="true"]:not([data-area-id]) {
+  background: color-mix(in srgb, var(--blue4) 12%, var(--bg-1));
+}
+@keyframes reveal { from { opacity: .25; transform: translateX(20px); } }
+@keyframes settle { from { opacity: .4; } }
+@keyframes unfold { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .surface:not([hidden]), .detail, .map [data-testid="atlas-area-relationships"] { animation: settle 160ms ease-out; }
+  .inspector { animation: reveal 220ms ease-out; transition: width 220ms ease-out; }
+  .map [data-testid="atlas-area-fan"] button:not([data-area-id]) {
+    animation: unfold 220ms ease-out backwards;
+    transition: box-shadow 160ms, background-color 160ms;
+  }
+  .map [data-testid="atlas-area-fan"] svg path[pathLength] {
+    stroke-dasharray: 1; animation: trace 320ms ease-out backwards;
+  }
+  .map [data-area-id] { transition: filter 140ms, box-shadow 160ms; }
+  .map [data-area-id]:hover { filter: brightness(1.24); }
+}
+.map [data-testid="area-inspector"] :global(.aug-discover-row .how) { display: none; }
+.map [data-testid="area-inspector"] :global(.aug-discover-row .main .n) {
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.creator { flex: 1; min-height: 0; overflow: auto; padding: 10px clamp(14px, 2vw, 32px) 28px; }
+.scope { margin-bottom: 12px; font-size: 12px; color: var(--t2); }
+@media (prefers-reduced-motion: no-preference) {
+  .creator { animation: reveal 220ms ease-out; }
+}

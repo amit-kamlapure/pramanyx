@@ -42,6 +42,8 @@ def test_a_count_is_stated_in_the_questions_own_words_and_a_sentence_is_never_a_
     assert _question_sentence("What was revenue in November?", "10") == ""
     # a caption still names what is counted
     assert _figure_sentence("count orders", ["count"], [[12]]) == "There were 12 orders."
+    assert _figure_sentence("Returned items", ["v"], [[60]]) == "Returned items came to 60."
+    assert _figure_sentence("Net sales", ["v"], [[1234.56]]) == "Net sales came to 1,234.56."
 
 
 def test_the_provisional_days_are_said_as_their_own_caveat_only_when_the_period_reaches_them():

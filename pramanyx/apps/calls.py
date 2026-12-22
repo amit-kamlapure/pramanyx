@@ -68,6 +68,8 @@ def dispatch(connection_id: str, op: str, args: Optional[dict], *, schema_name: 
     """Answer one call. Returns ``{"ok": True, "result": …}`` or ``{"ok": False, "error": "<why, in words>"}``; it never
     raises for a call a page got wrong."""
     args = dict(args or {})
+    if op == "metric" and "worker_receipt" in args:
+        return {"ok": False, "error": "Read saved samples through Workers. A live metric cannot replace a receipt."}
     if op not in OPS:
         return {"ok": False, "error": f"Pramanyx has no call named {op!r}. The calls are: {', '.join(OPS)}."}
     try:
