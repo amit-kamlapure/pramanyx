@@ -60,7 +60,7 @@ def words_score(item: Item, asked: list[str]) -> tuple[float, str]:
     if not asked:
         return 0.0, ""
     name = set(words_of(item.name.replace("_", " "))) | set(words_of(item.name))
-    # a metric's other names (its synonyms, M4) count as its name: "turnover" finds the metric people call so
+    # Synonyms earn full name weight. Keep them separate to explain what matched.
     synonyms = {w for s in ((item.detail or {}).get("synonyms") or []) for w in words_of(str(s))}
     names = name | synonyms
     line = set(words_of(item.line))
