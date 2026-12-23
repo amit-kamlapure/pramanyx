@@ -52,6 +52,10 @@ The retained training state is a prerequisite. It is private and excluded from G
 | History | Campaign decision, return plan and alerts, sales profile versions, agent failure traces and a local backup |
 
 ```sh
+# Restore missing training graphs after an API restart and check both order counts.
+python -m scripts.year_one.prepare --isolated-demo
+# In a disposable training copy only, add a same-label draft for the W40 discovery exercise.
+python -m scripts.year_one.prepare --isolated-demo --crowd
 python -m scripts.year_one --isolated-demo --signed-profiles --out ../review/calendar --keep-open
 python -m scripts.year_one.rolling --isolated-demo --out ../review/ledger
 ```
@@ -59,6 +63,13 @@ python -m scripts.year_one.rolling --isolated-demo --out ../review/ledger
 The first command holds the browser open. Run the second from another terminal after the calendar finishes. Use `--headless` without `--keep-open` for unattended execution. The calendar validates a local HTTP origin and checks the backend displayed under System before workflows start. Select `--weeks smoke`, `--weeks P0`, `--weeks 10,26,49,52`, or a module such as `--weeks engineering`. The calendar compares the local checkout and suite fingerprints at start and finish. A change holds both gates and adds a JUnit failure. This check cannot identify which revision a running server loaded. Ensure the frontend and API serve that same source revision.
 
 ### Transfers, file replacements and worker checks
+
+Week 42 measures Discover while one, two, four and then one other browser context
+opens Catalog or Settings. Each level runs twice. The observer time includes the
+time spent dispatching all navigation clicks. The report breaks that portion out
+and shows the time for all views to become ready. Both observer times above three
+seconds at one level fail the check. A single slow wave remains visible for review.
+These are local browser timings, not an enterprise capacity estimate.
 
 With `--signed-profiles`, a fresh profile drill runs inside the calendar invocation before the retained workspace scenarios. It uses the same local frontend and a separate disposable API. Weeks 1, 6, 16, 17, 27, 28, 47 and 49 require the signed drill and the training UI checks to pass. If the signed drill fails these weeks fail. Omitting the flag leaves preview-only results partial. A previous receipt cannot promote a later run. To repeat just these cases, add `--weeks administration`.
 

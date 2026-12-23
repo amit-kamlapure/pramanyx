@@ -89,16 +89,16 @@ def exercise(page, out, connection):
     expect(metric).to_have_text(approved)
     expect(form).to_contain_text(UNPRICED)
     # 1 unpriced + (3 + 2) handoff + (4 + 1) takeover + 3 revoked + 2 limited.
-    budget = re.search(r"(\d+) / (\d+) organisation reads reserved", page.locator("main").inner_text())
+    budget = re.search(r"(\d+) / (\d+) organisation reads reserved", page.locator("body").inner_text())
     if not budget or int(budget[2]) - int(budget[1]) < 16:
         raise RuntimeError("The connection needs 16 available hourly reservations to run this test.")
     start = button(page, "Start local workers")
     if start.is_visible():
-        expect(page.locator("main")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
-        expect(page.locator("main")).to_contain_text("Development only · Start two workers")
+        expect(page.locator("body")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
+        expect(page.locator("body")).to_contain_text("Development only · Start two workers")
         start.click()
-    expect(page.locator("main")).to_contain_text(LOCAL)
-    expect(page.locator("main")).to_contain_text("2 workers online · Local SQLite queue", timeout=30000)
+    expect(page.locator("body")).to_contain_text(LOCAL)
+    expect(page.locator("body")).to_contain_text("2 workers online · Local SQLite queue", timeout=30000)
     print(connection, metric.inner_text(), LOCAL, flush=True)
 
     def shot(label):
@@ -115,7 +115,7 @@ def exercise(page, out, connection):
             expect(form).to_contain_text("A dollar limit blocks all reads here.")
         expect(form).to_contain_text(UNPRICED)
         expect(metric).to_have_text(approved)
-        expect(page.locator("main")).to_contain_text(LOCAL)
+        expect(page.locator("body")).to_contain_text(LOCAL)
         button(form, "Queue job").click()
         if previous:
             expect(selected).not_to_have_text(previous)

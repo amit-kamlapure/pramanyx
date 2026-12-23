@@ -54,6 +54,9 @@ const SEARCH_LIMIT = 100;
 const AREA_ROWS = 8;
 
 type DiscoverProps = {
+  defaultConnection?: string;
+  initialQuery?: string;
+  onQuery?: (query: string) => void;
   /** The Area open, from the address (`?id=`); null for Discover itself. */
   openId: string | null;
   onAddress?: (id: string | null) => void;
@@ -74,8 +77,9 @@ export function DiscoverPage(props: DiscoverProps) {
   return <DiscoverSession key={access.key} {...props} />;
 }
 
-function DiscoverSession({ openId, onOpenArea, onAddress, onName, connections, workspaceId = "", ready = true }: DiscoverProps) {
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+function DiscoverSession({ defaultConnection = "", initialQuery = "", onQuery, openId, onOpenArea, onAddress, onName, connections, workspaceId = "", ready = true }: DiscoverProps) {
+  const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, conn: defaultConnection, q: initialQuery });
+  useEffect(() => { onQuery?.(filters.q); }, [onQuery, filters.q]);
   // `?q=` — ⌘K's "Search everything" opens Discover on the words typed there (`lib/addressOnce.ts`)
   useFromAddress(["q"], ({ q }) => {
     onAddress?.(null);

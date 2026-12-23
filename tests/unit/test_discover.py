@@ -194,7 +194,8 @@ def test_an_area_s_page_says_only_what_is_said_of_the_connections_that_hold_it(m
 
 
 def test_a_thing_stands_where_a_person_placed_it_else_by_its_tables_else_by_its_words(monkeypatch):
-    monkeypatch.setattr("pramanyx.semantic.areas.area_of_tables", lambda tables, conn: "returns" if "returns" in tables else "")
+    monkeypatch.setattr("pramanyx.semantic.areas.placed_by_people", lambda conn: {"tables": {"returns": ("returns", "ana")}})
+    monkeypatch.setattr(Scope, "area_map", lambda self, conn: SimpleNamespace(areas=[]))
     monkeypatch.setattr(I, "by_words",
                         lambda scope, text, conn="": ("orders_sales", "sales") if "sales" in text.lower() else ("", ""))
     s = _scope()
@@ -206,6 +207,25 @@ def test_a_thing_stands_where_a_person_placed_it_else_by_its_tables_else_by_its_
     assert (by_name.area, by_name.area_how) == ("orders_sales", 'its name says "sales"')
     nowhere = I.settle(Item("agent", "a", "Anomaly Scout", connection_id="c1"), s)
     assert (nowhere.area, nowhere.area_how) == ("", "")
+
+
+def test_table_placement_reads_once_per_connection_and_request(monkeypatch):
+    calls = []
+
+    def placed(conn):
+        calls.append(conn)
+        return {"tables_qualified": {"main.orders": (conn, "ana"), "archive.orders": ("archive", "ana")}}
+
+    monkeypatch.setattr("pramanyx.semantic.areas.placed_by_people", placed)
+    monkeypatch.setattr("pramanyx.semantic.metric_catalogue.industry_packages", lambda conn, schema: [])
+    scope = Scope(None, "ana", {"c1": "One", "c2": "Two"})
+    for _ in range(20):
+        assert scope.table_area("c1", ["archive.orders", "main.orders"]) == "archive"
+        assert scope.table_area("c1", ["main.orders"]) == "c1"
+        assert scope.table_area("c2", ["main.orders"]) == "c2"
+    assert scope.table_area("c1", ["orders"]) == ""
+    assert _scope().table_area("c1", ["main.orders"]) == "c1"
+    assert calls == ["c1", "c2", "c1"]
 
 
 def test_a_thing_is_placed_by_its_name_never_its_description(monkeypatch):
@@ -267,7 +287,7 @@ def test_another_person_s_draft_definition_is_theirs_and_is_not_listed(monkeypat
 
 def test_an_archived_dashboard_is_not_listed_and_a_published_one_carries_its_owner(monkeypatch):
     monkeypatch.setattr("pramanyx.dashboards.home.person_of", lambda request: "ana")
-    monkeypatch.setattr("pramanyx.dashboards.versions.of_person", lambda conn, owner: [
+    monkeypatch.setattr("pramanyx.dashboards.versions.of_person", lambda conn, owner, *, summary: [
         {"dashboard_id": "sales", "title": "Sales", "state": "draft", "kept_at": "2026-11-18"},
         {"dashboard_id": "old", "title": "Old", "state": "archived"}])
     monkeypatch.setattr("pramanyx.dashboards.sharing.shared_with", lambda conn, person: [
@@ -379,7 +399,8 @@ def test_area_package_names_are_scoped_to_visible_connections(monkeypatch):
     names = {"c1": "Retail", "c2": "Wholesale", "private": "Private"}
     monkeypatch.setattr("pramanyx.packs.knowledge.packages", lambda: [
         SimpleNamespace(pack_id=k, name=name) for k, name in names.items()])
-    monkeypatch.setattr("pramanyx.semantic.areas.areas_for", lambda conn, workspace_id=None: [
+    monkeypatch.setattr(Scope, "area_map", lambda self, conn: SimpleNamespace(areas=[]))
+    monkeypatch.setattr("pramanyx.semantic.areas.areas_for", lambda conn, workspace_id=None, mmap=None: [
         {"id": "orders", "name": "Orders", "pack_id": conn, "source": "package"}])
     scope = Scope(None, "user:ana", {"c1": "theLook", "c2": "Northwind"})
     view = S.area_view(S.areas_in_view(scope)["orders"], [])

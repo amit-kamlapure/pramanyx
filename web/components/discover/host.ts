@@ -36,3 +36,13 @@ export function shellOrigin(said: string | null | undefined): string | null {
   const s = String(said ?? "");
   return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(s) ? s : null;
 }
+
+// The workspace guard remounts Coworker on a connection change. Carry only
+// navigation intent across that check, never a result, editor or permission.
+export type DiscoverPosition = { tab: "Browse" | "Ontology"; query: string };
+export type DiscoverSwitch = DiscoverPosition & { connection: string; scope: string };
+export const PendingDiscoverSwitch = createContext<{ current: DiscoverSwitch | null } | null>(null);
+export const DiscoverPositionContext = createContext<{
+  initial?: DiscoverPosition;
+  changed: (position: DiscoverPosition) => void;
+} | null>(null);

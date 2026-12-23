@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from pramanyx.custom_agents.context import agent_doc_ids
@@ -69,16 +70,40 @@ def _filter_refs(scope: Scope, snapshots: list[PageSnapshot | PageCreate], *, sa
     if not kinds:
         for page in snapshots:
             page.related_names = []
+            page.related_details = []
         return
-    found = gather_live(scope, tuple(sorted(kinds)))
-    visible = {(i.kind, i.id): i.name for group in found.values() for i in group.items
+    kinds.discard("entity")
+    found = gather_live(scope, tuple(sorted(kinds))) if kinds else {}
+    visible = {(i.kind, i.id): i for group in found.values() for i in group.items
                if not i.connection_id or i.connection_id in scope.connections}
+    if scope.allows("ontology") and any(ref.kind == "entity" for page in snapshots for ref in page.related):
+        from pramanyx.routers.ontology import served_ontology_graph
+
+        for conn in scope.connections:
+            graph = served_ontology_graph(conn, None)
+            if not graph:
+                continue
+            for key, entity in graph.entities.items():
+                ident = f"{graph.schema_name}/{key}"
+                visible["entity", ident] = Item(
+                    "entity", ident, entity.display_name or key, line=entity.description or "",
+                    href="/?tab=ontology&conn=" + quote(conn, safe=""),
+                    detail={"tables": ", ".join(entity.source_tables), "grain": entity.identity_key or ""})
     for page in snapshots:
         allowed = [r for r in page.related if (r.kind, r.id) in visible]
+        tokens = [r.citation for r in allowed if r.citation]
+        if saving and len(tokens) != len(set(tokens)):
+            raise HTTPException(422, "Each citation must identify one asset.")
         if saving and len(allowed) != len(page.related):
             raise HTTPException(422, "Choose related items available in Discover on this connection.")
         page.related = allowed
-        page.related_names = [visible[r.kind, r.id] for r in allowed]
+        items = [visible[r.kind, r.id] for r in allowed]
+        page.related_names = [i.name for i in items]
+        page.related_details = [
+            {"href": i.href, "description": i.line, "state": i.state, "area": i.area,
+             **{k: str(i.detail[k]) for k in ("formula", "unit", "tables", "dimensions", "grain") if i.detail.get(k)}}
+            for i in items
+        ]
 
 
 @router.get("/{connection_id}")
@@ -109,6 +134,7 @@ def _save(scope: Scope, connection_id: str, body: PageCreate, page_id: str = "")
     assert saved is not None
     saved.can_edit = True
     saved.related_names = body.related_names
+    saved.related_details = body.related_details
     if saved.published:
         _filter_refs(scope, [saved.published])
     return saved
@@ -131,3 +157,16 @@ def delete_page(connection_id: str, id: str, revision: int = Query(..., ge=1), a
     if id not in _cleared(access.scope, connection_id, {id}):
         raise HTTPException(403, "Page unavailable.")
     change(connection_id, access.scope.person, None, page_id=id, revision=revision)
+
+@router.get("/{connection_id}/{id}/files/{file_id}", response_class=Response)
+def download_attachment(connection_id: str, id: str, file_id: str, revision: int = Query(..., ge=1),
+                        access: _PageAccess = Depends(_access)) -> Response:
+    from pramanyx.knowledge.pages import read_file
+
+    if access.agent or id not in _cleared(access.scope, connection_id, {id}):
+        raise HTTPException(403, "Page unavailable.")
+    name, content = read_file(connection_id, access.scope.person, id, revision, file_id)
+    return Response(content, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+    })

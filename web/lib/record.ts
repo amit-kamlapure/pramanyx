@@ -985,7 +985,7 @@ export interface OutcomeComparison {
 }
 interface MissionDiscussion {
   audience: string; by: string; members: string[]; limited: boolean;
-  posts: (ReviewEntry & { sender: string; text: string })[]; comparisons: OutcomeComparison[];
+  posts: (ReviewEntry & { channel?: string; sender: string; text: string })[]; comparisons: OutcomeComparison[];
 }
 const discussionPath = (id: string) => `/record/missions/${encodeURIComponent(id)}/discussion`;
 export const missionDiscussion = (id: string) => read<MissionDiscussion>(discussionPath(id));

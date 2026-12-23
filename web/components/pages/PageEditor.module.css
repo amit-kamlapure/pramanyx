@@ -135,6 +135,8 @@
   border-top: 1px solid var(--b0);
 }
 
+.body table { overflow-wrap: normal; word-break: normal; }
+
 .body a, .entry a {
   color: var(--accent-text);
   text-decoration: underline;
@@ -176,4 +178,132 @@
 @container (max-width: 359px) {
   .property { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .actions { gap: 5px; }
+}
+
+.editor :global(.aug-rich-text) table { width: 100%; margin-block: 12px; }
+.editor :global(.aug-rich-text) :is(td, th) {
+  border: 1px solid var(--b1);
+  min-width: 84px;
+  padding: 8px;
+  line-height: 1.5;
+}
+.editor :global(.aug-rich-text) th { background: var(--gray-a3); color: var(--t1); }
+.editor :global(.aug-rich-text) :is(th,td):has(:focus) { outline: 1px solid var(--bfocus); }
+.editor :global(.aug-rich-text) pre, .asset pre {
+  background: var(--gray-a3);
+  padding: 12px;
+  line-height: 1.6;
+  overflow: auto;
+  border-radius: var(--r3);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+.editor :global(.aug-rich-text) pre code, .body pre code { background: transparent !important; padding: 0 !important; }
+.editor [role="toolbar"] > button { min-height: 26px; gap: 4px; }
+.editor [role="toolbar"] button[aria-expanded=true], .citation {
+  color: var(--accent-text);
+  background: var(--accent-a3);
+  border-radius: var(--r2);
+}
+.citation { padding: 1px 5px; }
+.attachments { display: grid; gap: 8px; margin-top: 20px; }
+.attachments h2 { font-weight: 600; margin: 0; }
+.attachments .actions { margin-left: 0; }
+.asset { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.asset details { margin-top: 6px; }
+.asset summary { cursor: pointer; color: var(--accent-text); }
+
+article.page .context { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--divide); }
+
+/* Keep the same hierarchy and cell colors in a draft, its published page and embedded previews. */
+.page blockquote[data-tone] {
+  border-inline-start:3px solid;
+  padding:12px 16px;
+  border-radius:var(--r3);
+  color:var(--t1);
+  box-shadow:none;
+  margin:12px 0;
+}
+.page :is(.editor,.body) table {
+  border-collapse:collapse;
+  width:100%;
+  margin:12px 0;
+  font-size:14px;
+  line-height:1.55;
+}
+.page :is(.editor,.body) table :is(th,td) {
+  position:relative;
+  padding:10px 12px !important;
+  border:1px solid var(--gray-a6) !important;
+  text-align:start;
+  vertical-align:top;
+  min-width:84px;
+  overflow-wrap:anywhere;
+  background-color:transparent;
+}
+.page :is(.editor,.body) table th {
+  background-color:var(--accent-a4);
+  color:var(--t1) !important;
+  font-size:14px;
+  font-weight:650;
+}
+.page :is(.editor,.body) table tr:first-child th { border-bottom:2px solid var(--accent-8) !important; }
+.page :is(.editor,.body) table tr:not(:first-child) th:first-child {
+  border-inline-end:2px solid var(--accent-8) !important;
+}
+.page :is(.editor,.body) table th p { color:inherit; font-weight:inherit; }
+.page :is(.editor,.body) table p { margin:0; }
+.tableWrap, .editor :global(.tableWrapper) { overflow-x:auto; }
+.editor :global(.selectedCell)::after { position:absolute; inset:0; pointer-events:none; content:""; background:var(--accent-a4); }
+.editor :global(.column-resize-handle) { position:absolute; inset:0 -2px 0 auto; width:4px; background:var(--bfocus); pointer-events:none; }
+.editor :global(.resize-cursor) { cursor:col-resize; }
+.page :is(.document,.editor) ul[data-type=taskList] { padding:0; list-style:none; }
+.page ul[data-type=taskList] > li { display:flex; gap:9px; margin-top:5px; align-items:flex-start; }
+.page ul[data-type=taskList] > li > label { user-select:none; }
+.page li[data-checked=true] > div > p { text-decoration:line-through; color:var(--t2); }
+.page mark { color:inherit; background:var(--amber-a5); border-radius:3px; padding-inline:2px; }
+.document { font-size:15px; line-height:1.65; }
+.document p { margin:0; }
+.document > * + * { margin-top:10px; }
+.document ul { list-style:disc; padding-inline-start:24px; }
+.document ol { list-style:decimal; padding-inline-start:24px; }
+.document blockquote { margin-inline:0; padding-inline-start:15px; border-inline-start:3px solid var(--b1); }
+.document hr { border:0; border-top:1px solid var(--divide); margin-block:18px; }
+.document code { font:0.92em var(--font-mono); background:var(--gray-a3); padding:1px 4px; }
+.document strong { font-weight:650; }
+.document h2, .editor :global(.aug-rich-text) h1 { font-size:22px; }
+.document h3, .editor :global(.aug-rich-text) h2 { font-size:18px; }
+.document h4, .editor :global(.aug-rich-text) h3 { font-size:16px; }
+.document h5, .editor :global(.aug-rich-text) h4 { font-size:14px; }
+.document :is(h2,h3,h4,h5), .editor :global(.aug-rich-text) :is(h1,h2,h3,h4) {
+  font-weight:600; margin:20px 0 6px; line-height:1.4;
+}
+.editor [role=toolbar] button[aria-pressed=true] { color:var(--accent-text); background-color:var(--accent-a4); }
+.editor :global(.aug-rich-text) { font-size:15px; line-height:1.65; }
+.editor :global(.aug-rich-text):focus { outline:none; }
+.editor :global(.aug-rich-text) [data-node-view-wrapper] { display:inline; }
+.page :is(.editor,.body) [data-tone="blue"] { background-color:var(--blue-a4); }
+.page blockquote[data-tone="blue"] { border-inline-start-color:var(--blue-9); }
+.page :is(.editor,.body) [data-tone="green"] { background-color:var(--green-a4); }
+.page blockquote[data-tone="green"] { border-inline-start-color:var(--green-9); }
+.page :is(.editor,.body) [data-tone="amber"] { background-color:var(--amber-a4); }
+.page blockquote[data-tone="amber"] { border-inline-start-color:var(--amber-9); }
+.page :is(.editor,.body) [data-tone="red"] { background-color:var(--red-a4); }
+.page blockquote[data-tone="red"] { border-inline-start-color:var(--red-9); }
+.page :is(.editor,.body) [data-tone="purple"] { background-color:var(--purple-a4); }
+.page blockquote[data-tone="purple"] { border-inline-start-color:var(--purple-9); }
+.page :is(.editor,.body) [data-tone="gray"] { background-color:var(--gray-a4); }
+.page blockquote[data-tone="gray"] { border-inline-start-color:var(--gray-9); }
+
+@media (min-height:650px) {
+  .editor [role=toolbar] {
+    position:sticky;
+    top:0;
+    z-index:2;
+    background:var(--bg-0);
+    padding-top:8px;
+    margin-top:-8px;
+    max-height:56vh;
+    overflow:auto;
+  }
 }

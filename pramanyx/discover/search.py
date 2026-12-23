@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from typing import Callable, Optional
 
-from pramanyx.discover.items import KIND_TOOLS, Item, Scope, who_of
+from pramanyx.discover.items import KIND_TOOLS, Item, Scope, plain_words, who_of
 from pramanyx.discover.knowledge import excerpt, passages
 from pramanyx.discover.service import all_items, gather_live as gather, order_key
 
@@ -61,14 +61,18 @@ def words_score(item: Item, asked: list[str]) -> tuple[float, str]:
         return 0.0, ""
     name = set(words_of(item.name.replace("_", " "))) | set(words_of(item.name))
     # a metric's other names (its synonyms, M4) count as its name: "turnover" finds the metric people call so
-    name |= {w for s in ((item.detail or {}).get("synonyms") or []) for w in words_of(str(s))}
+    synonyms = {w for s in ((item.detail or {}).get("synonyms") or []) for w in words_of(str(s))}
+    names = name | synonyms
     line = set(words_of(item.line))
-    in_name = [w for w in asked if _matches(w, name)]
+    in_name = [w for w in asked if _matches(w, names)]
     in_line = [w for w in asked if w not in in_name and _matches(w, line)]
     found = len(in_name) + len(in_line)
     if found * 2 < len(asked) or not found:
         return 0.0, ""
-    return (2 * len(in_name) + len(in_line)) / (2 * len(asked)), ("its name" if in_name else "its description")
+    why = "its name" if in_name else "its description"
+    if any(not _matches(w, name) for w in in_name):
+        why = "a synonym"
+    return (2 * len(in_name) + len(in_line)) / (2 * len(asked)), why
 
 
 #: How near a node must be to the question to be found by meaning alone (cosine similarity, the platform's local
@@ -263,15 +267,20 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
              and (not mine or (me and who_of(i.owner).lower() == me))]
     by_key = {_key(i): i for i in items}
     asked = words_of(q)
+    # Opaque IDs have no semantic neighbours. An unrelated result can make a
+    # retired item look discoverable during a verification search.
+    if re.fullmatch(r"(?i)(?=[a-f0-9-]*[0-9])[a-f0-9]{8,64}(?:-[a-f0-9]{4,12})*", q.strip()):
+        by_meaning = False
 
     scored = []
     evidence: dict[str, dict] = {}
     for i in items:
         score, why = words_score(i, asked)
         if (i.kind == "definition" or i.detail.get("page_id")) and i.body and asked:
-            body_score, _ = words_score(Item(i.kind, i.id, "", line=i.body), asked)
+            body = plain_words(i.body, page=True) if i.detail.get("page_id") else i.body
+            body_score, _ = words_score(Item(i.kind, i.id, "", line=body), asked)
             if body_score:
-                evidence[_key(i)] = {"excerpt": excerpt(i.body, asked)}
+                evidence[_key(i)] = {"excerpt": excerpt(body, asked)}
                 if body_score > score:
                     score, why = body_score, "its definition" if i.kind == "definition" else "document text"
         if score:

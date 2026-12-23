@@ -37,9 +37,12 @@ def test_discussion_revalidates_membership_and_never_treats_posts_as_approvals(m
         R.MissionPost(**params, sender="agent:mission-status")
     with pytest.raises(ValidationError):
         R.MissionPost(**params, approve=True)
-    ana.save(R.MissionPost(**params))
+    with pytest.raises(ValidationError):
+        R.MissionPost(**params, channel="../other")
+    ana.save(R.MissionPost(**params, channel="Operations"))
     sam.save(R.MissionStatus(kind="status", audience=sam.audience))
     posts = sam.view()["posts"]
+    assert {p["channel"] for p in posts} == {"General", "Operations"}
     assert {(p["sender"], p["by"]) for p in posts} == {("user:ana", "user:ana"), ("agent:mission-status", "user:sam")}
     assert all("Approve payment" not in str(ana.ledger.artifact_by_id(p["id"])) for p in posts)
     assert M.latest(mission.key).id == mission.id

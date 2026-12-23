@@ -7,12 +7,12 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from verify_worker_sessions_ui import LOCAL, METRICS, UNPRICED, URL, button, choose
+from verify_worker_sessions_ui import LOCAL, METRICS, UNPRICED, button, choose
 
 
-def saved_inputs(page, connection):
-    """Prefer existing sample series. Only create a new one on an unpriced local pair."""
-    page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+def saved_inputs(page, connection, port):
+    """Only write to a fresh, unpriced job selected by the queue receipt."""
+    page.goto(f"http://127.0.0.1:{port}/?tab=workers", wait_until="domcontentloaded", timeout=60000)
     choose(page, "Connection", connection)
     form = page.get_by_role("region", name="New job")
     board = page.get_by_role("region", name="My jobs")
@@ -20,41 +20,47 @@ def saved_inputs(page, connection):
     metric, value = METRICS[connection]
     label = metric.split(" · ")[0]
     expect(form).to_contain_text(UNPRICED)
-    expect(page.locator("main")).to_contain_text("Local SQLite queue")
+    expect(page.locator("body")).to_contain_text("Local SQLite queue")
     expect(board).to_be_visible()
-    rows = board.get_by_role("row").filter(has_text="Succeeded").filter(has_text=label)
-    for row in rows.all():
-        if "Withheld" in row.inner_text():
-            continue
-        title = row.get_by_role("button").inner_text()
-        button(board, title).click()
-        if button(studio, "Open workflow studio").is_visible():
-            button(studio, "Open workflow studio").click()
-            expect(button(studio, "Generate workflow")).to_be_visible()
-            if "No active revision" in studio.inner_text() and not studio.get_by_role("table").count():
-                return title, value
+    approved = page.get_by_role("combobox", name="Approved metric", exact=True)
+    plan = re.compile(r"^" + re.escape(metric) + r" · v[1-9]\d*$")
+    if not plan.fullmatch(approved.inner_text().strip()):
+        approved.click()
+        page.get_by_role("option", name=plan).first.click()
+    expect(approved).to_have_text(plan)
     start = button(page, "Start local workers")
     if start.is_visible():
-        expect(page.locator("main")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
-        expect(page.locator("main")).to_contain_text("Development only · Start two workers")
+        expect(page.locator("body")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
+        expect(page.locator("body")).to_contain_text("Development only · Start two workers")
         start.click()
-    expect(page.locator("main")).to_contain_text(LOCAL)
-    expect(page.locator("main")).to_contain_text("2 workers online", timeout=30000)
+    expect(page.locator("body")).to_contain_text(LOCAL)
+    expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
     expect(page.get_by_role("combobox", name="Approved metric")).to_contain_text(metric)
     expect(form).to_contain_text(UNPRICED)
     choose(page, "Samples", "2")
-    old = board.locator('button[aria-pressed="true"]')
-    previous = old.inner_text() if old.count() else ""
+    choose(page, "Automatic retries", "Off")
+    selected = board.locator('button[aria-pressed="true"]')
+    existing = set(board.get_by_role("button").all_inner_texts())
     button(form, "Queue job").click()
-    if previous:
-        expect(old).not_to_have_text(previous)
-    expect(button(studio, "Open workflow studio")).to_be_visible(timeout=40000)
+    expect(selected).to_have_text(re.compile("^" + re.escape(label) + r" · [a-f0-9]{6}$"))
+    if existing:
+        expect(selected).not_to_have_text(re.compile("^(?:" + "|".join(map(re.escape, existing)) + ")$"))
+    title = selected.inner_text()
+    if title in existing:
+        raise RuntimeError("New job was not selected. Refusing to change an existing workflow.")
+    print(connection, "queued", title, flush=True)
+    row = board.get_by_role("row").filter(has=button(page, title))
+    expect(row).to_contain_text("Succeeded", timeout=60000)
+    expect(row).to_contain_text("2 / 2")
+    expect(selected).to_have_text(title)
     button(studio, "Open workflow studio").click()
-    return old.inner_text(), value
+    expect(studio).to_contain_text("No active revision")
+    expect(studio.get_by_role("table")).to_have_count(0)
+    return title, value
 
 
-def exercise(page, out, connection, live_model=None):
-    title, value = saved_inputs(page, connection)
+def exercise(page, out, connection, live_model=None, port=3000, workflow_only=False):
+    title, value = saved_inputs(page, connection, port)
     scope = page.get_by_role("region", name="Workflow studio")
     print(connection, title, "saved input", value, flush=True)
 
@@ -77,7 +83,10 @@ def exercise(page, out, connection, live_model=None):
         button(page.get_by_role("region", name="My jobs"), title).click()
         click("Open workflow studio")
 
-    see(str(value))
+    def revision(n):
+        return scope.get_by_role("row").filter(has=button(page, f"Test v{n}"))
+
+    see(f" · {value} · {value}")
     # A model call requires an explicit opt-in and the expected binding.
     choose(page, "Workflow author", "Coworker")
     fill("Workflow goal", "Warn if the highest observation exceeds 50")
@@ -101,17 +110,52 @@ def exercise(page, out, connection, live_model=None):
         else:
             fill("Workflow goal", goal)
             click("Generate workflow")
+        expect(revision(n)).to_contain_text("Untested")
         expect(button(scope, f"Activate v{n}")).to_be_disabled()
         click(f"Test v{n}")
-        see(f"{value} · {outcome}")
+        expect(revision(n)).to_contain_text(f"{value} · {outcome}")
+        expect(button(scope, f"Activate v{n}")).to_be_enabled()
+        shot(f"A06-tested-v{n}")
         click(f"Activate v{n}")
         see(f"Active revision {n}")
+    if live_model:
+        click("Improve v1")
+        fill("Workflow goal", "Keep the maximum comparison but set the threshold to above 100000")
+        click("Propose and test")
+        expect(button(scope, "Activate v3")).to_be_enabled(timeout=90000)
+        expect(revision(3)).to_contain_text("Based on v1")
+        expect(revision(3)).to_contain_text("maximum → above 100000 → verdict")
+        expect(revision(3)).to_contain_text(live_model)
+        expect(revision(3)).to_contain_text(f"{value} · Within rule")
+        expect(revision(1)).to_contain_text(f"{value} · Needs review")
+        see("Active revision 2")
+        shot("A06-improvement")
     click("Run to checkpoint")
     see("Pinned v2 · Checkpoint saved")
+    if live_model:
+        click("Activate v3")
+        see("Active revision 3")
+        expect(revision(3)).to_contain_text("v3 · Active")
+        see("Pinned v2 · Checkpoint saved")
+        shot("A06-improvement-approved")
     click("Roll back to v1")
     see("Active revision 1")
     see("Pinned v2 · Checkpoint saved")
+    reopen()
+    see("Active revision 1")
+    see("Pinned v2 · Checkpoint saved")
+    if live_model:
+        expect(button(scope, "Roll back to v3")).to_be_enabled()
+        expect(revision(3)).to_contain_text(f"{value} · Within rule")
     shot("A06-pinned-rollback")
+    scope.get_by_text("Workflow history", exact=True).click()
+    history = scope.locator("details")
+    if live_model:
+        expect(history).to_contain_text("improve v3")
+        expect(history).to_contain_text("activate v3")
+    expect(history).to_contain_text("rollback v1")
+    shot("A06-history")
+    scope.get_by_text("Workflow history", exact=True).click()
 
     click("Authorize for 60 seconds")
     click("Expire access")
@@ -130,6 +174,8 @@ def exercise(page, out, connection, live_model=None):
     see("Restored and completed")
     shot("A07-isolated-restore")
 
+    if workflow_only:
+        return
     click("App generator")
     click("Generate app")
     name = connection + " review " + uuid4().hex[:6]
@@ -181,6 +227,8 @@ def exercise(page, out, connection, live_model=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--workflow-only", action="store_true", help="Skip private app releases")
     parser.add_argument("--live-model", help="Use this exact provider/model for the first draft on each sample")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -192,7 +240,7 @@ if __name__ == "__main__":
         expect.set_options(timeout=12000)
         try:
             for name in METRICS:
-                exercise(page, args.out, name, args.live_model)
+                exercise(page, args.out, name, args.live_model, args.port, args.workflow_only)
         except Exception:
             print(page.locator("body").inner_text()[-1200:])
             page.screenshot(path=args.out / "A06-studio-error.png")

@@ -81,10 +81,14 @@ describe("the cells are a grid, as a sheet's are (2026-11-09)", () => {
     const headRow = head.parentElement as HTMLElement;
     expect(headRow.style.borderBottom).toBe(GRID_LINE);
     expect(headRow.style.background).toBe(GRID_HEAD_BG);
+    const columns = screen.getAllByTestId("grid-col-head");
+    expect(parseFloat(headRow.style.width)).toBe(columns.reduce((sum, h) => sum + parseFloat(h.style.width), parseFloat(rowNoHead.style.width)));
     // Everything else is as it was: the type icons, the numbers right-aligned, the row number's own ground.
     expect(typeIcons()).toEqual([["VARCHAR", "text"], ["BIGINT", "num"]]);
     expect(screen.getByText("10").style.textAlign).toBe("right");
-    expect(rowNo.style.background).toBe("var(--bg-1)");
+    expect(GRID_HEAD_BG).toBe("var(--bg-4)");
+    expect(rowNoHead.style.background).toBe(GRID_HEAD_BG);
+    expect(rowNo.style.background).toBe(GRID_HEAD_BG);
   });
 });
 

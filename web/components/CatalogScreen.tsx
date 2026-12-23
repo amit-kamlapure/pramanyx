@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { scheduleRead } from "@/lib/scheduleRead";
 import { SkeletonRows } from "@/components/ui/motion";
 import { CONNECTORS } from "@/lib/connectors.gen";
 import { useSchema } from "@/lib/schema-context";
@@ -264,7 +265,12 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   // other tabs — so a connection added while it was mounted (the demo seed, or + Add)
   // never appeared until a full page reload.
   const connKey = connections.map(c => c.id).join(",");
-  useEffect(() => { loadTree(); }, [workspaceId, connKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    retries.current = 0;
+    void loadTree();
+    // Invalidate a pending response and its scheduled retry when leaving this tree.
+    return () => { ++treeReq.current; };
+  }, [workspaceId, connKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The shell asked for the Add data page (⌘K ▸ "Add a data source"). Guarded on > 0 so
   // the initial mount does not open it.
@@ -281,11 +287,10 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   // The search index's status — which documents it cannot search — read ONCE while this screen is mounted: the read
   // probes the embedder with one embedding call, so a panel must not repeat it on every selection.
   const [indexStatus, setIndexStatus] = useState<KnowledgeStatus | null | undefined>(undefined);
-  useEffect(() => {
-    let alive = true;
-    getKnowledgeStatus().then(s => { if (alive) setIndexStatus(s); }).catch(() => { if (alive) setIndexStatus(null); });
-    return () => { alive = false; };
-  }, []);
+  useEffect(() => scheduleRead(signal => {
+    getKnowledgeStatus().then(s => { if (!signal.aborted) setIndexStatus(s); })
+      .catch(() => { if (!signal.aborted) setIndexStatus(null); });
+  }), []);
 
   const entries = useMemo(() => tree?.sections.flatMap(s => s.entries) ?? [], [tree]);
   useEffect(() => { for (const e of entries) loadDatasetsOnce(e.conn_id); }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps

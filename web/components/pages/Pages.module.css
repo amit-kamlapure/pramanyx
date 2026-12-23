@@ -3,7 +3,9 @@
 .tabs, .tools, .tools span, .item, .row { display: flex; align-items: center; gap: 6px; }
 .tabs { padding: 10px 16px; border-bottom: 1px solid var(--divide); }
 .tabs button[aria-pressed=true], .row[data-active=true] { background: color-mix(in srgb, var(--blue4) 13%, transparent); color: var(--blue4); }
-.tabs span { color: var(--t2); margin-left: auto; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tabs { flex-wrap: wrap; }
+.connection { margin-left: auto; min-width: 0; max-width: min(100%, 260px); }
+.connection button { max-width: 100%; }
 .tools { flex-wrap: wrap; }
 .tools span { min-width: 0; max-width: 100%; }
 .tools span button { white-space: normal; overflow-wrap: anywhere; height: auto; text-align: left; }
@@ -18,13 +20,22 @@
 .content h2 { font-size: 20px; font-weight: 600; color: var(--t1); }
 .item.item { justify-content: flex-start; margin: 0; height: auto; min-width: 0; padding: 8px; text-align: left; gap: 9px; flex: 1; cursor: pointer; font-size: 14px; }
 .content .item { flex: none; width: 100%; }
-.item span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.tree .row .item { background: transparent; color: var(--t1); white-space: normal; height: auto; }
+.tree .row .item[aria-current] { color: var(--blue4); }
+.tree .row:not([data-active=true]):hover { background: var(--bg-3); }
+.item.item span { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+.content .item { white-space: normal; overflow-wrap: anywhere; }
 .item svg { flex: none; color: var(--t2); }
 .item small { margin-left: auto; color: var(--t2); }
 .item, .row { border-radius: 6px; }
 .item:hover { background: var(--bg-3); }
+@container (width > 680px) {
+  .tabs .mobile, .space[data-hidden=true] .tree { display: none; }
+  .space[data-hidden=true] .library { grid-template-columns: minmax(0,1fr); }
+}
 @container (max-width: 680px) {
+  .tabs .desktop, .space[data-folders=true] .content { display: none; }
   .library { grid-template-columns: minmax(0,1fr); }
-  .library[data-detail=true] .tree, .library[data-detail=false] .content { display: none; }
+  .space[data-folders=false] .library[data-detail=true] .tree, .library[data-detail=false] .content { display: none; }
   .tree { border: 0; }
 }

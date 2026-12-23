@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import type { Editor as TiptapEditor } from "@tiptap/react";
 import { Chip } from "@/components/clarity/kit";
 import { DEFINITION_TEXT, DefinitionBody } from "@/components/definitions/DefinitionBody";
 import { DiscoverFinder } from "@/components/discover/DiscoverFinder";
@@ -13,7 +14,7 @@ import { SelectField } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { uploadDashboardImage } from "@/lib/api";
 import { readAreas, type BusinessArea } from "@/lib/areas";
-import { BODY_TEMPLATE, bodyHref, bodyImagePath, isBlankBody } from "@/lib/definitionBody";
+import { bodyHref, bodyImagePath } from "@/lib/definitionBody";
 import { who } from "@/lib/definitions";
 import { KIND_ICON, KIND_WORDS, type DiscoverKind } from "@/lib/discover";
 import { fmtDate, formatCount } from "@/lib/format";
@@ -21,9 +22,20 @@ import { withUniqueKeys } from "@/lib/listKeys";
 import { lineage, savePage, type Page, type PageInput } from "@/lib/pages";
 import { useSearchVisibility } from "@/lib/searchVisibility";
 
+import { Attachments } from "./PageAttachments";
+import { PageTools } from "./PageTools";
 import styles from "./PageEditor.module.css";
 
+import { CitationNames, pageExtensions, PageDocument, readDocument } from "./pageDocument";
+import { PageEmoticons, replaceEmoticons } from "./pageEmoticons";
+
+const PAGE_TEXT = { ...DEFINITION_TEXT, codeBlock: true, extensions:[...pageExtensions, PageEmoticons],
+  headings: [{level:1 as const,label:"Heading 1"}, {level:2 as const,label:"Heading 2"},
+    {level:3 as const,label:"Heading 3"}, {level:4 as const,label:"Heading 4"}],
+};
+export type PageSeed = Pick<Page,"title"|"description"|"body"|"sources">;
 interface PageEditorProps {
+  seed?: PageSeed;
   connectionId: string;
   page?: Page;
   parentId?: string;
@@ -38,7 +50,7 @@ type Asset = Page["related"][number];
 const assetKey = (asset: Asset) => JSON.stringify([asset.kind, asset.id]);
 
 function useDomains(connectionId: string) {
-  const [areas, setAreas] = useState<BusinessArea[]>([]);
+  const [areas, setAreas] = useState<BusinessArea[]>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!connectionId) return;
@@ -48,7 +60,7 @@ function useDomains(connectionId: string) {
     }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [connectionId]);
-  return { areas, failed };
+  return { areas: areas ?? [], failed, loading: !!connectionId && !areas && !failed };
 }
 
 function Property({ label, children }: { label: string; children: ReactNode }) {
@@ -86,7 +98,8 @@ function assetNames(page?: Page) {
   return names;
 }
 
-function AssetList({ assets, names, remove }: {
+function AssetList({ assets, names, remove, details }: {
+  details?: Page["related_details"];
   assets: Asset[];
   names?: Map<string, string>;
   remove?: (index: number) => void;
@@ -94,10 +107,21 @@ function AssetList({ assets, names, remove }: {
   return withUniqueKeys(assets, assetKey).map(([key, asset], index) => {
     const kind = Object.hasOwn(KIND_WORDS, asset.kind) ? asset.kind as DiscoverKind : undefined;
     const label = names?.get(key) || asset.id;
+    const detail = details?.[index];
+    const href = detail?.href;
+    const target = href && href.startsWith("/") && !href.startsWith("//") && !href.includes("\\") ? href : null;
     return (
       <div className={styles.entry} key={key}>
         <Icon name={kind ? KIND_ICON[kind] : "link"} size={14} />
-        <span title={asset.id}>{label}</span>
+        <div className={styles.asset}>
+          {target ? <a href={target}>{label}</a> : <span title={asset.id}>{label}</span>}
+          {detail && <div className={styles.muted}>
+            {detail.description && <div>{detail.description}</div>}
+            {[detail.state,detail.unit,detail.grain && "Key · " + detail.grain,detail.tables].filter(Boolean).join(" · ")}
+            {detail.formula && <details><summary>Metric definition</summary><pre>{detail.formula}</pre>
+              {detail.dimensions && <span>Dimensions · {detail.dimensions}</span>}</details>}
+          </div>}
+        </div>
         <span className={`${styles.muted} aug-fs-sm`}>{kind ? KIND_WORDS[kind][0] : asset.kind}</span>
         {remove && <Remove label={`asset ${label}`} onClick={() => remove(index)} />}
       </div>
@@ -112,7 +136,7 @@ function SourceList({ sources, remove }: { sources: string[]; remove?: (index: n
       <div className={styles.entry} key={key}>
         <Icon name="link" size={14} />
         {link ? (
-          <a href={link.href} target={link.inApp ? undefined : "_blank"} rel="noopener noreferrer">{source}</a>
+          <a href={link.href} target={link.inApp ? undefined : "_blank"} rel="noopener noreferrer">{source.startsWith("/?tab=recents&conn=") && source.includes("&inspect_run=") ? "View original analysis" : source}</a>
         ) : <span>{source}</span>}
         {remove && <Remove label={`source ${source}`} onClick={() => remove(index)} />}
       </div>
@@ -162,30 +186,51 @@ export function PageEditor(props: PageEditorProps) {
   return <Editor key={key} {...props} />;
 }
 
-function Editor({ connectionId, page, parentId, domain, pages, me, onSaved, onCancel }: PageEditorProps) {
+function Editor({ connectionId, seed, page, parentId, domain, pages, me, onSaved, onCancel }: PageEditorProps) {
   const folders = useMemo(() => {
     const index = new Map(pages.filter(p => p.kind === "folder").map(p => [p.id, p]));
     return Array.from(index.values(), folder => ({
       id: folder.id, path: lineage(index, folder.id).map(p => p.title).join(" / "),
     })).sort((a, b) => a.path.localeCompare(b.path));
   }, [pages]);
-  const { areas, failed } = useDomains(connectionId);
+  const { areas, failed, loading } = useDomains(connectionId);
   const access = useSearchVisibility();
   const [draft, setDraft] = useState<PageInput>(() => page ?? {
     kind: "page", title: "", parent_id: parentId ?? "", domain: domain ?? pages.find(p => p.id === parentId)?.domain ?? "",
-    owner: me, synonyms: [], description: "", body: BODY_TEMPLATE, related: [], sources: [], state: "draft",
+    owner: me, synonyms: [], description: "", body: "", related: [], sources: [], state: "draft", ...seed,
   });
+  const edited = useRef<TiptapEditor | null>(null);
+  const [initialDoc] = useState(() => readDocument(page?.editor_doc));
+  const attachments = useRef<HTMLDivElement>(null);
+  const [fileBusy, setFileBusy] = useState(false);
   const [synonym, setSynonym] = useState("");
   const [source, setSource] = useState("");
   const [picking, setPicking] = useState(false);
   const [names, setNames] = useState(() => assetNames(page));
+  const labels = useMemo(() => {
+    const result = new Map<string,string>();
+    for (const asset of draft.related) {
+      const label = names.get(assetKey(asset));
+      if (asset.citation && label) result.set(asset.citation, label);
+    }
+    return result;
+  }, [draft.related,names]);
   const [saving, setSaving] = useState<Page["state"] | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const change = (fields: Partial<Page>) => setDraft(d => ({ ...d, ...fields }));
   const synonyms = addValues(draft.synonyms, synonym, true);
   const sources = addValues(draft.sources, source);
-  const disabled = !draft.title.trim() || !connectionId || !!saving || uploading;
+  const disabled = !draft.title.trim() || !connectionId || !!saving || uploading || fileBusy;
+  function addRef(asset: Asset, title: string, inline = false) {
+    const key = assetKey(asset);
+    const existing = draft.related.find(r => assetKey(r) === key);
+    const citation = existing?.citation || (inline ? crypto.randomUUID().replaceAll("-", "") : "");
+    const ref = citation ? {...asset, citation} : asset;
+    change({ related: existing ? draft.related.map(r => assetKey(r) === key ? ref : r) : [...draft.related, ref] });
+    setNames(new Map(names).set(key, title));
+    return citation;
+  }
 
   async function save(state: Page["state"]) {
     if (disabled) return;
@@ -194,11 +239,15 @@ function Editor({ connectionId, page, parentId, domain, pages, me, onSaved, onCa
     let saved: Page;
     try {
       // A draft can carry a separate published snapshot. Only send the fields being edited.
+      const text = edited.current?.getMarkdown() ?? draft.body;
+      const doc = edited.current ? JSON.stringify(edited.current.getJSON()) : draft.editor_doc;
       saved = await savePage(connectionId, {
         ...(draft.id ? { id: draft.id, revision: draft.revision } : {}),
+        ...(doc ? {editor_doc:doc} : {}),
+        ...(draft.attachments ? {attachments: draft.attachments} : {}),
         kind: draft.kind, parent_id: draft.parent_id, domain: draft.domain, state,
-        title: draft.title.trim(), owner: draft.owner.trim(), description: draft.description.trim(),
-        body: isBlankBody(draft.body) ? "" : draft.body, synonyms, sources, related: draft.related,
+        title: draft.title.trim(), owner: draft.owner.trim(), description: replaceEmoticons(draft.description.trim()),
+        body: text.trim() ? text : "", synonyms, sources, related: draft.related,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save this page. Try again.");
@@ -243,6 +292,18 @@ function Editor({ connectionId, page, parentId, domain, pages, me, onSaved, onCa
         </header>
 
         <div inert={!!saving}>
+          <div className={styles.editor}>
+            <CitationNames.Provider value={labels}>
+            <RichText initialDoc={initialDoc} kind={PAGE_TEXT} label="Page body"
+              pageTools={editor => <PageTools editor={editor} conn={connectionId} cite={(ref,title)=>addRef(ref,title,true)}
+                attach={() => {
+                  attachments.current?.scrollIntoView({block:"center"});
+                  attachments.current?.querySelector<HTMLButtonElement>("[data-upload]")?.focus({preventScroll:true});
+                }}/>} value={draft.body} onDocumentChange={editor => { edited.current = editor; }}
+              onImage={connectionId ? keepImage : undefined} minHeight={300} />
+            </CitationNames.Provider>
+          </div>
+
           <dl className={styles.properties}>
             <Property label="Folder">
               <SelectField aria-label="Folder" className={styles.field} value={draft.parent_id}
@@ -257,7 +318,7 @@ function Editor({ connectionId, page, parentId, domain, pages, me, onSaved, onCa
             <Property label="Domain">
               <SelectField aria-label="Domain" className={styles.field} value={draft.domain} onChange={e => change({ domain: e.target.value })}>
                 <option value="">No domain</option>
-                {draft.domain && !areas.some(a => a.id === draft.domain) && <option value={draft.domain}>{draft.domain}</option>}
+                {draft.domain && !areas.some(a => a.id === draft.domain) && <option value={draft.domain}>{loading ? "Loading domain…" : draft.domain}</option>}
                 {areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
               </SelectField>
               {failed && <span className={styles.muted} role="status">Could not load domains.</span>}
@@ -273,16 +334,19 @@ function Editor({ connectionId, page, parentId, domain, pages, me, onSaved, onCa
               </div>
             </Property>
             <Property label="Description">
-              <Textarea aria-label="Description" rows={2} placeholder="Add a short description" maxLength={10000} value={draft.description}
-                onChange={e => change({ description: e.target.value })} />
+              <Textarea aria-label="Description" onBlur={e=>change({description:replaceEmoticons(e.target.value)})} rows={2} placeholder="Add a short description" maxLength={10000} value={draft.description}
+                onChange={e => {
+                  const {value,selectionStart} = e.target;
+                  const atEnd = selectionStart === value.length && !(e.nativeEvent as InputEvent).isComposing;
+                  change({ description: atEnd ? replaceEmoticons(value) : value });
+                }} />
             </Property>
           </dl>
 
-          <div className={styles.editor}>
-            <RichText kind={DEFINITION_TEXT} label="Page body" value={draft.body} onChange={body => change({ body })}
-              onImage={connectionId ? keepImage : undefined} placeholder="Write here…" minHeight={240} />
+          <div ref={attachments}>
+            <Attachments connection={connectionId} page={page} files={draft.attachments ?? []} busy={setFileBusy}
+              update={files=>change({attachments:files})} addInternal={(id,title)=>addRef({kind:"document",id},title)}/>
           </div>
-
           <div className={styles.references}>
             <section>
               <h2 className="aug-fs-chrome">Related assets</h2>
@@ -294,8 +358,7 @@ function Editor({ connectionId, page, parentId, domain, pages, me, onSaved, onCa
                     taken={item => (!!item.connection_id && item.connection_id !== connectionId)
                       || draft.related.some(a => a.kind === item.kind && a.id === item.id)}
                     onPick={item => {
-                      change({ related: [...draft.related, { kind: item.kind, id: item.id }] });
-                      setNames(new Map(names).set(assetKey(item), item.name));
+                      addRef({kind:item.kind,id:item.id},item.name);
                       setPicking(false);
                     }} />
                 ) : (
@@ -321,7 +384,17 @@ export function PageReader({ connectionId, page }: { connectionId: string; page:
 }
 
 function Reader({ connectionId, page }: { connectionId: string; page: Page }) {
-  const { areas } = useDomains(connectionId);
+  const { areas, loading } = useDomains(connectionId);
+  const doc = useMemo(() => readDocument(page.editor_doc),[page.editor_doc]);
+  const resolve = (token:string) => {
+    const index = page.related.findIndex(r => r.citation === token);
+    const title = page.related_names?.[index], detail = page.related_details?.[index];
+    if (!title || !detail) return <span className={styles.muted}>[Unavailable asset]</span>;
+    const link = detail.href;
+    return link?.startsWith("/") && !link.startsWith("//") && !link.includes("\\")
+      ? <a className={styles.citation} title={detail.description || detail.formula} href={link}>{title}</a>
+      : <span>{title}</span>;
+  };
   const published = page.state === "published";
   return (
     <article className={styles.page}>
@@ -329,28 +402,31 @@ function Reader({ connectionId, page }: { connectionId: string; page: Page }) {
         <header className={styles.header}>
           <div className={styles.heading}>
             <h1 className="aug-fs-h1">{page.title}</h1>
+          </div>
+        </header>
+        {(doc || page.body) && <div className={styles.body}>
+          {doc ? <PageDocument doc={doc} resolve={resolve}/> : <DefinitionBody text={page.body} citation={resolve}/>}
+        </div>}
+        <Attachments connection={connectionId} page={page} files={page.attachments ?? []}/>
+        {(!!page.related.length || !!page.sources.length) && (
+          <div className={styles.references}>
+            {!!page.related.length && <section><h2 className="aug-fs-chrome">Related assets</h2><AssetList assets={page.related} names={assetNames(page)} details={page.related_details} /></section>}
+            {!!page.sources.length && <section><h2 className="aug-fs-chrome">Sources</h2><SourceList sources={page.sources} /></section>}
+          </div>
+        )}
             <div className={`${styles.context} aug-fs-sm`}>
               <Chip tone={published ? "up" : "amber"}>{published ? "Published" : "Draft"}</Chip>
               <span>Revision {formatCount(page.revision)}</span>
               {page.updated_at && <time dateTime={page.updated_at}>Updated {fmtDate(page.updated_at, "day")}</time>}
             </div>
-          </div>
-        </header>
         <dl className={styles.properties}>
-          <Property label="Domain">{areas.find(a => a.id === page.domain)?.name || page.domain || "No domain"}</Property>
+          <Property label="Domain">{!page.domain ? "No domain" : loading ? "Loading domain…" : areas.find(a => a.id === page.domain)?.name || page.domain}</Property>
           <Property label="Owner">{who(page.owner) || "Unassigned"}</Property>
           {!!page.synonyms.length && (
             <Property label="Synonyms"><div className={styles.tags}><Synonyms values={page.synonyms} /></div></Property>
           )}
           {page.description && <Property label="Description"><span className={styles.description}>{page.description}</span></Property>}
         </dl>
-        {page.body && <div className={styles.body}><DefinitionBody text={page.body} /></div>}
-        {(!!page.related.length || !!page.sources.length) && (
-          <div className={styles.references}>
-            {!!page.related.length && <section><h2 className="aug-fs-chrome">Related assets</h2><AssetList assets={page.related} names={assetNames(page)} /></section>}
-            {!!page.sources.length && <section><h2 className="aug-fs-chrome">Sources</h2><SourceList sources={page.sources} /></section>}
-          </div>
-        )}
       </div>
     </article>
   );

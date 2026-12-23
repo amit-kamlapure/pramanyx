@@ -360,9 +360,16 @@ def get_alerts(
     conn_id: Optional[str] = None,
     limit: int = 100,
     unacknowledged_only: bool = False,
+    *,
+    visible_connections: set[str] | None = None,
 ) -> list[MonitorAlert]:
     clauses = []
     params: list = []
+    if visible_connections is not None:
+        if not visible_connections:
+            return []
+        clauses.append("conn_id IN (" + ",".join("?" for _ in visible_connections) + ")")
+        params.extend(sorted(visible_connections))
     if monitor_id:
         clauses.append("monitor_id = ?"); params.append(monitor_id)
     if conn_id:
@@ -375,7 +382,7 @@ def get_alerts(
         conn = _connect()
         try:
             rows = conn.execute(
-                f"SELECT * FROM monitor_alerts {where} ORDER BY triggered_at DESC LIMIT ?",
+                f"SELECT * FROM monitor_alerts {where} ORDER BY triggered_at DESC, id DESC LIMIT ?",
                 [*params, limit],
             ).fetchall()
             return [_row_to_alert(r) for r in rows]

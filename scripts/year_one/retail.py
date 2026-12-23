@@ -101,6 +101,7 @@ def regional(p):
     p.reload()
     expect(picker).to_contain_text(name, timeout=18000)
     text(p, "Discover").click()
+    p.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     p.get_by_label("Search Discover").fill("Board • Freight")
     expect(
         text(p, "Current workspace · Access checked for this search")
@@ -219,6 +220,7 @@ def canvas(page, source, *, clone=False, discover=False):
     title, metric, amount, table = BOARDS[source]
     if discover:
         page.get_by_role("link", name="Discover", exact=True).click()
+        page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
         page.get_by_label("Search Discover").fill(title)
         text(page, "Every workspace").click()
         expect(
@@ -433,32 +435,37 @@ def pressure(p, capture):
                 for i, tab in enumerate(pages):
                     dest = "Catalog" if (i + direction) % 2 else "Settings"
                     tab.get_by_role("link", name=dest, exact=True).click()
+                dispatched = time.monotonic() - start
+                p.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
                 expect(p.get_by_test_id("discover-kinds")).to_be_visible(timeout=30000)
                 observer = time.monotonic() - start
                 for i, tab in enumerate(pages):
                     expect(
                         text(tab, "Catalogs" if (i + direction) % 2 else "Organization")
                     ).to_be_visible(timeout=30000)
-                timings.append((observer, time.monotonic() - start))
+                timings.append((observer, time.monotonic() - start, dispatched))
+                if n == 4 and direction == 1:
+                    capture(p, "peak")
                 for tab in [p, *pages]:
                     tab.get_by_role("link", name="Home", exact=True).click()
                 for tab in [p, *pages]:
                     expect(text(tab, "Recent work")).to_be_visible(timeout=30000)
             phases.append(
                 f"{n} reads + observer "
-                + "/".join(f"{a:.2f}s of {b:.2f}s" for a, b in timings)
+                + " / ".join(
+                    f"{a:.2f}s of {b:.2f}s ({dispatch:.2f}s dispatch)"
+                    for a, b, dispatch in timings
+                )
             )
             if ceiling is None and all(t[0] > 3 for t in timings):
                 ceiling = n
-            if n == 4:
-                capture(p, "peak")
         limit = (
             f"first two observer waves over 3 s at {ceiling}"
             if ceiling
             else "no sustained 3 s observer breach through four"
         )
         return (
-            "pass",
+            "fail" if ceiling is not None else "pass",
             "Interleaved Discover vs Catalog/Settings, two waves per level. "
             + limit
             + ". "

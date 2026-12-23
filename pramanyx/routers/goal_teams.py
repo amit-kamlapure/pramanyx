@@ -27,10 +27,11 @@ from pramanyx.kernel.metering import BudgetExceeded
 from pramanyx.agent import goal_team, team_metrics, team_inference
 from pramanyx.db import admission
 from pramanyx.evals import store, benchmark_history
-from pramanyx.rbac import Permission
+from pramanyx.rbac import Permission, directory
 from pramanyx.rbac.deps import gate_permission
 from pramanyx.secretvault import encrypt_secret, decrypt_secret, is_encrypted
-from pramanyx.security.authz import connection_owner_guard
+from pramanyx.rbac.resolver import has_permission
+from pramanyx.security.authz import connection_owner_guard, get_principal
 from pramanyx.security.exposure import on_this_machine
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,10 @@ def storage():
         db.execute(
             "CREATE INDEX IF NOT EXISTS cw_goal_owner ON coworker_goals(owner,started)"
         )
+        db.execute("""CREATE TABLE IF NOT EXISTS coworker_rosters(
+        audience TEXT NOT NULL, owner TEXT NOT NULL, id TEXT PRIMARY KEY,
+        created DOUBLE PRECISION NOT NULL, record TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS cw_roster_scope ON coworker_rosters(audience,created)")
         db.commit()
         yield db
         db.commit()
@@ -84,7 +89,16 @@ def access(connection_id: str, request: Request, response: Response):
             403, "Personal inference is available only on this computer."
         )
     owner = digest([identity, connection_id])
+    principal = get_principal(request)
+    org, workspace, person, policy = identity
+    member = directory.person(org, person) if person.startswith("user:") else None
+    team = member.team if member and member.active else ""
     return dict(
+        can_save=principal is None or has_permission(principal, Permission.RESOURCE_WRITE),
+        org=org,
+        person=person,
+        team=team,
+        audience=digest([org, workspace, policy, connection_id, team]) if team else "",
         owner=owner,
         connection=connection_id,
         name=name,
@@ -154,6 +168,7 @@ def mutate(ctx, rid, change):
 @router.get("")
 def home(ctx=Depends(access)):
     with storage() as db:
+        teams = roster_list(db, ctx)
         recent = []
         for row in db.execute(
             "SELECT record FROM coworker_goals WHERE owner=? ORDER BY started DESC LIMIT 25",
@@ -170,8 +185,92 @@ def home(ctx=Depends(access)):
         **{k: ctx[k] for k in ("name", "model", "connection", "revision")},
         "catalog": goal_team.public_catalog(ctx["catalog"]),
         "recent": recent,
+        "teams": teams,
+        "department": ctx["team"],
+        "can_save": ctx["can_save"],
         "capacity": admission.team_capacity(ctx["connection"]),
     }
+
+
+class SaveTeam(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    department: str = ""
+
+
+def roster_list(db, ctx, team_id=None):
+    """An empty department never falls back to a shared local operator."""
+    rows = db.execute(
+        """SELECT id,owner,audience,record FROM coworker_rosters
+           WHERE (audience=? OR (audience=? AND audience<>'')) AND (?='' OR id=?)
+           ORDER BY created DESC LIMIT 100""",
+        (ctx["owner"], ctx["audience"], team_id or "", team_id or ""),
+    )
+    result = []
+    for identifier, owner, audience, record in rows:
+        if not is_encrypted(record) or not (content := decrypt_secret(record)):
+            continue
+        plan = json.loads(content)
+        shared = audience != owner
+        if shared:
+            author = directory.person(ctx["org"], plan["creator"])
+            if not author or not author.active or author.team != ctx["team"]:
+                continue
+        if team_id:
+            if plan["revision"] != ctx["revision"]:
+                raise HTTPException(409, "Metrics changed. Review a new plan before saving this team again.")
+            return plan
+        result.append(dict(id=identifier, name=plan["name"], mine=owner == ctx["owner"],
+                           shared=shared, stale=plan["revision"] != ctx["revision"]))
+    if team_id:
+        raise HTTPException(404, "Team unavailable.")
+    return result
+
+
+@router.post("/{rid}/save-team", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
+def save_team(rid: str, body: SaveTeam, ctx=Depends(access)):
+    if body.department and body.department != ctx["team"]:
+        raise HTTPException(409, "Department changed. Refresh before sharing.")
+    with storage() as db:
+        _, run = get(db, ctx, rid)
+        if run["state"] not in ("planned", "complete") or not 2 <= len(run["tasks"]) <= 4:
+            raise HTTPException(409, "Choose a reviewed plan or completed team.")
+        # Persist only the approved assignments. Never copy results, SQL, usage or approvals.
+        plan = {k: run[k] for k in ("goal", "mode", "revision", "request_limit")}
+        plan.update(name=body.name, creator=ctx["person"], tasks=[
+            {k: t[k] for k in ("role", "brief", "reading", "label", "revision")}
+            for t in run["tasks"]
+        ])
+        audience = ctx["audience"] if body.department else ctx["owner"]
+        db.execute("INSERT INTO coworker_rosters VALUES(?,?,?,?,?)",
+                   (audience, ctx["owner"], uuid.uuid4().hex, time.time(), pack(plan)))
+        return roster_list(db, ctx)
+
+
+@router.post("/teams/{team_id}/remove", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
+def remove_team(team_id: str, ctx=Depends(access)):
+    with storage() as db:
+        removed = db.execute("DELETE FROM coworker_rosters WHERE id=? AND owner=?", (team_id, ctx["owner"]))
+        if removed.rowcount != 1:
+            raise HTTPException(404, "Team unavailable.")
+        return roster_list(db, ctx)
+
+
+@router.post("/teams/{team_id}/reuse")
+def reuse_team(team_id: str, ctx=Depends(access)):
+    require_binding(ctx, ctx["model"])
+    with storage() as db:
+        team = roster_list(db, ctx, team_id)
+        run = dict(
+            id=uuid.uuid4().hex, team=team["name"], goal=team["goal"], mode=team["mode"],
+            model=ctx["model"], revision=ctx["revision"], connection=ctx["connection"],
+            request_limit=team["request_limit"], started=time.time(), parent="", state="planned",
+            tasks=[dict(t, state="pending") for t in team["tasks"]], planning=None,
+            review={"state": "pending"}, lead={"state": "pending"},
+        )
+        db.execute("INSERT INTO coworker_goals VALUES(?,?,?,0,?)",
+                   (ctx["owner"], run["id"], run["started"], pack(run)))
+        return run
 
 
 class Launch(BaseModel):

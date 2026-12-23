@@ -5,6 +5,9 @@ Business Fabric is the common way to connect records, changes and permissions ac
 It should let someone ask “Why did we flag this customer on Monday, and why is the flag gone today?”
 and get both answers, with evidence, from Coworker, Ask or Data Canvas.
 
+See the [OpenWorkspace design review](OPENWORKSPACE_REVIEW.md) for a proposed
+retail workflow linking a Page citation to a mission decision.
+
 ## Local P0 workflows
 
 | Where | What to try | Boundary |
@@ -64,6 +67,12 @@ reads and uses the reference model for uncertain inputs. A drift stop requires r
 before another release.
 
 ## Repeat the UI checks
+
+To verify MCP discovery separately, run
+`python scripts/verify_mcp_ui.py ../review/mcp --isolated-demo --port 3230`
+from this checkout with a disposable same-machine UI and API. The test uses
+the repository's local fixture, checks that two tools require an explicit grant,
+disables the server, reloads and removes the temporary entry. It invokes no tools.
 
 Use a disposable [year-one](YEAR_ONE.md) installation with the two retail samples, original
 control canvases, All tools, local development workers, schedulers disabled and Playwright

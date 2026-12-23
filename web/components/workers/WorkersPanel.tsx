@@ -346,10 +346,10 @@ function Queue({ connection, connectionName, busy, setBusy, onExpired }: {
           await request(url + "/jobs/" + current.id + "/control", { command, revision: current.revision });
         })} />}
       {board.local_workers != null && current?.status === "Succeeded" && current.grant && !current.withheld &&
-        <ScaleTrial key={current.id} url={url + "/jobs/" + current.id + "/scale"}
+        <ScaleTrial key={`scale-${current.id}`} url={url + "/jobs/" + current.id + "/scale"}
           source={[connectionName, board.plans.find(p => p.id === current.spec.plan)?.label, current.id.slice(0, 6)].join(" · ")} />}
       {current?.status === "Succeeded" && !current.withheld &&
-        <WorkflowStudio key={current.id} connection={connection} url={url + "/jobs/" + current.id + "/studio"} />}
+        <WorkflowStudio key={`studio-${current.id}`} connection={connection} url={url + "/jobs/" + current.id + "/studio"} />}
     </>}
   </>;
 }

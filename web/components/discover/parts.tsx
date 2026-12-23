@@ -67,6 +67,9 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
   const homes = item.workspaces?.length ? `in ${item.workspaces.join(", ")}` : "";
   const cite = item.citation;
   const line = [secondLine(item, !cite && (many || !!item.workspaces)), also, !cite && homes].filter(Boolean).join(" · ");
+  // For title and synonym matches the curated summary is more useful than a partial table.
+  // The full source excerpt remains in the citation.
+  const preview = item.detail?.page_id && line && !item.matched?.includes("document text") ? "" : cite?.excerpt;
   const source = cite ? [KIND_WORDS[cite.kind][0], item.connection_name, homes,
     cite.chunk_index != null ? `Passage ${formatCount(cite.chunk_index + 1)}` : "",
     cite.updated_at && formatTimestamp(cite.updated_at)].filter(Boolean).join(" · ") : "";
@@ -77,8 +80,8 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
         <span className="k" style={tone ? { color: tone } : undefined}><Icon name={KIND_ICON[item.kind]} size={15} /></span>
         <span className="main">
           <span className="n aug-fs-chrome">{item.name}</span>
-          {line && !cite?.excerpt && <span className="d aug-fs-sm">{line}</span>}
-          {cite?.excerpt && <span className="aug-fs-sm" style={{ overflowWrap: "anywhere" }}>“{cite.excerpt}”</span>}
+          {line && !preview && <span className="d aug-fs-sm">{line}</span>}
+          {preview && <span className="aug-fs-sm" style={{ overflowWrap: "anywhere" }}>“{preview}”</span>}
           {cite && <span className="aug-fs-xs" style={{ ...MUTED, overflowWrap: "anywhere" }}>{source}</span>}
         </span>
         <span className="meta aug-fs-xs">

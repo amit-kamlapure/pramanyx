@@ -16,6 +16,7 @@
  * panel under this one (`OwnersPanel`); a link there is announced, and the figure and "Owners to link" follow it.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { scheduleRead } from "@/lib/scheduleRead";
 import {
   getCapabilities,
   getEffectiveSettings,
@@ -160,13 +161,13 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
     }
   }, [scope, workspaceId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => scheduleRead(() => { void load(); }), [load]);
 
-  useEffect(() => {
+  useEffect(() => scheduleRead(() => {
     getCapabilities()
       .then(c => setMultiTenant(!!c.multi_tenant))
       .catch(() => setMultiTenant(false));   // unknown ⇒ hide, never offer a dead control
-  }, []);
+  }), []);
 
   const readOwners = useCallback(() => {
     listOwners()
@@ -174,9 +175,9 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
       .catch(() => setOwnersFailed(true));
   }, []);
   useEffect(() => {
-    readOwners();
+    const cancel = scheduleRead(readOwners);
     window.addEventListener(OWNERS_CHANGED, readOwners);
-    return () => window.removeEventListener(OWNERS_CHANGED, readOwners);
+    return () => { cancel(); window.removeEventListener(OWNERS_CHANGED, readOwners); };
   }, [readOwners]);
 
   const save = async () => {

@@ -50,6 +50,26 @@ def test_recent_claims_empty_scope_returns_empty():
     assert F.recent(conn, [], limit=50) == []
 
 
+def test_sparse_history_only_reads_matching_investigations_and_stops_at_limit(monkeypatch):
+    conn = _conn()
+    _book(conn, "invA", ("a", "2026-06-01T00:00:00Z"))
+    _book(conn, "invAB", ("outside", "2026-06-02T00:00:00Z"))
+    _book(conn, "invB", ("b", "2026-05-01T00:00:00Z"))
+    calls = []
+    read = F.of_investigation
+
+    def counted(cid, inv):
+        calls.append(inv)
+        return read(cid, inv)
+
+    monkeypatch.setattr(F, "of_investigation", counted)
+    ids = ["inv", *[f"empty_{i}" for i in range(140)], "invA", "invB"]
+    assert [c.statement.text for c in F.recent(conn, ids, limit=1)] == ["a"]
+    assert calls == ["invA"]
+    assert [c.statement.text for c in F.recent(conn, ids)] == ["a", "b"]
+    assert calls == ["invA", "invA", "invB"]
+
+
 def test_recent_claims_unknown_ids_returns_empty():
     conn = _conn()
     _book(conn, "invA", ("a", "2026-06-01T00:00:00Z"))

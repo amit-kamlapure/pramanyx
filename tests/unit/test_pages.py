@@ -97,6 +97,8 @@ def test_publish_edit_publish_delete_and_discover(api):
         hit, = result.json()["items"]
         assert hit["name"] == "Guide" and hit["area"] == "sales" and "body" not in hit
         assert hit["detail"]["page_id"] == page["id"]
+        if query == "stockroom":
+            assert hit["matched"] == ["a synonym"]
         assert hit["href"] == "/?tab=documents&conn=c1&page_id=" + page["id"]
         assert "Secret" not in result.text and "classified" not in result.text
         assert not result.json()["said"]
@@ -223,3 +225,101 @@ def test_registered_pages_use_app_auth_without_starting_server(monkeypatch):
     client = TestClient(app)
     for method, url in (("GET", ROOT), ("POST", ROOT), ("PUT", ROOT + "/id"), ("DELETE", ROOT + "/id?revision=1")):
         assert client.request(method, url).status_code == 401
+
+
+def test_page_search_quotes_readable_text_and_keeps_column_names(api):
+    body = "## Retention\n\n| Field | Meaning |\n| --- | --- |\n| user\\_id | **Repeat buyers** |"
+    create(api, title="Guide", domain="sales", body=body, state="published")
+    for q in ("retention", "buyers"):
+        result = api.get("/discover/search", params={"kind": "document", "connection_id": "c1", "q": q})
+        hit, = result.json()["items"]
+        assert hit["citation"]["excerpt"] == "Retention Field Meaning user_id Repeat buyers"
+    assert api.get(ROOT).json()["pages"][0]["body"] == body
+
+
+def test_files_follow_the_visible_revision_and_never_leak_through_library(api):
+    upload = {"name": "freight.csv", "content": "YSwxCg=="}
+    ext = {"name": "Guide", "url": "https://example.com/guide"}
+    draft = create(api, attachments=[upload, ext])
+    first = draft["attachments"][0]
+    assert first["size"] == 4 and not first["content"]
+    assert upload["content"] not in api.get(ROOT).text
+    url = path(draft) + "/files/" + first["id"]
+    assert api.get(url + "?revision=1", headers=BO).status_code == 404
+    assert api.get(url + "?revision=1").content == b"a,1\n"
+    assert api.post(ROOT, json={"kind": "page", "title": "Copy", "attachments": [first]}).status_code == 422
+    live = edit(api, draft, state="published")
+    result = api.get(url + "?revision=2", headers=BO)
+    assert result.content == b"a,1\n" and "attachment" in result.headers["content-disposition"]
+    assert api.get(url + "?revision=2&workspace_id=limited").status_code == 403
+    private = edit(api, live, attachments=[], state="draft")
+    assert api.get(url + "?revision=3").status_code == 404
+    assert api.get(url + "?revision=2", headers=BO).status_code == 200
+    edit(api, private, state="published")
+    assert api.get(url + "?revision=2").status_code == 404
+
+
+@pytest.mark.parametrize("bad", [{"name": "x", "url": "javascript:alert(1)"},
+                                 {"name": "../a.txt", "content": "YQ=="}, {"name": "x.html", "content": "YQ=="},
+                                 {"name": "a.csv", "content": "bad++"}, {"name": "a.csv", "id": "unknown"}])
+def test_bad_page_attachment(api, bad):
+    assert api.post(ROOT, json={"kind": "page", "title": "X", "attachments": [bad]}).status_code == 422
+
+
+def test_inline_entity_reference_respects_current_profile(api, monkeypatch):
+    from types import SimpleNamespace
+
+    enabled = {"documents", "discover", "ontology"}
+    monkeypatch.setattr(profiles, "allowed_tools", lambda req, ws: enabled)
+    entity = SimpleNamespace(display_name="Restricted orders", description="Order details",
+                             source_tables=["private_table"], identity_key="order_id")
+    graph = SimpleNamespace(schema_name="sales", entities={"order": entity})
+    monkeypatch.setattr("pramanyx.routers.ontology.served_ontology_graph", lambda *_: graph)
+    ref = dict(kind="entity", id="sales/order", citation="a" * 32)
+    page = create(api, related=[ref], state="published")
+    assert page["related_details"][0]["tables"] == "private_table"
+    enabled.remove("ontology")
+    restricted = api.get(ROOT, headers=BO).json()["pages"][0]
+    assert not restricted["related_details"] and not restricted["related"] and not restricted["related_names"]
+    assert "private_table" not in str(restricted)
+    assert api.post(ROOT, json={"kind": "page", "title": "Test", "related": [ref]}).status_code == 422
+
+
+def test_page_rich_document_is_authoritative_and_revision_scoped(api):
+    import json
+
+    doc = {"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"Margin","marks":[{"type":"underline"}]},
+        {"type":"pageCitation","attrs":{"token":"a"*32}}
+    ]}]}
+    data = json.dumps(doc)
+    page = create(api, editor_doc=data, body="unrelated content",state="published")
+    assert page["body"] == "Margin"
+    assert page["editor_doc"] == data
+    draft = edit(api, page, state="draft", editor_doc=data.replace("Margin","Cost"))
+    assert draft["body"] == "Cost"
+    public = api.get(ROOT, headers=BO).json()["pages"][0]
+    assert public["body"] == "Margin" and public["editor_doc"] == data
+    for bad in ("invalid",data.replace("paragraph","iframe"),data.replace("a"*32,"other")):
+        assert api.put(path(draft), json={**draft,"editor_doc":bad}).status_code == 422
+    assert edit(api, draft, editor_doc="", body="Plain")["body"] == "Plain"
+
+
+def test_rich_table_sizes_and_text_shape():
+    import json
+
+    from pramanyx.knowledge.page_rich import page_text
+
+    paragraph = {"type": "paragraph", "content": [{"type": "text", "text": "Revenue"}]}
+    cell = {"type": "tableHeader", "attrs": {"colwidth": [120]}, "content": [paragraph]}
+    row = {"type": "tableRow", "content": [cell]}
+    doc = {"type": "doc", "content": [{"type": "table", "content": [row]}]}
+    assert page_text(json.dumps(doc)) == "Revenue"
+    for widths in ([0, 120], [5000], ["wide"], [False]):
+        cell["attrs"]["colwidth"] = widths
+        with pytest.raises(ValueError, match="column widths"):
+            page_text(json.dumps(doc))
+    cell["attrs"]["colwidth"] = None
+    paragraph["text"] = "Hidden"
+    with pytest.raises(ValueError, match="Unexpected page text"):
+        page_text(json.dumps(doc))

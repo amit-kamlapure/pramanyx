@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { useSearchVisibility } from "@/lib/searchVisibility";
 import { KIND_ICON, KIND_WORDS, readDiscoverSearch, type DiscoverItem } from "@/lib/discover";
 
-export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, connectionId = "", note, testId = "discover-finder" }: {
+export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, connectionId = "", kind, note, testId = "discover-finder" }: {
   /** The search box's name, as a reader of the page hears it. */
   label: string;
   placeholder: string;
@@ -22,6 +22,7 @@ export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, con
   /** What is already there, left out of what is found. */
   taken?: (item: DiscoverItem) => boolean;
   connectionId?: string;
+  kind?: DiscoverItem["kind"];
   /** What a found thing says beside its kind, when the place picking it has something to add ("in Returns"). */
   note?: (item: DiscoverItem) => string;
   testId?: string;
@@ -29,20 +30,20 @@ export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, con
   const [q, setQ] = useState("");
   const access = useSearchVisibility();
   const search = access.can("discover") && !access.blocked(q) && q.trim() ? q : "";
-  const scope = JSON.stringify([access.key, connectionId, search]);
+  const scope = JSON.stringify([access.key, connectionId, search, kind]);
   const [result, setFound] = useState<{ scope: string; items: DiscoverItem[] } | null>(null);
   const found = result?.scope === scope ? result.items : null;
   useEffect(() => {
     if (!search) return;
     let alive = true;
     const t = window.setTimeout(() => {
-      readDiscoverSearch({ q: search, connectionId, limit: 8 }).then((r) => { if (alive) setFound({ scope, items: r.items }); })
+      readDiscoverSearch({ q: search, connectionId, kind, limit: 8 }).then((r) => { if (alive) setFound({ scope, items: r.items }); })
         .catch(() => { if (alive) setFound({ scope, items: [] }); });
     }, 250);
     return () => { alive = false; window.clearTimeout(t); };
-  }, [search, connectionId, scope]);
+  }, [search, connectionId, scope, kind]);
   if (!access.can("discover")) return null;
-  const shown = (found ?? []).filter((i) => access.item(i) && !taken?.(i));
+  const shown = (found ?? []).filter((i) => (!kind || kind === i.kind) && access.item(i) && !taken?.(i));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 640 }} data-testid={testId}>
       <Input bespoke autoFocus aria-label={label} placeholder={access.blocked(placeholder) ? "Search by name or meaning" : placeholder}

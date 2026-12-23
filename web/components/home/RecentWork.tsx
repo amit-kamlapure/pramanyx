@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { DiscoverHost } from "@/components/discover/host";
 import { openInApp } from "@/lib/addressOnce";
 import { useSearchVisibility } from "@/lib/searchVisibility";
+import { scheduleRead } from "@/lib/scheduleRead";
 import { Card, Empty } from "@/components/clarity/kit";
 import { inPlace, ItemRow, Said } from "@/components/discover/parts";
 import { Icon } from "@/components/ui/icon";
@@ -73,16 +74,14 @@ function RecentList({ runs, workspaceId, onOpenRun, access, isPinned }: RecentPr
   const [kinds] = useState(() => KINDS.filter(access.kind));
   const [items, setItems] = useState<DiscoverItem[] | null>(null);
   const [unread, setUnread] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    Promise.allSettled(kinds.map(kind => readDiscoverItems({ kind, sort: "recent", limit: PER_KIND, workspaceId })))
+  useEffect(() => scheduleRead(signal => {
+    Promise.allSettled(kinds.map(kind => readDiscoverItems({ kind, sort: "recent", limit: PER_KIND, workspaceId }, signal)))
       .then(got => {
-        if (!live) return;
+        if (signal.aborted) return;
         setItems(got.flatMap((g, i) => g.status === "fulfilled" ? g.value.items.filter(item => item.kind === kinds[i]) : []));
         setUnread(kinds.filter((_, i) => got[i].status === "rejected"));
       });
-    return () => { live = false; };
-  }, [workspaceId, kinds]);
+  }), [workspaceId, kinds]);
 
   // Keep the latest visible and retain every older link. Never fold across sources or canvases.
   const repeats = new Map<string, RecentRun[]>();

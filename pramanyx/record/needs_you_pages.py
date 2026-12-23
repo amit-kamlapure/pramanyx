@@ -190,11 +190,12 @@ def _load_sources() -> None:
                 raise
 
 
-_KEPT = KeptReading("needs-you.pages", 60)
+_KEPT = KeptReading("needs-you.pages", 60, include_visits=False)
 
 
 def page_rows(scope) -> tuple[list[dict], list[str]]:
     """Every page source's rows for the connections in view, and the sources that could not be read."""
+    from pramanyx.discover.items import reading_key
     _load_sources()
     allowed = set(scope.connections)
 
@@ -215,8 +216,7 @@ def page_rows(scope) -> tuple[list[dict], list[str]]:
                 rows.append({**r, "source": s.source, "page": s.page, "kind_words": s.words})
         return rows, failed
 
-    key = (getattr(scope, "person", ""), tuple(sorted(allowed)), bool(getattr(scope, "curator", False)))
-    (rows, failed), _said = _KEPT.read(key, make)
+    (rows, failed), _said = _KEPT.read(reading_key(scope), make)
     return rows, failed
 
 

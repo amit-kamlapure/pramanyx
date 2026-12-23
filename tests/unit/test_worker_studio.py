@@ -154,3 +154,33 @@ def test_saved_canvas_rechecks_scope(call):
         canvas_receipt({**AUTH, "org": "other"}, TOOLS, args)
     with pytest.raises(HTTPException):
         canvas_receipt(AUTH, {"dashboards"}, args)
+
+
+def test_improvement_is_tested_without_replacing_the_active_rule(call, monkeypatch):
+    from pramanyx.agent import team_inference
+
+    sent = []
+
+    def propose(system, prompt, schema, expected):
+        sent.append(prompt)
+        return schema(method="maximum", direction="above", limit="90"), {}
+
+    monkeypatch.setattr(team_inference, "ask", propose)
+    monkeypatch.setattr(team_inference, "model", lambda: "test/model")
+    call("generate", goal="Flag any above 50")
+    change = dict(author="coworker", version=1, goal="Raise the threshold to 90", model="test/model")
+    with pytest.raises(HTTPException, match="tested rule"):
+        call("improve", **change)
+    assert not sent
+    call("test", version=1)
+    call("activate", version=1)
+    state = call("improve", **change)
+    assert sent == [dict(goal=change["goal"], instructions="",
+                         prior_rule=dict(method="maximum", direction="above", limit="50"))]
+    original, candidate = state["versions"]
+    assert original["test"]["flagged"] and not candidate["test"]["flagged"]
+    assert state["active"] == 1 and candidate["based_on"] == 1
+    with pytest.raises(HTTPException, match="unchanged"):
+        call("improve", **{**change, "version": 2})
+    assert call("activate", version=2)["active"] == 2
+    assert call("rollback", version=1)["active"] == 1

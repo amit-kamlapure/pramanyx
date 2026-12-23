@@ -10,7 +10,7 @@
  * in a pop-up, and only one its reader would draw is taken.
  */
 import { useEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { EditorContent, Node as EditorNode, mergeAttributes, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import { EditorContent, Node as EditorNode, mergeAttributes, useEditor, useEditorState, type Editor, type JSONContent, type Extensions } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
@@ -33,6 +33,8 @@ export interface RichTextKind {
   table: boolean;
   /** Inline code, quotes and rules. */
   code: boolean;
+  codeBlock?: boolean;
+  extensions?: Extensions;
   quote: boolean;
   rule: boolean;
   /** The link a place may carry, as its reader would draw it — or null for one it would not; no function, no links. */
@@ -70,15 +72,16 @@ export function richTextExtensions(kind: RichTextKind, placeholder = "") {
   const href = kind.linkHref;
   return [
     StarterKit.configure({
-      underline: false, strike: false, codeBlock: false,
+      underline: kind.extensions ? {} : false, strike: kind.extensions ? {} : false, codeBlock: kind.codeBlock ? {} : false,
       code: kind.code ? {} : false, blockquote: kind.quote ? {} : false, horizontalRule: kind.rule ? {} : false,
       bulletList: kind.lists ? {} : false, orderedList: kind.lists ? {} : false, listItem: kind.lists ? {} : false,
       listKeymap: kind.lists ? {} : false,
       heading: levels.length ? { levels } : false,
       link: href ? { openOnClick: false, autolink: true, defaultProtocol: "https", isAllowedUri: (url: string) => !!href(url) } : false,
     }),
-    ...(kind.table ? [TableKit.configure({ table: { resizable: false } })] : []),
+    ...(kind.table ? [TableKit.configure({ table: { resizable: !!kind.extensions } })] : []),
     ...(kind.imageShown ? [imageNode(kind.imageShown)] : []),
+    ...(kind.extensions ?? []),
     Placeholder.configure({ placeholder }),
     Markdown,
   ];
@@ -96,11 +99,15 @@ const blockOf = (e: Editor, kind: RichTextKind): string => {
   return h ? `h${h.level}` : e.isActive("paragraph") ? "text" : "";
 };
 
-export function RichText({ kind, value, onChange, onBlur, onImage, label, placeholder = "", max, autoFocus = false, minHeight = 220, testId = "rich-text" }: {
+export function RichText({ kind, pageTools, initialDoc, onDocumentChange, value, onChange, onBlur, onImage, label, placeholder = "", max, autoFocus = false, minHeight = 220, testId = "rich-text" }: {
   kind: RichTextKind;
+  initialDoc?: JSONContent;
+  pageTools?: (editor: Editor) => React.ReactNode;
   /** The words, as Markdown. */
   value: string;
-  onChange: (markdown: string) => void;
+  onChange?: (markdown: string) => void;
+  /** Structured pages defer serialization until save, even on large tables. */
+  onDocumentChange?: (editor: Editor) => void;
   /** Left: a place that keeps its words when the person moves on (a panel's field). The toolbar is part of the field:
    *  focus that moves to its buttons, its heading menu or its link's address has not left it. */
   onBlur?: () => void;
@@ -123,16 +130,17 @@ export function RichText({ kind, value, onChange, onBlur, onImage, label, placeh
   useEffect(() => { blurred.current = onBlur; }, [onBlur]);
   const editor = useEditor({
     extensions: richTextExtensions(kind, placeholder),
-    content: value,
-    contentType: "markdown",
+    content: initialDoc ?? value,
+    contentType: initialDoc ? "json" : "markdown",
     immediatelyRender: false,
     autofocus: autoFocus ? "end" : false,
     editorProps: { attributes: { "aria-label": label, role: "textbox", "aria-multiline": "true", class: "aug-rich-text",
       style: `--rich-min: ${minHeight}px` } },
     onUpdate: ({ editor: e }) => {
+      if (onDocumentChange) return onDocumentChange(e);
       const md = e.getMarkdown();
       wrote.current = md;
-      onChange(md);
+      onChange?.(md);
     },
   });
   useEffect(() => {
@@ -191,7 +199,7 @@ export function RichText({ kind, value, onChange, onBlur, onImage, label, placeh
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }} data-testid={testId} onBlur={left}>
       <div role="toolbar" aria-label="Format" style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
         {kind.headings.length > 0 && (
-          <SelectField bespoke aria-label="Heading" value={state?.block ?? ""} onChange={(e) => setBlock(e.target.value)}>
+          <SelectField bespoke aria-label="Heading" value={state?.block ?? (pageTools ? "text" : "")} onChange={(e) => setBlock(e.target.value)}>
             <option value="" disabled>Heading…</option>
             {withUniqueKeys(kind.headings, (h) => `h${h.level}`).map(([key, h]) => <option key={key} value={`h${h.level}`}>{h.label}</option>)}
             <option value="text">Text</option>
@@ -211,7 +219,7 @@ export function RichText({ kind, value, onChange, onBlur, onImage, label, placeh
             <Icon name={l.icon} size={13} />
           </Button>
         ))}
-        {kind.linkHref && (
+        {kind.linkHref && !pageTools && (
           <Button size="icon-xs" variant="outline" aria-label="Link" title="Link" aria-pressed={linking || !!state?.link}
             className={on(linking || state?.link)} onMouseDown={keep}
             onClick={() => {
@@ -232,7 +240,8 @@ export function RichText({ kind, value, onChange, onBlur, onImage, label, placeh
               onChange={(e) => picked(e.target.files?.[0])} />
           </>
         )}
-        {kind.table && (
+        {editor && pageTools?.(editor)}
+        {kind.table && !pageTools && (
           <Button size="icon-xs" variant="outline" aria-label="Table" title="Table" disabled={!!state?.table} onMouseDown={keep}
             onClick={() => editor?.chain().focus().insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run()}>
             <Icon name="table" size={13} />

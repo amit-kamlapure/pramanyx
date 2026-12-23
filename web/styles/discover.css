@@ -35,10 +35,11 @@ a.aug-discover-area:hover { background: var(--bg-hover); }
 .aug-discover-row .ask { flex: none; margin-right: 6px; }
 .aug-discover-row.has-citation { padding-block: 4px; border-bottom: 1px solid var(--divide); }
 .aug-discover-row.has-citation .main { gap: 3px; }
-@media (max-width: 720px) {
-  .aug-discover-row.has-citation { flex-wrap: wrap; justify-content: flex-end; }
-  .aug-discover-row.has-citation > a { flex-basis: 100%; align-items: flex-start; }
-  .aug-discover-row.has-citation .meta { max-width: 34%; flex-wrap: wrap; }
+.aug-discover-row.has-citation { container-type: inline-size; flex-wrap: wrap; justify-content: flex-end; }
+@container (max-width: 600px) {
+  .aug-discover-row.has-citation > a { flex: 1 1 100%; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 6px 10px; }
+  .aug-discover-row.has-citation .main :is(.n, .d) { white-space: normal; overflow-wrap: anywhere; }
+  .aug-discover-row.has-citation > a .meta { grid-column: 2; justify-content: flex-start; max-width: 100%; flex-wrap: wrap; }
 }
 
 .aug-discover-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

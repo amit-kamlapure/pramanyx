@@ -631,7 +631,7 @@ export function ResultsGrid({
             key={group.id}
             style={{
               display: "flex", position: "sticky", top: 0, zIndex: 2,
-              background: GRID_HEAD_BG, borderBottom: GRID_LINE,
+              width: totalWidth + rowW, background: GRID_HEAD_BG, borderBottom: GRID_LINE,
             }}
           >
             {/* DE-5a — the row-number column's head, pinned at the left: a click selects the whole result, and a right-click
@@ -642,7 +642,7 @@ export function ResultsGrid({
               onContextMenu={e => { e.preventDefault(); scrollRef.current?.focus(); const all = selectAll(); openSelectionMenu(e, all); }}
               title="Select every row"
               style={{ ...cellBase, width: rowW, flexShrink: 0, borderBottom: "none", height: headerH,
-                lineHeight: `${headerH}px`, color: "var(--t3)", textAlign: "right", userSelect: "none", cursor: "pointer",
+                lineHeight: `${headerH}px`, color: "var(--t2)", textAlign: "right", userSelect: "none", cursor: "pointer",
                 position: "sticky", left: 0, zIndex: 3, background: GRID_HEAD_BG }}>
               #
             </div>
@@ -668,7 +668,7 @@ export function ResultsGrid({
                     ...(isPinned ? { left: pinLeft(ci), zIndex: 3, background: GRID_HEAD_BG } : {}),
                     ...(isPinned && ci === pinCount - 1 ? { boxShadow: "2px 0 0 var(--b2)" } : {}),
                     display: "flex", alignItems: "center", gap: 4, paddingRight: 4,
-                    color: "var(--t2)", fontWeight: 600, cursor: "pointer",
+                    color: "var(--t1)", fontWeight: 600, cursor: "pointer",
                     userSelect: "none",
                   }}
                   onClick={header.column.getToggleSortingHandler()}
@@ -758,7 +758,7 @@ export function ResultsGrid({
                     ...((() => {
                       const box = sel ? norm(sel) : null;
                       const whole = !!box && item.index >= box.top && item.index <= box.bottom && box.left === 0 && box.right === lastCol;
-                      return whole ? { background: "var(--bg-sel)", color: "var(--t1)" } : { background: "var(--bg-1)", color: "var(--t3)" };
+                      return whole ? { background: "var(--bg-sel)", color: "var(--t1)" } : { background: GRID_HEAD_BG, color: "var(--t2)" };
                     })()) }}>
                   {item.index + 1}
                 </div>

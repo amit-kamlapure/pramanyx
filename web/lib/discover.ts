@@ -282,9 +282,9 @@ export interface ItemsAsked {
   sort?: "" | "use" | "name" | "recent";
 }
 
-export function readDiscoverItems(a: ItemsAsked): Promise<DiscoverItems> {
+export function readDiscoverItems(a: ItemsAsked, signal?: AbortSignal): Promise<DiscoverItems> {
   return readLive(url("/discover/items", { kind: a.kind, area: a.area, certified: a.certified, mine: a.mine, q: a.q?.trim(),
-    connection_id: a.connectionId, cursor: a.cursor, limit: a.limit, sort: a.sort || undefined }, a.workspaceId), "what Discover holds");
+    connection_id: a.connectionId, cursor: a.cursor, limit: a.limit, sort: a.sort || undefined }, a.workspaceId), "what Discover holds", signal);
 }
 
 export interface DiscoverSearch {

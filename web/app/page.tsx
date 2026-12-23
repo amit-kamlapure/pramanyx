@@ -8,6 +8,7 @@ import type { PramanyxUIMessage } from "@/lib/chatTurn";
 import { readPastRun, runInAddress } from "@/lib/pastRun";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { scheduleRead } from "@/lib/scheduleRead";
 import dynamic from "next/dynamic";
 
 // Always-eager: on the critical path at first render
@@ -555,13 +556,13 @@ function HomeScreen({
   const [recentTry, setRecentTry] = useState(0);
   useEffect(() => {
     if (!readRuns) return;
-    let alive = true;
     // The desk picks its lead and standing questions from the latest 200, including scheduled runs.
-    fetch(`${getApiBase()}/investigations?limit=200${workspaceId ? `&workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)
-      .then(r => { if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); })
-      .then(d => { if (alive) setHistory({ scope, runs: Array.isArray(d) ? d : [] }); })
-      .catch(e => { if (alive) setHistory({ scope, error: e instanceof Error ? e.message : "it could not be reached" }); });
-    return () => { alive = false; };
+    return scheduleRead(signal => {
+      fetch(`${getApiBase()}/investigations?limit=200${workspaceId ? `&workspace_id=${encodeURIComponent(workspaceId)}` : ""}`, { signal })
+        .then(r => { if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); })
+        .then(d => { if (!signal.aborted) setHistory({ scope, runs: Array.isArray(d) ? d : [] }); })
+        .catch(e => { if (!signal.aborted) setHistory({ scope, error: e instanceof Error ? e.message : "it could not be reached" }); });
+    });
   }, [scope, workspaceId, readRuns, recentTry]);
 
   if (!active) return null;
@@ -1357,11 +1358,14 @@ export default function Home() {
     // Only the workspace is addressed by a canvas; elsewhere the id is noise that would
     // survive into screens it means nothing on.
     const wantCanvas = tab === "canvas-workspace" ? (requestedCanvas ?? activeCanvas?.id ?? null) : null;
-    // A Reader is addressed by the id its Ledger row opened, and an Area by its own on Discover; elsewhere the id means nothing.
-    const wantId = tab === "record" || tab === "discover" ? openId : null;
+    // Keep a reader, Discover area or selected library entry addressable across reloads and Back.
+    const wantId = tab === "record" || tab === "discover" || tab === "documents" ? openId : null;
     if (urlTab === writeTab && (urlConn ?? "") === rawSelectedConn
         && (urlLayer ?? null) === wantLayer && (urlCanvas ?? null) === wantCanvas
-        && (urlId ?? null) === wantId) return;
+        && (urlId ?? null) === wantId) {
+      if (tab === "documents" && rawSelectedConn) urlSyncReady.current = true;
+      return;
+    }
     params.set("tab", writeTab);
     if (tab !== "chat" && tab !== "canvas-workspace") params.delete("chat");
     params.delete("settings");   // the old way to name a Settings section; `layer` says it now
@@ -1371,7 +1375,8 @@ export default function Home() {
     if (wantCanvas) params.set("canvas", wantCanvas); else params.delete("canvas");
     const next = `${window.location.pathname}?${params.toString()}`;
     // Opening or leaving a Reader is a step Back should undo, like a change of screen.
-    if (!urlSyncReady.current || (urlTab === writeTab && (urlId ?? null) === wantId && (tab !== "record" || (urlLayer ?? null) === wantLayer))) {
+    const changedLibrary = tab === "documents" && !!urlConn && urlConn !== rawSelectedConn;
+    if (!urlSyncReady.current || (!changedLibrary && urlTab === writeTab && (urlId ?? null) === wantId && (tab !== "record" || (urlLayer ?? null) === wantLayer))) {
       window.history.replaceState(null, "", next);
       urlSyncReady.current = true;
     } else {
@@ -1409,6 +1414,13 @@ export default function Home() {
         if (l) applyLayerFor(r.tab, l);
         const address = new URLSearchParams(window.location.search);
         setOpenId(address.get("id"));
+        if (r.tab === "documents") {
+          // Page ids belong to a connection. Only restore a library the current workspace can still open.
+          const conn = address.get("conn");
+          const ws = navWorkspaces.current;
+          if (conn && workspaceHolding(ws.list, conn, ws.current) === ws.current) setSelectedConn(conn);
+          else if (conn) setOpenId(null);
+        }
         if (r.tab === "canvas-workspace") {
           const conn = address.get("conn");
           const ws = navWorkspaces.current;
@@ -2549,7 +2561,9 @@ export default function Home() {
 
             {tab === "documents" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <PagesHome key={selectedConn} connectionId={selectedConn} connections={connections} />
+                {contextReady && <PagesHome connectionId={selectedConn} connections={wsConnections}
+                  openId={openId} onSelect={setOpenId}
+                  onConnectionChange={id => { setOpenId(null); setSelectedConn(id); }} />}
               </div>
             )}
 

@@ -21,9 +21,12 @@ import os
 import re
 import time
 from contextlib import contextmanager
-from typing import Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Iterable, Iterator, Optional
 
 from pramanyx.orgsettings.models import AreaDeclaration
+
+if TYPE_CHECKING:
+    from pramanyx.semantic.metric_map import MetricMap
 
 KEY = "area"
 MAX_DEPTH = 5
@@ -110,11 +113,13 @@ def one_name(area_id: str, name: str, question: str) -> tuple[str, str]:
         return name, question
 
 
-def areas_for(connection_id: str, schema_name: Optional[str] = None, *, workspace_id: Optional[str] = None) -> list[dict]:
+def areas_for(connection_id: str, schema_name: Optional[str] = None, *, workspace_id: Optional[str] = None,
+              mmap: Optional[MetricMap] = None) -> list[dict]:
     """Every area a connection is read by — its industry map's, in its order, then the organisation's own — each with
     its owners, its place and where it came from (``package`` or ``organisation``)."""
     from pramanyx.semantic.metric_map import map_for
-    mmap = map_for(connection_id, schema_name)
+    if mmap is None:
+        mmap = map_for(connection_id, schema_name)
     declared = {d.id: d for d in declarations(workspace_id)}
     out: list[dict] = []
     for a in mmap.areas:
@@ -292,12 +297,16 @@ def _who(person: str) -> str:
     return who[5:] if who.startswith("user:") else who
 
 
-def area_of_tables(tables: list[str], connection_id: str) -> str:
+def area_of_tables(tables: list[str], connection_id: str, *, placed: Optional[dict] = None,
+                   mmap: Optional[MetricMap] = None) -> str:
     """The area a set of tables is read in: where a person placed one of them, else the area whose words name one."""
     from pramanyx.semantic.metric_map import best_areas, map_for
-    placed = placed_by_people(connection_id)
+    if placed is None:
+        placed = placed_by_people(connection_id)
+    if mmap is None:
+        mmap = map_for(connection_id)
     people, qualified = placed.get("tables") or {}, placed.get("tables_qualified") or {}
-    named = [a for a in map_for(connection_id).areas if not a.generic]
+    named = [a for a in mmap.areas if not a.generic]
     for t in tables:
         parts = str(t).lower().split(".")
         bare = parts[-1]
@@ -412,8 +421,7 @@ def _suggested_areas(connection_id: str, schema_name: Optional[str] = None) -> l
         tables.setdefault(key, set()).update(str(t).split(".")[-1] for t in (getattr(e, "source_tables", None) or []))
     if not tables:
         return []
-    known = {_plain(a["id"]) for a in areas_for(connection_id, schema_name)} | {
-        _plain(a["name"]) for a in areas_for(connection_id, schema_name)}
+    known = {_plain(a[field]) for a in areas_for(connection_id, schema_name) for field in ("id", "name")}
     industry = [a for a in map_for(connection_id, schema_name).areas if not a.generic]
     said_not = {_plain(x) for x in said_not_an_area(getattr(effective_settings(None), "not_areas", None), connection_id)}
     out = []

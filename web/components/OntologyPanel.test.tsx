@@ -9,7 +9,7 @@
  */
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/lib/testing";
+import { act, fireEvent, render, screen, waitFor, within } from "@/lib/testing";
 
 vi.mock("@/components/ontology/EntityTypeMap", () => ({
   EntityTypeMap: ({ onSummary, reviewDraft, view, connectionId }: {
@@ -31,6 +31,7 @@ vi.mock("@/components/ConnectionGraphPanel", () => ({
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  rebuildOntology: vi.fn(),
   getOntology: vi.fn(async () => ({ entities: { order: {} }, relationships: {}, enriched: true, generated_at: "" })),
   getVisibility: vi.fn(async () => ({
     line: "Reads 5 of your 5 tables · all 9 links checked",
@@ -61,9 +62,29 @@ vi.mock("@/lib/objectTypes", async (importOriginal) => ({
   })),
 }));
 
+import { getOntology, rebuildOntology } from "@/lib/api";
 import { OntologyPanel } from "@/components/OntologyPanel";
 
 describe("OntologyPanel — the bar", () => {
+  it("keeps a late rebuild from replacing the next connection’s empty state", async () => {
+    let finish!: () => void;
+    vi.mocked(rebuildOntology).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ ok: true, entities: 1, generated_at: "now" });
+    }));
+    vi.mocked(getOntology).mockRejectedValueOnce(new Error("No shop map"))
+      .mockRejectedValueOnce(new Error("No shipping map"));
+    const { rerender } = render(<OntologyPanel connectionId="shop" schema="thelook" />);
+    fireEvent.click(await screen.findByTestId("ontology-build-door"));
+    fireEvent.click(await screen.findByText("Rebuild ontology now"));
+    expect(await screen.findByText(/Building the thelook ontology/)).toBeVisible();
+    rerender(<OntologyPanel connectionId="ship" schema="main" />);
+    await screen.findByText("No shipping map");
+    await act(async () => { finish(); });
+    await waitFor(() => expect(getOntology).toHaveBeenLastCalledWith("shop", "thelook"));
+    expect(screen.getByText("No shipping map")).toBeVisible();
+    expect(screen.queryByTestId("map-stub")).toBeNull();
+  });
+
   it("opens on the register, and \"to approve\" opens the one review queue (2026-11-10)", async () => {
     render(<OntologyPanel connectionId="c1" schema="thelook" />);
     await waitFor(() => expect(screen.getByTestId("map-stub")).toHaveTextContent("view:register"));
@@ -141,8 +162,8 @@ describe("OntologyPanel — the bar", () => {
     const { rerender } = render(<OntologyPanel connectionId="c1" schema="thelook" />);
     const views = await screen.findByRole("radiogroup", { name: "Ontology view" });
     const radios = within(views).getAllByRole("radio");
-    expect(["Register", "Map", "Relationships", /^Review/].map((name) => radios.indexOf(within(views).getByRole("radio", { name }))))
-      .toEqual([0, 1, 2, 3]);
+    expect(["Register", "Map", "Relationships", "Impact", /^Review/].map((name) => radios.indexOf(within(views).getByRole("radio", { name }))))
+      .toEqual([0, 1, 2, 3, 4]);
     expect(within(views).getByRole("radio", { name: "Relationships" }).closest("[title]")?.getAttribute("title") ?? "")
       .toMatch(/^Connection knowledge graph/);                                       // the Graph row's hover line, kept
     fireEvent.click(within(views).getByRole("radio", { name: "Relationships" }));

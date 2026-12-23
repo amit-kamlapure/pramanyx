@@ -260,6 +260,17 @@ OPERATIONS: tuple[Operation, ...] = (
                            fields={"next_page_token": "nextPageToken"}),
     ),
     Operation(
+        id="drive.files.get",
+        provider="google",
+        label="Drive · check a file",
+        description="Read the latest name, type, modification time and link for a file ID.",
+        url="https://www.googleapis.com/drive/v3/files/{file_id}",
+        scopes=(_GOOGLE_AUTH + "drive.metadata.readonly",),
+        params=(OperationParam(name="file_id", label="File ID", required=True, in_path=True),),
+        result=ResultShape(fields={"id": "id", "name": "name", "mime_type": "mimeType",
+                                   "modified": "modifiedTime", "link": "webViewLink"}),
+    ),
+    Operation(
         id="drive.files.list",
         provider="google",
         label="Drive · find files",
@@ -365,6 +376,17 @@ OPERATIONS: tuple[Operation, ...] = (
                                         "webLink")),
     ),
     Operation(
+        id="graph.messages.get",
+        provider="microsoft",
+        label="Outlook · check a message",
+        description="Check the subject, time, read status and link for a message ID.",
+        url="https://graph.microsoft.com/v1.0/me/messages/{message_id}",
+        scopes=("Mail.Read",),
+        params=(OperationParam(name="message_id", label="Message ID", required=True, in_path=True),),
+        result=ResultShape(fields={"id": "id", "subject": "subject", "received": "receivedDateTime",
+                                   "read": "isRead", "link": "webLink"}),
+    ),
+    Operation(
         id="graph.me.get",
         provider="microsoft",
         label="Outlook · who am I",
@@ -453,6 +475,10 @@ def build_request(op: Operation, params: dict) -> tuple[str, dict, dict]:
         url = url.replace("{" + name + "}", quote(str(values.pop(name, "")), safe=""))
 
     query = {k: v for k, v in values.items() if op.method == "GET"}
+    # Only request the published metadata. An automation cannot expand this selection.
+    if op.id in ("drive.files.get", "graph.messages.get"):
+        key = "fields" if op.provider == "google" else "$select"
+        query[key] = ",".join(op.result.fields.values())
     body = {} if op.method == "GET" else dict(values)
     return url, query, body
 

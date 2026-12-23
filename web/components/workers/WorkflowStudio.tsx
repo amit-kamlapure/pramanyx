@@ -11,7 +11,7 @@ import { request } from "./workerClient";
 
 type Revision = {
   number: number; goal: string; author: string; method: string; direction: string; limit: string;
-  agent_revision?: string; model?: string;
+  agent_revision?: string; model?: string; based_on?: number;
   test?: { value: string; flagged: boolean }; activated?: boolean;
 };
 type App = { title: string; view: string; note: string };
@@ -94,6 +94,7 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
   const [goal, write] = useState("");
+  const [prior, revise] = useState(0);
   const [author, choose] = useState("");
   const agent = data?.authors?.find(a => a.id === author);
   const [apps, switchTo] = useState(false);
@@ -107,6 +108,7 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
     try {
       const next = await request<Result>(url, action ? { action, revision: data?.revision, ...fields } : undefined);
       show(next);
+      if (action === "improve") { revise(0); write(""); }
       if (next.token) hold(next.token);
       if (next.token || !action || action === "expire") expire(action === "expire");
       if (!action || action === "restore" || action === "start") hold("");
@@ -131,20 +133,21 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
     {data && (apps ? <AppDraft data={data} connection={connection} act={act} busy={busy} /> : <>
       <h3 className="font-semibold">{data.label} · {data.active ? "Active revision " + data.active : "No active revision"}</h3>
       <div className={line}>
-        <SelectField aria-label="Workflow author" disabled={busy} value={author} onChange={e => choose(e.target.value)}>
+        <SelectField aria-label="Workflow author" disabled={busy || !!prior} value={author} onChange={e => choose(e.target.value)}>
           <option value="">Local rule planner</option>
           <option value="coworker">Coworker</option>
           {data.authors?.map(a => <option key={a.id} value={a.id}>{a.name} · {a.revision.slice(0, 8)}</option>)}
         </SelectField>
+        {!!prior && <Button variant="ghost" disabled={busy} onClick={() => { revise(0); write(""); }}>Cancel v{prior} revision</Button>}
         <Input className="flex-1" aria-label="Workflow goal" disabled={busy} value={goal} maxLength={500}
           placeholder={author ? "Warn if the highest sample exceeds 50" : "Flag any above 50"} onChange={e => write(e.target.value)} />
         {author ? <Button disabled={busy || !goal.trim() || !data.model || (author !== "coworker" && !agent)}
-          onClick={() => void act("generate", { goal, author, agent_revision: agent?.revision ?? "", model: data.model })}>
-          Ask agent to draft</Button> :
+          onClick={() => void act(prior ? "improve" : "generate", { version: prior, goal, author, agent_revision: agent?.revision ?? "", model: data.model })}>
+          {prior ? "Propose and test" : "Ask agent to draft"}</Button> :
           <Button disabled={busy || !goal.trim()} onClick={() => void act("generate", { goal })}>Generate workflow</Button>}
       </div>
       <p style={muted}>{author ? data.model ?
-        <>One request to {data.model} sends your goal{agent && " and agent instructions"} without saved samples. Usage may incur charges. Review and test before activation.</>
+        <>One request to {data.model} sends your goal{prior ? " and prior rule" : ""}{agent && " and agent instructions"} without saved samples. Usage may incur charges. Review and test before activation.</>
         : "No governed model available here. Choose the local rule planner or check Coworker access."
         : "Choose any, every, average or latest, followed by above or below a number. The local planner reads saved samples only."}</p>
       {!!data.versions.length && <div className="overflow-x-auto">
@@ -153,12 +156,15 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
             <TableHead>Saved input test</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
           <TableBody>{data.versions.map(v => <TableRow key={v.number}>
             <TableCell>v{v.number}{v.number === data.active && " · Active"}</TableCell>
-            <TableCell>{v.goal}
+            <TableCell>{v.based_on && <small>Based on v{v.based_on} · </small>}{v.goal}
               <p style={muted}>{v.author}{v.agent_revision && " · " + v.agent_revision.slice(0, 8)}{v.model && " · " + v.model}</p>
               <p style={muted}>{v.method} → {v.direction} {v.limit} → verdict</p></TableCell>
             <TableCell>{v.test ? v.test.value + " · " + verdict(v.test.flagged) : "Untested"}</TableCell>
             <TableCell><div className={line}>
               <Button variant="secondary" disabled={busy} onClick={() => void act("test", { version: v.number })}>Test v{v.number}</Button>
+              {data.model && v.test && <Button variant="secondary" disabled={busy || !!prior}
+                onClick={() => { revise(v.number); choose(author || "coworker"); write(""); }}>
+                Improve v{v.number}</Button>}
               {v.number !== data.active && <Button disabled={busy || !v.test}
                 onClick={() => void act(v.activated ? "rollback" : "activate", { version: v.number })}>
                 {v.activated ? "Roll back to v" : "Activate v"}{v.number}</Button>}

@@ -1,0 +1,43 @@
+.panel, .context, .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.panel, .context {
+  position: relative;
+  flex-basis: 100%;
+  min-width: 0;
+  background: var(--gray-a2);
+  border-radius: var(--r3);
+  padding: 10px 32px 10px 10px;
+  font-size: 13px;
+  color: var(--t2);
+}
+.context { padding: 4px; gap: 4px; }
+.panel .close { position: absolute; right: 4px; top: 4px; }
+.line, .find { min-width: 0; width: 100%; }
+.line > [data-slot="input"] { flex: 1 1 155px; }
+.grid, .emoji { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; max-width: 100%; }
+.grid button { width: 18px; height: 18px; border-radius: 3px; border: 1px solid var(--b1); background: var(--bg-0); }
+.grid button[data-lit=true] { background: var(--accent-a3); border-color: var(--bfocus); }
+.emoji button { font-size: 17px; width: 100%; }
+.entities { display: grid; gap: 4px; max-height: 175px; overflow: auto; }
+.entities button { height: auto; white-space: normal; justify-content: flex-start; }
+.find { display: grid; gap: 6px; }
+.format, .templates { display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:100%; }
+.templates .line { justify-content:space-between; }
+.swatches { display:flex; align-items:center; gap:2px; flex-wrap:wrap; }
+.swatches > span { margin-inline:4px; }
+.swatch { width:15px; height:15px; border-radius:50%; }
+.panel button[aria-pressed=true] { background:var(--accent-a4);color:var(--accent-text); }
+
+.templates { width:100%; display:grid; grid-template-columns:minmax(146px, 28%) minmax(0, 1fr); align-items:start; }
+.choices { display:grid; gap:4px; }
+.choices button { text-align:left; justify-content:flex-start; height:auto; padding:8px; white-space:normal; }
+.preview {
+  min-width:0; color:var(--t1); background:var(--bg-0); border:1px solid var(--divide);
+  border-radius:var(--r3); padding:0 16px 12px; max-height:min(31vh,295px); overflow:auto;
+}
+.templates > .line { grid-column:1/-1; }
+@container (max-width:580px) {
+  .templates { grid-template-columns:minmax(0,1fr); }
+  .choices { display:flex; overflow:auto; }
+  .choices button { flex-shrink:0; white-space:nowrap; }
+  .preview { max-height:20vh; }
+}

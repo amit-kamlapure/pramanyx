@@ -50,6 +50,7 @@ def _metric(page, metric, *, discovered=False):
     _pick(page, SOURCE[metric])
     catalog = page.get_by_role("region", name="Metrics", exact=True)
     row = catalog.get_by_role("button", name=re.compile("^" + metric + r"\b"))
+    row = row.filter(has_not=page.get_by_text("draft", exact=True))
     expect(row).to_be_visible(timeout=WAIT)
     fields = row.inner_text().splitlines()
     if discovered:
@@ -141,6 +142,7 @@ def _first_try(page, crowded=False):
     catalog = ""
     if crowded:
         _go(page, "Discover")
+        page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
         kinds = page.get_by_test_id("discover-kinds")
         tables = kinds.get_by_role("region", name="Tables", exact=True)
         expect(tables).to_be_visible(timeout=WAIT)
@@ -162,10 +164,15 @@ def _first_try(page, crowded=False):
             "link", name=re.compile("^Returned items theLook")
         )
         expect(metrics).to_contain_text("Orders with returns")
-        assert size >= 40 and matches.count() >= 2, metrics.inner_text()
+        assert size >= 40, f"Expected 40+ tables, found {size}"
+        if matches.count() < 2:
+            raise _Missing(f"Crowded catalog needs two theLook metrics named Returned items. Found {matches.count()}.")
         total = metrics.get_by_test_id("discover-row").count()
         catalog = f"Discover: {size} tables, {total} metrics, {matches.count()} same-name metrics and distinct order draft."
-        matches.first.click()
+        matches.filter(has_not=page.get_by_text("Draft", exact=True)).click()
+        page.get_by_role("complementary", name="Browse details").get_by_role(
+            "button", name="Open its page", exact=True
+        ).click()
     panel, owner = _metric(page, RETURNS, discovered=crowded)
     # Duplicate definitions may disagree. Resolve the executed version from
     # the signed-off plan in this question's receipt, never by label alone.
@@ -529,7 +536,7 @@ def _replay(page):
         page.get_by_role("menuitem", name="Coworker").click()
         page.wait_for_url("**/coworker**", timeout=WAIT)
         _pick(page, SOURCE[metric])
-        _button(page, "New").click()
+        _button(page, "New chat").click()
         _answer(page, metric, leave_open=metric == RETURNS)
         if metric == FREIGHT:
             page.goto(home, wait_until="domcontentloaded", timeout=60000)

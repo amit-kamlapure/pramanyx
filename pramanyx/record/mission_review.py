@@ -21,12 +21,16 @@ class ReviewChange(BaseModel):
     audience: str
 
 
-class MissionPost(ReviewChange):
+class ChannelChange(ReviewChange):
+    channel: str = Field(default="General", min_length=1, max_length=48, pattern=r"^[\w][\w .-]*$")
+
+
+class MissionPost(ChannelChange):
     kind: Literal["message"]
     text: str = Field(min_length=1, max_length=2000)
 
 
-class MissionStatus(ReviewChange):
+class MissionStatus(ChannelChange):
     kind: Literal["status"]
 
 
@@ -160,6 +164,7 @@ class Review:
                 missing = sum(not d.outcome for d in self.decisions)
                 post = dict(sender="agent:mission-status",
                             text=f"{self.m.state} · {len(self.decisions)} visible decisions · {missing} awaiting outcomes")
+            post["channel"] = change.channel
             self._write("mission_post", uuid.uuid4().hex, post, self.m.id)
             return
         d = next((d for d in self.decisions if d.id == change.decision), None)

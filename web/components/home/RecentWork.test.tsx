@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Recent work on Home (audit R9): conversations, apps, Data Canvases, saved queries and spreadsheets, newest first. */
 import { describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 
 import { RecentWork } from "@/components/home/RecentWork";
 import { fireEvent, screen } from "@/lib/testing";
@@ -12,6 +13,19 @@ const item = (kind: string, name: string, updated_at: string) => ({
 });
 
 describe("Recent work", () => {
+  it("starts one live request per kind and cancels them when the reader leaves", async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+      signals.push(options.signal!);
+      return new Response(JSON.stringify({ items: [], total: 0 }));
+    }));
+    const { unmount } = render(<StrictMode><RecentWork workspaceId="w1" runs={[]} onOpenRun={vi.fn()} /></StrictMode>);
+    await vi.waitFor(() => expect(signals).toHaveLength(4));
+    expect(signals.every(s => !s.aborted)).toBe(true);
+    unmount();
+    expect(signals.every(s => s.aborted)).toBe(true);
+  });
+
   it("omits a confirmed Home pin but keeps other visible work", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const kind = new URL(String(url), "http://x").searchParams.get("kind");

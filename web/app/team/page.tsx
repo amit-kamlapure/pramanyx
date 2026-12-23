@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import {
   installWorkspaceHeader,
   setActiveWorkspace,
@@ -11,6 +11,7 @@ import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
 import { shellOrigin } from "@/components/discover/host";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SelectField } from "@/components/ui/select";
 import {
@@ -33,7 +34,11 @@ type Metric = {
   additive: boolean;
 };
 type Recent = { id: string; goal: string; started: number; state: string };
+type Roster = { id: string; name: string; shared: boolean; mine: boolean; stale: boolean };
 type Home = {
+  teams: Roster[];
+  department: string;
+  can_save: boolean;
   catalog: Metric[];
   revision: string;
   model: string;
@@ -80,12 +85,13 @@ type Run = Recent & {
   model: string;
   parent: string;
   previous?: string;
-  planning: Usage;
+  planning: Usage | null;
+  team?: string;
   mode?: string;
   request_limit: number;
   tasks: Task[];
   review: Step & {
-    checks?: { passed: boolean; gap?: number; difference?: number };
+    checks?: { same_number?: boolean; passed: boolean; gap?: number; difference?: number };
   };
   lead: Step & { focus: number; takeaway?: string; follow_up?: string };
   message?: string;
@@ -238,7 +244,9 @@ function Result({ run }: { run: Run }) {
     );
     return (
       <section className={s.result} aria-live="polite">
-        <strong>Reviewed findings</strong>
+        <strong>{checks.same_number == null ? "Reviewed findings" : checks.same_number
+          ? "The reported numbers match. Their definitions may differ."
+          : "The reported numbers differ."}</strong>
         {metrics.map(([id, name]) => (
           <div key={id} className={s.finding}>
             <b>{name}</b>
@@ -303,7 +311,7 @@ function Result({ run }: { run: Run }) {
 }
 function Log({ run }: { run: Run }) {
   const stages = [
-    { role: "Planning", usage: run.planning, state: "done" },
+    ...(run.planning ? [{ role: "Planning", usage: run.planning, state: "done" }] : []),
     ...run.tasks,
     { role: "Review", ...run.review },
     { role: "Synthesis", ...run.lead },
@@ -380,7 +388,33 @@ export default function Team({
     [busy, setBusy] = useState(""),
     [error, fail] = useState("");
   const generation = useRef(0);
+  const [saving, saveForm] = useState("");
+  const [teamName, nameTeam] = useState("");
+  const [department, share] = useState("");
+  const [savedRun, saved] = useState("");
+  const [removing, remove] = useState("");
+  async function updateTeams(path: string, body: object) {
+    const id = ++generation.current;
+    fail("");
+    setBusy("teams");
+    try {
+      const teams = await read<Roster[]>(base + path, undefined, body);
+      if (id === generation.current) {
+        setHome(h => h && { ...h, teams });
+        saved(saving);
+        saveForm("");
+        remove("");
+        nameTeam("");
+        share("");
+      }
+    } catch (e) {
+      if (id === generation.current) fail(errorText(e));
+    } finally {
+      if (id === generation.current) setBusy("");
+    }
+  }
   useEffect(() => {
+    const invalidate = () => { generation.current++; };
     let live = true,
       received = false;
     function fill(e: MessageEvent) {
@@ -421,23 +455,37 @@ export default function Team({
       });
     return () => {
       live = false;
-      generation.current++;
+      invalidate();
       setActiveWorkspace(null);
       window.removeEventListener("message", fill);
     };
   }, [base, conn, shell]);
-  const active = run?.state === "running";
-  const settling =
-    run?.state === "stopped" &&
-    [...run.tasks, run.review, run.lead].some(
-      (t) => t.started && !t.finished && Date.now() - t.started * 1000 < 110000,
+  const remember = useCallback((r: Run) => {
+    show(r);
+    setHome(
+      (h) =>
+        h && {
+          ...h,
+          recent: [
+            { id: r.id, started: r.started, state: r.state, goal: r.goal },
+            ...h.recent.filter((x) => x.id !== r.id),
+          ].slice(0, 25),
+        },
     );
+  }, []);
+  const active = run?.state === "running";
+  const settleUntil = run?.state === "stopped"
+    ? Math.max(0, ...[...run.tasks, run.review, run.lead].map(
+        t => t.started && !t.finished ? t.started * 1000 + 110000 : 0,
+      ))
+    : 0;
   const rid = run?.id;
   useEffect(() => {
-    if (!rid || (!active && !settling) || busy) return;
+    if (!rid || (!active && settleUntil <= Date.now()) || busy) return;
     let live = true,
       fetching = false;
     const timer = setInterval(async () => {
+      if (!active && settleUntil <= Date.now()) { clearInterval(timer); return; }
       if (fetching) return;
       fetching = true;
       try {
@@ -456,20 +504,7 @@ export default function Team({
       live = false;
       clearInterval(timer);
     };
-  }, [active, settling, busy, base, rid]);
-  function remember(r: Run) {
-    show(r);
-    setHome(
-      (h) =>
-        h && {
-          ...h,
-          recent: [
-            { id: r.id, started: r.started, state: r.state, goal: r.goal },
-            ...h.recent.filter((x) => x.id !== r.id),
-          ].slice(0, 25),
-        },
-    );
-  }
+  }, [active, settleUntil, busy, base, rid, remember]);
   async function act(name: string, work: (n: number) => Promise<Run>) {
     const n = ++generation.current;
     setBusy(name);
@@ -573,6 +608,24 @@ export default function Team({
             {error}
           </p>
         )}
+        {home && !run && !parent && !!home.teams?.length && (
+          <details open={!goal}>
+            <summary>Saved teams</summary>
+            {home.teams.map(t => <div key={t.id} className={s.row}>
+              <strong>{t.name}</strong>
+              <small>{t.shared ? home.department : "Private"}</small>
+              {t.stale ? <small>Metrics changed · Plan again</small> :
+                <Button size="sm" disabled={!!busy || !home.model}
+                  onClick={() => void act("reuse", () => read<Run>(base + "/teams/" + t.id + "/reuse", undefined, {}))}>
+                  Review plan
+                </Button>}
+              {home.can_save && t.mine && (removing === t.id ? <>
+                <Button size="sm" disabled={!!busy} onClick={() => void updateTeams("/teams/" + t.id + "/remove", {})}>Confirm removal</Button>
+                <Button size="sm" variant="ghost" onClick={() => remove("")}>Cancel</Button>
+              </> : <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => remove(t.id)}>Remove</Button>)}
+            </div>)}
+          </details>
+        )}
         {!home && !error && <p>Checking approved metrics…</p>}
         {home && !run && (
           <>
@@ -675,6 +728,25 @@ export default function Team({
               </details>
             )}
             <h1>{run.goal}</h1>
+            {run.team && <small>{run.team} · Saved plan</small>}
+            {home?.can_save && (planned || run.state === "complete") && <div className={s.row}>
+              {savedRun === run.id && <small role="status">Team saved</small>}
+              {saving === run.id ? <>
+                <Input aria-label="Team name" placeholder="Team name" maxLength={80} value={teamName}
+                  onChange={e => nameTeam(e.target.value)} disabled={!!busy} />
+                {home.department && <SelectField aria-label="Share team with" value={department}
+                    disabled={!!busy} onChange={e => share(e.target.value)}>
+                  <option value="">Only me</option>
+                  <option value={home.department}>{home.department}</option>
+                </SelectField>}
+                {department && <small>Shares the goal, roles, instructions and metric filters with {department}.</small>}
+                <Button size="sm" disabled={!!busy || !teamName.trim()}
+                  onClick={() => void updateTeams("/" + run.id + "/save-team", { name: teamName.trim(), department })}>Save plan</Button>
+                <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => saveForm("")}>Cancel</Button>
+              </> : <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => {
+                nameTeam(""); share(""); saveForm(run.id);
+              }}>Save team</Button>}
+            </div>}
             {run.message && <p className={s.warn}>{run.message}</p>}
             <Result run={run} />
             {run.tasks.length > 0 && (

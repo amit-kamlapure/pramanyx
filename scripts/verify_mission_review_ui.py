@@ -9,11 +9,12 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise(page, out, name, tag, only):
-    page.set_default_timeout(15000)
+def exercise(page, out, name, tag, only, port=3000):
+    page.set_default_timeout(30000)
+    expect.set_options(timeout=20000)
 
     def go(tab):
-        page.goto("http://127.0.0.1:3000/?tab=" + tab, timeout=60000)
+        page.goto(f"http://127.0.0.1:{port}/?tab=" + tab, timeout=60000)
 
     def button(label):
         return page.get_by_role("button", name=label, exact=True)
@@ -33,21 +34,48 @@ def exercise(page, out, name, tag, only):
         button("Write a mission").click()
         page.get_by_role("combobox", name="Mission connection").click()
         page.get_by_role("option", name=re.compile(name, re.I)).first.click()
+        expect(page.get_by_role("combobox", name="Mission connection")).to_contain_text(name)
         page.locator("#mi-name").fill(mission)
         page.locator("#mi-metric").fill("Orders on time")
         page.locator("#mi-name").click()
         button("Write it").click()
         thread = page.get_by_test_id("mission-thread")
         expect(thread).to_contain_text("Audience user:")
+        expect(page.get_by_text(mission, exact=True).first).to_be_visible()
         expect(button("Post message")).to_be_disabled()
         message = f"Approve the {name} change? Discuss only. {tag}"
         fill("Mission message", message)
+        channel = page.get_by_role("combobox", name="Mission channel")
+        expect(channel).to_be_disabled()
         button("Post message").click()
         expect(thread).to_contain_text(message)
+        expect(thread.locator(".aug-item").filter(has_text=message).locator("strong")).to_have_text(re.compile("^user:"))
         button("Ask agent for status").click()
         expect(thread).to_contain_text("agent:mission-status")
         expect(thread).to_contain_text("proposed")
         expect(thread).to_contain_text("requested by user:")
+        channel.click()
+        page.get_by_role("option", name="New channel…").click()
+        fill("Channel name", "/invalid")
+        expect(thread.get_by_role("alert")).to_be_visible()
+        expect(button("Ask agent for status")).to_be_disabled()
+        fill("Channel name", "Operations")
+        note = f"Operations review for {name} {tag}"
+        fill("Mission message", note)
+        button("Post message").click()
+        expect(thread).to_contain_text(note)
+        expect(thread).not_to_contain_text(message)
+        page.reload()
+        expect(thread).to_contain_text(message)
+        expect(thread).not_to_contain_text(note)
+        channel.click()
+        page.get_by_role("option", name="# Operations").click()
+        expect(thread).to_contain_text(note)
+        expect(thread).not_to_contain_text(message)
+        expect(thread).not_to_contain_text("agent:mission-status")
+        shot(thread, "A04-operations-channel")
+        channel.click()
+        page.get_by_role("option", name="# General").click()
         # A second reader must review any intervening revision before posting.
         stale = page.context.new_page()
         try:
@@ -61,6 +89,17 @@ def exercise(page, out, name, tag, only):
             expect(stale.get_by_role("alert").filter(has_text="Mission or audience changed")).to_be_visible()
             stale.get_by_test_id("mission-thread").scroll_into_view_if_needed()
             stale.screenshot(path=out / f"A04-stale-post-blocked-{name}.png", animations="disabled")
+            stale.get_by_role("button", name="Refresh thread").click()
+            review = stale.get_by_role("button", name="Reload mission and discard drafts")
+            expect(review).to_be_visible()
+            expect(stale.get_by_text("Unsent draft · Old version only")).to_be_visible()
+            expect(stale.get_by_role("button", name="Post message")).to_have_count(0)
+            review.scroll_into_view_if_needed()
+            stale.screenshot(path=out / f"A04-stale-refresh-blocked-{name}.png", animations="disabled")
+            review.click()
+            expect(stale.get_by_label("Mission message")).to_have_value("")
+            expect(stale.get_by_test_id("mission-thread")).to_contain_text(message)
+            expect(stale.get_by_test_id("mission-thread")).not_to_contain_text("Old version only")
         finally:
             stale.close()
         thread.get_by_role("link", name="Mission v1").first.click()
@@ -68,6 +107,8 @@ def exercise(page, out, name, tag, only):
         expect(thread).to_contain_text(message)
         expect(thread).to_contain_text("Messages cannot approve actions")
         shot(thread, "A04-mission-thread")
+        if only == "channels":
+            return
         button("Link work").click()
         fill("Decision taken", f"Review {name} order processing")
         fill("Review on", datetime.now(timezone.utc).date().isoformat())
@@ -149,7 +190,8 @@ def exercise(page, out, name, tag, only):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path, nargs="?", default=Path("../Business-Fabric-P1"))
-    parser.add_argument("--only", choices=["mission", "memory"])
+    parser.add_argument("--only", choices=["mission", "memory", "channels"])
+    parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--connection", choices=["theLook", "Northwind"])
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -159,10 +201,10 @@ if __name__ == "__main__":
         page = context.new_page()
         try:
             for conn in ([args.connection] if args.connection else ["theLook", "Northwind"]):
-                exercise(page, args.out, conn, uuid4().hex[:7], args.only)
+                exercise(page, args.out, conn, uuid4().hex[:7], args.only, args.port)
         except Exception:
             print(page.locator("body").inner_text()[:2500], flush=True)
-            page.screenshot(path="/tmp/review-a04-failure.png")
+            page.screenshot(path=args.out / "review-a04-failure.png")
             raise
         finally:
             context.close()

@@ -4,11 +4,11 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { useLibrary } from "./PagesHome";
-import { PageEditor, PageReader } from "./PageEditor";
+import { PageEditor, PageReader, type PageSeed } from "./PageEditor";
 import type { Page } from "@/lib/pages";
 
-export function PanelPage({connection, domain, id, onCancel}: {
-  connection: string; domain?: string; id?: string; onCancel?: () => void;
+export function PanelPage({connection, domain, seed, parentId, id, onCancel}: {
+  connection: string; domain?: string; seed?: PageSeed; parentId?: string; id?: string; onCancel?: () => void;
 }) {
   const {library, error, retry} = useLibrary(connection);
   const [editing, edit] = useState(!id);
@@ -20,7 +20,7 @@ export function PanelPage({connection, domain, id, onCancel}: {
   if (id && !page) return <p role="status">Page unavailable.</p>;
   const editable = library.can_write && page?.can_edit !== false;
   if (editing && editable) return <PageEditor connectionId={connection} pages={library.pages} me={library.me}
-    page={page} domain={domain} onSaved={next => { remember(next); edit(false); }}
+    page={page} seed={seed} parentId={parentId} domain={domain} onSaved={next => { remember(next); edit(false); }}
     onCancel={() => page ? edit(false) : onCancel?.()} />;
   if (!page) return <p role="status">You need permission to write pages.</p>;
   return <>

@@ -1,8 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { PendingDiscoverSwitch, type DiscoverSwitch } from "@/components/discover/host";
 import { AuthControl } from "@/components/AuthControl";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/states";
@@ -43,13 +44,14 @@ export function StandaloneGuard({ children }: Children) {
 
 function StandaloneRoute({ route, owner, children }: Children & { route: string; owner: string }) {
   const query = useSearchParams();
+  const pending = useRef<DiscoverSwitch | null>(null);
   const conn = query.get("conn") || "";
   const privateSearch = route === "coworker-chat" && query.get("private") === "1";
   if (query.getAll("conn").length > 1) return <Notice>Choose one connection to open this page.</Notice>;
   // A client-side navigation must never mount the next page under the previous scope.
   return (
     <WorkspaceGate key={JSON.stringify([route, conn])} conn={conn} owner={owner} privateSearch={privateSearch}>
-      {children}
+      {route === "coworker" ? <PendingDiscoverSwitch.Provider value={pending}>{children}</PendingDiscoverSwitch.Provider> : children}
     </WorkspaceGate>
   );
 }

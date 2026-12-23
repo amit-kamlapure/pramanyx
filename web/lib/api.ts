@@ -2329,12 +2329,12 @@ export class OntologyNotBuilt extends Error {
   }
 }
 
-export async function getOntology(connectionId: string, schemaName?: string): Promise<OntologyGraph> {
+export async function getOntology(connectionId: string, schemaName?: string, view: "live" | "draft" = "draft"): Promise<OntologyGraph> {
   const q = schemaName
     ? `connection_id=${encodeURIComponent(connectionId)}&schema_name=${encodeURIComponent(schemaName)}`
     : `connection_id=${encodeURIComponent(connectionId)}`;
   // Arc OC-2 — read by the ontology's own screens, so it asks for the draft.
-  const res = await fetch(`${getApiBase()}/ontology?${q}&ontology_view=draft`);
+  const res = await fetch(`${getApiBase()}/ontology?${q}${view === "draft" ? "&ontology_view=draft" : ""}`);
   if (!res.ok) {
     const built = (res.headers.get("X-Ontology-Schemas") ?? "").split(",").filter(Boolean);
     let detail = "";
@@ -8784,10 +8784,10 @@ export interface BrainMap {
   vaults: { id: BrainBox["vault"]; title: string }[];
 }
 
-export async function getBrainMap(connectionId: string, workspaceId?: string): Promise<BrainMap> {
+export async function getBrainMap(connectionId: string, workspaceId?: string, signal?: AbortSignal): Promise<BrainMap> {
   const q = new URLSearchParams({ connection_id: connectionId });
   if (workspaceId) q.set("workspace_id", workspaceId);
-  const res = await fetch(`${getApiBase()}/brain/map?${q.toString()}`);
+  const res = await fetch(`${getApiBase()}/brain/map?${q.toString()}`, { signal });
   if (!res.ok) throw new Error("Failed to load the brain map");
   return res.json();
 }

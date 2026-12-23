@@ -153,6 +153,9 @@ def preferences(body: Preference, request: Request):
                         ON CONFLICT(org,workspace,actor,pid) DO UPDATE SET config=excluded.config""",
                        (org, workspace, user, key, config))
         db.commit()
+    if body.action == "visit":
+        # Only the validated, committed navigation_usage increment qualifies.
+        request.state.navigation_visit_only = True
     return {"ok": True}
 
 

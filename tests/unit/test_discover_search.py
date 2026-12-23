@@ -194,3 +194,9 @@ def test_a_saved_query_is_found_in_discover_by_its_exact_name_and_opens_in_the_s
     finally:
         delete_saved_query(mine.id)
         delete_saved_query(elsewhere.id)
+
+
+def test_opaque_id_does_not_surface_unrelated_semantic_hits(world):
+    world.hits["c1"] = [_node("metric", "metric:repeat_purchase_rate", "repeat_purchase_rate")]
+    assert D.search(_scope(), "b911a61f4107")["items"] == []
+    assert not world.embedded

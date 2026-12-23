@@ -21,6 +21,20 @@ const VIEW = {
 };
 
 describe("the one Needs you list, short", () => {
+  it("does not start inbox work for a mount immediately left behind", async () => {
+    const read = vi.fn(async () => new Response(JSON.stringify(VIEW)));
+    vi.stubGlobal("fetch", read);
+    vi.useFakeTimers();
+    try {
+      const { unmount } = render(<InspectorProvider pageKey="t"><NeedsYouList workspaceId="w1" /></InspectorProvider>);
+      unmount();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says the one count, shows the unopened first, says how many more, and hands the count to the badge", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW))));
     const heard: number[] = [];

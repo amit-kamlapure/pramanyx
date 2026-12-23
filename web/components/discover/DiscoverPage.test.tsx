@@ -274,6 +274,22 @@ describe("shown in the coworker (D6)", () => {
 });
 
 describe("the workspace", () => {
+  it("keeps the query and searches the newly selected Coworker connection", async () => {
+    readDiscoverSearch.mockResolvedValue({items: [], total: 0, by_meaning: false, withheld: {}, said: []});
+    const props = {openId: null, onOpenArea: vi.fn(), onName: vi.fn(), workspaceId: "default",
+      connections: [{id: "shop", name: "theLook"}, {id: "ship", name: "Northwind"}]};
+    const onQuery = vi.fn();
+    const {unmount} = render(<DiscoverPage {...props} defaultConnection="shop" onQuery={onQuery} />);
+    const query = await screen.findByRole("searchbox", {name: "Search Discover"});
+    fireEvent.change(query, {target: {value: "orders"}});
+    await waitFor(() => expect(readDiscoverSearch).toHaveBeenLastCalledWith(expect.objectContaining({q: "orders", connectionId: "shop"})));
+    expect(onQuery).toHaveBeenLastCalledWith("orders");
+    unmount(); // The workspace guard remounts the tree after checking the new scope.
+    render(<DiscoverPage {...props} defaultConnection="ship" initialQuery={onQuery.mock.calls.at(-1)?.[0]} />);
+    await waitFor(() => expect(readDiscoverSearch).toHaveBeenLastCalledWith(expect.objectContaining({q: "orders", connectionId: "ship"})));
+    expect(readDiscover).toHaveBeenLastCalledWith("ship", "default", true);
+  });
+
   it("reads nothing before the shell knows it, then reads under it — never every workspace's connections", async () => {
     const props = { openId: null, onOpenArea: vi.fn(), onName: vi.fn(), connections: [] };
     const { rerender } = render(<DiscoverPage {...props} workspaceId="" ready={false} />);

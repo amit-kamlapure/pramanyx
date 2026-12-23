@@ -340,9 +340,11 @@ def outline_of(spec: Any, *, cards: bool = False) -> list[dict]:
     return out
 
 
-def of_person(connection_id: str, owner: str) -> list[dict]:
+def of_person(connection_id: str, owner: str, *, summary: bool = False) -> list[dict]:
     """This person's dashboards on this connection, as they stand now — retired ones included,
-    and said to be — oldest first, so the strip keeps its order as dashboards are added."""
+    and said to be — oldest first, so the strip keeps its order as dashboards are added.
+    Discover sorts current versions itself. Its summaries need neither the outline nor
+    a history read for each dashboard's original creation date."""
     from pramanyx.kernel.ledger import Ledger
     mine = prefix(connection_id, owner)
     rows = [r for r in Ledger.default().artifacts_of_kind(KIND, conn_id=connection_id, limit=1000)
@@ -350,11 +352,14 @@ def of_person(connection_id: str, owner: str) -> list[dict]:
     out = []
     for row in rows:
         entry = _entry(row, with_spec=False)
-        first = _first_kept(row["natural_key"])
         # the dashboard's id twice: under the name the home strip has always read, and under the word new code says
-        out.append({"cockpit_id": row["natural_key"][len(mine):], "dashboard_id": row["natural_key"][len(mine):],
-                    "title": title_of_payload(row["payload"]),
-                    "started_at": first, "outline": outline_of(row["payload"].get("spec")), **entry})
+        dashboard_id = row["natural_key"][len(mine):]
+        entry.update(cockpit_id=dashboard_id, dashboard_id=dashboard_id, title=title_of_payload(row["payload"]))
+        if not summary:
+            entry.update(started_at=_first_kept(row["natural_key"]), outline=outline_of(row["payload"].get("spec")))
+        out.append(entry)
+    if summary:
+        return out
     return sorted(out, key=lambda c: (c["started_at"], c["cockpit_id"]))
 
 

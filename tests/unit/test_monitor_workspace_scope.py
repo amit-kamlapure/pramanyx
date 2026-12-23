@@ -50,6 +50,17 @@ def test_alerts_scoped_to_workspace(tmp_path, monkeypatch):
     assert {a["conn_id"] for a in get_all_alerts(workspace_id=ws_id)} == {"c1"}
 
 
+def test_alert_limit_applies_after_workspace_and_org_scope(tmp_path, monkeypatch):
+    ws_id = _seed(tmp_path, monkeypatch)
+    mstore.append_alert(MonitorAlert(monitor_id="a2", conn_id="c2", triggered_at="2026-02-01T00:00:00Z"))
+    assert [a["conn_id"] for a in get_all_alerts(workspace_id=ws_id, limit=1)] == ["c1"]
+    monkeypatch.setattr("pramanyx.security.authz.org_visible_conn_ids", lambda: {"c1"})
+    assert [a["conn_id"] for a in get_all_alerts(limit=1)] == ["c1"]
+    assert get_all_alerts(conn_id="c2", limit=1) == []
+    monkeypatch.setattr("pramanyx.security.authz.org_visible_conn_ids", lambda: {"c2"})
+    assert get_all_alerts(workspace_id=ws_id, limit=1) == []
+
+
 def test_alerts_unknown_workspace_is_fail_closed(tmp_path, monkeypatch):
     _seed(tmp_path, monkeypatch)
     assert get_all_alerts(workspace_id="does-not-exist") == []

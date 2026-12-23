@@ -6,7 +6,8 @@
  * anywhere else: a Definition is read into answers, the page vouches for what it shows, and a picture from another host
  * would tell that host who reads it. A link to the web opens in a new tab; a link to a page of the app opens it in place.
  */
-import type { MouseEvent, ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -37,14 +38,27 @@ export const DEFINITION_TEXT: RichTextKind = {
   imageShown: bodyImageUrl,
 };
 
-const ALLOWED = ["h1", "h2", "h3", "h4", "p", "ul", "ol", "li", "strong", "em", "a", "br", "code", "blockquote",
+const ALLOWED = ["h1", "h2", "h3", "h4", "p", "ul", "ol", "li", "strong", "em", "a", "br", "code", "pre", "blockquote",
   "table", "thead", "tbody", "tr", "th", "td", "hr", "img"];
 
 type El = { children?: ReactNode };
 
 const CELL = { padding: "6px 10px", textAlign: "left" as const, borderTop: "1px solid var(--b0)" };
 
-const COMPONENTS = {
+function CodeBlock({children}: El) {
+  const [status, setStatus] = useState("Copy");
+  return <div style={{ minWidth: 0, background: "var(--gray-a3)", borderRadius: 6, padding: 10 }}>
+    <Button variant="ghost" size="xs" aria-label="Copy code" style={{float:"right"}} onClick={e => {
+      const block = e.currentTarget.parentElement?.querySelector("pre");
+      if (!block || !navigator.clipboard?.writeText) return setStatus("Copy unavailable");
+      navigator.clipboard.writeText(block.textContent ?? "").then(() => setStatus("Copied"), () => setStatus("Copy failed"));
+    }}>{status}</Button>
+    <pre style={{margin:0, overflowX:"auto", paddingBlock:4}}>{children}</pre>
+  </div>;
+}
+
+export const COMPONENTS = {
+  pre: CodeBlock,
   h1: ({ children }: El) => <h2 className="aug-fs-h1" style={{ margin: "8px 0 2px", fontWeight: 600, color: "var(--t1)" }}>{children}</h2>,
   h2: ({ children }: El) => <h3 className="aug-fs-h2" style={{ margin: "8px 0 2px", fontWeight: 600, color: "var(--t1)" }}>{children}</h3>,
   h3: ({ children }: El) => <h4 className="aug-fs-ui" style={{ margin: "6px 0 2px", fontWeight: 600, color: "var(--t1)" }}>{children}</h4>,
@@ -81,12 +95,15 @@ const COMPONENTS = {
   },
 };
 
-export function DefinitionBody({ text }: { text: string }) {
+export function DefinitionBody({ text, citation }: { text: string; citation?: (token:string)=>ReactNode }) {
   if (!text.trim()) return null;
   return (
     <div className="aug-fs-ui" data-testid="definition-body"
       style={{ display: "flex", flexDirection: "column", gap: 8, color: "var(--t1)", lineHeight: 1.6, minWidth: 0, overflowWrap: "anywhere" }}>
-      <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} allowedElements={ALLOWED} unwrapDisallowed components={COMPONENTS}>
+      <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} allowedElements={ALLOWED} unwrapDisallowed components={!citation ? COMPONENTS : {...COMPONENTS, a: (props) => {
+        const token = /^\/\?tab=documents&cite=([a-f0-9]{32})$/.exec(props.href || "")?.[1];
+        return token ? <>{citation(token)}</> : <COMPONENTS.a {...props} />;
+      }}}>
         {text}
       </ReactMarkdown>
     </div>

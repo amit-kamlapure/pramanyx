@@ -230,8 +230,16 @@ def _save(page, name):
 
 def _open_saved(page, name, query, connection="Workspace"):
     _query_editor(page, connection, new=False)
-    page.get_by_role("radio", name=re.compile("^Saved")).click()
-    page.get_by_test_id("query-start-saved").get_by_text(name, exact=True).click()
+    # The workbench can restore an editor tab instead of the start screen.
+    saved = page.get_by_role("radio", name=re.compile("^Saved"))
+    menu = page.get_by_title("Saved queries for this connection", exact=True)
+    expect(saved.or_(menu).first).to_be_visible()
+    if menu.is_visible():
+        menu.click()
+        page.get_by_test_id("saved-query-delete").locator("..").get_by_text(name, exact=True).click()
+    else:
+        saved.click()
+        page.get_by_test_id("query-start-saved").get_by_text(name, exact=True).click()
     expect(page.locator(".cm-content:visible")).to_have_text(query)
 
 
@@ -402,7 +410,8 @@ def _rotate(page, root, name):
         expect(dsn).to_have_attribute("type", "password")
         dsn.fill(f"postgresql://reader:{old}@127.0.0.1:{port}/postgres")
         _button(page, "Create connection").click()
-        expect(_button(page, "Create connection")).to_be_hidden(timeout=25000)
+        # The submit label changes before the connection has been saved.
+        expect(dsn).to_be_hidden(timeout=90000)
         redacted()
         page.goto(urljoin(page.url, "/pipelines"), wait_until="domcontentloaded")
         _pick(page, "Connection", name)
