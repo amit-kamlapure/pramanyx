@@ -183,6 +183,10 @@ def inspect(run):
         raise ValueError("Two results used the same plan. Check the filters.")
     values = [Decimal(str(t["evidence"]["value"])) for t in tasks]
     info = {"check": "distinct", "passed": True}
+    if run["mode"] == "independent" and len(tasks) == 2:
+        # Report numerical equality locally without equating the business definitions.
+        if tasks[0]["evidence"]["unit"] == tasks[1]["evidence"]["unit"]:
+            info["same_number"] = values[0] == values[1]
     if run["mode"] in ("reconcile", "compare"):
         if len({t["evidence"]["unit"] for t in tasks}) != 1:
             raise ValueError("The units do not match.")
@@ -209,6 +213,7 @@ def handoff(run, info):
         previous=run.get("previous", ""),
         mode=run["mode"],
         checks_passed=info["passed"],
+        numeric_equality_checked="same_number" in info,
         findings=[
             dict(
                 index=i + 1,
@@ -230,7 +235,11 @@ def review(run):
 Act as an independent reviewer. Verify coverage of the user's goal from actual approved
 selections. Check every operator, cutoff, field, and requested unit, scope or time window.
 Hold unsupported or omitted parts, wrong metrics, failed checks or any ungrounded inference.
-The service checks arithmetic, not you. For independent readings no arithmetic is required.
+Each verified selection has a separate measured result. The app displays every result after
+review. The numbers stay private. When numeric_equality_checked is true, the app has also
+checked and will display whether the two reported numbers match. Treat that check as
+covering numeric equality only. Hold any unsupported claims about equivalent definitions.
+Do not require a result or summary in this handoff. Synthesis happens after review.
 When accepting, issue is empty. When holding, briefly explain why.""",
         handoff(run, info),
         Review,

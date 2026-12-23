@@ -51,7 +51,7 @@ describe("ReleaseStrip", () => {
     render(<ReleaseStrip connectionId="c" schema="s" onChanged={() => {}} />);
     const chip = await screen.findByTestId("release-chip");
     expect(chip.textContent).toBe("Release 2 · 9 Oct · History");
-    expect(chip.getAttribute("title")).toMatch(/^Everyone reads release 2, published /);
+    expect(chip.getAttribute("title")).toMatch(/^Live · release 2, published /);
     expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
   });
 
@@ -61,8 +61,8 @@ describe("ReleaseStrip", () => {
     const chip = await screen.findByTestId("release-chip");
     expect(chip.textContent).toBe("Release 2 · 9 Oct · 1 to publish");
     fireEvent.click(chip);
-    expect(await screen.findByText(/1 change waiting to be published/)).toBeTruthy();
-    expect(screen.getByText(/still read release 2/)).toBeTruthy();
+    expect(await screen.findByText(/1 change pending/)).toBeTruthy();
+    expect(screen.getByText(/release 2 is live/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review the changes" }));
     expect(screen.getByText("changes a meaning")).toBeTruthy();
     expect(screen.getByText(/within_days 5 → 7/)).toBeTruthy();

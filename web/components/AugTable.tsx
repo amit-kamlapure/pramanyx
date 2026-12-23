@@ -92,7 +92,7 @@ function buildAntTheme(mode: "dark" | "light", grid = false, rowHeight = 36): Th
       Table: {
         // Header
         headerBg:           v(grid ? GRID_HEAD_TOKEN : "--bg-3"),
-        headerColor:        v("--t2"),
+        headerColor:        v(grid ? "--t1" : "--t2"),
         headerSortActiveBg: v(grid ? GRID_HEAD_TOKEN : "--bg-3"),
         headerSortHoverBg:  v("--bg-4"),
         headerSplitColor:   v(grid ? GRID_LINE_TOKEN : "--b1"),

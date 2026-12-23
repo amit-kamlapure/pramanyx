@@ -3,6 +3,9 @@ import { fastApiError } from "./api";
 import { getApiBase } from "./config";
 import { AREA_CHANGED_EVENT, forgetDiscoverReads } from "./discover";
 
+export type PageAttachment = {name: string; id?: string; url?: string; size?: number; content?: string};
+export type PageDetail = Record<string, string>;
+
 export interface Page {
   id: string;
   kind: "folder" | "page";
@@ -13,8 +16,11 @@ export interface Page {
   synonyms: string[];
   description: string;
   body: string;
+  editor_doc?: string;
   related_names?: string[];
-  related: {kind:string; id:string}[];
+  related: {kind:string; id:string; citation?: string}[];
+  related_details?: PageDetail[];
+  attachments?: PageAttachment[];
   sources: string[];
   state: "draft" | "published";
   revision: number;
@@ -46,7 +52,7 @@ export function savePage(connection: string, input: PageInput) {
   const {id, kind, title, parent_id, domain, owner, synonyms, description, body, related, sources, state, revision} = input;
   return request<Page>(connection, id ? "/" + encodeURIComponent(id) : "", {
     method: id ? "PUT" : "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({kind, title, parent_id, domain, owner, synonyms, description, body, related, sources, state, revision}),
+    body: JSON.stringify({editor_doc: input.editor_doc, attachments: input.attachments, kind, title, parent_id, domain, owner, synonyms, description, body, related, sources, state, revision}),
   });
 }
 export function removePage(connection: string, page: Page) {
@@ -64,4 +70,19 @@ export function lineage(index: Map<string, Page>, id: string): Page[] {
     at = index.get(at.parent_id);
   }
   return path;
+}
+
+export async function downloadAttachment(connection: string, page: Page, file: PageAttachment) {
+  if (!file.id) return;
+  const params = new URLSearchParams({revision: String(page.revision)});
+  const workspace = getActiveWorkspace();
+  if (workspace) params.set("workspace_id", workspace);
+  const path = [connection, page.id, "files", file.id].map(encodeURIComponent).join("/");
+  const response = await fetch(getApiBase() + "/pages/" + path + "?" + params, {cache:"no-store"});
+  if (!response.ok) throw new Error("File unavailable for this revision. Reopen the page and try again.");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }

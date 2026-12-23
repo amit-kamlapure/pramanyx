@@ -72,10 +72,20 @@ def of_investigation(connection_id: str, investigation_id: str) -> list[_claims.
 
 def recent(connection_id: str, investigation_ids: list[str], limit: int = 50) -> list[_claims.Claim]:
     """The newest findings across these analyses (newest first, as the caller lists them), at most ``limit``: read one
-    analysis at a time until enough are in hand."""
+    analysis at a time until enough are in hand. Most runs have no deep findings.
+    Check those in batches instead of queuing behind the ledger lock for every run."""
+    if not connection_id or not investigation_ids or limit <= 0:
+        return []
     out: list[_claims.Claim] = []
-    for inv in investigation_ids:
-        out.extend(of_investigation(connection_id, inv))
+    for start in range(0, len(investigation_ids), 64):
+        batch = investigation_ids[start:start + 64]
+        prefixes = [key_prefix(connection_id, inv) for inv in batch]
+        populated = _ledger().populated_prefixes(prefixes, kind=_claims.KIND) if len(batch) > 1 else set(prefixes)
+        for inv, prefix in zip(batch, prefixes, strict=True):
+            if prefix in populated:
+                out.extend(of_investigation(connection_id, inv))
+            if len(out) >= limit:
+                break
         if len(out) >= limit:
             break
     return sorted(out, key=found_at, reverse=True)[:max(0, int(limit))]

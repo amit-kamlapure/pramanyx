@@ -10,6 +10,8 @@ from typing import Optional
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from pramanyx.kernel.kept_reading import KeptReading
+
 router = APIRouter(tags=["needs-you"])
 
 
@@ -21,10 +23,10 @@ def _scope(request: Request, workspace_id: Optional[str]):
 #: The view kept for a short while (2026-12-15). The rail asks for the count on every page and building it read every
 #: queue — 0.55 s a page warm, 3.8 s cold, and one process's worth of CPU every other read on the page waited behind.
 #: Kept for `KEPT_S` under who is looking, over which connections, and the newest event in the journal; never across a
-#: write this API served (`kernel.write_generation`). So a person's own mark, and any alert, run or proposal an event
+#: content write this API served (`kernel.write_generation`). So a person's own mark, and any alert, run or proposal an event
 #: announces, reads afresh at once; anything else shows within `KEPT_S`.
 KEPT_S = 30.0
-_kept = None
+_kept = KeptReading("needs_you", KEPT_S, include_visits=False)
 
 
 def _newest_event() -> int:
@@ -38,19 +40,14 @@ def _newest_event() -> int:
 
 def forget_kept() -> None:
     """Read the view afresh next time (tests; a person's own reset)."""
-    if _kept is not None:
-        _kept.forget()
+    _kept.forget()
 
 
 def _needs_you(scope) -> dict:
-    from pramanyx.kernel.kept_reading import KeptReading
+    from pramanyx.discover.items import reading_key
     from pramanyx.record.needs_you import needs_you
-    global _kept
-    if _kept is None:
-        _kept = KeptReading("needs_you", KEPT_S)
     seq = _newest_event()
-    key = None if seq < 0 else (scope.person, scope.workspace_id, tuple(sorted(scope.connections)),
-                                bool(getattr(scope, "curator", False)), seq)
+    key = None if seq < 0 else (reading_key(scope), seq)
     got, _said = _kept.read(key, lambda: needs_you(scope))
     return got
 

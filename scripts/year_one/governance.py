@@ -88,6 +88,8 @@ def _metric(page, label):
 
 def _overview(page, label, sql):
     row = _metric(page, label)
+    if sql == _ITEMS:
+        row = row.filter(has_not=page.get_by_text("draft", exact=True))
     expect(row).to_be_visible(timeout=_WAIT)
     if row.get_attribute("aria-expanded") != "true":
         row.click()
@@ -544,6 +546,7 @@ def _memory(page):
     expect(private).to_contain_text("correction")
     expect(private).not_to_contain_text(term)
     _click(page, "link", "Discover")
+    page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     search = page.get_by_test_id("discover-search")
     results = page.get_by_test_id("discover-results")
     search.fill(term)
@@ -555,6 +558,7 @@ def _memory(page):
     page.reload(wait_until="domcontentloaded")
     expect(picker).to_contain_text("Harbour West")
     _click(page, "link", "Discover")
+    page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     search.fill(term)
     expect(results).to_contain_text("No matches in the sources you can access")
     expect(results).not_to_contain_text(label)

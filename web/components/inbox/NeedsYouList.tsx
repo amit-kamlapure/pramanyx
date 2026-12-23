@@ -23,6 +23,7 @@ import { openInApp } from "@/lib/addressOnce";
 import { formatCount } from "@/lib/format";
 import { countWords, firstRows, markRead, readNeedsYou, type ForYouRow, type NeedsYou, type WaitingRow } from "@/lib/needsYou";
 import { WAITING_CHANGED_EVENT } from "@/lib/record";
+import { scheduleRead } from "@/lib/scheduleRead";
 
 const told = () => window.dispatchEvent(new Event(WAITING_CHANGED_EVENT));
 
@@ -42,14 +43,12 @@ export function NeedsYouList({ workspaceId, limit = 6, testId = "needs-you-list"
   const { allows } = useExperience();
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
-  useEffect(() => {
-    let live = true;
-    readNeedsYou(workspaceId)
-      .then((v) => { if (live) { setView(v); setFailed(""); onCount?.(v); } })
-      .catch((e) => { if (live) setFailed(e instanceof Error ? e.message : String(e)); });
-    return () => { live = false; };
+  useEffect(() => scheduleRead(signal => {
+    readNeedsYou(workspaceId, signal)
+      .then((v) => { if (!signal.aborted) { setView(v); setFailed(""); onCount?.(v); } })
+      .catch((e) => { if (!signal.aborted) setFailed(e instanceof Error ? e.message : String(e)); });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onCount is a sink, not an input of the read
-  }, [workspaceId, tick]);
+  }, tick ? 0 : 150), [workspaceId, tick]);
   // Something was settled anywhere in this tab (an alert acknowledged, a row set aside): read the list again.
   useEffect(() => {
     window.addEventListener(WAITING_CHANGED_EVENT, reload);

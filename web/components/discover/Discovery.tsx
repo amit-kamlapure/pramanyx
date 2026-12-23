@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DiscoverPage } from "@/components/discover/DiscoverPage";
-import { DiscoverHost, useDiscoverHost } from "@/components/discover/host";
+import { DiscoverHost, DiscoverPositionContext, useDiscoverHost } from "@/components/discover/host";
 import { AreaMap } from "@/components/ontology/AreaMap";
 import { itemOpened } from "@/components/ontology/AreaDrill";
 import { OpenedPage } from "@/components/ontology/OpenedPages";
@@ -38,7 +38,12 @@ function Session({ conn, connections, onChat, openId, onOpenArea, onName }: Prop
   const { allows, workspace } = useExperience();
   const access = useSearchVisibility();
   const tabs = (["Ontology", "Browse"] as const).filter(t => allows(t === "Ontology" ? "ontology" : "discover"));
-  const [current, choose] = useState<typeof tabs[number]>(openId && allows("discover") ? "Browse" : tabs[0]);
+  const position = useContext(DiscoverPositionContext);
+  const initial = position?.initial;
+  const [query, setQuery] = useState(initial?.query ?? "");
+  const [current, choose] = useState<typeof tabs[number]>(
+    (openId || initial?.tab === "Browse") && allows("discover") ? "Browse" : tabs[0]);
+  useEffect(() => { position?.changed({ tab: current, query }); }, [position, current, query]);
   const [visited, visit] = useState([current]);
   const [area, open] = useState<string | null>(openId ?? null);
   const [target, focusArea] = useState<{ id: string }>();
@@ -108,9 +113,11 @@ function Session({ conn, connections, onChat, openId, onOpenArea, onName }: Prop
     </div>
     <DiscoverHost.Provider value={doors}>
       {allows("ontology") && visited.includes("Ontology") && <div hidden={current !== "Ontology"} className={styles.surface}>
-        <AreaMap inlineInspector connectionId={conn} target={target}
-          onBrowse={allows("discover") ? browse : undefined}
-          ask={access.chat && onChat ? (question, connection) => onChat(undefined, connection, question) : undefined} />
+        <LayerVisibleContext.Provider value={visible && current === "Ontology"}>
+          <AreaMap inlineInspector connectionId={conn} target={target}
+            onBrowse={allows("discover") ? browse : undefined}
+            ask={access.chat && onChat ? (question, connection) => onChat(undefined, connection, question) : undefined} />
+        </LayerVisibleContext.Provider>
       </div>}
     </DiscoverHost.Provider>
     {/* The platform also listens here for global search and editor links. */}
@@ -128,7 +135,9 @@ function Session({ conn, connections, onChat, openId, onOpenArea, onName }: Prop
         } }}>
           <div className={styles.results} inert={!!selected && (expanded || narrow)}>
             <LayerVisibleContext.Provider value={visible && current === "Browse"}>
-              <DiscoverPage openId={area} onOpenArea={browse} onName={setName} onAddress={browse}
+              <DiscoverPage ready={visited.includes("Browse") || current === "Browse"}
+                defaultConnection={onChat ? conn : ""} initialQuery={initial?.query}
+                onQuery={position ? setQuery : undefined} openId={area} onOpenArea={browse} onName={setName} onAddress={browse}
                 connections={connections} workspaceId={workspace} />
             </LayerVisibleContext.Provider>
           </div>

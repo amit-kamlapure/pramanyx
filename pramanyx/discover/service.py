@@ -12,7 +12,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
-from pramanyx.discover.items import KINDS, OTHER, READERS, TITLES, Found, Item, Scope, who_of
+from pramanyx.discover.items import KINDS, OTHER, READERS, TITLES, Found, Item, Scope, reading_key, who_of
 from pramanyx.kernel.kept_reading import KeptReading
 
 #: How many of each kind the page shows before "View all".
@@ -29,22 +29,16 @@ LAST_TOOK: dict[str, int] = {}
 #: One person's reading of every kind, kept for the next page that needs it (R8, 2026-12-09). Discover, the Atlas and
 #: search each read every kind afresh — 0.7 s, 1.4 s and 3 s warm on theLook, most of it the readers queueing on the one
 #: ledger connection — and a person moving between them read it three times in a minute. Never across a write this
-#: API served; a page served from the kept reading says when it was read (`kernel.kept_reading`).
+#: API served that can affect the reading. Only navigation visit counts are independent.
 GATHER_KEPT_S = 30.0
-_KEPT = KeptReading("discover", GATHER_KEPT_S)
+_KEPT = KeptReading("discover", GATHER_KEPT_S, include_visits=False)
 
 
 def _gather_key(scope: Scope, kinds: tuple) -> Optional[tuple]:
     """Everything a reading depends on of who asks and over what; None when it cannot be told (then it is not kept)."""
     try:
         homes = None if scope.homes is None else tuple(sorted((k, tuple(v)) for k, v in scope.homes.items()))
-        from pramanyx.custom_agents.context import agent_doc_ids
-        from pramanyx.govern.retrieval_trim import caller_clearances
-        from pramanyx.org.context import current_org_id
-        docs = agent_doc_ids()
-        return (current_org_id(), frozenset(caller_clearances()), None if docs is None else frozenset(docs),
-                scope.person, tuple(sorted(scope.connections.items())), scope.workspace_id, bool(scope.curator), homes,
-                scope.tools, tuple(kinds))
+        return (reading_key(scope), homes, tuple(kinds))
     except Exception:  # noqa: BLE001
         return None
 
@@ -55,7 +49,7 @@ def forget_kept() -> None:
 
 
 def gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
-    """Each kind's reader, side by side — or the same person's reading of a moment ago, when no write has been served
+    """Each kind's reader, side by side — or the same person's reading of a moment ago, when no content has changed
     since (`GATHER_KEPT_S`); a kept reading says when it was read. The caller gets its own copy."""
     kinds = scope.visible_kinds(kinds)
     found, said = _KEPT.read(_gather_key(scope, kinds), lambda: gather_live(scope, kinds))
@@ -126,7 +120,7 @@ def areas_in_view(scope: Scope) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for conn in scope.connections:
         try:
-            listed = areas_for(conn, workspace_id=scope.workspace_id)
+            listed = areas_for(conn, workspace_id=scope.workspace_id, mmap=scope.area_map(conn))
         except Exception as exc:  # noqa: BLE001 — a connection's areas unread: its things stand in Everything else
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "discover: a connection's areas could not be read", counter="discover.areas")

@@ -108,9 +108,9 @@ async function answer<T>(res: Response, what: string): Promise<T> {
  *  minute before, said 37). */
 export const NEEDS_COUNT_EVENT = "pramanyx:needs-you-count";
 
-export async function readNeedsYou(workspaceId?: string): Promise<NeedsYou> {
-  const v = await answer<NeedsYou>(await fetch(`${getApiBase()}/needs-you${ws(workspaceId)}`), "Reading what waits on you");
-  if (typeof window !== "undefined" && typeof v.badge === "number") {
+export async function readNeedsYou(workspaceId?: string, signal?: AbortSignal): Promise<NeedsYou> {
+  const v = await answer<NeedsYou>(await fetch(`${getApiBase()}/needs-you${ws(workspaceId)}`, { signal }), "Reading what waits on you");
+  if (!signal?.aborted && typeof window !== "undefined" && typeof v.badge === "number") {
     window.dispatchEvent(new CustomEvent(NEEDS_COUNT_EVENT, { detail: { badge: v.badge, workspaceId: workspaceId ?? "" } }));
   }
   return v;

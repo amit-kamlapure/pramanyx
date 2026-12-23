@@ -41,11 +41,18 @@ beforeEach(() => {
   vi.mocked(savePage).mockImplementation(async (_, draft) => ({ ...page, ...draft, revision: (draft.revision ?? 0) + 1 }));
 });
 
+it("waits for the domain label instead of flashing its internal key", async () => {
+  render(<PageReader connectionId="shop" page={page} />);
+  expect(screen.queryByText("sales")).toBeNull();
+  expect(await screen.findByText("Sales")).toBeVisible();
+  expect(screen.getByText("Domain").compareDocumentPosition(screen.getByText("Definition")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+});
+
 describe("PageEditor", () => {
-  it("starts in the chosen folder with the two sections and saves formatted Markdown and pending entries", async () => {
+  it("starts in the chosen folder with an empty body and saves formatted Markdown and pending entries", async () => {
     render(<PageEditor {...props} parentId="policies" />);
     const editor = await editorOf("Page body");
-    expect(editor.getMarkdown()).toMatch(/## Definition\s+## Business use/);
+    expect(editor.getMarkdown().trim()).toBe("");
     expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
     expect(screen.getByLabelText("Domain")).toHaveTextContent("Sales");
     expect(readAreas).toHaveBeenCalledWith("shop");
@@ -63,6 +70,7 @@ describe("PageEditor", () => {
       kind: "page", title: "Return rate", description: "Returned orders as a share of sales", domain: "sales",
       owner: "user:sam", parent_id: "policies", synonyms: ["Refund rate", "Rate of returns"],
       sources: ["https://example.org/sales?q=a,b"], state: "draft", related: [],
+      editor_doc: JSON.stringify(editor.getJSON()),
       body: expect.stringMatching(/^## Definition\s+\*\*Returned\*\* orders\s+## Business use\s+Check quality/),
     });
   });
@@ -178,4 +186,77 @@ describe("PageReader", () => {
     expect(screen.getAllByRole("link").map(a => a.getAttribute("href"))).toEqual(["https://example.org/", page.sources[0]]);
     expect(screen.getByRole("link", { name: "Manual" })).toHaveAttribute("rel", "noopener noreferrer");
   });
+});
+
+it("keeps selected text linked and supports leaving a table for a SQL example", async () => {
+  render(<PageEditor {...props} />);
+  const editor = await editorOf("Page body");
+  await writeIn("Page body", "Orders");
+  editor.commands.setTextSelection({from:1,to:7});
+  click("Link");
+  fill("The link's address", "https://example.org/orders");
+  click("Add link");
+  expect(editor.getMarkdown()).toContain("[Orders](https://example.org/orders)");
+  editor.commands.enter();
+  click("Table");
+  click("2 columns × 2 rows");
+  await screen.findByRole("group",{name:"Edit table"});
+  click("+ Row");
+  expect(editor.view.dom.querySelectorAll("tr")).toHaveLength(3);
+  click("Continue below");
+  expect(editor.isActive("table")).toBe(false);
+  click("Code");
+  click("Code block");
+  expect(editor.isActive("codeBlock")).toBe(true);
+  editor.commands.insertContent("SELECT count(*) FROM orders");
+  expect(editor.getMarkdown()).toContain("```sql");
+});
+
+it("resolves old citation markers while editing without copying their names into the document", async () => {
+  const token = "c".repeat(32);
+  const original:Page = {...page, body:"See [Reference](/?tab=documents&cite="+token+") today.",
+    related:[{kind:"metric",id:"orders",citation:token}],related_names:["Daily orders"],
+    related_details:[{href:"/?tab=semantic&metric=orders"}]};
+  const {unmount} = render(<PageEditor {...props} page={original}/>);
+  const editor = await editorOf("Page body");
+  await waitFor(()=>expect(editor.view.dom).toHaveTextContent("Daily orders"));
+  expect(editor.view.dom).not.toHaveTextContent("Reference");
+  editor.commands.insertContent("Next");
+  click("Save as draft");
+  await waitFor(()=>expect(savePage).toHaveBeenCalledOnce());
+  const input = vi.mocked(savePage).mock.calls[0][1];
+  expect(input.editor_doc).toContain(token);
+  expect(input.editor_doc).not.toContain("Daily orders");
+  expect(input.body).not.toContain("Daily orders");
+  unmount();
+  const {rerender}=render(<PageReader connectionId="shop" page={{...original,...input}}/>);
+  expect(screen.getByTestId("page-document")).toHaveTextContent("Daily orders");
+  rerender(<PageReader connectionId="shop" page={{...original,...input,related:[],related_details:[],related_names:[]}}/>);
+  expect(screen.getByTestId("page-document")).toHaveTextContent("Unavailable asset");
+  expect(screen.queryByText("Daily orders")).toBeNull();
+});
+
+it("can insert a matrix with header cells, callout, tasks and colored cells, then reopen it",async()=>{
+  const {unmount}=render(<PageEditor {...props}/>);
+  const editor=await editorOf("Page body");
+  fill("Title","Weekly choices");
+  click("Templates");
+  click("Prioritization matrix");
+  click("Use template");
+  expect(editor.view.dom.querySelectorAll("th")).toHaveLength(7);
+  click("Save as draft");
+  await waitFor(()=>expect(savePage).toHaveBeenCalledOnce());
+  const input = vi.mocked(savePage).mock.calls[0][1];
+  const saved={...page,...input};
+  unmount();
+  const view=render(<PageReader connectionId="shop" page={saved}/>);
+  expect(view.container.querySelectorAll("th")).toHaveLength(7);
+  expect(view.container.querySelector("td[data-tone=green]")).toHaveTextContent("Do first");
+  expect(view.container.querySelectorAll("[data-checked=false]")).toHaveLength(2);
+  expect(view.container.querySelector("blockquote[data-tone=blue]")).toBeTruthy();
+  view.unmount();
+  render(<PageEditor {...props} page={saved}/>);
+  const restored=await editorOf("Page body");
+  expect(restored.view.dom.querySelectorAll("th")).toHaveLength(7);
+  expect(restored.view.dom.querySelector("td[data-tone=green]")).toHaveTextContent("Do first");
 });

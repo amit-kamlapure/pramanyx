@@ -26,6 +26,8 @@ import { countNoun, formatCount, formatTimestamp } from "@/lib/format";
 import { dayMonth } from "@/lib/home";
 import { connectionLabel, keyToWords } from "@/lib/names";
 import { localizeCurrency } from "@/lib/orgSettings";
+import { scheduleRead } from "@/lib/scheduleRead";
+import { useLayerActive } from "@/lib/useVisiblePoll";
 
 const HEAD: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minWidth: 0 };
 const HATCH = "repeating-linear-gradient(135deg, var(--chart-deemph) 0 4px, transparent 4px 7px)";
@@ -55,22 +57,24 @@ export function WhereItLives({ connections, standing, workspaceId }: {
   workspaceId?: string;
 }) {
   const [chosen, setChosen] = useState(() => firstConnection(connections, standing));
-  const [read, setRead] = useState<{ of: string; map: BrainMap | null; error: string | null } | null>(null);
+  const [read, setRead] = useState<{ of: string; workspaceId?: string; map: BrainMap | null; error: string | null } | null>(null);
+  const visible = useLayerActive();
   const [reads, setReads] = useState(0);   // Retry bumps it
   const [allFacts, setAllFacts] = useState(false);
   const which = chosen && connections.some((c) => c.id === chosen) ? chosen : firstConnection(connections, standing);
 
   useEffect(() => {
-    if (!which) return undefined;
-    let alive = true;
-    getBrainMap(which, workspaceId)
-      .then((map) => { if (alive) setRead({ of: which, map, error: null }); })
-      .catch((e) => { if (alive) setRead({ of: which, map: null, error: e instanceof Error ? e.message : String(e) }); });
-    return () => { alive = false; };
-  }, [which, workspaceId, reads]);
+    if (!which || !visible) return;
+    // The Atlas can stay mounted behind Browse. Count stores only for a visible overview.
+    return scheduleRead(signal => {
+      getBrainMap(which, workspaceId, signal)
+        .then(map => { if (!signal.aborted) setRead({ of: which, workspaceId, map, error: null }); })
+        .catch(e => { if (!signal.aborted) setRead({ of: which, workspaceId, map: null, error: e instanceof Error ? e.message : String(e) }); });
+    }, 150);
+  }, [which, workspaceId, reads, visible]);
 
   const name = connections.find((c) => c.id === which)?.name ?? which;
-  const current = read?.of === which ? read : null;
+  const current = read?.of === which && read.workspaceId === workspaceId ? read : null;
   return (
     <section aria-label="Where what it knows lives" data-testid="atlas-stores" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ ...HEAD, justifyContent: "space-between" }}>

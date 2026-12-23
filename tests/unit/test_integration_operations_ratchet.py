@@ -117,3 +117,20 @@ def test_an_item_with_nothing_to_reduce_survives_whole():
     op = get_operation("gmail.messages.list").model_copy(
         update={"result": ResultShape(items_path="messages")})
     assert extract(op, {"messages": ["a", "b"]})["items"] == ["a", "b"]
+
+
+@pytest.mark.parametrize("operation,param,projection", [
+    ("drive.files.get", "file_id", "fields"),
+    ("graph.messages.get", "message_id", "$select"),
+])
+def test_individual_metadata_lookup_bounds_the_request_and_saved_evidence(operation, param, projection):
+    op = get_operation(operation)
+    url, query, body = build_request(op, {param: "alpha/beta"})
+    assert url.endswith("alpha%2Fbeta") and body == {}
+    assert query == {projection: ",".join(op.result.fields.values())}
+    with pytest.raises(ValueError):
+        build_request(op, {param: "alpha", projection: "body"})
+    published = extract(op, {"id": "alpha", "body": "private", "owners": ["private"], "isRead": False})
+    assert published["id"] == "alpha" and "private" not in str(published)
+    if operation.startswith("graph"):
+        assert published["read"] is False

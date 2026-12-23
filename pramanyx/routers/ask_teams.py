@@ -185,6 +185,9 @@ def present(run):
             if delta
             else "Both readings match."
         )
+    elif "same_number" in checks:
+        headline = ("The reported numbers match. Their definitions may differ."
+                    if checks["same_number"] else "The reported numbers differ.")
     else:
         headline += "Verified each measure separately."
     return headline, rows, list(dict.fromkeys(tables))

@@ -56,8 +56,9 @@ def test_discover_finds_a_metric_by_the_words_people_call_it():
     from pramanyx.discover.search import words_score
     item = Item(kind="metric", id="c/revenue", name="Revenue", line="Gross booked sales", connection_id="c",
                 connection_name="theLook", detail={"synonyms": ["turnover"]})
-    score, why = words_score(item, ["turnover"])
-    assert score == 1.0 and why == "its name"
+    assert words_score(item, ["revenue"]) == (1.0, "its name")
+    assert words_score(item, ["turnover"]) == (1.0, "a synonym")
+    assert words_score(item, ["sales"]) == (0.5, "its description")
 
 
 def test_additivity_means_one_thing_across_groups_and_periods():

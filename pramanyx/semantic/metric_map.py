@@ -250,7 +250,7 @@ def map_for(connection_id: str, schema_name: Optional[str] = None) -> MetricMap:
     return map_of(_packages_for(connection_id, schema_name))
 
 
-def map_of(packages: list) -> MetricMap:
+def map_of(packages: list, *, areas_only: bool = False) -> MetricMap:
     """The map the given knowledge packages make (`knowledge.Package` rows: an industry one at most leads)."""
     from pramanyx.packs.knowledge import iter_kb_payloads
     from pramanyx.packs.loader import load_pack
@@ -295,6 +295,11 @@ def map_of(packages: list) -> MetricMap:
     other = Area(id=OTHER, name=OTHER_NAME, question=OTHER_QUESTION, pack_id="", generic=True)
     out.areas.append(other)
     by_id[OTHER] = other
+
+    # Name and table placement use the declared areas, words and absorption
+    # rules only. Avoid parsing every KB file just to get those fields.
+    if areas_only:
+        return out
 
     declared = {pkg.pack_id: {a.id for a in pack.areas} for pkg, pack in loaded}
     pack_ids = {pkg.pack_id for pkg, _ in loaded}

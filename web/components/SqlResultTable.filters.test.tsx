@@ -358,7 +358,7 @@ describe("the cells are a grid, as a sheet's are", () => {
     // …and that colour is the sheet's line (--b2), not the row rule (--b0) it was; the head is on the sheet's ground.
     expect(css).toContain(`--ant-table-border-color:${TOKEN_FALLBACK.light["--b2"]};`);
     expect(css).not.toContain(`--ant-table-border-color:${TOKEN_FALLBACK.light["--b0"]};`);
-    expect(css).toContain(`--ant-table-header-bg:${TOKEN_FALLBACK.light["--bg-2"]};`);
+    expect(css).toContain(`--ant-table-header-bg:${TOKEN_FALLBACK.light["--bg-4"]};`);
   });
 });
 

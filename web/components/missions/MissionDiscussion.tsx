@@ -65,25 +65,66 @@ function Comparison({ item, m, save, busy }: {
 
 export function MissionDiscussion({ m, refresh }: { m: MissionDetail; refresh: unknown }) {
   const load = useLoad(() => missionDiscussion(m.id), [m.id, refresh]);
+  return <Gate load={load} what="mission discussion">{data =>
+    <Thread key={m.id} m={m} data={data} loading={load.loading} reload={load.reload} />
+  }</Gate>;
+}
+
+function Thread({ m, data, loading, reload }: {
+  m: MissionDetail; data: Awaited<ReturnType<typeof missionDiscussion>>; loading: boolean; reload: () => void;
+}) {
+  // A thread refresh can resolve a newer mission than the one open in the reader.
+  // Never rebind an in-progress message or comparison to its new audience token.
+  const [audience] = useState(data.audience);
   const [text, edit] = useState("");
+  const [channel, select] = useState("General");
+  const [draft, setDraft] = useState("");
+  const active = channel || draft.trim();
+  const validChannel = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,47}$/u.test(active);
+  function chooseChannel(value: string) {
+    select(value);
+    setDraft("");
+    setError("");
+  }
+  async function send(data: object) {
+    if (validChannel && await save({ ...data, channel: active })) {
+      chooseChannel(active);
+      return true;
+    }
+    return false;
+  }
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const busy = pending || load.loading;
+  const busy = pending || loading;
+  if (data.audience !== audience) return <Section label="Mission thread">
+    <div role="alert">Mission or audience changed. Review the latest mission before posting.</div>
+    {text && <p className="break-words">Unsent draft · {text}</p>}
+    <Button size="xs" onClick={() => window.location.reload()}>Reload mission and discard drafts</Button>
+  </Section>;
   async function save(data: object) {
-    if (!load.data) return false;
     setPending(true); setError("");
     try {
-      await postDiscussion(m.id, load.data.audience, data);
-      load.reload(); return true;
+      await postDiscussion(m.id, audience, data);
+      reload(); return true;
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
     finally { setPending(false); }
   }
-  return <Gate load={load} what="mission discussion">{data => <>
-    <Section label="Mission thread" action={<Button variant="ghost" size="xs" onClick={() => { setError(""); load.reload(); }}>Refresh thread</Button>}>
+  return <>
+    <Section label="Mission thread" action={<Button variant="ghost" size="xs" disabled={busy} onClick={() => { setError(""); reload(); }}>Refresh thread</Button>}>
       <div className="aug-fs-sm" data-testid="mission-thread" style={{ display: "grid", gap: 8, overflowWrap: "anywhere" }}>
         <div>Record · From {data.by} · Audience {data.members.join(", ")} · Messages cannot approve actions.</div>
         {data.limited && <div>Some records may be outside the scan limit.</div>}
-        {data.posts.map(p => <div className="aug-item" key={p.id}>
+        <div style={row}>
+          <SelectField aria-label="Mission channel" disabled={busy || !!text} value={channel} onChange={e => chooseChannel(e.target.value)}>
+            {[...new Set(["General", ...data.posts.map(p => p.channel || "General"), active])].filter(Boolean)
+              .map(name => <option key={name} value={name}># {name}</option>)}
+            <option value="">New channel…</option>
+          </SelectField>
+          {!channel && <Input aria-label="Channel name" placeholder="Channel name" maxLength={48}
+            disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} />}
+          {!channel && draft && !validChannel && <span role="alert">Start with a letter or number. Use spaces, periods, hyphens or underscores.</span>}
+        </div>
+        {data.posts.filter(p => (p.channel || "General") === active).map(p => <div className="aug-item" key={p.id}>
           <div><strong>{p.sender}</strong>{p.by !== p.sender && <> · requested by {p.by}</>}
             {" · "}{formatTimestamp(p.at)} · <a href={`/?tab=missions&id=${encodeURIComponent(p.ref)}`}>Mission v{p.revision}</a></div>
           <div>{p.text}</div>
@@ -91,10 +132,10 @@ export function MissionDiscussion({ m, refresh }: { m: MissionDetail; refresh: u
         <div style={row}>
           <Input style={{ flex: 1 }} aria-label="Mission message" disabled={pending} placeholder="Write to mission participants"
             maxLength={2000} value={text} onChange={e => edit(e.target.value)} />
-          <Button size="xs" disabled={busy || !text.trim()} onClick={async () => {
-            if (await save({ kind: "message", text })) edit("");
+          <Button size="xs" disabled={busy || !validChannel || !text.trim()} onClick={async () => {
+            if (await send({ kind: "message", text })) edit("");
           }}>Post message</Button>
-          <Button variant="outline" size="xs" disabled={busy} onClick={() => save({ kind: "status" })}>Ask agent for status</Button>
+          <Button variant="outline" size="xs" disabled={busy || !validChannel} onClick={() => send({ kind: "status" })}>Ask agent for status</Button>
         </div>
       </div>
     </Section>
@@ -104,5 +145,5 @@ export function MissionDiscussion({ m, refresh }: { m: MissionDetail; refresh: u
       {data.comparisons.map(item => <Comparison key={item.decision + (item.limits?.id ?? "")}
         item={item} m={m} busy={busy} save={save} />)}
     </Section>
-  </>}</Gate>;
+  </>;
 }

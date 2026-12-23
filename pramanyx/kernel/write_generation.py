@@ -12,20 +12,23 @@ import threading
 
 _lock = threading.Lock()
 _generation = 0
+_content_generation = 0
 
 #: The methods that only read.
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def current() -> int:
-    """The count now."""
+def current(*, include_visits: bool = True) -> int:
+    """Only views independent of navigation_usage may ignore a committed visit counter."""
     with _lock:
-        return _generation
+        return _generation if include_visits else _content_generation
 
 
-def bump() -> int:
-    """A write was served: every reading kept before it is out of date. Returns the new count."""
-    global _generation
+def bump(*, visit_only: bool = False) -> int:
+    """Count every write. A visit records telemetry without changing content or access."""
+    global _generation, _content_generation
     with _lock:
         _generation += 1
+        if not visit_only:
+            _content_generation += 1
         return _generation

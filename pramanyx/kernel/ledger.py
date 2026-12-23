@@ -1120,6 +1120,24 @@ class Ledger:
             rows = cur.fetchall()
             return [a for a in (self._artifact_row(cur, r) for r in rows) if a]
 
+    def populated_prefixes(self, prefixes: Sequence[str], *, kind: str) -> set[str]:
+        """Batch the index probes for sparse histories without fetching any payloads.
+
+        Use the same tenant and range as artifacts_by_key_prefix. A loose collation
+        can only cause an extra probe. The actual read still checks the exact prefix.
+        """
+        org = current_org_id()
+        exists = ("EXISTS (SELECT 1 FROM artifacts WHERE natural_key >= ? AND natural_key < ? "
+                  "AND superseded_by IS NULL AND org_id=? AND kind=?)")
+        populated = set()
+        for start in range(0, len(prefixes), 64):
+            batch = prefixes[start:start + 64]
+            args = tuple(arg for p in batch for arg in (p, p + "\uffff", org, kind))
+            with self._lock:
+                row = self._conn.execute("SELECT " + ", ".join([exists] * len(batch)), args).fetchone()
+            populated.update(p for p, present in zip(batch, row, strict=True) if present)
+        return populated
+
     def artifacts_by_key_prefix(self, prefix: str, *, kind: Optional[str] = None,
                                 org_id: Optional[str] = None, limit: int = 5000) -> list[dict]:
         """The current (non-superseded) artifacts whose natural key starts with ``prefix``, sorted by key — every

@@ -100,6 +100,7 @@ function confirmUsd(): void {
 beforeEach(confirmUsd);
 
 beforeEach(() => {
+  sessionStorage.clear();
   urls.length = 0; opened.length = 0; asked.length = 0; askedOf.length = 0; record.next = null; record.read.length = 0;
   list = [
     run("rev3", { started_at: "2026-10-12T10:00:00Z", headline: "July revenue was $231.5K" }),

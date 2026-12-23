@@ -118,7 +118,7 @@ def _thread(page, source, target, chat=None):
     expect(
         page.get_by_role(
             "heading",
-            name=re.compile(rf"^{re.escape(metric)} (?:was|·) {re.escape(amount)}\.?$"),
+            name=re.compile(rf"^{re.escape(metric)} (?:was|came to|·) {re.escape(amount)}\.?$"),
         )
     ).to_be_visible(timeout=WAIT)
     expect(_role(page, "button", "1 source")).to_be_visible(timeout=WAIT)
@@ -139,6 +139,7 @@ def _open(page, source, target):
     title, metric, _ = BOOKS[source]
     _click(page, "link", "Discover")
     _switch(page, "Harbour West")
+    page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     results = page.get_by_test_id("discover-results")
     _role(page, "searchbox", "Search Discover").fill(title)
     expect(
@@ -157,6 +158,9 @@ def _open(page, source, target):
     assert _address(link.get_attribute("href")) == target
     _scope(page, "Harbour West")
     link.click()
+    inspector = page.get_by_role("complementary", name="Browse details")
+    expect(inspector).to_contain_text(title)
+    inspector.get_by_role("button", name="Open its page", exact=True).click()
     _canvas(page, source, target)
     assert "chat" not in parse_qs(urlsplit(page.url).query)
     _click(page, "button", "History")
@@ -208,6 +212,7 @@ def run(page: Page) -> tuple[str, str]:
         page.go_back(wait_until="domcontentloaded", timeout=60000)
         _thread(page, second, targets[second], chats[second])
         page.go_back(wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
         expect(_role(page, "searchbox", "Search Discover")).to_be_visible(timeout=WAIT)
         page.go_back(wait_until="domcontentloaded", timeout=60000)
         _thread(page, first, targets[first], chats[first])

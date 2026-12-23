@@ -346,7 +346,7 @@ def test_another_tenant_does_not_read_this_cockpit(desk):
 # ── a person's dashboards ───────────────────────────────────────────────────────
 
 @needs_rules
-def test_a_person_has_their_cockpits_and_nobody_elses(desk):
+def test_a_person_has_their_cockpits_and_nobody_elses(desk, monkeypatch):
     desk.keep()
     second = Home("thelook", desk.home.owner, "pricing-1")
     versions.keep(second, desk.spec(), approved_by="user1", source="a person's own hand")
@@ -362,6 +362,11 @@ def test_a_person_has_their_cockpits_and_nobody_elses(desk):
     assert versions.of_person("superstore", desk.home.owner) == []
     # Another person's dashboard of the same name is theirs: nothing of it is read here.
     assert versions.latest(Home("thelook", other.home.owner, desk.home.cockpit_id)) is None
+    monkeypatch.setattr(versions, "_first_kept", lambda key: pytest.fail("summary read dashboard history"))
+    summary = versions.of_person("thelook", desk.home.owner, summary=True)
+    assert {r["dashboard_id"]: r for r in summary} == {
+        r["dashboard_id"]: {k: v for k, v in r.items() if k not in {"started_at", "outline"}} for r in mine
+    }
 
 
 # ── cards: the person's own, and the connection's ─────────────────────────────

@@ -104,6 +104,20 @@ class Found:
         return [*self.said, *(text for conn, text in self.said_of if connections is None or conn in connections)]
 
 
+def reading_key(scope: Scope) -> tuple:
+    """Audience for Discover and Inbox, including the workspace that supplied a cross-workspace profile."""
+    from pramanyx.custom_agents.context import agent_doc_ids
+    from pramanyx.govern.retrieval_trim import caller_clearances
+    from pramanyx.org.context import current_actor, current_org_id, current_user_id
+    from pramanyx.security.authz import require_identity_enabled
+
+    docs = agent_doc_ids()
+    return (current_org_id(), current_user_id(), current_actor(), require_identity_enabled(),
+            scope.person, getattr(scope, "workspace_id", None), getattr(scope, "profile_workspace", None),
+            tuple(sorted(scope.connections.items())), bool(getattr(scope, "curator", False)), getattr(scope, "tools", None),
+            frozenset(caller_clearances()), None if docs is None else frozenset(docs))
+
+
 class Scope:
     """Who is looking, and over which connections — with each connection's reads kept for the one request.
 
@@ -124,6 +138,8 @@ class Scope:
         self.homes = homes
         self._coverage: dict[str, dict] = {}
         self._maps: dict[str, Any] = {}
+        self._area_maps: dict[str, Any] = {}
+        self._placements: dict[str, dict] = {}
         self._guard = threading.Lock()
         self._making: dict[tuple[str, str], Any] = {}
 
@@ -165,6 +181,21 @@ class Scope:
     def metric_map(self, connection_id: str):
         from pramanyx.semantic.metric_map import map_for
         return self._once(self._maps, "map", connection_id, lambda: map_for(connection_id))
+
+    def area_map(self, connection_id: str):
+        """Home's individual kinds only need the package declarations, never metric recipes."""
+        from pramanyx.semantic.metric_catalogue import industry_packages
+        from pramanyx.semantic.metric_map import map_of
+        if connection_id in self._maps:
+            return self._maps[connection_id]
+        return self._once(self._area_maps, "areas", connection_id,
+                          lambda: map_of(industry_packages(connection_id, None), areas_only=True))
+
+    def table_area(self, connection_id: str, tables: list[str]) -> str:
+        """Reuse only the placement inputs within this request. Each item keeps its own table order."""
+        from pramanyx.semantic.areas import area_of_tables, placed_by_people
+        placed = self._once(self._placements, "placements", connection_id, lambda: placed_by_people(connection_id))
+        return area_of_tables(tables, connection_id, placed=placed, mmap=self.area_map(connection_id))
 
 
 def who_of(person: str) -> str:
@@ -210,7 +241,7 @@ def by_words(scope: Scope, text: str, connection_id: str = "") -> tuple[str, str
         return "", ""
     for c in ([connection_id] if connection_id else list(scope.connections)):
         try:
-            named = [a for a in scope.metric_map(c).areas if not a.generic]
+            named = [a for a in scope.area_map(c).areas if not a.generic]
         except Exception as exc:  # noqa: BLE001 — a map unread names nothing
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "discover: a connection's area map could not be read", counter="discover.map")
@@ -221,15 +252,20 @@ def by_words(scope: Scope, text: str, connection_id: str = "") -> tuple[str, str
     return "", ""
 
 
-def plain_words(markdown: str) -> str:
+def plain_words(markdown: str, *, page: bool = False) -> str:
     """A Definition's body as one line a row can say: its words, without the marks its toolbar writes (headings, bold,
     code, links, lists, tables). Seen live, 2026-11-23: a row said "## Definition A customer with **more than one**…"."""
     import re
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", markdown or "")           # a link: its words
-    text = re.sub(r"^\s{0,3}#{1,6}\s+[^\n]*\n?", "", text, flags=re.M)      # a heading is a section's name, not the words
+    if page:
+        # A page may match solely on its heading. Keep it and literal field names.
+        text = re.sub(r"^ {0,3}#{1,6}[ \t]+", "", text, flags=re.M)
+        text = text.replace(r"\_", "_")
+    else:
+        text = re.sub(r"^\s{0,3}#{1,6}\s+[^\n]*\n?", "", text, flags=re.M)      # a heading is a section's name, not the words
     text = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text, flags=re.M)              # a list's marks
     text = re.sub(r"^\s*\|?\s*:?-{3,}.*$", "", text, flags=re.M)               # a table's rule
-    text = re.sub(r"[*_`>|]+", "", text)
+    text = re.sub(r"[*`>|]+" if page else r"[*_`>|]+", "", text)
     return " ".join(text.split())
 
 
@@ -242,8 +278,7 @@ def settle(item: Item, scope: Scope, *, placed: Optional[tuple[str, str]] = None
         item.placed = True
         return item
     if item.tables and item.connection_id:
-        from pramanyx.semantic.areas import area_of_tables
-        area = area_of_tables([str(t) for t in item.tables], item.connection_id)
+        area = scope.table_area(item.connection_id, [str(t) for t in item.tables])
         if area:
             item.area, item.area_how = area, "read from its tables"
             return item
@@ -397,7 +432,7 @@ def dashboards(scope: Scope) -> Found:
     owner = person_of(scope.request)
     marks, placed = _certified("dashboard"), _placed_tags("dashboard")
     for conn, name in scope.connections.items():
-        for d in versions.of_person(conn, owner):
+        for d in versions.of_person(conn, owner, summary=True):
             if d.get("retired") or d.get("state") == "archived":
                 continue
             ref = f"{conn}:{owner}:{d.get('dashboard_id')}"

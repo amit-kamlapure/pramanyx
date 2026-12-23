@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AppSwitcher, platformHref } from "@/components/shell/AppSwitcher";
 import { AuthControl } from "@/components/AuthControl";
@@ -12,6 +12,8 @@ import { ChatPanel } from "@/components/ChatPanel";
 import { ThreadsRail } from "@/components/ThreadsRail";
 import { getConnections, getWorkspaces } from "@/lib/api";
 import { useExperience } from "@/lib/profiles";
+import { DiscoverPositionContext, PendingDiscoverSwitch, type DiscoverPosition } from "@/components/discover/host";
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { WorkspaceViews } from "./WorkspaceViews";
 import styles from "./Coworker.module.css";
 
@@ -30,6 +32,10 @@ type Choice = { id: string; name: string };
 export default function Coworker() {
   // StandaloneGuard has already resolved the active workspace and the reader's profile.
   const { allows, workspace } = useExperience();
+  const pendingRef = useContext(PendingDiscoverSwitch);
+  const scope = useSearchVisibility().key;
+  const position = useRef<DiscoverPosition | undefined>(undefined);
+  const [resume, restore] = useState<DiscoverPosition>();
   const [choices, list] = useState<Choice[]>([]);
   const [conn, setConn] = useState("");
   const [notice, note] = useState("Opening Coworker…");
@@ -41,23 +47,29 @@ export default function Coworker() {
   const view = links.some(([name]) => name === selected) ? selected : "Chat";
 
   function navigate(name: string) {
+    if (name !== "Discover") {
+      position.current = undefined;
+      restore(undefined);
+    }
     setView(name);
     if (window.innerWidth < 800) show(false);
   }
 
-  function change(id?: string, agent?: string, target?: string, question?: string) {
+  function change(id?: string, agent?: string, target?: string, question?: string, destination = "Chat") {
     if (target && target !== conn) {
       if (!choices.some(c => c.id === target)) {
         note("This agent uses a connection outside this workspace.");
         return;
       }
+      if (pendingRef) pendingRef.current = destination === "Discover" && position.current
+        ? { ...position.current, connection: target, scope } : null;
       setConn(target);
       window.history.replaceState(null, "", "/coworker?conn=" + encodeURIComponent(target));
     }
     note("");
     select(id ?? null);
     open(prev => ({ id, agent, question, key: prev.key + 1 }));
-    navigate("Chat");
+    navigate(destination);
   }
 
   useEffect(() => {
@@ -80,6 +92,12 @@ export default function Coworker() {
         const wanted = new URLSearchParams(location.search).get("conn");
         const initial = wanted ? rows.find(c => c.id === wanted) : rows[0];
         if (initial) {
+          const saved = pendingRef?.current;
+          if (pendingRef) pendingRef.current = null;
+          if (saved && saved.connection === initial.id && saved.scope === scope) {
+            restore(saved);
+            setView("Discover");
+          }
           setConn(initial.id);
           note("");
         } else {
@@ -88,7 +106,7 @@ export default function Coworker() {
       })
       .catch(() => { if (current) note("Sign in or check your connection, then reload."); });
     return () => { current = false; };
-  }, [workspace]);
+  }, [workspace, scope, pendingRef]);
 
   const toggle = <Button size="sm" variant="ghost" aria-label={rail ? "Collapse navigation" : "Open navigation"}
     aria-expanded={rail} onClick={() => show(!rail)}><Icon name="panel" size={18} /></Button>;
@@ -122,7 +140,10 @@ export default function Coworker() {
         {view !== "Chat" && <Button size="sm" variant="ghost" onClick={() => navigate("Chat")}>Back to chat</Button>}
         <div className="flex-1" />
         <SelectField aria-label="Connection" disabled={!choices.length} style={{ maxWidth: "42vw" }}
-          value={conn} onChange={e => { if (e.target.value) change(undefined, undefined, e.target.value); }}>
+          value={conn} onChange={e => {
+            const next = e.target.value;
+            if (next && next !== conn) change(undefined, undefined, next, undefined, view);
+          }}>
           {!conn && <option value="">Connection</option>}
           {choices.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
         </SelectField>
@@ -141,8 +162,10 @@ export default function Coworker() {
         {view !== "Chat" && <section className={styles.view} key={view + conn} aria-label={view}>
           {view === "Library" ? <ThreadsRail page coworker connectionId={conn} activeSessionId={active}
             onSelect={id => change(id)} onNew={() => change()} /> :
-            <WorkspaceViews conn={conn} connections={choices} view={view}
-              onChat={(agent, target, question) => change(undefined, agent, target, question)} />}
+            <DiscoverPositionContext.Provider value={{ initial: resume, changed: next => { position.current = next; } }}>
+              <WorkspaceViews conn={conn} connections={choices} view={view}
+                onChat={(agent, target, question) => change(undefined, agent, target, question)} />
+            </DiscoverPositionContext.Provider>}
         </section>}
       </>}
     </div>

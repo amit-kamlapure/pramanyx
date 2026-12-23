@@ -546,10 +546,13 @@ class _WriteGenerationMiddleware:
         from pramanyx.kernel.write_generation import SAFE_METHODS, bump
         if str(scope.get("method") or "GET").upper() in SAFE_METHODS:
             return await self.app(scope, receive, send)
+        visit_only = False
         try:
             await self.app(scope, receive, send)
+            # A server-side mark, never inferred from a path, header or request body.
+            visit_only = scope.get("state", {}).get("navigation_visit_only") is True
         finally:
-            bump()
+            bump(visit_only=visit_only)
 
 
 from pramanyx.rbac.agent_gate import enforce_agent_policy  # noqa: E402

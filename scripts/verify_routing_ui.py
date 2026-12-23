@@ -44,39 +44,49 @@ CASES = {
 }
 
 
-def run(page, case, out, tag):
+def run(page, case, out, tag, base=BASE):
     conn = case.split("-")[0]
     question, patterns = CASES[case]
     question = question.format(tag=tag)
     if case.endswith(("-ask", "-canvas")):
         from year_one.retail import BOARDS
 
-        page.goto(BASE + "?tab=catalog", timeout=60000)
+        page.goto(base + "?tab=catalog", timeout=60000)
         page.get_by_role("link", name="Data Canvas", exact=True).click()
         page.get_by_text(BOARDS[conn][0], exact=True).first.click()
         expect(page).to_have_url(re.compile("canvas-workspace.*canvas="), timeout=25000)
         if case.endswith("-ask"):
             connection = parse_qs(urlsplit(page.url).query)["conn"][0]
-            page.goto(BASE + "?tab=catalog&conn=" + connection, timeout=60000)
+            page.goto(base + "?tab=catalog&conn=" + connection, timeout=60000)
             page.get_by_test_id("ask-panel-toggle").click()
         box = page.locator('textarea[aria-label="Your question"]:visible').first
         box.fill(question)
         box.press("Enter")
     else:
-        page.goto(BASE + "coworker", timeout=60000)
+        page.goto(base + "coworker", timeout=60000)
         choice = page.get_by_role("combobox", name="Connection", exact=True)
         expect(choice).to_be_enabled(timeout=30000)
         if choice.inner_text().strip() != conn:
             choice.click()
             page.get_by_role("option", name=conn, exact=True).click()
-        expect(choice).to_have_text(conn)
+        # The workspace guard remounts the composer on a connection change.
+        expect(choice).to_have_text(conn, timeout=30000)
         box = page.get_by_label("Your question", exact=True)
+        expect(box).to_be_editable(timeout=30000)
+        expect(choice).to_have_text(conn)
         box.fill(question)
         page.get_by_role("button", name="Send", exact=True).click()
     expect(page.get_by_text(question, exact=True).filter(visible=True).last).to_be_visible(timeout=30000)
-    expect(page.get_by_role("button", name="Stop", exact=True)).to_have_count(0, timeout=125000)
     body = page.locator("body")
-    expect(page.locator("h2.aug-text-ui:visible").last).to_be_visible(timeout=90000)
+    # Streaming values may appear before the final answer. A setup refusal is
+    # terminal too, and should be reported immediately instead of timing out.
+    refusal = page.get_by_text("Model setup needed", exact=True).filter(visible=True)
+    complete = page.get_by_role("button", name=re.compile(r"^\d+ sources?$")).filter(visible=True)
+    expect(complete.or_(refusal).last).to_be_visible(timeout=125000)
+    if refusal.count():
+        raise AssertionError(f"{case}: model setup needed")
+    expect(page.get_by_role("button", name="Stop", exact=True)).to_have_count(0, timeout=15000)
+    expect(page.locator("h2.aug-text-ui:visible").last).to_be_visible(timeout=15000)
     expect(page.locator("h2.aug-text-ui .aug-caret")).to_have_count(0, timeout=15000)
     for pattern in patterns:
         expect(body).to_contain_text(re.compile(pattern), use_inner_text=True, timeout=12000)
@@ -93,7 +103,10 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("cases", nargs="*")
     parser.add_argument("--tag", help="Approved comparison metrics created by verify_mission_sessions_ui")
+    parser.add_argument("--port", type=int, default=3000, metavar="PORT")
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("Enter a local port between 1 and 65535")
     if not args.tag and any(k.endswith("-check") for k in args.cases):
         parser.error("The comparison cases require --tag")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -103,9 +116,10 @@ if __name__ == "__main__":
         for case in args.cases or [k for k in CASES if args.tag or not k.endswith("-check")]:
             page = browser.new_page(viewport={"width": 1500, "height": 1020})
             try:
-                run(page, case, args.out, args.tag)
+                run(page, case, args.out, args.tag, f"http://127.0.0.1:{args.port}/")
             except Exception as exc:
                 print(case, str(exc)[:180], page.locator("body").inner_text()[-650:], flush=True)
+                page.screenshot(path=args.out / (case + "-failure.png"))
                 failures.append(case)
             finally:
                 page.close()

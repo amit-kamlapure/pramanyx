@@ -53,13 +53,16 @@ describe("the register", () => {
   it("lists the entities by kind, parts apart, each row's key, source and what uses it", () => {
     const onOpen = vi.fn();
     render(<Theme><OntologyRegister map={MAP} draft={DRAFT} onOpen={onOpen} onOpenProcess={vi.fn()} onReview={vi.fn()} declareDoor={null} /></Theme>);
-    expect(screen.getByTestId("ontology-tally")).toHaveTextContent("3entities");
+    expect(screen.getByTestId("ontology-tally")).toHaveTextContent("3 entities · 1 part · 3 links");
     expect(within(screen.getByTestId("ontology-group-business_object")).getAllByTestId("ontology-type-row").map(r => r.textContent))
       .toEqual([expect.stringContaining("Customer Order"), expect.stringContaining("Customer")]);
     expect(within(screen.getByTestId("ontology-group-reference_data")).getByTestId("ontology-type-row")).toHaveTextContent("Product");
-    expect(within(screen.getByTestId("ontology-group-parts")).getByTestId("ontology-type-row")).toHaveTextContent("part of Customer Order");
+    expect(within(screen.getByTestId("ontology-group-parts")).getByTestId("ontology-type-row")).toHaveTextContent("Part of Customer Order");
     const order = screen.getAllByTestId("ontology-type-row")[0];
-    for (const said of ["125,136", "order_id · not counted", "orders", "Order Fulfilment · 4 stages", "1 metric · 2 actions"]) {
+    expect(order).toHaveTextContent("order_id · unchecked");
+    expect(order).not.toHaveTextContent("Order Fulfilment");
+    fireEvent.click(screen.getByRole("button", {name: "All columns"}));
+    for (const said of ["125,136", "order_id · unchecked", "orders", "Order Fulfilment · 4 stages", "1 metric · 2 actions"]) {
       expect(order).toHaveTextContent(said);
     }
     expect(screen.getAllByTestId("ontology-type-row")[1]).toHaveTextContent("1 proposed");

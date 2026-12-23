@@ -225,6 +225,13 @@ def _alert_history(page):
         (DUPLICATE, "warning", "7"),
     ):
         row = history.get_by_test_id("alert-row").filter(has_text=name)
+        older = _button(history, "Load older alerts")
+        expect(row.first.or_(older).first).to_be_visible(timeout=WAIT)
+        while row.count() == 0 and older.is_visible():
+            before = history.get_attribute("data-loaded")
+            assert before and before != "all"
+            older.click()
+            expect(history).not_to_have_attribute("data-loaded", before, timeout=WAIT)
         expect(row).to_have_count(1, timeout=WAIT)
         expect(row).to_contain_text(f"8 above {level} threshold {threshold}")
         assert row.inner_text().count(name) == 1, f"Repeated alert title for {name}"
@@ -464,31 +471,34 @@ def _overlap(page):
     page.get_by_test_id("add-data-check").click()
     expect(_text(page, title).first).to_be_visible(timeout=WAIT)
     _open(page, "Discover")
+    page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     field = page.get_by_label("Search Discover")
+    results = page.get_by_test_id("discover-results")
     saved = page.get_by_test_id("discover-saved-searches")
     broad = "W22 all " + suffix
     narrow = "W22 duplicate " + suffix
     for query, label in (("W22 Returns", broad), (suffix, narrow)):
         field.fill(query)
-        expect(_text(page, title).first).to_be_visible(timeout=WAIT)
+        expect(_text(results, title).first).to_be_visible(timeout=WAIT)
         if label == broad:
-            expect(_text(page, SHEET).first).to_be_visible(timeout=WAIT)
+            expect(_text(results, SHEET).first).to_be_visible(timeout=WAIT)
         else:
-            expect(_text(page, SHEET)).to_have_count(0, timeout=WAIT)
+            expect(_text(results, SHEET)).to_have_count(0, timeout=WAIT)
         _button(saved, "Save this search").click()
         assert saved.get_by_title("Forget this search").count() < 20, "Search list full"
         saved.get_by_label("Name this search").fill(label)
         _button(saved, "Keep").click()
         expect(saved).to_contain_text(f"Kept as “{label}”")
     page.reload(wait_until="domcontentloaded")
+    page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     for label, query in ((broad, "W22 Returns"), (narrow, suffix)):
         _button(saved, label).click()
         expect(field).to_have_value(query)
-        expect(_text(page, title).first).to_be_visible(timeout=WAIT)
+        expect(_text(results, title).first).to_be_visible(timeout=WAIT)
         if label == broad:
-            expect(_text(page, SHEET).first).to_be_visible(timeout=WAIT)
+            expect(_text(results, SHEET).first).to_be_visible(timeout=WAIT)
         else:
-            expect(_text(page, SHEET)).to_have_count(0, timeout=WAIT)
+            expect(_text(results, SHEET)).to_have_count(0, timeout=WAIT)
     for label in (broad, narrow):
         _button(saved, "Forget " + label).click()
         expect(saved).to_contain_text(f"Forgot “{label}”")

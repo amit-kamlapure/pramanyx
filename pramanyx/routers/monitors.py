@@ -335,13 +335,15 @@ def get_all_alerts(
 
     allowed = accessible_catalog_ids(workspace_id)
     org_conns = org_visible_conn_ids()  # DATA-06: cross-org alerts never leak into the feed
-    return annotate([   # TC-4 — a closed alert names its recovery
+    # Filter before LIMIT so other tenants or workspaces cannot crowd out older visible alerts.
+    scopes = [set(scope) for scope in (allowed, org_conns) if scope is not None]
+    visible = set.intersection(*scopes) if scopes else None
+    return annotate([
         a.model_dump()
         for a in get_alerts(
-            conn_id=conn_id, limit=limit, unacknowledged_only=unacknowledged_only
+            conn_id=conn_id, limit=limit, unacknowledged_only=unacknowledged_only,
+            visible_connections=visible,
         )
-        if (allowed is None or a.conn_id in allowed)
-        and (org_conns is None or a.conn_id in org_conns)
     ])
 
 

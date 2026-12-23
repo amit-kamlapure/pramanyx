@@ -125,7 +125,7 @@ describe("a whole row, and the whole result", () => {
     expect(aggregate()).toContain("6 cells");
     fireEvent.mouseDown(nums()[1]);
     expect(aggregate()).toContain("2 cells");
-    expect(nums()[0].style.background).toBe("var(--bg-1)");
+    expect(nums()[0].style.background).toBe("var(--bg-4)");
     fireEvent.mouseDown(screen.getByTestId("grid-rownum-header"));
     expect(aggregate()).toContain("6 cells");
   });

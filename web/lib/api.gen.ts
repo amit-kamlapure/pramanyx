@@ -6571,6 +6571,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/coworker/teams/{connection_id}/teams/{team_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Team */
+        post: operations["remove_team_coworker_teams__connection_id__teams__team_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/coworker/teams/{connection_id}/teams/{team_id}/reuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reuse Team */
+        post: operations["reuse_team_coworker_teams__connection_id__teams__team_id__reuse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/coworker/teams/{connection_id}/{rid}": {
         parameters: {
             query?: never;
@@ -6620,6 +6654,23 @@ export interface paths {
         put?: never;
         /** Resume */
         post: operations["resume_coworker_teams__connection_id___rid__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/coworker/teams/{connection_id}/{rid}/save-team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Team */
+        post: operations["save_team_coworker_teams__connection_id___rid__save_team_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19446,6 +19497,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{connection_id}/{id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Attachment */
+        get: operations["download_attachment_pages__connection_id___id__files__file_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/people": {
         parameters: {
             query?: never;
@@ -24876,6 +24944,31 @@ export interface components {
             /** Variable */
             variable: string;
         };
+        /** Attachment */
+        Attachment: {
+            /**
+             * Content
+             * @default
+             */
+            content: string;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+        };
         /** BacktestIn */
         BacktestIn: {
             /** Coverage Observed */
@@ -28505,6 +28598,11 @@ export interface components {
             /** Audience */
             audience: string;
             /**
+             * Channel
+             * @default General
+             */
+            channel: string;
+            /**
              * Kind
              * @constant
              */
@@ -28574,6 +28672,11 @@ export interface components {
         MissionStatus: {
             /** Audience */
             audience: string;
+            /**
+             * Channel
+             * @default General
+             */
+            channel: string;
             /**
              * Kind
              * @constant
@@ -29215,6 +29318,8 @@ export interface components {
         };
         /** Page */
         Page: {
+            /** Attachments */
+            attachments?: components["schemas"]["Attachment"][];
             /** Author */
             author: string;
             /**
@@ -29237,6 +29342,11 @@ export interface components {
              * @default
              */
             domain: string;
+            /**
+             * Editor Doc
+             * @default
+             */
+            editor_doc: string;
             /** Id */
             id: string;
             /**
@@ -29257,6 +29367,10 @@ export interface components {
             published?: components["schemas"]["PageSnapshot"] | null;
             /** Related */
             related?: components["schemas"]["PageRef"][];
+            /** Related Details */
+            related_details?: {
+                [key: string]: string;
+            }[];
             /** Related Names */
             related_names?: string[];
             /** Revision */
@@ -29278,6 +29392,8 @@ export interface components {
         };
         /** PageCreate */
         PageCreate: {
+            /** Attachments */
+            attachments?: components["schemas"]["Attachment"][];
             /**
              * Author
              * @default
@@ -29304,6 +29420,11 @@ export interface components {
              */
             domain: string;
             /**
+             * Editor Doc
+             * @default
+             */
+            editor_doc: string;
+            /**
              * Id
              * @default
              */
@@ -29326,6 +29447,10 @@ export interface components {
             published?: components["schemas"]["PageSnapshot"] | null;
             /** Related */
             related?: components["schemas"]["PageRef"][];
+            /** Related Details */
+            related_details?: {
+                [key: string]: string;
+            }[];
             /** Related Names */
             related_names?: string[];
             /**
@@ -29362,6 +29487,11 @@ export interface components {
         };
         /** PageRef */
         PageRef: {
+            /**
+             * Citation
+             * @default
+             */
+            citation: string;
             /** Id */
             id: string;
             /** Kind */
@@ -29369,6 +29499,8 @@ export interface components {
         };
         /** PageSnapshot */
         PageSnapshot: {
+            /** Attachments */
+            attachments?: components["schemas"]["Attachment"][];
             /** Author */
             author: string;
             /**
@@ -29386,6 +29518,11 @@ export interface components {
              * @default
              */
             domain: string;
+            /**
+             * Editor Doc
+             * @default
+             */
+            editor_doc: string;
             /** Id */
             id: string;
             /**
@@ -29405,6 +29542,10 @@ export interface components {
             parent_id: string;
             /** Related */
             related?: components["schemas"]["PageRef"][];
+            /** Related Details */
+            related_details?: {
+                [key: string]: string;
+            }[];
             /** Related Names */
             related_names?: string[];
             /** Revision */
@@ -29426,6 +29567,8 @@ export interface components {
         };
         /** PageUpdate */
         PageUpdate: {
+            /** Attachments */
+            attachments?: components["schemas"]["Attachment"][];
             /**
              * Author
              * @default
@@ -29452,6 +29595,11 @@ export interface components {
              */
             domain: string;
             /**
+             * Editor Doc
+             * @default
+             */
+            editor_doc: string;
+            /**
              * Id
              * @default
              */
@@ -29474,6 +29622,10 @@ export interface components {
             published?: components["schemas"]["PageSnapshot"] | null;
             /** Related */
             related?: components["schemas"]["PageRef"][];
+            /** Related Details */
+            related_details?: {
+                [key: string]: string;
+            }[];
             /** Related Names */
             related_names?: string[];
             /** Revision */
@@ -31177,6 +31329,16 @@ export interface components {
             connection_id: string;
             /** Text */
             text: string;
+        };
+        /** SaveTeam */
+        SaveTeam: {
+            /**
+             * Department
+             * @default
+             */
+            department: string;
+            /** Name */
+            name: string;
         };
         /** ScenarioRequest */
         ScenarioRequest: {
@@ -34728,7 +34890,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "generate" | "test" | "activate" | "rollback" | "start" | "authorize" | "expire" | "restore" | "review_app" | "release_app" | "rollback_app";
+            action: "generate" | "improve" | "test" | "activate" | "rollback" | "start" | "authorize" | "expire" | "restore" | "review_app" | "release_app" | "rollback_app";
             /**
              * Agent Revision
              * @default
@@ -47168,6 +47330,70 @@ export interface operations {
             };
         };
     };
+    remove_team_coworker_teams__connection_id__teams__team_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reuse_team_coworker_teams__connection_id__teams__team_id__reuse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     detail_coworker_teams__connection_id___rid__get: {
         parameters: {
             query?: never;
@@ -47249,6 +47475,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_team_coworker_teams__connection_id___rid__save_team_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveTeam"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -69054,6 +69316,40 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_attachment_pages__connection_id___id__files__file_id__get: {
+        parameters: {
+            query: {
+                revision: number;
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path: {
+                connection_id: string;
+                id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -152,6 +152,9 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   const [formOpen, setFormOpen]   = useState(false);
   const [monitors, setMonitors]   = useState<MonitorDef[]>([]);
   const [alerts, setAlerts]       = useState<MonitorAlert[]>([]);
+  const [moreAlerts, setMoreAlerts] = useState(false);
+  const [readingOlder, setReadingOlder] = useState(false);
+  const feedVersion = React.useRef(0);
   const [metrics, setMetrics]     = useState<Metric[]>([]);
   /** Where an alert can go besides in-app; null when they could not be read. */
   const [triggers, setTriggers]   = useState<ActionTrigger[] | null>(null);
@@ -169,7 +172,6 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   /** Each monitor's proof — null where the read failed, absent while it is being read. */
   const [proofs, setProofs]       = useState<Record<string, MonitorProof | null>>({});
   const [checking, setChecking]   = useState(false);
-  const [openRows, setOpenRows]   = useState<ReadonlySet<string>>(new Set());
   /** The monitor a Delete is asking about — an in-app confirm, never the browser's. */
   const [deleting, setDeleting]   = useState<MonitorDef | null>(null);
 
@@ -195,6 +197,8 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   }, []);
 
   const load = useCallback(async () => {
+    const version = ++feedVersion.current;
+    setReadingOlder(false);
     setLoading(true);
     try {
       // The workspace's monitors and alerts, read as the rail's badge reads them (audit R6: the badge said 21 while
@@ -205,21 +209,49 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
         getMetrics().catch(() => []),
         getActionTriggers().catch(() => null),
       ]);
+      if (version !== feedVersion.current) return;
       setMonitors(ms);
       setAlerts(as);
+      setMoreAlerts(as.length === 100);
       setMetrics(mets);
       setTriggers(trs);
       setReadFailed(null);
       void readProofs(ms);
     } catch (e: unknown) {
+      if (version !== feedVersion.current) return;
       setReadFailed(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
-      setLoaded(true);
+      if (version === feedVersion.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
   }, [connId, workspaceId, readProofs]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setLoaded(false);
+    setAlerts([]);
+    void load();
+    return () => { feedVersion.current += 1; };
+  }, [load]);
+
+  async function readOlder() {
+    // Re-read the authorized window so new arrivals cannot shift an offset or duplicate rows.
+    const version = feedVersion.current;
+    const limit = alerts.length + 100;
+    setReadingOlder(true);
+    setError(null);
+    try {
+      const next = await getAllAlerts(undefined, limit + 1, workspaceId);
+      if (version !== feedVersion.current) return;
+      setAlerts(next.slice(0, limit));
+      setMoreAlerts(next.length > limit);
+    } catch (e) {
+      if (version === feedVersion.current) setError(e instanceof Error ? e.message : "Could not load older alerts");
+    } finally {
+      if (version === feedVersion.current) setReadingOlder(false);
+    }
+  }
 
   // ── Form helpers ─────────────────────────────────────────────────────────────
 
@@ -425,12 +457,12 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
         {error && !formOpen && <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)" }}>{error}</div>}
         {readFailed && <ReadFailed what="the monitors" error={readFailed} onRetry={load} />}
         {!loaded && loading && <Loading what="monitors" />}
-        {loaded && !readFailed && view === "alerts" && <AlertsList alerts={alerts} monitors={monitors} onAck={ack} onUnack={unack} />}
+        {loaded && !readFailed && view === "alerts" && <AlertsList alerts={alerts} monitors={monitors}
+          more={moreAlerts} pending={readingOlder || loading} onOlder={readOlder} onAck={ack} onUnack={unack} />}
         {loaded && !readFailed && view === "list" && (monitors.length === 0
           ? <EmptyState onAdd={openCreate} />
           : <Overview monitors={monitors} alerts={alerts} openAlerts={openAlerts} proofs={proofs} metrics={metrics} triggers={triggers}
-              checking={checking} runResult={runResult} openRows={openRows}
-              onToggleRow={id => setOpenRows(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
+              checking={checking} runResult={runResult}
               onAck={ack} onSeeAlerts={() => setView("alerts")} onCheckRules={checkRules} onEdit={openEdit}
               onDelete={m => setDeleting(m)} onRun={m => runNow(m.id)} onToggle={toggle} connId={connId}
               onProofChanged={() => readProofs(monitors)} />)}
@@ -458,7 +490,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
 
 // ── The overview: figures, what to act on, the picture, the list ───────────────────
 
-function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, checking, runResult, openRows, onToggleRow, onAck,
+function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, checking, runResult, onAck,
   onSeeAlerts, onCheckRules, onEdit, onDelete, onRun, onToggle, onProofChanged, connId }: {
   /** The connection whose checks the run log reads (none: every connection's monitors — no one log). */
   connId?: string;
@@ -470,8 +502,6 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
   triggers: ActionTrigger[] | null;
   checking: boolean;
   runResult: Record<string, string>;
-  openRows: ReadonlySet<string>;
-  onToggleRow: (id: string) => void;
   onAck: (ids: string[]) => void;
   onSeeAlerts: () => void;
   onCheckRules: (ms: MonitorDef[]) => void;
@@ -576,7 +606,7 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
           already says when the last one fired, or that none has. */}
       {inWeeks > 0 && (
         <section aria-label="Alerts over twelve weeks" data-testid="monitor-alert-weeks" style={CARD}>
-          <Label right={<span>{`${plural(inWeeks, "alert")}${removedInWeeks ? ` · ${removedInWeeks}` : ""}${alerts.length >= 100 ? " · of the latest 100 read" : ""}`}</span>}>
+          <Label right={<span>{`${plural(inWeeks, "alert")}${removedInWeeks ? ` · ${removedInWeeks}` : ""}${alerts.length >= 100 ? " · of " + formatCount(alerts.length) + " loaded" : ""}`}</span>}>
             Alerts · last 12 weeks
           </Label>
           <Columns columns={weeks.map(w => ({
@@ -906,20 +936,32 @@ export function MonitorProofRow({ monitorId, proof: given, onChanged }: {
 
 // ── Alerts, repeats folded ────────────────────────────────────────────────────
 
-function AlertsList({ alerts, monitors, onAck, onUnack }: {
+function AlertsList({ alerts, monitors, more, pending, onOlder, onAck, onUnack }: {
+  more: boolean; pending: boolean; onOlder: () => void;
   alerts: MonitorAlert[]; monitors: MonitorDef[]; onAck: (ids: string[]) => void; onUnack: (id: string) => void;
 }) {
   const groups = useMemo(() => foldAlerts(alerts), [alerts]);
+  const byGroup = useMemo(() => {
+    const rows = new Map<string, MonitorAlert[]>();
+    for (const alert of alerts) {
+      const key = foldKey(alert);
+      const list = rows.get(key);
+      if (list) list.push(alert);
+      else rows.set(key, [alert]);
+    }
+    return rows;
+  }, [alerts]);
   const open = alerts.filter(isOpen).length;
   const gone = useMemo(() => new Set(fromRemovedMonitors(alerts, monitors).map(a => a.monitor_id)), [alerts, monitors]);
   return (
-    <section aria-label="Alerts" data-testid="alert-list" style={CARD}>
-      <Label right={alerts.length ? <span>{`${formatCount(alerts.length)}${alerts.length >= 100 ? " latest" : ""} · ${open} open`}</span> : null}>
+    <section aria-label="Alerts" data-testid="alert-list" data-loaded={more ? alerts.length : "all"} style={CARD}>
+      <Label right={alerts.length ? <span>{`${formatCount(alerts.length)}${more ? " latest" : ""} · ${open} open`}</span> : null}>
         Alerts
       </Label>
+      {more && <Button size="xs" variant="ghost" disabled={pending} onClick={onOlder}>Load older alerts</Button>}
       {groups.length === 0 ? <div className="aug-fs-sm" style={MUTED}>No alerts yet.</div>
         : groups.map((g, i) => <AlertRow key={g.key} g={g} first={i === 0} removed={gone.has(g.latest.monitor_id)}
-            each={alerts.filter(a => foldKey(a) === g.key)} onAck={onAck} onUnack={onUnack} />)}
+            each={byGroup.get(g.key) ?? []} onAck={onAck} onUnack={onUnack} />)}
     </section>
   );
 }
@@ -1051,7 +1093,7 @@ function MonitorForm({
       <Field label="Name">
         <Input aria-label="Name"
           value={form.name}
-          onChange={e => setField("name", e.target.value as any)}
+          onChange={e => setField("name", e.target.value)}
           placeholder="e.g. Daily revenue drop alert"
           style={{ width: "100%" }}
         />
@@ -1075,7 +1117,7 @@ function MonitorForm({
           <Textarea aria-label="Custom SQL"
             rows={3}
             value={form.custom_sql ?? ""}
-            onChange={e => setField("custom_sql", e.target.value as any)}
+            onChange={e => setField("custom_sql", e.target.value)}
             placeholder="SELECT SUM(revenue) FROM orders WHERE date = CURRENT_DATE"
             style={{ width: "100%", resize: "vertical" }}
           />
@@ -1102,12 +1144,12 @@ function MonitorForm({
           <div style={{ display: "flex", gap: 12 }}>
             <Field label="Warning threshold" style={{ flex: 1 }}>
               <Input aria-label="Warning threshold" type="number" value={form.warning_threshold ?? ""}
-                onChange={e => setField("warning_threshold", e.target.value ? Number(e.target.value) as any : null as any)}
+                onChange={e => setField("warning_threshold", e.target.value ? Number(e.target.value) : null)}
                 placeholder="e.g. 10000" style={{ width: "100%" }} />
             </Field>
             <Field label="Critical threshold" style={{ flex: 1 }}>
               <Input aria-label="Critical threshold" type="number" value={form.critical_threshold ?? ""}
-                onChange={e => setField("critical_threshold", e.target.value ? Number(e.target.value) as any : null as any)}
+                onChange={e => setField("critical_threshold", e.target.value ? Number(e.target.value) : null)}
                 placeholder="e.g. 8000" style={{ width: "100%" }} />
             </Field>
           </div>
@@ -1124,7 +1166,7 @@ function MonitorForm({
             <Field label={`Sigma threshold (${form.sigma_threshold ?? 2.5}σ)`} style={{ flex: 1 }}>
               <input type="range" min={1} max={5} step={0.5}
                 value={form.sigma_threshold ?? 2.5}
-                onChange={e => setField("sigma_threshold", Number(e.target.value) as any)}
+                onChange={e => setField("sigma_threshold", Number(e.target.value))}
                 style={{ width: "100%" }} />
               <div className="aug-fs-xs" style={{ display: "flex", justifyContent: "space-between", color: "var(--t3)" }}>
                 <span>1σ (sensitive)</span><span>5σ (strict)</span>
@@ -1134,7 +1176,7 @@ function MonitorForm({
           <Field label="History window (days)" style={{ flex: 1 }}>
             <Input type="number" min={7} max={365}
               value={form.history_days ?? 30}
-              onChange={e => setField("history_days", Number(e.target.value) as any)}
+              onChange={e => setField("history_days", Number(e.target.value))}
               style={{ width: "100%" }} />
           </Field>
         </div>
@@ -1144,13 +1186,13 @@ function MonitorForm({
         <div style={{ display: "flex", gap: 12 }}>
           <Field label="Dimension column" style={{ flex: 2 }}>
             <Input aria-label="Dimension column" value={form.dimension_column ?? ""}
-              onChange={e => setField("dimension_column", e.target.value as any)}
+              onChange={e => setField("dimension_column", e.target.value)}
               placeholder="e.g. region, channel" style={{ width: "100%" }} />
           </Field>
           <Field label={`p-value threshold (${form.drift_p_threshold ?? 0.05})`} style={{ flex: 1 }}>
             <input type="range" min={0.01} max={0.2} step={0.01}
               value={form.drift_p_threshold ?? 0.05}
-              onChange={e => setField("drift_p_threshold", Number(e.target.value) as any)}
+              onChange={e => setField("drift_p_threshold", Number(e.target.value))}
               style={{ width: "100%" }} />
           </Field>
         </div>
@@ -1161,19 +1203,19 @@ function MonitorForm({
           <div style={{ display: "flex", gap: 12 }}>
             <Field label="Table" style={{ flex: 2 }}>
               <Input aria-label="Table" value={form.freshness_table ?? ""}
-                onChange={e => setField("freshness_table", e.target.value as any)}
+                onChange={e => setField("freshness_table", e.target.value)}
                 placeholder="e.g. orders" style={{ width: "100%" }} />
             </Field>
             <Field label="Timestamp column" style={{ flex: 1 }}>
               <Input value={form.freshness_column ?? "updated_at"}
-                onChange={e => setField("freshness_column", e.target.value as any)}
+                onChange={e => setField("freshness_column", e.target.value)}
                 style={{ width: "100%" }} />
             </Field>
           </div>
           <Field label="SLA (hours)">
             <Input type="number" min={1}
               value={form.freshness_sla_hours ?? 24}
-              onChange={e => setField("freshness_sla_hours", Number(e.target.value) as any)}
+              onChange={e => setField("freshness_sla_hours", Number(e.target.value))}
               style={{ width: 120 }} />
           </Field>
         </>
@@ -1202,7 +1244,7 @@ function MonitorForm({
       <Field label="Grace period (hours)">
         <Input type="number" min={0} step={0.5}
           value={form.grace_period_hours ?? 4}
-          onChange={e => setField("grace_period_hours", Number(e.target.value) as any)}
+          onChange={e => setField("grace_period_hours", Number(e.target.value))}
           style={{ width: 120 }} />
         <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 2 }}>
           After an alert, the same or a lower severity stays quiet this long; a worse one fires at once. The same

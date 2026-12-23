@@ -1,7 +1,7 @@
 "use client";
 import { Pending } from "@/components/ui/motion";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 
 import { DropdownMenu } from "@radix-ui/themes";
@@ -124,7 +124,9 @@ function OntologySettings({
   const currentHours = settings?.ontology_refresh_hours ?? null;
 
   return (
-    <div className="w-72 shrink-0 border-l border-[var(--divide)] flex flex-col bg-zinc-900 overflow-hidden">
+    <div className={cn("max-w-full flex flex-col overflow-hidden", graph
+      ? "w-72 shrink-0 border-l border-[var(--divide)] bg-zinc-900"
+      : "w-96 my-auto max-h-full rounded-[var(--r3)] border border-[var(--divide)] bg-zinc-900")}>
       <div className="px-4 pt-4 pb-1 flex items-center justify-between">
         <p className="text-xs font-semibold text-zinc-200">Ontology Settings</p>
         <Button variant="ghost" size="xs" onClick={onClose}>
@@ -195,6 +197,9 @@ function OntologySettings({
           >
             {rebuilding ? "Rebuilding…" : "Rebuild ontology now"}
           </Button>
+          {rebuilding && <p role="status" className="mt-2 aug-fs-xs text-[var(--t3)]">
+            Building the {schema || "connection"} ontology. This can take a few minutes.
+          </p>}
           {rebuildMsg && (
             <p className={cn(
               "aug-fs-xs mt-2",
@@ -560,7 +565,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   const [graph,             setGraph]            = useState<OntologyGraph | null>(null);
   const [loading,           setLoading]          = useState(false);
   const [error,             setError]            = useState<string | null>(null);
-  const [selectedConnId,    setSelectedConnId]   = useState(connectionId);
+  const selectedConnId = connectionId;
   // The one tool open beside the map, from the Tools menu: settings, duplicates, learned skills, proposals, or PX-6's
   // human-edit ledger (overrides list/revert, routing proposals, export/import).
   const [drawer,            setDrawer]           = useState<Drawer | null>(null);
@@ -612,14 +617,23 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   /** Which schemas DO have an ontology, per the 404. Drives the empty state's offer. */
   const [builtSchemas,      setBuiltSchemas]      = useState<string[]>([]);
 
-  useEffect(() => { setSelectedConnId(connectionId); }, [connectionId]);
+  // A long-running rebuild or merge may finish after a switch. Keep its
+  // result in the original schema, even when the drawer was closed meanwhile.
+  const scope = JSON.stringify([connectionId, schema]);
+  const activeScope = useRef(scope);
+  useEffect(() => { activeScope.current = scope; }, [scope]);
+  const refreshGraph = () => {
+    getOntology(selectedConnId, schema).then(next => {
+      if (activeScope.current === scope) setGraph(next);
+    }).catch(() => {});
+  };
   // The figures belong to the map on screen: a new scope reads its own.
   useEffect(() => { setSummary(null); }, [selectedConnId, schema, domainMode]);
   // A type of one scope is not a page of the next.
   useEffect(() => { setPage(null); clearNew(); }, [selectedConnId, schema, domainMode, clearNew]);
 
   useEffect(() => {
-    if (!selectedConnId) return;
+    if (!selectedConnId) { setGraph(null); setError(null); setLoading(false); setBuiltSchemas([]); setDrawer(null); return; }
     let active = true;
     setLoading(true);
     setError(null);
@@ -744,7 +758,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
       {!areasMode && !domainMode && graph && (
         <ReleaseStrip connectionId={selectedConnId} schema={schema} version={releaseVersion} onChanged={() => {
           setMapVersion(v => v + 1);
-          getOntology(selectedConnId, schema).then(setGraph).catch(() => {});
+          refreshGraph();
         }} />
       )}
     </>
@@ -919,14 +933,13 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
             build door this state offers is IN it, and a door that opens nothing is
             the failure mode this codebase keeps re-learning. */}
         {showSettings && (
-          <div className="flex-1 flex overflow-hidden">
-            <div className="flex-1" />
+          <div className="flex-1 flex justify-center overflow-hidden">
             <OntologySettings
               connectionId={selectedConnId}
               schema={schema}
               graph={null}
               onClose={() => setShowSettings(false)}
-              onRebuilt={(g) => { setGraph(g); setError(null); setShowSettings(false); }}
+              onRebuilt={(g) => { if (activeScope.current !== scope) return; setGraph(g); setError(null); setShowSettings(false); }}
             />
           </div>
         )}
@@ -997,7 +1010,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
             schema={schema}
             graph={graph}
             onClose={close}
-            onRebuilt={(g) => { setGraph(g); setMapVersion(v => v + 1); }}
+            onRebuilt={(g) => { if (activeScope.current !== scope) return; setGraph(g); setMapVersion(v => v + 1); }}
           />
         )}
 
@@ -1007,7 +1020,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
             connId={selectedConnId}
             schema={schema}
             onClose={close}
-            onMerged={() => { getOntology(selectedConnId, schema).then(setGraph).catch(() => {}); }}
+            onMerged={() => { refreshGraph(); }}
           />
         )}
 
@@ -1022,7 +1035,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         {drawer === "overrides" && (
           <OverridesDrawer connId={selectedConnId} schema={schema}
             onClose={close}
-            onChanged={() => { getOntology(selectedConnId, schema).then(setGraph).catch(() => {}); }} />
+            onChanged={() => { refreshGraph(); }} />
         )}
         {drawer === "reads" && (
           <ReadsDrawer connectionId={selectedConnId} schema={schema} onClose={close} />

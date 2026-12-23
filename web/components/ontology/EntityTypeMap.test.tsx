@@ -11,13 +11,24 @@
  * card a person drags is remembered, so the next visit opens on their arrangement and not the layout's.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within, change, choose, optionsOf } from "@/lib/testing";
+import { render, screen, waitFor, within, choose, optionsOf } from "@/lib/testing";
 import userEvent from "@testing-library/user-event";
-import { type BaseEdgeProps, Position, ReactFlowProvider } from "@xyflow/react";
+import { type Node, type Edge, type EdgeProps, type BaseEdgeProps, Position, ReactFlowProvider } from "@xyflow/react";
 
 import type { OntologyDraft, TypeMap } from "@/lib/objectTypes";
 
-const handoff: { nodes: any[]; edges: any[]; edgeTypes?: Record<string, any>; onNodeDragStop?: (e: unknown, n: unknown) => void;
+type CanvasProps = {
+  nodes: Node[];
+  edges: (Edge & { data: { labelShift: number }; style: React.CSSProperties })[];
+  edgeTypes: { link: React.ComponentType<Partial<EdgeProps>> };
+  nodeTypes: { entity: React.ComponentType<Pick<Node, "data">> };
+  onNodeDragStop?: (e: unknown, n: Pick<Node, "id" | "position">) => void;
+  onNodeClick?: (e: React.MouseEvent, n: Node) => void;
+  children?: React.ReactNode;
+};
+
+const handoff: Pick<CanvasProps, "nodes" | "edges" | "onNodeDragStop"> & {
+  edgeTypes?: CanvasProps["edgeTypes"];
   /** What the map's own edge hands React Flow's `BaseEdge` — the path, and where the label is centred. */
   baseEdges: BaseEdgeProps[] } = { nodes: [], edges: [], baseEdges: [] };
 
@@ -29,7 +40,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       handoff.baseEdges.push(props);
       return <actual.BaseEdge {...props} />;
     },
-    ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes, onNodeDragStop, onNodeClick, children }: any) => {
+    ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes, onNodeDragStop, onNodeClick, children }: CanvasProps) => {
       handoff.nodes = nodes;
       handoff.edges = edges;
       handoff.edgeTypes = edgeTypes;
@@ -38,7 +49,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       return (
         <actual.ReactFlowProvider>
           <div data-testid="rf">
-            {nodes.map((n: any) => (
+            {nodes.map((n) => (
               <button key={n.id} data-testid={`rf-node-${n.id}`} onClick={(e) => onNodeClick?.(e, n)}>
                 <Card data={n.data} />
               </button>
@@ -569,12 +580,12 @@ describe("EntityTypeMap — what the bar above it says", () => {
     const onSummary = vi.fn();
     render(<EntityTypeMap connectionId="c1" schema="s" onSummary={onSummary} />);
     await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith(
-      { entities: 4, links: 2, processes: 1, rules: 1, proposed: 0 }));
+      { entities: 4, links: 2, measuredLinks: 2, processes: 1, rules: 1, proposed: 0 }));
     draftState.value = drafted;                                            // two proposed, one refused
     onSummary.mockClear();
     render(<EntityTypeMap connectionId="c1" schema="s" onSummary={onSummary} />);
     await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith(
-      { entities: 4, links: 2, processes: 1, rules: 1, proposed: 2 }));
+      { entities: 4, links: 2, measuredLinks: 2, processes: 1, rules: 1, proposed: 2 }));
   });
 
   it("opens the explorer's proposals when the bar's 'to approve' is pressed", async () => {

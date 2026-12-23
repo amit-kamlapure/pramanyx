@@ -11,7 +11,8 @@
  * answer's foot opens them there (`chat/AnswerFoot.test.tsx`). Open in SQL Editor is in the folded follow-ups.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
+import { fireEvent, screen } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 
 import { ChatMessage } from "@/components/ChatMessage";

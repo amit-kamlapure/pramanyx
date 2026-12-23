@@ -73,6 +73,7 @@ def _withdrawn(page, shared, note):
 def _discover(page, base, token, title, *, archived=False):
     _go(page, base)
     _role(page, "Discover", "link").click(timeout=WAIT)
+    page.get_by_role("group", name="Discover", exact=True).get_by_role("button", name="Browse", exact=True).click()
     page.get_by_test_id("discover-search").fill(token)
     results = page.get_by_test_id("discover-results")
     if archived:

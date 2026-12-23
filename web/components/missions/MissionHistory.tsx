@@ -83,6 +83,6 @@ export function MissionHistory({ m, inquiry, decision, changed }: {
       </div>)}
     </>}</Gate>
   </Section>
-  {history.data && <MissionDiscussion m={m} refresh={history.data} />}
+  {history.data && <MissionDiscussion key={m.id} m={m} refresh={history.data} />}
   </>;
 }

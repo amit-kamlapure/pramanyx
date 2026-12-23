@@ -24,6 +24,20 @@ INDUSTRIES = sorted({p.industry for p in knowledge.packages() if p.layer == "ind
 
 
 @pytest.mark.parametrize("industry", ["", *INDUSTRIES])
+def test_placement_reads_identical_area_declarations_without_loading_metric_payloads(industry, monkeypatch):
+    packages = [p for p in knowledge.packages() if p.layer != "industry" or p.industry == industry]
+    full = M.map_of(packages)
+    monkeypatch.setattr(knowledge, "iter_kb_payloads", lambda: pytest.fail("placement read metric payloads"))
+    headings = M.map_of(packages, areas_only=True)
+    assert headings.industry_pack == full.industry_pack
+
+    def declarations(mmap):
+        return [(a.id, a.name, a.question, a.words, a.absorbs, a.pack_id, a.generic, a.icon) for a in mmap.areas]
+
+    assert declarations(headings) == declarations(full)
+
+
+@pytest.mark.parametrize("industry", ["", *INDUSTRIES])
 def test_every_metric_pattern_names_an_area_its_package_declares_and_a_kind(industry):
     mmap = _map_for(industry)
     assert mmap.problems == []

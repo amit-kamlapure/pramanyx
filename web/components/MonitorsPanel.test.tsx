@@ -143,6 +143,21 @@ describe("MonitorsPanel", () => {
     expect(within(log).getByTestId("monitor-alert-log")).toHaveTextContent("affects");
   });
 
+  it("loads older alerts in the same workspace without duplicating recent rows", async () => {
+    const recent = Array.from({ length: 100 }, (_, i) => alert({ id: "recent" + i }));
+    serve(recent);
+    panel();
+    fireEvent.click(within(await screen.findByTestId("needs-open")).getByRole("button", { name: "See alerts" }));
+    const older = await screen.findByRole("button", { name: "Load older alerts" });
+    api.getAllAlerts.mockResolvedValueOnce([...recent, alert({ id: "older", monitor_id: "archived",
+      monitor_name: "Earlier warning", acknowledged: true })]);
+    fireEvent.click(older);
+    expect(await screen.findByText("Earlier warning")).toBeVisible();
+    expect(api.getAllAlerts).toHaveBeenLastCalledWith(undefined, 201, "w1");
+    expect(screen.getAllByTestId("alert-row")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Load older alerts" })).toBeNull();
+  });
+
   it("says an alert that repeats once, with its count, on the Alerts view", async () => {
     serve([...ALERTS, alert({ id: "old", acknowledged: true, monitor_id: "gone", monitor_name: "Active Customer Count",
       message: "Active Customer Count: 2.026e+04 above warning threshold 2e+04", triggered_at: "2026-08-24T06:00:00Z" })]);

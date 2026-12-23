@@ -13,6 +13,7 @@ import { PromotedFindings, WhereItLives, firstConnection } from "@/components/on
 import type { BrainMap } from "@/lib/api";
 import { boxFigure, edgeLines, recentFacts, vaultColumns } from "@/lib/brainMap";
 import { choose, fireEvent, render, screen, waitFor, within } from "@/lib/testing";
+import { LayerVisibleContext } from "@/lib/useVisiblePoll";
 
 const MAP: BrainMap = {
   connection_id: "c1",
@@ -65,6 +66,29 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("brainMap, as the Atlas reads it", () => {
+  it("skips a brief visit and aborts an unfinished map behind Browse, then reads on return", async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return new Promise<Response>(() => {});
+    }));
+    const overview = (visible: boolean) => (
+      <LayerVisibleContext.Provider value={visible}><WhereItLives connections={CONNS} /></LayerVisibleContext.Provider>
+    );
+    const { rerender, unmount } = render(overview(true));
+    rerender(overview(false));
+    expect(signals).toHaveLength(0);
+    rerender(overview(true));
+    await waitFor(() => expect(signals).toHaveLength(1));
+    rerender(overview(false));
+    expect(signals[0].aborted).toBe(true);
+    rerender(overview(true));
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[1].aborted).toBe(false);
+    unmount();
+    expect(signals[1].aborted).toBe(true);
+  });
+
   it("groups stores by vault and reads an unknown as a dash, never a zero", () => {
     expect(vaultColumns(MAP).map((v) => [v.id, v.boxes.map((b) => b.id)])).toEqual([
       ["company", ["facts", "visibility"]], ["engagement", ["findings"]], ["working_memory", ["owners"]]]);

@@ -1,5 +1,6 @@
 "use client";
 
+import { DeepAnalysisPage } from "@/components/pages/DeepAnalysisPage";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -36,38 +37,68 @@ export function useLibrary(connection: string) {
   return {library, error, retry: () => reload(v => v + 1)};
 }
 
-type Props = {connectionId:string; connections: {id:string; name:string}[]};
+type Props = {
+  connectionId: string;
+  connections: {id:string; name:string}[];
+  onConnectionChange: (id:string) => void;
+  openId: string | null;
+  onSelect: (id:string | null) => void;
+};
 type Mode = "read" | "write" | "folder" | "rename" | "move" | "remove";
 
 export function PagesHome(props: Props) {
   const access = useSearchVisibility();
+  return <WorkspacePages key={access.key + props.connectionId} {...props} />;
+}
+
+function WorkspacePages(props: Props) {
+  const [hidden, hide] = useState(false);
+  const [mobileTree, showTree] = useState(false);
   const [files, setFiles] = useState(!props.connectionId);
+  const [mode, setMode] = useState<Mode>("read");
   const [doc, focusDoc] = useState("");
-  const [link, follow] = useState<{id:string}>();
-  useFromAddress(["page_id"], ({page_id}) => { setFiles(false); follow({id:page_id}); });
+  const [previousId, setPreviousId] = useState(props.openId);
+  if (previousId !== props.openId) {
+    setPreviousId(props.openId);
+    showTree(false);
+    setMode("read");
+    setFiles(false);
+  }
+  useFromAddress(["page_id"], ({page_id}) => { setMode("read"); setFiles(false); props.onSelect(page_id); });
   useFromAddress(["doc"], ({doc}) => { setFiles(true); focusDoc(doc); });
   return <div className={styles.home}>
     <header className={styles.tabs}>
+      {!files && props.connectionId && mode === "read" && <>
+        <Button className={styles.desktop} variant="ghost" size="icon-xs" aria-expanded={!hidden}
+          title={hidden ? "Show page tree" : "Hide page tree"} aria-label={hidden ? "Show page tree" : "Hide page tree"}
+          onClick={() => hide(!hidden)}><Icon name="panel" size={17}/></Button>
+        {props.openId && <Button className={styles.mobile} variant="ghost" size="icon-xs"
+          aria-expanded={mobileTree} aria-label={mobileTree ? "Hide folders" : "Show folders"}
+          onClick={() => showTree(!mobileTree)}><Icon name="panel" size={17}/></Button>}
+      </>}
       <Button variant="ghost" aria-pressed={!files} onClick={() => setFiles(false)}>Pages</Button>
       <Button variant="ghost" aria-pressed={files} onClick={() => setFiles(true)}>Uploaded files</Button>
-      <span>{!files && props.connections.find(c => c.id === props.connectionId)?.name}</span>
+      {!files && <div className={styles.connection}>
+        <SelectField aria-label="Connection" value={props.connectionId} disabled={mode !== "read"}
+          onChange={e => props.onConnectionChange(e.target.value)}>
+          {props.connections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </SelectField>
+      </div>}
     </header>
     {files && <Files {...props} key={doc} initialDoc={doc} />}
-    <div hidden={files} className={styles.space}>
-      {props.connectionId ? <Tree key={access.key + props.connectionId} connection={props.connectionId} link={link} />
+    <div hidden={files} className={styles.space} data-hidden={hidden} data-folders={mobileTree && mode === "read"}>
+      {props.connectionId ? <Tree connection={props.connectionId} id={props.openId ?? ""} select={id => { showTree(false); props.onSelect(id); }} mode={mode} setMode={next => { showTree(false); setMode(next); }} />
         : <p className={styles.empty}>Select a connection to write pages.</p>}
     </div>
   </div>;
 }
 
-function Tree({connection, link}: {connection:string; link?:{id:string}}) {
+function Tree({connection, id, select, mode, setMode}: {
+  connection:string; id:string; select:Props["onSelect"]; mode:Mode; setMode:(mode:Mode) => void;
+}) {
   const {library, error, retry} = useLibrary(connection);
   const [query, search] = useState("");
-  const [id, select] = useState(link?.id ?? "");
   const [newPage, setNewPage] = useState(false);
-  const [mode, setMode] = useState<Mode>("read");
-  const [previous, setPrevious] = useState(link);
-  if (previous !== link) { setPrevious(link); select(link?.id ?? ""); setMode("read"); }
   const [closed, collapse] = useState(new Set<string>());
   const [entry, change] = useState("");
   const [pending, lock] = useState(false);
@@ -81,7 +112,7 @@ function Tree({connection, link}: {connection:string; link?:{id:string}}) {
   const parent = (folder ? id : selected?.parent_id) ?? "";
   const editable = can_write && selected?.can_edit !== false;
   const path = (item:string) => lineage(index, item);
-  const trail = path(id);
+  const trail = path(mode === "write" && newPage ? parent : id);
   const children = new Map<string, Page[]>();
   const ordered = [...pages].sort((a,b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title));
   const matches = new Set<string>();
@@ -94,7 +125,7 @@ function Tree({connection, link}: {connection:string; link?:{id:string}}) {
     children.get(key)!.push(page);
   }
   function go(to: string) {
-    select(to); setMode("read"); fail("");
+    select(to || null); setMode("read"); fail("");
     collapse(old => { const next = new Set(old); path(to).forEach(p => next.delete(p.id)); return next; });
   }
   function start(next: Mode, fresh = false) {
@@ -133,7 +164,8 @@ function Tree({connection, link}: {connection:string; link?:{id:string}}) {
               if (folded) next.delete(p.id); else next.add(p.id);
               collapse(next);
             }}><Icon name={folded ? "chevr" : "chevd"} size={13}/></Button>}
-          <Button variant="link" className={styles.item} type="button" disabled={pending || mode === "write"} title={p.title} onClick={() => go(p.id)}>
+          <Button variant="link" className={styles.item} type="button" aria-current={p.id === id ? "page" : undefined}
+            disabled={pending || mode === "write"} title={p.title} onClick={() => go(p.id)}>
             <Icon name={group ? "folder" : "words"} size={15}/><span>{p.title}</span>
             {!group && p.state === "draft" && <small>Draft</small>}
           </Button>
@@ -148,6 +180,7 @@ function Tree({connection, link}: {connection:string; link?:{id:string}}) {
       {can_write && <div className={styles.tools}>
         <Button size="sm" onClick={() => start("write",true)} disabled={pending}><Icon name="plus" size={14}/>New page</Button>
         <Button size="sm" variant="outline" onClick={() => start("folder")} disabled={pending}>New folder</Button>
+        <DeepAnalysisPage connection={connection} parentId={parent}/>
       </div>}
       <Input placeholder="Search pages" aria-label="Search pages" value={query} onChange={e => search(e.target.value)}/>
       {term && !matches.size && <p>No matching pages.</p>}

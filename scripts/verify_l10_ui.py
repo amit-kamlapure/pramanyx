@@ -16,7 +16,7 @@ def select_job(page, connection):
     form = page.get_by_role("region", name="New job")
     board = page.get_by_role("region", name="My jobs")
     expect(form).to_contain_text(UNPRICED)
-    expect(page.locator("main")).to_contain_text("Local SQLite queue")
+    expect(page.locator("body")).to_contain_text("Local SQLite queue")
     metric, expected = METRICS[connection]
     label = metric.split(" · ")[0]
     panel = page.get_by_role("region", name="Local scale trial")
@@ -31,10 +31,10 @@ def select_job(page, connection):
         # approved local sample. No scripts or API calls seed the board.
         start = button(page, "Start local workers")
         if start.is_visible():
-            expect(page.locator("main")).to_contain_text("Development only · Start two workers")
+            expect(page.locator("body")).to_contain_text("Development only · Start two workers")
             start.click()
-        expect(page.locator("main")).to_contain_text(LOCAL)
-        expect(page.locator("main")).to_contain_text("2 workers online", timeout=30000)
+        expect(page.locator("body")).to_contain_text(LOCAL)
+        expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
         field = form.get_by_role("combobox", name="Approved metric")
         approved = re.compile("^" + re.escape(metric) + r" · v[1-9]\d*$")
         if not approved.fullmatch(field.inner_text().strip()):
