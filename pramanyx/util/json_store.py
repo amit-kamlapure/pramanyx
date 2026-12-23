@@ -65,9 +65,18 @@ def _ledger_name(path: Path, led) -> str:
     home — whichever earlier name already holds its rows or its import marker (`db.home.ledger_names`).
     Without this a move re-keys every store: its rows stay under the old name, it reads empty, and
     an empty store re-imports its legacy file."""
-    from pramanyx.db.home import ledger_names
+    from pramanyx.db.home import checkout_data, in_use, ledger_names
     names = ledger_names(path)
     if not names:
+        # Versioned local releases can share one data directory through a
+        # symlink. A module-anchored cache must then outlive the release.
+        # Keep pre-existing rows (including an intentionally emptied store)
+        # at their original name. Never follow arbitrary file symlinks.
+        if path.is_absolute() and not in_use():
+            root = checkout_data()
+            if path.is_relative_to(root) and ".." not in path.parts and root.is_symlink():
+                if not led.kv_has(str(path)) and not led.meta_get(f"migrated:{path}"):
+                    return str(root.resolve() / path.relative_to(root))
         return str(path)
     for name in names:
         if led.kv_has(name) or led.meta_get(f"migrated:{name}"):

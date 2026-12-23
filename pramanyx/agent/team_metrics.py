@@ -406,19 +406,23 @@ def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
             )
             for name in match_fields
         }
-        revision = source_fingerprint(
-            [
-                scope,
-                dataset,
-                definition_digest(metric),
-                fields,
-                dimensions,
-                match_fields,
-                authority,
-                getattr(graph, "schema_fingerprint", None),
-                {k: definition_digest(v) for k, v in dependencies.items()},
-            ]
-        )
+        # A saved assignment can travel between colleagues with the same
+        # permissions. A query receipt and its execution revision never can.
+        inputs = [
+            dataset,
+            definition_digest(metric),
+            fields,
+            dimensions,
+            match_fields,
+            authority,
+            getattr(graph, "schema_fingerprint", None),
+            {k: definition_digest(v) for k, v in dependencies.items()},
+        ]
+        revision = source_fingerprint([scope, *inputs])
+        roster_revision = source_fingerprint([
+            connection, row["conn_type"], row.get("schema_name"),
+            sorted(caller_clearances()), agent.id if agent else None, *inputs,
+        ])
         # A common calendar key is derived only from the approved time binding.
         # It is never passed to the compiler as a physical property or a filter.
         if dimensions and metric.time_column and "calendar_month" not in dimensions:
@@ -470,6 +474,7 @@ def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
                 match_fields=match_fields,
                 match_origins=match_origins,
                 revision=revision,
+                roster_revision=roster_revision,
             ),
             metric,
             schema,

@@ -33,7 +33,11 @@ def prepare(page, origin):
         if build.is_visible():
             build.click()
             page.get_by_role("button", name="Rebuild ontology now").click()
-        expect(table.get_by_role("row", name=re.compile("^Order " + orders + r"\b"))).to_be_visible(timeout=90000)
+        # The model can call the entity "Sales Order" or give it a localized
+        # name. Verify its source table and object count, not the display label.
+        order_table = page.get_by_role("cell", name=re.compile(r"^(?:thelook\.|main\.)?orders$", re.I))
+        row = table.get_by_role("row").filter(has=order_table)
+        expect(row.get_by_role("cell", name=orders, exact=True)).to_be_visible(timeout=600000)
         print("Verified", source, orders, "orders", flush=True)
 
 

@@ -14,11 +14,11 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise(page, out, tag, sections, reopen, retail=False):
+def exercise(page, out, tag, sections, reopen, retail=False, port=3000):
     page.set_default_timeout(9000)
 
     def go(tab):
-        page.goto("http://127.0.0.1:3000/?tab=" + tab, timeout=60000)
+        page.goto(f"http://127.0.0.1:{port}/?tab=" + tab, timeout=60000)
 
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
@@ -202,7 +202,11 @@ def exercise(page, out, tag, sections, reopen, retail=False):
                 if option.count():
                     option.first.click()
                     click("Run review and link inquiry")
-                    see("Set a review rule in Catalog first")
+                    # A configured review can still be outside the mission.
+                    # Both refusals must leave the history unlinked.
+                    expect(page.get_by_role("alert").filter(has_text=re.compile(
+                        r"^(Set a review rule in Catalog first|Review uses connections outside this mission\.)"
+                    ))).to_be_visible(timeout=12000)
                     expect(
                         page.get_by_text("· run review-", exact=False)
                     ).to_have_count(0)
@@ -245,6 +249,7 @@ def exercise(page, out, tag, sections, reopen, retail=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path, nargs="?", default=Path("../Business-Fabric"))
+    parser.add_argument("--port", type=int, choices=(3000, 3230), default=3000)
     parser.add_argument("--tag", default=uuid4().hex[:6])
     parser.add_argument("--only", choices=("history", "agents", "memory"))
     parser.add_argument(
@@ -270,6 +275,7 @@ if __name__ == "__main__":
                 [args.only] if args.only else ["history", "agents", "memory"],
                 args.reopen,
                 args.retail_metrics,
+                args.port,
             )
         except Exception:
             print(page.locator("body").inner_text()[:1700])

@@ -39,36 +39,36 @@ def northwind_negative():
     return text.getvalue()
 
 
-def setting(page: Page):
-    page.goto(BASE + "?tab=settings", wait_until="domcontentloaded")
+def setting(page: Page, base=BASE):
+    page.goto(base + "?tab=settings", wait_until="domcontentloaded")
     page.get_by_role("tab", name="Organization", exact=True).click()
     control = page.get_by_role("combobox", name=TRAINING)
     expect(control).to_be_visible()
     return control
 
 
-def setup(page: Page):
-    page.goto(BASE + "?tab=catalog", wait_until="domcontentloaded")
+def setup(page: Page, base=BASE):
+    page.goto(base + "?tab=catalog", wait_until="domcontentloaded")
     profile = page.get_by_role("combobox", name="Navigation profile")
     expect(profile).to_be_visible()
     if profile.inner_text().strip() != "All tools":
         profile.click()
         page.get_by_role("option", name="All tools", exact=True).click()
     expect(profile).to_have_text("All tools")
-    control = setting(page)
+    control = setting(page, base)
     expect(profile).to_have_text("All tools")
     return control.inner_text().strip()
 
 
-def restore(page: Page, original: str):
-    control = setting(page)
+def restore(page: Page, original: str, base=BASE):
+    control = setting(page, base)
     if control.inner_text().strip() == "On":
         control.click()
         option = re.compile("^Default") if original.startswith("Default") else original
         page.get_by_role("option", name=option).click()
         page.get_by_test_id("org-save").get_by_role("button", name="Save", exact=True).click()
         expect(page.get_by_test_id("org-save")).to_contain_text("Saved")
-        expect(setting(page)).to_have_text(original)
+        expect(setting(page, base)).to_have_text(original)
     expect(page.get_by_role("combobox", name="Navigation profile")).to_have_text("All tools")
     print("Restored training setting", original, "· All tools selected", flush=True)
 

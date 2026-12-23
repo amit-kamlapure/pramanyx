@@ -80,11 +80,13 @@ def run(page, case, out, tag, base=BASE):
     body = page.locator("body")
     # Streaming values may appear before the final answer. A setup refusal is
     # terminal too, and should be reported immediately instead of timing out.
-    refusal = page.get_by_text("Model setup needed", exact=True).filter(visible=True)
+    refusal = page.get_by_text(re.compile(
+        r"^(Model setup needed$|Answer failed$|Personal inference · sign in required)"
+    )).filter(visible=True)
     complete = page.get_by_role("button", name=re.compile(r"^\d+ sources?$")).filter(visible=True)
     expect(complete.or_(refusal).last).to_be_visible(timeout=125000)
     if refusal.count():
-        raise AssertionError(f"{case}: model setup needed")
+        raise AssertionError(f"{case}: {refusal.last.inner_text()}")
     expect(page.get_by_role("button", name="Stop", exact=True)).to_have_count(0, timeout=15000)
     expect(page.locator("h2.aug-text-ui:visible").last).to_be_visible(timeout=15000)
     expect(page.locator("h2.aug-text-ui .aug-caret")).to_have_count(0, timeout=15000)

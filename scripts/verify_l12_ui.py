@@ -57,9 +57,9 @@ def fill_batch(panel, batch, source, action):
     button(panel, action).click()
 
 
-def navigate(page):
+def navigate(page, base=BASE):
     if page.url == "about:blank" or page.get_by_test_id("task-portfolio").count():
-        page.goto(BASE + "?tab=catalog", wait_until="domcontentloaded")
+        page.goto(base + "?tab=catalog", wait_until="domcontentloaded")
     page.get_by_role("link", name="AI Factory", exact=True).click()
     page.get_by_role("tab", name="Business suites", exact=True).click()
     root = page.get_by_test_id("business-suites")
@@ -72,9 +72,9 @@ def create_release(page, sample, name):
     return _release(page, sample, name, lambda *_: None)
 
 
-def _release(page, sample, name, shot):
+def _release(page, sample, name, shot, base=BASE):
     train, test, _ = examples(sample)
-    panel = navigate(page)
+    panel = navigate(page, base)
     button(panel, "New task").click()
     panel.get_by_label("Task purpose").fill(name)
     panel.get_by_label("Minimum accuracy (%)").fill(str(SAMPLES[sample][2]))
@@ -97,7 +97,7 @@ def _release(page, sample, name, shot):
     return panel
 
 
-def exercise(page, sample, out):
+def exercise(page, sample, out, base=BASE):
     def shot(case, step, panel):
         panel.get_by_role("region").first.scroll_into_view_if_needed()
         page.screenshot(path=out / f"{case}-{sample}-{step}.png", animations="disabled")
@@ -105,7 +105,7 @@ def exercise(page, sample, out):
 
     _, purpose, _, easy, hard = SAMPLES[sample]
     name = f"{sample} · {purpose} · {uuid.uuid4().hex[:6]}"
-    panel = _release(page, sample, name, shot)
+    panel = _release(page, sample, name, shot, base)
 
     def predict(value, route):
         panel.get_by_label("Input value").fill(str(value))
@@ -150,14 +150,17 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    out = parser.parse_args().out
+    parser.add_argument("--port", type=int, choices=(3000, 3230), default=3000)
+    args = parser.parse_args()
+    out = args.out
+    base = f"http://127.0.0.1:{args.port}/"
     out.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
         page = browser.new_page(viewport={"width": 1500, "height": 1350})
         page.set_default_timeout(20000)
         expect.set_options(timeout=15000)
-        original = setup(page)
+        original = setup(page, base)
         try:
             if original != "On":
                 page.get_by_role("combobox", name=TRAINING).click()
@@ -166,14 +169,14 @@ def main():
                 button(save, "Save").click()
                 expect(save).to_contain_text("Saved")
             for sample in SAMPLES:
-                exercise(page, sample, out)
+                exercise(page, sample, out, base)
         except Exception:
             print(page.locator("body").inner_text()[-1500:])
             raise
         finally:
             try:
                 if original != "On":
-                    restore(page, original)
+                    restore(page, original, base)
             finally:
                 browser.close()
 

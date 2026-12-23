@@ -189,15 +189,22 @@ def datasets(conn_id: str) -> dict:
 #: The shell reads this on every page (R8): kept between pages for `DATASETS_KEPT_S`, never across a write this API
 #: served (setting a layer, turning a dataset off), and a kept answer says when it was read (``kept_said``).
 DATASETS_KEPT_S = 30.0
-_DATASETS_KEPT = KeptReading("datasets", DATASETS_KEPT_S)
+# Sidebar visits are telemetry. They do not change layers, exclusions or budgets.
+_DATASETS_KEPT = KeptReading("datasets", DATASETS_KEPT_S, include_visits=False)
 
 
 @router.get("/exploration/{conn_id}/datasets")
 async def get_datasets(conn_id: str):
     """Every schema and table of the connection: its layer (set, or proposed with evidence), whether it is
     off, its maturity, and the month's exploration budget."""
-    out, said = await asyncio.get_running_loop().run_in_executor(
-        None, lambda: _DATASETS_KEPT.read(conn_id, lambda: datasets(conn_id)))
+    from pramanyx.govern.retrieval_trim import caller_clearances
+    from pramanyx.org.context import current_actor, current_org_id, current_user_id
+    from pramanyx.workspace.context import current_workspace_id
+
+    # Keep the worker's context and the identity on the cached result in sync.
+    key = (current_org_id(), current_workspace_id(), current_actor(), current_user_id(),
+           frozenset(caller_clearances()), conn_id)
+    out, said = await asyncio.to_thread(_DATASETS_KEPT.read, key, lambda: datasets(conn_id))
     return {**out, "kept_said": said}
 
 

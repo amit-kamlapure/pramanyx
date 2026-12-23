@@ -122,6 +122,10 @@ python scripts/verify_routing_ui.py ../Routing --tag review01
 python scripts/verify_workflow_studio_ui.py ../Business-Fabric-P1 --live-model chatgpt/gpt-5.6-luna
 ```
 
+For a retained retail workspace on port 3230, pass `--port 3230` to the routing, team roster, mission session, workflow studio and local portfolio checks. This keeps settings and test actions in the same workspace. The roster check also needs `--live-inference`, the original metric tag and both connection IDs.
+
+A saved department plan shares assignments with active colleagues in the same workspace and department who have matching roles, groups and row filters. Each recipient reviews a new run against their own approved metrics. Access is checked again when the plan reopens. A changed definition requires replanning. Results, operator notes and approvals stay with the original run.
+
 The routing check covers single-query rankings, private cross-source readings, scalar
 agreement, Ask and Data Canvas. Cross-source results stay separate. Comparing the numbers
 of two readings within one source does not establish equivalent definitions.

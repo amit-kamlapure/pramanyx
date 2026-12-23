@@ -197,9 +197,18 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
           </div>
           <details>
             <summary className="aug-fs-xs" style={{ cursor: "pointer", color: "var(--t2)" }}>
-              More filters{(filters.user_id || filters.min_duration_ms || filters.min_tokens) ? " · active" : ""}
+              More filters{(filters.until || filters.user_id || filters.min_duration_ms || filters.min_tokens) ? " · active" : ""}
             </summary>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            {!focusInvestigationId && <label className="aug-fs-xs" style={{ display: "flex", gap: 6, alignItems: "center", width: "100%" }}>
+              Before (UTC)
+              <Input type="date" aria-label="Before (UTC)" style={{ flex: 1, minWidth: 0 }}
+                value={filters.until?.slice(0, 10) ?? ""}
+                onChange={e => {
+                  const date = e.target.value;
+                  setFilters(f => ({ ...f, until: date ? date + "T00:00:00+00:00" : undefined }));
+                }} />
+            </label>}
             {anyUser && <Input aria-label="Filter by user ID" placeholder="User ID" value={filters.user_id ?? ""}
               onChange={e => setFilters(f => ({ ...f, user_id: e.target.value || undefined }))} />}
             <SelectField aria-label="Minimum duration" style={{ flex: 1 }}
@@ -224,7 +233,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
             </SelectField>
             </div>
           </details>
-          {(filters.status || filters.user_id || filters.q || filters.min_duration_ms
+          {(filters.status || filters.user_id || filters.q || filters.until || filters.min_duration_ms
             || filters.min_tokens) && (
             <Button variant="ghost" size="sm" className="aug-fs-xs"
               onClick={() => { setFilters({}); setSearch(""); }}>
@@ -244,9 +253,10 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
           {listError && traces.length === 0 ? null : traces.length === 0 ? (
             <div className="aug-fs-sm" style={{ padding: 16, color: "var(--t3)" }}>
               {listBusy ? "Loading…"
-                : total === 0 && (filters.q || filters.status || filters.user_id
+                : total === 0 && (filters.q || filters.until || filters.status || filters.user_id
                                   || filters.min_duration_ms || filters.min_tokens)
-                  ? "No run matches these filters."
+                  ? focusInvestigationId ? "No run matches these filters."
+                    : "No matches in this window. To search older runs, choose a date under More filters."
                   : "No traces yet. Ask a question or check an ontology release."}
             </div>
           ) : traces.map(t => (

@@ -76,6 +76,32 @@ def revision(catalog):
     return digest(sorted((x["id"], x["revision"]) for x in catalog))
 
 
+def roster_revision(ctx):
+    # The audience already pins organization, workspace, policy, source and department.
+    # Legacy plans and catalogs without shareable definitions stay owner-bound.
+    catalog = ctx.get("catalog")
+    if not catalog or any(not m.get("roster_revision") for m in catalog):
+        return ctx["revision"]
+    return digest(sorted((m["id"], m["roster_revision"]) for m in catalog))
+
+
+def department_audience(org, workspace, principal, connection, team):
+    """Share instructions only. Result-cache tenancy includes the individual reader."""
+    from pramanyx.ontology.security import reader
+    from pramanyx.rbac.resolver import resolve_roles
+    from pramanyx.rbac.row_policy import resolve_row_filters
+
+    if not team or not principal:
+        return ""
+    who = reader()
+    party = "user:" + principal.user_id
+    if who.principals != [party]:
+        return ""  # No delegation or group previews.
+    roles = resolve_roles(principal)
+    filters = resolve_row_filters(roles, org, principal.user_id)
+    return digest([org, workspace, connection, team, sorted(roles), filters, sorted(who.groups[party])])
+
+
 def access(connection_id: str, request: Request, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
     identity = benchmark_history.access(request).scope
@@ -93,12 +119,14 @@ def access(connection_id: str, request: Request, response: Response):
     org, workspace, person, policy = identity
     member = directory.person(org, person) if person.startswith("user:") else None
     team = member.team if member and member.active else ""
+    audience = department_audience(org, workspace, principal, connection_id, team)
     return dict(
         can_save=principal is None or has_permission(principal, Permission.RESOURCE_WRITE),
         org=org,
         person=person,
-        team=team,
-        audience=digest([org, workspace, policy, connection_id, team]) if team else "",
+        team=team if audience else "",
+        audience=audience,
+        legacy_audience=digest([org, workspace, policy, connection_id, team]) if audience else "",
         owner=owner,
         connection=connection_id,
         name=name,
@@ -143,6 +171,8 @@ def get(db, ctx, rid):
     if not row:
         raise HTTPException(404, "Team run not found.")
     run = unpack(row[1])
+    if run.get("shared_roster"):
+        roster_list(db, ctx, run["shared_roster"])
     if run["revision"] != ctx["revision"]:
         raise HTTPException(409, "Approved metrics changed. Plan a new run.")
     return row[0], run
@@ -169,6 +199,7 @@ def mutate(ctx, rid, change):
 def home(ctx=Depends(access)):
     with storage() as db:
         teams = roster_list(db, ctx)
+        available = {t["id"] for t in teams if not t["stale"]}
         recent = []
         for row in db.execute(
             "SELECT record FROM coworker_goals WHERE owner=? ORDER BY started DESC LIMIT 25",
@@ -178,6 +209,8 @@ def home(ctx=Depends(access)):
                 r = unpack(row[0])
             except HTTPException as exc:
                 logger.warning("Could not open a recent team run (status %s)", exc.status_code)
+                continue
+            if r.get("shared_roster") and r["shared_roster"] not in available:
                 continue
             if r["revision"] == ctx["revision"]:
                 recent.append({k: r[k] for k in ("id", "goal", "state", "started")})
@@ -202,9 +235,9 @@ def roster_list(db, ctx, team_id=None):
     """An empty department never falls back to a shared local operator."""
     rows = db.execute(
         """SELECT id,owner,audience,record FROM coworker_rosters
-           WHERE (audience=? OR (audience=? AND audience<>'')) AND (?='' OR id=?)
+           WHERE (audience=? OR (audience IN (?,?) AND audience<>'')) AND (?='' OR id=?)
            ORDER BY created DESC LIMIT 100""",
-        (ctx["owner"], ctx["audience"], team_id or "", team_id or ""),
+        (ctx["owner"], ctx["audience"], ctx.get("legacy_audience", ""), team_id or "", team_id or ""),
     )
     result = []
     for identifier, owner, audience, record in rows:
@@ -214,14 +247,26 @@ def roster_list(db, ctx, team_id=None):
         shared = audience != owner
         if shared:
             author = directory.person(ctx["org"], plan["creator"])
-            if not author or not author.active or author.team != ctx["team"]:
+            recipient = directory.person(ctx["org"], ctx["person"])
+            if not all(member and member.active and member.team == ctx["team"] for member in (author, recipient)):
                 continue
+        stale = (plan["definitions"] != roster_revision(ctx) if shared and "definitions" in plan
+                 else plan["revision"] != ctx["revision"])
         if team_id:
-            if plan["revision"] != ctx["revision"]:
+            if stale:
                 raise HTTPException(409, "Metrics changed. Review a new plan before saving this team again.")
+            if shared and "definitions" in plan:
+                # Rebind every reading to this caller's approved catalog. Never
+                # execute with the author's personal receipt or approval.
+                current = {m["id"]: m["revision"] for m in ctx["catalog"]}
+                for task in plan["tasks"]:
+                    metric = task["reading"].get("metric_id")
+                    if metric not in current:
+                        raise HTTPException(409, "Metrics changed. Review this team again.")
+                    task["revision"] = current[metric]
             return plan
         result.append(dict(id=identifier, name=plan["name"], mine=owner == ctx["owner"],
-                           shared=shared, stale=plan["revision"] != ctx["revision"]))
+                           shared=shared, stale=stale))
     if team_id:
         raise HTTPException(404, "Team unavailable.")
     return result
@@ -241,6 +286,8 @@ def save_team(rid: str, body: SaveTeam, ctx=Depends(access)):
             {k: t[k] for k in ("role", "brief", "reading", "label", "revision")}
             for t in run["tasks"]
         ])
+        if body.department and ctx.get("catalog"):
+            plan["definitions"] = roster_revision(ctx)
         audience = ctx["audience"] if body.department else ctx["owner"]
         db.execute("INSERT INTO coworker_rosters VALUES(?,?,?,?,?)",
                    (audience, ctx["owner"], uuid.uuid4().hex, time.time(), pack(plan)))
@@ -268,6 +315,8 @@ def reuse_team(team_id: str, ctx=Depends(access)):
             tasks=[dict(t, state="pending") for t in team["tasks"]], planning=None,
             review={"state": "pending"}, lead={"state": "pending"},
         )
+        if "definitions" in team:
+            run["shared_roster"] = team_id
         db.execute("INSERT INTO coworker_goals VALUES(?,?,?,0,?)",
                    (ctx["owner"], run["id"], run["started"], pack(run)))
         return run

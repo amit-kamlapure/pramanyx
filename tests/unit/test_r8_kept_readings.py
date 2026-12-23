@@ -39,6 +39,72 @@ def _scope(person="user:ana"):
     return Scope(None, person, {"c1": "theLook"})
 
 
+def test_recent_work_reuses_only_unchanged_visible_kinds(_counted_readers, monkeypatch):
+    monkeypatch.setattr(S, "put_use", lambda items: [])
+
+    def recent(scope):
+        return S.list_items(scope, kind="dashboard", sort="recent", limit=4)["total"]
+
+    assert recent(_scope()) == 1
+    write_generation.bump(visit_only=True)
+    assert recent(_scope()) == 1
+    assert _counted_readers == ["dashboard"]
+    hidden = _scope()
+    hidden.tools = frozenset({"canvases"})
+    assert recent(hidden) == 0
+    assert recent(_scope("user:bo")) == 1
+    assert recent(Scope(None, "user:ana", {"c1": "theLook"}, workspace_id="other")) == 1
+    write_generation.bump()
+    assert recent(_scope()) == 1
+    assert _counted_readers == ["dashboard"] * 4
+    S.list_items(_scope(), kind="dashboard", sort="name")
+    assert _counted_readers == ["dashboard"] * 5
+
+
+def test_browse_areas_are_private_and_refresh_after_a_write(_counted_readers, monkeypatch):
+    from pramanyx.discover import usage
+
+    calls = []
+
+    def areas(scope):
+        calls.append(scope.person)
+        return {I.OTHER: {"id": I.OTHER, "name": "Other", "question": ""}}
+
+    monkeypatch.setattr(S, "areas_in_view", areas)
+    monkeypatch.setattr(S, "put_use", lambda items: [])
+    monkeypatch.setattr(usage, "recently_opened", lambda *args, **kwargs: [])
+    S.home(_scope())
+    write_generation.bump(visit_only=True)
+    S.home(_scope())
+    S.home(_scope("user:bo"))
+    write_generation.bump()
+    S.home(_scope())
+    assert calls == ["user:ana", "user:bo", "user:ana"]
+
+
+def test_catalog_worker_keeps_the_workspace_and_only_ignores_visits(monkeypatch):
+    import asyncio
+    from pramanyx.routers import datasets as router
+    from pramanyx.workspace.context import current_workspace_id, workspace_scope
+
+    calls = []
+
+    def read(conn_id):
+        calls.append((current_workspace_id(), conn_id))
+        return {"workspace": current_workspace_id()}
+
+    monkeypatch.setattr(router, "datasets", read)
+    with workspace_scope("sales"):
+        assert asyncio.run(router.get_datasets("retail"))["workspace"] == "sales"
+        write_generation.bump(visit_only=True)
+        assert asyncio.run(router.get_datasets("retail"))["workspace"] == "sales"
+    with workspace_scope("finance"):
+        assert asyncio.run(router.get_datasets("retail"))["workspace"] == "finance"
+        write_generation.bump()
+        assert asyncio.run(router.get_datasets("retail"))["workspace"] == "finance"
+    assert calls == [("sales", "retail"), ("finance", "retail"), ("finance", "retail")]
+
+
 def test_a_second_page_a_moment_later_is_served_from_the_reading_and_says_when_it_was_read(_counted_readers, monkeypatch):
     clock = [1000.0]
     import time as _time
