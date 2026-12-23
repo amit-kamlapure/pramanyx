@@ -608,7 +608,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
                 one deep analysis&apos;s traces — show all
               </Button>
             )}>
-            <TraceExplorerPanel focusInvestigationId={traceSel.investigationId} focusTraceId={traceSel.traceId} />
+            <TraceExplorerPanel focusAnalysisId={traceSel.investigationId} focusTraceId={traceSel.traceId} />
           </Fold>}
         </div>
       </div>

@@ -678,7 +678,7 @@ BASELINE: dict[str, int] = {
     # the context ribbon, the in-flight sub-question findings and the post-run hypothesis prompt.
     # 496 → 434 (2026-11-30, measured): one product — the past run's own panel, the Briefing's own ask panel and inline
     # thread, and the palette's own answer pane left; a past run opens in the one conversation.
-    "investigation_in_web": 432,  # 434 → 432: the composer uses the shared deep analysis mode.
+    "investigation_in_web": 423,  # 432 → 423 after renaming the trace filter prop to focusAnalysisId.
     # Lowered twice over, by two waves that landed together. DS-11's completion reworded
     # four prose hits in `actions/inbox.py` and exempted the inbox suite; DS-13 exempted
     # `pramanyx/actions/executor.py` and its own suite, where every hit is a type name, an
