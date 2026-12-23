@@ -42,6 +42,8 @@ Use a dedicated disposable installation with the UI on 127.0.0.1 port 3211 point
 
 Allow loopback ports 18174 (profiles), 18175 (session expiry), 18177 (embargo) and ephemeral ports for the disposable services. Install PostgreSQL server tools including `initdb` and `pg_ctl` for the credential rotation exercise. Week 34 requires a running local Ollama service with `qwen2.5-coder:14b` and `nomic-embed-text:latest` available. The second model is deliberately incompatible with generation. The test checks how the UI reports that failure.
 
+Week 46 copies a frozen DuckDB file into a private scheduler installation. The default input directory is `../.local-business/year-one/inputs` relative to the checkout. When running from a release directory, set `YEAR_ONE_INPUTS` to the absolute directory containing `retail.duckdb`. The runner verifies the copy against [ledger.json](../scripts/year_one/ledger.json) before starting the scheduler.
+
 The retained training state is a prerequisite. It is private and excluded from Git. This runner does not recreate the prior year's decisions, grants or operational history on an empty checkout. Preserve a separate copy before a run. The suite creates workbooks, pipelines, conversations, job receipts and uniquely named imports. It exercises a scheduled refresh and pauses that new pipeline. It also stages a restore rehearsal. Reruns can accumulate artifacts.
 
 | Required UI state | Reference |
@@ -50,6 +52,8 @@ The retained training state is a prerequisite. It is private and excluded from G
 | Northwind and theLook connections | Frozen samples described in [ledger.json](../scripts/year_one/ledger.json). 830 wholesale orders and 600 shop lines. Keep their currencies, calendars and identifiers independent. |
 | Governed metrics | Order freight 64,942.69 and Returned items 60. Keep the distinct order draft and the two single-table Year One control canvases. |
 | History | Campaign decision, return plan and alerts, sales profile versions, agent failure traces and a local backup |
+
+In weeks 23, 29 and 30 the browser searches Agent Ops → Traces for the original failed runs. If newer activity has moved them outside the latest 4,000 events, it uses **More filters → Before (UTC)** with December 19, 2026 as the exclusive cutoff for the December 18 Harbour recordings. A missing or expired recording still blocks the check. The browser never resubmits the failed request.
 
 ```sh
 # Restore missing training graphs after an API restart and check both order counts.

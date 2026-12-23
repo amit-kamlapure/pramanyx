@@ -436,3 +436,33 @@ class TestAStoreKeepsItsNameWhenItsFileMoves:
     def test_a_path_outside_the_home_keeps_its_name_after_the_move(self, ledger, tmp_path):
         self._move(ledger)
         assert home.ledger_names(tmp_path / "env-pointed" / "x.json") == []
+
+    def test_two_releases_share_ontology_through_linked_data(self, ledger, tmp_path, monkeypatch):
+        from pramanyx.util.json_store import KeyedJsonStore
+        shared = tmp_path / "state"
+        shared.mkdir()
+        for release in ("first", "second"):
+            root = tmp_path / release / "data"
+            root.parent.mkdir()
+            root.symlink_to(shared, target_is_directory=True)
+            monkeypatch.setattr(home, "checkout_data", lambda root=root: root)
+            cache = KeyedJsonStore(root / "ontology_cache.json")
+            if release == "first":
+                cache.put("northwind:main:abc", {"orders": 830})
+            assert cache.get("northwind:main:abc") == {"orders": 830}
+            assert cache._store_id == str(shared / "ontology_cache.json")
+
+    def test_linked_data_preserves_an_existing_release_store(self, ledger, tmp_path, monkeypatch):
+        from pramanyx.kernel.ledger import Ledger
+        from pramanyx.util.json_store import KeyedJsonStore
+        root = tmp_path / "data"
+        root.symlink_to(ledger, target_is_directory=True)
+        monkeypatch.setattr(home, "checkout_data", lambda: root)
+        path = root / "ontology_cache.json"
+        db = Ledger.default()
+        db.kv_put(str(path), "key", "edited")
+        db.kv_put(str(path.resolve()), "key", "earlier")
+        assert KeyedJsonStore(path).get("key") == "edited"
+        other = tmp_path / "outside.json"
+        other.symlink_to(path)
+        assert KeyedJsonStore(other).get("key") is None

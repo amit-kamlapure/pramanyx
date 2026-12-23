@@ -42,15 +42,34 @@ describe("trace checks", () => {
 });
 
 describe("the trace list", () => {
+  it("searches an earlier UTC window without dropping the query and clears both", async () => {
+    api.getTraces.mockReset().mockResolvedValue({ traces: [], total: 0, scanned_events: 4000 });
+    render(<TraceExplorerPanel />);
+    const input = screen.getByRole("textbox", { name: "Search traces" });
+    fireEvent.change(input, { target: { value: "returns" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText(/No matches in this window/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("More filters"));
+    fireEvent.change(screen.getByLabelText("Before (UTC)"), { target: { value: "2026-12-19" } });
+    await screen.findByText(/No matches in this window/);
+    expect(api.getTraces).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: "returns", until: "2026-12-19T00:00:00+00:00", offset: 0,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await screen.findByText(/No traces yet/);
+    expect(input).toHaveValue("");
+    expect(api.getTraces).toHaveBeenLastCalledWith({ limit: 25, offset: 0 });
+  });
+
   it("says a list it could not read, with a retry — never 'Recording is on'", async () => {
     api.getTraces.mockReset()
       .mockRejectedValueOnce(new Error("Reading the traces failed (503)"))
       .mockResolvedValue({ traces: [], total: 0, scanned_events: 0 });
     render(<TraceExplorerPanel />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Reading the traces failed (503)");
-    expect(screen.queryByText(/Recording is on/)).toBeNull();
+    expect(screen.queryByText(/No traces yet/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
-    expect(await screen.findByText(/Recording is on/)).toBeInTheDocument();
+    expect(await screen.findByText(/No traces yet/)).toBeInTheDocument();
   });
 });
 

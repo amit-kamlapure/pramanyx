@@ -81,9 +81,14 @@ def gather_live(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
             LAST_TOOK[kind] = took
             if took > 1500:
                 logging.getLogger(__name__).info("discover: the %s reader took %d ms", kind, took)
-    with ThreadPoolExecutor(max_workers=len(kinds), thread_name_prefix="discover") as pool:
-        futures = {k: pool.submit(contextvars.copy_context().run, run, k) for k in kinds}
-        found = {k: f.result() for k, f in futures.items()}
+    if len(kinds) == 1:
+        # The endpoint already runs in a worker. Preserve reader context
+        # isolation without creating another pool for each Home tile.
+        found = {kinds[0]: contextvars.copy_context().run(run, kinds[0])}
+    else:
+        with ThreadPoolExecutor(max_workers=len(kinds), thread_name_prefix="discover") as pool:
+            futures = {k: pool.submit(contextvars.copy_context().run, run, k) for k in kinds}
+            found = {k: f.result() for k, f in futures.items()}
     from pramanyx.discover.knowledge import apply_clearances
     apply_clearances(scope, found)
     return found
@@ -192,22 +197,9 @@ def by_use(items: list[Item], measured: "str | tuple[str, ...]" = "") -> list[It
                   key=lambda i: (-score(i.use), order_key(i)))
 
 
-def home(scope: Scope) -> dict:
-    """The page: the Areas that hold something (and apart, those that hold nothing yet), what is certified, each kind
-    with its first few, what the person may not open counted, and what could not be read said."""
-    scope.require_any("discover")
-    found = gather(scope)
-    items = all_items(found)
+def _browse_areas(scope: Scope) -> tuple[dict, list[dict]]:
+    """Read area names and suggestions with the same visibility as the item list."""
     areas = areas_in_view(scope)
-    by_area: dict[str, list[Item]] = {}
-    for i in items:
-        by_area.setdefault(i.area if i.area in areas else OTHER, []).append(i)
-    holding = [area_view(a, by_area[a_id]) for a_id, a in areas.items() if by_area.get(a_id) and a_id != OTHER]
-    holding.sort(key=lambda a: -a["total"])
-    if by_area.get(OTHER):
-        holding.append(area_view(areas[OTHER], by_area[OTHER]))
-    quiet = [{"id": a_id, "name": a["name"], "question": a.get("question", "")}
-             for a_id, a in areas.items() if a_id != OTHER and not by_area.get(a_id)]
     suggested: list[dict] = []
     if scope.curator and scope.allows("semantic", "catalog"):
         from pramanyx.semantic.areas import suggested_areas
@@ -217,6 +209,30 @@ def home(scope: Scope) -> dict:
             except Exception as exc:  # noqa: BLE001 — suggestions unread are only fewer suggestions
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "discover: a connection's suggested areas could not be read", counter="discover.suggested")
+    return areas, suggested
+
+
+def home(scope: Scope) -> dict:
+    """The page: the Areas that hold something (and apart, those that hold nothing yet), what is certified, each kind
+    with its first few, what the person may not open counted, and what could not be read said."""
+    scope.require_any("discover")
+    found = gather(scope)
+    items = all_items(found)
+    # Reading the ontology again for every return to Browse serialized
+    # concurrent navigation even when the item list was already current.
+    # Keep these inputs separately so reuse cannot extend the item lifetime.
+    key = _gather_key(scope, KINDS)
+    (areas, suggested), area_notice = _KEPT.read(
+        ("browse_areas", key) if key is not None else None, lambda: _browse_areas(scope))
+    by_area: dict[str, list[Item]] = {}
+    for i in items:
+        by_area.setdefault(i.area if i.area in areas else OTHER, []).append(i)
+    holding = [area_view(a, by_area[a_id]) for a_id, a in areas.items() if by_area.get(a_id) and a_id != OTHER]
+    holding.sort(key=lambda a: -a["total"])
+    if by_area.get(OTHER):
+        holding.append(area_view(areas[OTHER], by_area[OTHER]))
+    quiet = [{"id": a_id, "name": a["name"], "question": a.get("question", "")}
+             for a_id, a in areas.items() if a_id != OTHER and not by_area.get(a_id)]
     certified = _order([i for i in items if (i.certification or {}).get("status") == "certified"])
     from pramanyx.discover.usage import recently_opened
     use_said = put_use(items)
@@ -229,6 +245,9 @@ def home(scope: Scope) -> dict:
     by_kind: dict[str, list[Item]] = {k: [] for k in found}
     for i in items:
         by_kind[i.kind].append(i)
+    notices = [s for k in found for s in found[k].all_said()]
+    if area_notice and area_notice not in notices:
+        notices.append(area_notice)
     return {
         "connections": [{"id": c, "name": n} for c, n in scope.connections.items()],
         "areas": holding, "quiet_areas": quiet, "suggested": suggested,
@@ -241,7 +260,7 @@ def home(scope: Scope) -> dict:
         "use_said": use_said,
         "kinds": [_kind_view(scope, k, by_kind[k], found[k].withheld) for k in found],
         "withheld": {k: found[k].withheld for k in found if found[k].withheld},
-        "said": [s for k in found for s in found[k].all_said()],
+        "said": notices,
         "took_ms": {k: LAST_TOOK.get(k, 0) for k in found},
     }
 
@@ -258,7 +277,13 @@ def list_items(scope: Scope, *, kind: str = "", area: str = "", certified: bool 
     the person owns; ``q`` matches the words of a thing's name and line (the meaning search is D3's). ``sort="use"``
     puts the most used this month first (D5), the rest after in their usual order; ``"name"`` orders by name, and
     ``"recent"`` the newest changed first (the Areas' lists, 2026-11-25: "Most used", by name, recently changed)."""
-    found = gather_live(scope, (kind,) if kind else KINDS)
+    # Home reads these four lists on every visit, often from several tabs
+    # at once. Use the same permission and write boundaries as Discover.
+    # Filtering, ordering and usage still run on the caller's private copy.
+    if sort == "recent" and kind in ("dashboard", "canvas", "saved_query", "sheet"):
+        found = gather(scope, (kind,))
+    else:
+        found = gather_live(scope, (kind,) if kind else KINDS)
     items = all_items(found)
     if area:
         items = [i for i in items if i.area == area]

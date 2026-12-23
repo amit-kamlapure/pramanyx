@@ -70,3 +70,60 @@ def test_private_numbers_remain_local_for_independent_review():
     assert inspect(run)["same_number"] is False
     run["tasks"][1]["evidence"]["unit"] = "kg"
     assert "same_number" not in inspect(run)
+
+
+def test_department_rebinds_readings_and_rechecks_access(owner, monkeypatch):
+    people = {p: SimpleNamespace(team="sales", active=True) for p in ("user:alice", "user:bob")}
+    monkeypatch.setattr(teams.directory, "person", lambda org, person: people[person])
+
+    def catalog(person):
+        return [dict(id=key, revision=f"{person}-{key}", roster_revision=f"definition-{key}")
+                for key in ("east", "west")]
+
+    owner["catalog"] = catalog("alice")
+    with teams.storage() as db:
+        _, source = teams.get(db, owner, "source")
+        for task, metric in zip(source["tasks"], owner["catalog"]):
+            task.update(reading={"metric_id": metric["id"]}, revision=metric["revision"])
+        db.execute("UPDATE coworker_goals SET record=?", (teams.pack(source),))
+    [saved] = teams.save_team("source", teams.SaveTeam(name="Revenue", department="sales"), owner)
+    peer = dict(owner, person="user:bob", owner="bob", revision="v2", catalog=catalog("bob"))
+    with teams.storage() as db:
+        assert not teams.roster_list(db, peer)[0]["stale"]
+    fresh = teams.reuse_team(saved["id"], peer)
+    assert fresh["revision"] == "v2"
+    assert [t["revision"] for t in fresh["tasks"]] == ["bob-east", "bob-west"]
+    assert all(t["state"] == "pending" for t in fresh["tasks"])
+    with pytest.raises(HTTPException, match="Metrics changed"):
+        teams.reuse_team(saved["id"], dict(peer, catalog=peer["catalog"][:1]))
+    with pytest.raises(HTTPException, match="unavailable"):
+        teams.detail(fresh["id"], dict(peer, team="other", audience="other"))
+    people["user:alice"].active = False
+    with pytest.raises(HTTPException, match="unavailable"):
+        teams.detail(fresh["id"], peer)
+
+
+def test_department_scope_requires_equivalent_access(monkeypatch):
+    from pramanyx.ontology import security
+    from pramanyx.rbac import resolver, row_policy
+
+    member = SimpleNamespace(user_id="alice")
+    groups = {"sales"}
+    monkeypatch.setattr(security, "reader", lambda: SimpleNamespace(
+        principals=["user:" + member.user_id], groups={"user:" + member.user_id: groups}))
+    monkeypatch.setattr(resolver, "resolve_roles", lambda principal: ["editor"])
+
+    def audience():
+        return teams.department_audience("shop", "office", member, "orders", "sales")
+
+    alice = audience()
+    member.user_id = "bob"
+    assert alice and audience() == alice
+    groups.add("finance")
+    assert audience() != alice
+    groups.remove("finance")
+    monkeypatch.setattr(row_policy, "resolve_row_filters", lambda roles, org, user: {"orders": user})
+    bob = audience()
+    member.user_id = "alice"
+    assert audience() != bob
+    assert not teams.department_audience("shop", "office", None, "orders", "sales")

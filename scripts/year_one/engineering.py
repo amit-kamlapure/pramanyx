@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -102,10 +104,15 @@ def _installation(page, *, clock=False):
         )
         (root / "data").mkdir()
         if clock:
-            sample = source.parent / ".local-business/year-one/inputs/retail.duckdb"
+            inputs = Path(os.environ.get("YEAR_ONE_INPUTS") or source.parent / ".local-business/year-one/inputs")
+            sample = inputs / "retail.duckdb"
             if not sample.is_file():
-                raise _Missing("Frozen retail input needed for a private scheduler.")
-            shutil.copyfile(sample, root / "data/pramanyx.duckdb")
+                raise _Missing("Set YEAR_ONE_INPUTS to the directory containing the frozen retail.duckdb.")
+            expected = json.loads(Path(__file__).with_name("ledger.json").read_text())["retail.duckdb"]
+            target = root / "data/pramanyx.duckdb"
+            shutil.copyfile(sample, target)
+            if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+                raise _Missing("Scheduler sample does not match the frozen retail input.")
         env = dict(
             PATH=os.environ["PATH"], HOME=directory, PRAMANYX_SKIP_DOTENV="1",
             PRAMANYX_CORS_ORIGINS=origin, PRAMANYX_PORT=str(port),

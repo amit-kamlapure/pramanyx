@@ -284,7 +284,7 @@ export function AgenticOpsWorkspace({
                 Filtered to one investigation · Show all
               </Button>
             )}
-            <TraceExplorer focusInvestigationId={traceFocus?.runId} focusTraceId={traceFocus?.traceId} />
+            <TraceExplorer focusAnalysisId={traceFocus?.runId} focusTraceId={traceFocus?.traceId} />
           </div>
         );
         if (id === "agents") return (

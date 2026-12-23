@@ -81,6 +81,17 @@ def _trace(page, question):
     search.fill(question)
     search.press("Enter")
     row = page.get_by_role("button", name=re.compile("^" + re.escape(question)))
+    # These are recorded runs, not fresh model calls. On a busy installation
+    # they can fall outside the newest 4,000 events. Move the same search
+    # window to the end of the frozen Harbour recording day, retaining all
+    # of the trace, outcome and tool assertions below.
+    empty = page.get_by_text("No matches in this window.", exact=False)
+    if _available(row.or_(empty)) and empty.is_visible() and not row.count():
+        cutoff = page.get_by_label("Before (UTC)", exact=True)
+        if not cutoff.is_visible():
+            page.locator("summary").filter(has_text="More filters").click()
+        cutoff.fill("2026-12-19")
+        expect(cutoff).to_have_value("2026-12-19")
     if not _available(row):
         raise _Missing(f"Recorded trace unavailable for {question}.")
     row.first.click()

@@ -9,12 +9,12 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 
-def verify(page, out, conn, name, goal, value, metrics):
+def verify(page, out, conn, name, goal, value, metrics, port=3230):
     def click(label):
         page.get_by_role("button", name=label, exact=True).click()
 
     title = name + " review " + uuid4().hex[:6]
-    page.goto("http://127.0.0.1:3230/team?conn=" + conn, timeout=60000)
+    page.goto(f"http://127.0.0.1:{port}/team?conn=" + conn, timeout=60000)
     for metric in metrics:
         expect(page.get_by_text(metric, exact=True)).to_be_visible(timeout=30000)
     page.get_by_label("Team goal").fill(goal)
@@ -74,6 +74,7 @@ if __name__ == "__main__":
     parser.add_argument("--northwind", required=True)
     parser.add_argument("--thelook", required=True)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--port", type=int, choices=(3000, 3230), default=3230)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
@@ -88,7 +89,7 @@ if __name__ == "__main__":
             try:
                 verify(tab, args.out, connection, source,
                        f"Independently verify the approved metrics {first} and {metrics[1]}. "
-                       "Report both readings separately and check if they match.", expected, metrics)
+                       "Report both readings separately and check if they match.", expected, metrics, args.port)
             except Exception as exc:
                 tab.screenshot(path=args.out / f"{source}-failure.png")
                 print(source, str(exc)[:180], tab.locator("body").inner_text()[:450], flush=True)
