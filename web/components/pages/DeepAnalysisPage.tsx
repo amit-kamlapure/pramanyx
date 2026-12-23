@@ -4,14 +4,14 @@ import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { DEEP_RUN_KIND, getRunRecord, getRunsPage, type InvestigationListRow, type RunReport } from "@/lib/api";
+import { DEEP_RUN_KIND, getRunRecord, getRunsPage, type RunListRow, type RunReport } from "@/lib/api";
 import { useSearchVisibility } from "@/lib/searchVisibility";
 import type { PageSeed } from "./PageEditor";
 
 const Panel = dynamic(() => import("./PanelPage").then(m => m.PanelPage), { ssr:false });
 
 /** Import prose as text. Generated links, markup, raw queries and withheld findings must not become page content. */
-export function analysisSeed(row: InvestigationListRow, report: RunReport): PageSeed {
+export function analysisSeed(row: RunListRow, report: RunReport): PageSeed {
   const words = (s = "") => s.trim().replace(/\s+/g," ").replace(/([\\`*_[\]<>#~|])/g,"\\$1");
   const blocks = [words(row.question), words(report.executive_summary)];
   for (const phase of report.phases ?? []) {
@@ -29,7 +29,7 @@ export function analysisSeed(row: InvestigationListRow, report: RunReport): Page
 }
 
 type Props = {connection:string; runId?:string; parentId?:string};
-export function InvestigationPage(props:Props) {
+export function DeepAnalysisPage(props:Props) {
   const access = useSearchVisibility();
   const [open, show] = useState(false);
   if (!access.can("documents") || !access.can("recents") || !access.write) return null;
@@ -45,14 +45,14 @@ export function InvestigationPage(props:Props) {
 }
 
 function ImportRun({connection,runId,parentId,close}:Props & {close:()=>void}) {
-  const [rows, list] = useState<InvestigationListRow[]>();
+  const [rows, list] = useState<RunListRow[]>();
   const [chosen, choose] = useState(runId);
   const [seed, setSeed] = useState<PageSeed>();
   const [error, fail] = useState("");
   useEffect(() => {
     const abort = new AbortController();
     async function read() {
-      const matches: InvestigationListRow[] = [];
+      const matches: RunListRow[] = [];
       for (let offset = 0; ; offset += 100) {
         const batch = await getRunsPage(100, {kind: DEEP_RUN_KIND, runId, offset}, abort.signal);
         matches.push(...batch.filter(r=>r.connection_id===connection && r.kind===DEEP_RUN_KIND && r.status==="complete" && (!runId || r.id===runId)));

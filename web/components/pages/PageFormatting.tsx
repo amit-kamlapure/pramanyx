@@ -96,7 +96,7 @@ const templates = [
     heading("Decision"),panel("green","Record the agreed outcome."),heading("Options"),
     matrix([["Option","Benefits","Risks"],["A","",""],["B","",""]]),heading("Next steps"),tasks("Assign an owner","Review the result"),
   ]},
-  {name:"Investigation brief",summary:"Organize questions, evidence and risks.",blocks:[
+  {name:"Deep analysis brief",summary:"Organize questions, evidence and risks.",blocks:[
     heading("Question"),p(),heading("Evidence"),matrix([["Measure","Baseline","Current"],["","",""]]),
     panel("amber","What might change the interpretation?"),heading("Recommendations"),p(),
   ]},

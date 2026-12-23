@@ -15,7 +15,7 @@
  * This is the person's history (the run list). The machine view of the same runs — events, traces, spans — is at the
  * foot of Agent Ops' Overview, one link away; they are views over different records, so they stay two (PX-6).
  */
-import { InvestigationPage } from "@/components/pages/InvestigationPage";
+import { DeepAnalysisPage } from "@/components/pages/DeepAnalysisPage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CARD, Chip, Dot, Empty, Figure, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, Tally, ToActOn }
@@ -657,7 +657,7 @@ export function runSubject({ run: r, group: g, detail, detailRead, conns, onOpen
 
   const overview = (
     <div data-testid="run-overview" style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-      {!chat && report && r.status==="complete" && r.connection_id && <InvestigationPage connection={r.connection_id} runId={r.id}/>}
+      {!chat && report && r.status==="complete" && r.connection_id && <DeepAnalysisPage connection={r.connection_id} runId={r.id}/>}
       {headline?.trim() ? (
         <div>
           <div className="aug-fs-chrome" style={{ color: "var(--t1)", whiteSpace: "pre-wrap" }}>{plain(headline)}</div>

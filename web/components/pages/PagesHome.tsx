@@ -1,6 +1,6 @@
 "use client";
 
-import { InvestigationPage } from "@/components/pages/InvestigationPage";
+import { DeepAnalysisPage } from "@/components/pages/DeepAnalysisPage";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -180,7 +180,7 @@ function Tree({connection, id, select, mode, setMode}: {
       {can_write && <div className={styles.tools}>
         <Button size="sm" onClick={() => start("write",true)} disabled={pending}><Icon name="plus" size={14}/>New page</Button>
         <Button size="sm" variant="outline" onClick={() => start("folder")} disabled={pending}>New folder</Button>
-        <InvestigationPage connection={connection} parentId={parent}/>
+        <DeepAnalysisPage connection={connection} parentId={parent}/>
       </div>}
       <Input placeholder="Search pages" aria-label="Search pages" value={query} onChange={e => search(e.target.value)}/>
       {term && !matches.size && <p>No matching pages.</p>}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import { DEEP_RUN_KIND } from "@/lib/api";
-import { analysisSeed } from "./InvestigationPage";
+import { analysisSeed } from "./DeepAnalysisPage";
 
 it("seeds a reviewable report without failed, withheld or raw findings", () => {
   const seed = analysisSeed({question:"Count orders?",headline:null,connection_id:"retail",kind:DEEP_RUN_KIND,

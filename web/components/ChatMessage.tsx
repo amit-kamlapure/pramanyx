@@ -1,6 +1,6 @@
 "use client";
 
-import { InvestigationPage } from "@/components/pages/InvestigationPage";
+import { DeepAnalysisPage } from "@/components/pages/DeepAnalysisPage";
 import { SENT_QUESTION } from "@/lib/typeRoles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useExperience } from "@/lib/profiles";
@@ -907,12 +907,13 @@ function TurnFoot({ turn, connectionId, onShowSource }: {
   turn: ChatTurn; connectionId?: string; onShowSource?: (data: SourcePanelData) => void;
 }) {
   if (turn.status !== "done") return null;
-  const historyId = turn.investigationId || turn.receiptId;
+  const runId = turn.investigationId;
+  const historyId = runId || turn.receiptId;
   return (
     <div data-testid="turn-foot" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       {connectionId && turn.receiptId && <AnswerFeedback turn={turn} connectionId={connectionId} />}
       <AnswerFoot turn={turn} onSource={onShowSource ? () => { const src = sourceOf(turn); if (src) onShowSource(src); } : undefined} />
-      {turn.investigationId && connectionId && <InvestigationPage connection={connectionId} runId={turn.investigationId}/>}
+      {runId && connectionId && <DeepAnalysisPage connection={connectionId} runId={runId}/>}
       {historyId && <Button variant="ghost" size="xs" title="Inspect this run in Answer history"
         onClick={() => {
           hideAskPanel();
@@ -1632,7 +1633,7 @@ function RunDoors({ invId, connectionId, question }: { invId: string; connection
   if (!ready) return null;
   return (
     <>
-      <InvestigationPage connection={connectionId} runId={invId}/>
+      <DeepAnalysisPage connection={connectionId} runId={invId}/>
       {allows("dashboards") && <KeepOnDashboard connectionId={connectionId} question={question} runId={invId} />}
       {allows("ontology") && <SaveAsSkillButton invId={invId} connectionId={connectionId} />}
       {/* the run's findings, to confirm, dispute or mark as needing context — the Evidence tab a past run's own panel had

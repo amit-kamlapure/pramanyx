@@ -12973,6 +12973,7 @@ export async function getInvestigationsList(limit = 50, o: RunListQuery = {}, si
 }
 
 /** A page of the run list — every filter applied in the store (the same read as `getInvestigationsList`). */
+export type RunListRow = InvestigationListRow;
 export const getRunsPage = getInvestigationsList;
 
 /** Every run's totals under the list's filters — never a page of them (`RUN_COUNTS_PATH`). */
