@@ -157,7 +157,7 @@ warehouse = [
     "pyexasol>=0.25.0",
     # 0.336 added a mandatory orjson dependency on CPython. Revisit when
     # PYSEC-2026-4403, PYSEC-2026-4405 and PYSEC-2026-4406 have a fixed release.
-    "trino>=0.335.0,<0.336",
+    "trino>=0.335.0,<0.342",
     "pymssql>=2.3.0",
     "oracledb>=2.0.0",
     "clickhouse-connect>=0.8.0",
