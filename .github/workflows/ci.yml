@@ -111,6 +111,10 @@ jobs:
   frontend:
     name: Frontend · typecheck
     runs-on: ubuntu-latest
+    # Cold tsc runs exceed Node 20's 2 GiB default. Use the installer's
+    # build limit for both standalone tsc and the Next.js build.
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     defaults:
       run:
         working-directory: web
