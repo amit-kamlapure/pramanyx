@@ -229,3 +229,19 @@ def test_a_period_that_ended_before_the_first_provisional_day_is_not_said_to_be_
              "still_moving": [], "start": "2026-10-01", "end": "2026-11-01"}
     note = period_brief.period_note(block, date(2026, 11, 30))
     assert "provisional" not in note
+
+
+def test_duplicate_explicit_and_inferred_homes_have_one_reading(monkeypatch):
+    from pramanyx.briefing import ranges, reading_order
+    from pramanyx.semantic import metrics
+
+    original = metrics.MetricDefinition(
+        connection="shop", name="volume", label="Volume", status="approved",
+        sql="SELECT COUNT(*) FROM sample.items",
+    )
+    explicit = original.model_copy(update={"schema_name": "sample"})
+    other = original.model_copy(update={"schema_name": "archive"})
+    monkeypatch.setattr(metrics, "list_metrics", lambda **kw: [original, explicit, other])
+    monkeypatch.setattr(reading_order, "industry_reading", lambda _: ([], {}))
+    monkeypatch.setattr(ranges, "areas_of", lambda *args: {})
+    assert {m.schema_name for m in ranges.governed_metrics("shop")} == {"sample", "archive"}

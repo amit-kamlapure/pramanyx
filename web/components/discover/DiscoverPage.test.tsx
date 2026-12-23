@@ -237,6 +237,17 @@ describe("use this month (D5)", () => {
 });
 
 describe("shown in the coworker (D6)", () => {
+  it("previews a result without navigating when Coworker provides an inspector", async () => {
+    const open = vi.fn();
+    const inspect = vi.fn();
+    render(<DiscoverHost.Provider value={{ open, inspect }}>
+      <DiscoverPage openId={null} onOpenArea={() => {}} onName={() => {}} connections={[]} />
+    </DiscoverHost.Provider>);
+    fireEvent.click(within(await screen.findByTestId("discover-kinds")).getByText("Revenue"));
+    expect(inspect.mock.calls[0][0]).toMatchObject({ name: "Revenue" });
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("opens a thing through its host and hands any thing's question to it, never the app's own Ask panel", async () => {
     const open = vi.fn();
     const ask = vi.fn();

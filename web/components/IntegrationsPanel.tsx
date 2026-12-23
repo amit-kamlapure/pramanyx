@@ -56,6 +56,7 @@ import {
 } from "@/components/clarity/kit";
 
 import { AgentSlackDoor } from "@/components/agentops/AgentSlackDoor";
+import { ConnectorMarketplace } from "@/components/ConnectorMarketplace";
 import { McpServersSection } from "@/components/McpServersSection";
 import { YourSlackAccount } from "@/components/YourSlackAccount";
 import { askConfirm } from "@/components/ui/confirm";
@@ -145,7 +146,7 @@ function ConnectMenu({ p, label, busy, onConnect }: {
 export function IntegrationsPanel() {
   const me = useMe();
   const canManage = me?.org_id === "default" && me.permissions.includes("admin.manage_org");
-  const [tab, setTab] = useState<"providers" | "slack" | "mcp">("providers");
+  const [tab, setTab] = useState<"providers" | "slack" | "mcp" | "marketplace">("providers");
   const [providers, setProviders] = useState<IntegrationProvider[]>([]);
   const [redirectUri, setRedirectUri] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -1020,9 +1021,12 @@ export function IntegrationsPanel() {
 
       <TabStrip label="Integrations" value={tab} onChange={setTab} tabs={[
         { id: "providers", label: "Providers" },
+        { id: "marketplace", label: "Marketplace" },
         ...(slack ? [{ id: "slack" as const, label: canManage ? "Slack bots" : "Slack" }] : []),
         ...(canManage ? [{ id: "mcp" as const, label: "MCP servers" }] : []),
       ]} />
+
+      {tab === "marketplace" && <ConnectorMarketplace />}
 
       {tab === "providers" && (
         <Card label="Providers" testId="integration-providers"

@@ -1,5 +1,5 @@
-# Audit dependency changes before merge. Unrelated PRs stay off the security
-# schedule, and CodeQL runs only on main, on schedule or by manual dispatch.
+# Audit dependency and application changes while the Pillow exception is active.
+# CodeQL runs only on main, on schedule or by manual dispatch.
 name: Security
 
 on:
@@ -12,6 +12,9 @@ on:
       - bots/slack/package.json
       - bots/slack/package-lock.json
       - .github/workflows/security.yml
+      - scripts/check_python_audit.py
+      - tests/unit/test_security_audit_runs_whole.py
+      - pramanyx/**/*.py
   schedule:
     - cron: "17 3 * * 1"      # Mondays, 03:17 UTC
   push:
@@ -61,12 +64,12 @@ jobs:
       - name: pip-audit over uv.lock
         run: |
           uv export --all-extras --frozen --no-hashes --no-emit-project --format requirements-txt -o requirements-audit.txt
-          uvx pip-audit@2.9.0 -r requirements-audit.txt --strict --desc on
+          python3 scripts/check_python_audit.py uvx pip-audit@2.9.0 -r requirements-audit.txt --strict --desc on --format json
       # Include versions selected only on other OS or Python patch levels.
       # The export above is evaluated by pip-audit on the runner's interpreter.
       - name: Audit all locked Python variants
         if: ${{ !cancelled() }}
-        run: uv audit --locked
+        run: python3 scripts/check_python_audit.py uv audit --locked --output-format json
       # Runtime dependencies only: a dev-only advisory never reaches a running install. Run whatever pip-audit said —
       # one audit's findings must never hide the other's (the step was skipped on every run until 2026-11-08).
       - name: npm audit (production)

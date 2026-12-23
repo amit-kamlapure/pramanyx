@@ -32,6 +32,7 @@ import {
   createMetric,
   deleteMetric,
   getMetricCatalogue,
+  getExplorationStatus,
   getMetrics,
   materialiseMetric,
   getMetricFreshness,
@@ -874,9 +875,36 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
     return stored;
   };
 
+  const [discovery, setDiscovery] = useState("");
   useEffect(() => {
     setLookup("");
-    load();
+    setDiscovery("");
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      await load();
+      if (!connId || disposed) return;
+      try {
+        const state = await getExplorationStatus(connId, schema === ALL ? undefined : schema);
+        if (disposed) return;
+        const active = !state.paused && !state.interrupted && !["failed", "complete"].includes(state.phase)
+          && (state.phase !== "pending" || !!state.started_at);
+        if (active) {
+          setDiscovery("Analysing this data for suggested metrics…");
+          timer = setTimeout(refresh, 5000);
+        } else {
+          setDiscovery(state.held_note || state.interrupted_note || state.domain_intel_note || "");
+        }
+      } catch {
+        if (!disposed) setDiscovery("");
+      }
+    }
+    void refresh();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      loadSeq.current++;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId, schema]);
 
@@ -1403,7 +1431,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
                   {`None — ${sm.figure_check?.why || "no period of its data has one"}.`}</span>] as [string, ReactNode]] : []),
                 ...(sm.unit?.trim() ? [["Unit", sm.unit] as [string, ReactNode]] : []),
                 ...(sm.additivity ? [["Additivity", sm.additivity === "additive" ? "Summable" : "Non-additive"] as [string, ReactNode]] : []),
-                ...(sm.owner?.trim() ? [["Owner", sm.owner] as [string, ReactNode]] : []),
+                ["Owner", sm.owner?.trim() || "Not configured"],
                 ...(keyed ? [["Measures", sm.entity ? `${sm.entity}` : <NotSet key="e" word="Not linked" what="Not linked to a business object — Measures" />] as [string, ReactNode]] : []),
                 ...((datasets.length > 1 || home === ALL) ? [["Dataset", <span key="ds" data-testid="metric-dataset">
                   {home === ALL ? "every dataset of this connection" : `belongs to ${home}`}</span>] as [string, ReactNode]] : []),
@@ -1562,7 +1590,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
         </div>
         {rows.length === 0 ? (
           <Empty>
-            No metrics yet. Add a metric to define a figure for this data.
+            {discovery || "No metrics yet. Add a metric to define a figure for this data."}
           </Empty>
         ) : (
           <div style={{ overflowX: "auto" }}>

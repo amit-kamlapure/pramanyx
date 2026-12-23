@@ -423,7 +423,7 @@ def governed_read(fn):
     from functools import wraps
 
     @wraps(fn)
-    def measure(connection, *args, **kwargs):
+    def measure(connection, *args, reserve_read=None, **kwargs):
         lane, limit = _scope(connection)
         with ExitStack() as stack:
             quota = _personal(lane, limit)
@@ -431,7 +431,7 @@ def governed_read(fn):
                 stack.enter_context(_blocking_slot(*quota))
             ticket = stack.enter_context(_blocking_slot(lane, limit))
             from pramanyx.cloud.releases import charge
-            charge()
+            charge(reserve_read=reserve_read)
             _activity(1)
             try:
                 evidence = fn(connection, *args, **kwargs)

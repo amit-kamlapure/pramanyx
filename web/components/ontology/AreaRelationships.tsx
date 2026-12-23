@@ -190,17 +190,19 @@ export function AreaRelationships({ area, connections, onOpenEntity }: {
     }
     return () => { current = false; };
   }, [area, which]);
+  const missing = connections.filter(c => {
+    const part = parts[c.id];
+    return part && "failed" in part && part.failed.startsWith("No ontology is built for this scope");
+  });
   return (
     <div data-testid="area-relationships" style={{ display: "flex", flexDirection: "column", gap: 20, padding: "8px 16px 24px" }}>
       {connections.length === 0 && <span className="aug-fs-sm" style={MUTED}>The Area is on no connection in view.</span>}
-      {connections.map((c) => {
+      {connections.filter(c => !missing.includes(c)).map((c) => {
         const part = parts[c.id];
         return (
           <section key={c.id} style={{ display: "flex", flexDirection: "column", gap: 10 }} aria-label={`On ${c.name}`}>
             <span className="aug-fs-xs" style={MUTED}>{`On ${c.name}`}</span>
             {part === undefined ? <Loading what={`${c.name}'s entities`} />
-              : "failed" in part && part.failed.startsWith("No ontology is built for this scope")
-                ? <span className="aug-fs-sm" style={MUTED}>No ontology built yet.</span>
               : "failed" in part ? <span className="aug-fs-sm" style={{ color: "var(--red4)" }}>{`${c.name}'s entities could not be read: ${part.failed}`}</span>
               : (
                 <>
@@ -223,6 +225,9 @@ export function AreaRelationships({ area, connections, onOpenEntity }: {
           </section>
         );
       })}
+      {missing.length > 0 && <span className="aug-fs-xs" style={MUTED}>
+        No ontology yet · {missing.map(c => c.name).join(", ")}
+      </span>}
     </div>
   );
 }

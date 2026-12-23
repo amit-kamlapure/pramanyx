@@ -169,7 +169,7 @@ def datasets(conn_id: str) -> dict:
             "key": key,
             "layer": {"set": own_set, "proposed": proposed.to_dict(), "effective": layer,
                       "policy": L.POLICY.get(layer, "") if layer else
-                      "structure only — its questions wait for a person to set its layer",
+                      "initial discovery — ongoing questions wait for a person to set a layer",
                       "jobs": sorted(L.auto_jobs(layer, connection_has_business=has_business))},
             "off": off.to_dict() if off is not None and off.table == SCHEMA_WIDE else None,
             "maturity": M.maturity(state, prog, metrics, layer=layer, explored_layers=explored),

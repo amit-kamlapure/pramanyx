@@ -387,7 +387,7 @@ def _budget(page):
 
 
 def _open_workers(page):
-    page.goto(urljoin(page.url, "/workers"), wait_until="domcontentloaded")
+    page.goto(urljoin(page.url, "/?tab=workers"), wait_until="domcontentloaded")
     _pick(page, "Connection", "theLook")
     _see(page, r"\d+ workers? online")
     if not _available(_role(page, "combobox", "Approved metric")):

@@ -39,6 +39,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from pramanyx.org.context import current_org_id
+
 KIND = "mission"
 REPORT_KIND = "mission_report"
 
@@ -246,12 +248,12 @@ def set_state(mission_id: str, state: str, *, by: str, why: str = "") -> Mission
 
 def get_mission(mission_id: str) -> Optional[Mission]:
     art = _ledger().artifact_by_id(mission_id)
-    return _from(art) if art and art.get("kind") == KIND else None
+    return _from(art) if art and art.get("kind") == KIND and art.get("org_id") == current_org_id() else None
 
 
 def latest(key: str) -> Optional[Mission]:
     art = _ledger().artifact_latest(key)
-    return _from(art) if art and art.get("kind") == KIND else None
+    return _from(art) if art and art.get("kind") == KIND and art.get("org_id") == current_org_id() else None
 
 
 def list_missions(*, conn_id: Optional[str] = None, state: Optional[str] = None, owner: Optional[str] = None,
@@ -514,6 +516,56 @@ def measure_objective(m: Mission, *, run_sql_for, now: Optional[_dt.datetime] = 
     return _measure(m.objective.spec, run_sql, end_day=now.date() - _dt.timedelta(days=1), days=days, connection_id=conn)
 
 
+def mission_versions(m: Mission, visible) -> list[Mission]:
+    versions = [_from(a) for a in _ledger().artifact_versions(m.key, limit=m.version)
+                if a["kind"] == KIND and a["org_id"] == current_org_id()]
+    return [v for v in versions if all(visible(c) for c in v.scope.connections)]
+
+
+def linked_work(m: Mission, versions, visible):
+    """Resolve old version references after edits and reports. Never join on a name."""
+    from pramanyx.record import decisions as D
+    from pramanyx.record import inquiry as I
+    refs = {m.key, *(v.id for v in versions)}
+
+    def allowed(conn):
+        return visible(conn) and (not m.scope.connections or conn in m.scope.connections)
+
+    inquiries = [q for q in I.list_inquiries(limit=2000) if allowed(q.connection_id)
+                 and (q.extra.get("mission") in refs or
+                      (q.opened_by.startswith("mission:") and q.opened_by.removeprefix("mission:") in refs))]
+    decisions = [d for d in D.list_decisions(limit=2000) if allowed(d.connection_id) and d.objective in refs]
+    return inquiries, decisions
+
+
+def history(m: Mission, visible) -> dict:
+    versions = mission_versions(m, visible)
+    inquiries, decisions = linked_work(m, versions, visible)
+    events = []
+    for v in versions:
+        events.append(dict(kind="mission", id=v.id, at=v.recorded_at, status=f"v{v.version} · {v.state}"))
+    for q in inquiries:
+        events.append(dict(kind="inquiry", id=q.id, at=q.opened_at, status=q.state))
+        runs = {r.run: (r.at, r.verdict) for r in q.runs}
+        for rid in [q.extra.get("first_run"), *q.extra.get("pending_runs", [])]:
+            if rid:
+                runs.setdefault(rid, ("", "awaiting verdict"))
+        for rid, (at, verdict) in runs.items():
+            events.append(dict(kind="run", id=rid, at=at, status=verdict, parent=q.id))
+    for d in decisions:
+        events.append(dict(kind="decision", id=d.id, at=d.decided_at, status=d.chosen,
+                           parent=d.extra.get("run_id", "")))
+        if d.outcome:
+            a = _ledger().artifact_by_id(d.outcome)
+            if (a and a["kind"] == "outcome" and a["org_id"] == current_org_id()
+                    and visible(a["conn_id"] or "")):
+                o = a["payload"]
+                events.append(dict(kind="outcome", id=d.outcome, at=o["measured_on"], status=o["verdict"],
+                                   parent=d.id, measured_for=o["of"]))
+    return {"events": sorted(events, key=lambda e: e["at"] or "~"),
+            "limited": len(versions) < m.version or len(inquiries) >= 2000 or len(decisions) >= 2000}
+
+
 def compose_report(m: Mission, *, run_sql_for, now: Optional[_dt.datetime] = None) -> dict:
     """The report, composed from fields by code — the objective against baseline first."""
     now = now or _now()
@@ -548,15 +600,15 @@ def compose_report(m: Mission, *, run_sql_for, now: Optional[_dt.datetime] = Non
                             "actual": mc.get("actual"), "window": mc.get("window", "")})
 
     from pramanyx.record import decisions as D
-    from pramanyx.record import inquiry as I
-    tag = f"mission:{m.id}"
-    inquiries = _tolerated(lambda: [q for q in I.list_inquiries(limit=2000)
-                                    if q.opened_by == tag or q.extra.get("mission") in (m.id, m.key)], [], "inquiries")
+    def visible(conn_id):
+        return not conn_id or conn_id in m.scope.connections
+
+    inquiries, decisions = _tolerated(lambda: linked_work(m, mission_versions(m, visible), visible),
+                                      ([], []), "mission work")
     by_state: dict[str, int] = {}
     for q in inquiries:
         by_state[q.state] = by_state.get(q.state, 0) + 1
     lessons = [lesson.model_dump() for q in inquiries for lesson in q.lessons]
-    decisions = _tolerated(lambda: [d for d in D.list_decisions(limit=2000) if d.objective in (m.id, m.key)], [], "decisions")
     decided = []
     for d in decisions:
         o = D.outcome_by_id(d.outcome) if d.outcome else None

@@ -145,6 +145,18 @@ def test_an_area_opened_on_the_atlas_lists_each_kind_the_most_used_first_and_car
     assert [i["name"] for i in plain["metric"]["items"]] == ["Revenue", "Gross Margin Rate"], "Discover's order kept"
 
 
+def test_discovery_counts_each_metric_destination_once(monkeypatch):
+    base = {"connection": "c1", "name": "sales", "home_schema": "retail", "sql": "SUM(price)"}
+    monkeypatch.setattr("pramanyx.routers.metrics.get_metrics", lambda conn: [
+        base, {**base, "label": "Duplicate"}, {**base, "home_schema": "trade"},
+    ])
+    monkeypatch.setattr(I, "_coverage_placements", lambda scope, conn: ({}, {}, None))
+    first, second = I.metrics(_scope()).items
+    assert first.name == "sales"
+    assert "schema=retail" in first.href
+    assert "schema=trade" in second.href
+
+
 def test_a_metric_says_its_formula_what_it_is_cut_by_and_what_it_reads(monkeypatch):
     monkeypatch.setattr("pramanyx.routers.metrics.get_metrics", lambda conn: [
         {"name": "revenue", "label": "Revenue", "connection": "c1", "status": "approved", "unit": "USD",
@@ -361,3 +373,14 @@ def test_a_read_the_readers_share_is_made_once_while_they_run_side_by_side(monke
         t.join()
     assert sorted(made) == ["coverage:c1", "coverage:c2", "map:c1", "map:c2"]
     assert {cov["made_for"] for cov, _ in got} == {"c1", "c2"} and len(got) == 5
+
+
+def test_area_package_names_are_scoped_to_visible_connections(monkeypatch):
+    names = {"c1": "Retail", "c2": "Wholesale", "private": "Private"}
+    monkeypatch.setattr("pramanyx.packs.knowledge.packages", lambda: [
+        SimpleNamespace(pack_id=k, name=name) for k, name in names.items()])
+    monkeypatch.setattr("pramanyx.semantic.areas.areas_for", lambda conn, workspace_id=None: [
+        {"id": "orders", "name": "Orders", "pack_id": conn, "source": "package"}])
+    scope = Scope(None, "user:ana", {"c1": "theLook", "c2": "Northwind"})
+    view = S.area_view(S.areas_in_view(scope)["orders"], [])
+    assert view["packages"] == {"c1": "Retail", "c2": "Wholesale"}

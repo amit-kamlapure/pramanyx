@@ -1,185 +1,150 @@
 "use client";
+
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { AppSwitcher, platformHref } from "@/components/shell/AppSwitcher";
 import { AuthControl } from "@/components/AuthControl";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { PramanyxMark } from "@/components/ui/brand";
 import { SelectField } from "@/components/ui/select";
-import {
-  installWorkspaceHeader,
-  setActiveWorkspace,
-  workspaceHolding,
-} from "@/lib/workspace";
-import { installAuthFetch } from "@/lib/auth";
-import { getApiBase } from "@/lib/config";
-if (typeof window !== "undefined") {
-  installAuthFetch(getApiBase());
-  installWorkspaceHeader();
-}
 import { ChatPanel } from "@/components/ChatPanel";
 import { ThreadsRail } from "@/components/ThreadsRail";
 import { getConnections, getWorkspaces } from "@/lib/api";
+import { useExperience } from "@/lib/profiles";
+import { WorkspaceViews } from "./WorkspaceViews";
+import styles from "./Coworker.module.css";
 
-type Choice = { id: string; name: string; workspace: string };
+const destinations = [
+  ["New chat", "plus", "coworker"],
+  ["Library", "playbook", "conversations"],
+  ["Agents", "agents", "agentic-ops"],
+  ["Discover", "compass", "discover"],
+  ["Schedules", "clock", "schedules"],
+  ["Customizations", "sliders", "settings"],
+] as const;
+
+type Thread = { id?: string; key: number; agent?: string; question?: string };
+type Choice = { id: string; name: string };
+
 export default function Coworker() {
+  // StandaloneGuard has already resolved the active workspace and the reader's profile.
+  const { allows, workspace } = useExperience();
   const [choices, list] = useState<Choice[]>([]);
   const [conn, setConn] = useState("");
   const [notice, note] = useState("Opening Coworker…");
   const [rail, show] = useState(false);
   const [active, select] = useState<string | null>(null);
-  const [thread, open] = useState<{ id?: string; key: number }>({ key: 0 });
-  function change(id?: string) {
-    select(id ?? null);
-    open((prev) => ({ id, key: prev.key + 1 }));
-    if (window.innerWidth < 780) show(false);
+  const [thread, open] = useState<Thread>({ key: 0 });
+  const [selected, setView] = useState("Chat");
+  const links = destinations.filter(([, , tool]) => allows(tool));
+  const view = links.some(([name]) => name === selected) ? selected : "Chat";
+
+  function navigate(name: string) {
+    setView(name);
+    if (window.innerWidth < 800) show(false);
   }
+
+  function change(id?: string, agent?: string, target?: string, question?: string) {
+    if (target && target !== conn) {
+      if (!choices.some(c => c.id === target)) {
+        note("This agent uses a connection outside this workspace.");
+        return;
+      }
+      setConn(target);
+      window.history.replaceState(null, "", "/coworker?conn=" + encodeURIComponent(target));
+    }
+    note("");
+    select(id ?? null);
+    open(prev => ({ id, agent, question, key: prev.key + 1 }));
+    navigate("Chat");
+  }
+
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 800px)");
+    const resize = () => show(desktop.matches);
+    resize();
+    desktop.addEventListener("change", resize);
+    return () => desktop.removeEventListener("change", resize);
+  }, []);
+
   useEffect(() => {
     let current = true;
-    show(window.innerWidth >= 900);
     Promise.all([getWorkspaces(), getConnections()])
-      .then(([ws, conns]) => {
+      .then(([spaces, conns]) => {
         if (!current) return;
-        const preferred = localStorage.getItem("pramanyx_last_workspace") || "";
-        const rows = conns
-          .map((c) => ({
-            id: c.id,
-            name: c.name,
-            workspace: workspaceHolding(ws, c.id, preferred) || "",
-          }))
-          .filter((c) => c.workspace);
+        const space = spaces.find(s => s.id === workspace);
+        const ids = new Set(space?.accessible_connection_ids ?? space?.connection_ids ?? []);
+        const rows = conns.filter(c => ids.has(c.id));
         list(rows);
         const wanted = new URLSearchParams(location.search).get("conn");
-        const selected = wanted
-          ? rows.find((c) => c.id === wanted)
-          : rows.find((c) => c.workspace === preferred) || rows[0];
-        if (!selected) {
-          note(
-            rows.length
-              ? "Choose an accessible connection."
-              : "Add a connection in the workspace to get started.",
-          );
-          return;
+        const initial = wanted ? rows.find(c => c.id === wanted) : rows[0];
+        if (initial) {
+          setConn(initial.id);
+          note("");
+        } else {
+          note(rows.length ? "Choose an accessible connection." : "Add a connection in the workspace to get started.");
         }
-        setActiveWorkspace(selected.workspace);
-        setConn(selected.id);
       })
-      .catch(() => {
-        if (current) note("Sign in or check your connection, then reload.");
-      });
-    return () => {
-      current = false;
-    };
-  }, []);
-  return (
-    <main
-      style={{
-        height: "100dvh",
-        display: "flex",
-        flexDirection: "column",
-        color: "var(--t1)",
-        background: "var(--bg-1)",
-      }}
-    >
-      <header
-        style={{
-          display: "flex",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 12,
-          padding: "10px 16px",
-          borderBottom: "1px solid var(--b2)",
-        }}
-      >
-        <a
-          href={
-            conn ? "/?tab=chat&conn=" + encodeURIComponent(conn) : "/?tab=home"
-          }
-        >
-          Pramanyx
-        </a>
-        <strong>Coworker</strong>
-        <SelectField
-          aria-label="Connection"
-          disabled={!choices.length}
-          style={{ maxWidth: "45vw" }}
-          value={conn}
-          onChange={(e) => {
-            if (e.target.value)
-              location.assign(
-                "/coworker?conn=" + encodeURIComponent(e.target.value),
-              );
-          }}
-        >
-          {!conn && <option value="">{choices.length ? "Select connection" : notice === "Opening Coworker…" ? "Loading…" : "No connection"}</option>}
-          {choices.map((c) => (
-            <option value={c.id} key={c.id}>
-              {c.name}
-            </option>
-          ))}
+      .catch(() => { if (current) note("Sign in or check your connection, then reload."); });
+    return () => { current = false; };
+  }, [workspace]);
+
+  const toggle = <Button size="sm" variant="ghost" aria-label={rail ? "Collapse navigation" : "Open navigation"}
+    aria-expanded={rail} onClick={() => show(!rail)}><Icon name="panel" size={18} /></Button>;
+  return <main className={styles.shell} onKeyDown={e => {
+    if (e.key === "Escape" && window.innerWidth < 800) show(false);
+  }}>
+    {rail && <>
+      <div className={styles.shade} onClick={() => show(false)} />
+      <aside className={styles.side}>
+        <div className={styles.bar}>
+          <a className={styles.brand} href={platformHref(conn)} aria-label="Back to Pramanyx">
+            <PramanyxMark size={22} /> Coworker
+          </a>
+          <div className="flex-1" />{toggle}
+        </div>
+        <nav className={styles.nav} aria-label="Coworker">
+          {links.map(([label, icon, tool]) => <Button variant="link" type="button" key={tool} className={styles.item}
+            aria-current={view === label ? "page" : undefined}
+            onClick={() => label === "New chat" ? change() : navigate(label)}>
+            <Icon name={icon} size={18} />{label}
+          </Button>)}
+        </nav>
+        {conn && allows("conversations") && view !== "Library" && <ThreadsRail key={conn} coworker connectionId={conn} activeSessionId={active}
+          onSelect={id => change(id)} onNew={() => change()} />}
+      </aside>
+    </>}
+    <div className={styles.body}>
+      <header className={styles.bar}>
+        {!rail && toggle}
+        <h1 className="font-semibold">{view === "Chat" ? (rail ? "Chat" : "Coworker") : view}</h1>
+        {view !== "Chat" && <Button size="sm" variant="ghost" onClick={() => navigate("Chat")}>Back to chat</Button>}
+        <div className="flex-1" />
+        <SelectField aria-label="Connection" disabled={!choices.length} style={{ maxWidth: "42vw" }}
+          value={conn} onChange={e => { if (e.target.value) change(undefined, undefined, e.target.value); }}>
+          {!conn && <option value="">Connection</option>}
+          {choices.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
         </SelectField>
-        <div style={{ flex: 1 }} />
-        {conn && (
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-expanded={rail}
-            onClick={() => show(!rail)}
-          >
-            Conversations
-          </Button>
-        )}
-        {conn && !rail && (
-          <Button size="sm" variant="outline" onClick={() => change()}>
-            New conversation
-          </Button>
-        )}
+        <AppSwitcher current="coworker" connectionId={conn} />
         <AuthControl />
       </header>
-      {conn ? (
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            position: "relative",
-          }}
-        >
-          {rail && (
-            <ThreadsRail
-              key={conn}
-              connectionId={conn}
-              activeSessionId={active}
-              onSelect={change}
-              onNew={() => change()}
-            />
-          )}
-          <section
-            style={{
-              flex: 1,
-              minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
-              overflow: "hidden",
-            }}
-          >
-            <ChatPanel
-              key={thread.key}
-              connectionId={conn}
-              beside
-              coworkerSubmit
-              initialMode="ask"
-              restoreSessionId={thread.id}
-              onSession={select}
-              onNew={() => change()}
-            />
-          </section>
-        </div>
-      ) : (
-        <p role="status" style={{ padding: 24 }}>
-          {notice}{" "}
-          {notice.startsWith("Add a connection") && (
-            <a href="/?tab=home">Open workspace</a>
-          )}
-        </p>
-      )}
-    </main>
-  );
+      {notice && <div className={styles.content} role="status">{notice}{" "}
+        {notice.startsWith("Add a connection") && <Link href="/?tab=home">Open workspace</Link>}
+      </div>}
+      {conn && <>
+        <section className={styles.view} hidden={view !== "Chat"}>
+          <ChatPanel key={thread.key} connectionId={conn} beside coworkerSubmit initialMode="ask"
+            initialAgentId={thread.agent} initialQuestion={thread.question} restoreSessionId={thread.id}
+            onSession={select} onNew={() => change()} />
+        </section>
+        {view !== "Chat" && <section className={styles.view} key={view + conn} aria-label={view}>
+          {view === "Library" ? <ThreadsRail page coworker connectionId={conn} activeSessionId={active}
+            onSelect={id => change(id)} onNew={() => change()} /> :
+            <WorkspaceViews conn={conn} connections={choices} view={view}
+              onChat={(agent, target, question) => change(undefined, agent, target, question)} />}
+        </section>}
+      </>}
+    </div>
+  </main>;
 }

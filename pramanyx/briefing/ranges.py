@@ -897,12 +897,23 @@ def governed_metrics(conn_id: str, schema: Optional[str] = None) -> list:
     never another dataset's. The Dashboard of the workspace's Uber data measured Daily Gross Revenue,
     which reads the `main` dataset, beside the rides (2026-10-07)."""
     from pramanyx.briefing.reading_order import industry_reading, ordered
-    from pramanyx.semantic.metrics import list_metrics
+    from pramanyx.semantic.metrics import home_schema, list_metrics
 
     order, statement = industry_reading(conn_id)
-    governed = ordered([m for m in list_metrics(connection_id=conn_id, schema_name=schema or None)
-                        if m.status == "approved" and m.connection == conn_id],
-                       order, statement)
+    # An older definition can infer the same home from SQL that its migration
+    # names explicitly. Count that reading only once, retaining distinct scopes
+    # and formulas and leaving every original definition in the registry.
+    readings = {}
+    for metric in list_metrics(connection_id=conn_id, schema_name=schema or None):
+        if metric.status == "approved" and metric.connection == conn_id:
+            # Projected readings may omit SQL. Without a complete
+            # definition there is no evidence that two readings are equivalent.
+            sql = getattr(metric, "sql", None)
+            unit = getattr(metric, "unit", None)
+            key = ((home_schema(metric).casefold(), metric.name, sql, unit)
+                   if sql else len(readings))
+            readings[key] = metric
+    governed = ordered(list(readings.values()), order, statement)
     # Arc MC, MC-6 — by area in the map's order (the income statement's areas first), the statement's order within one
     placed = areas_of(conn_id, governed, schema)
     if placed:

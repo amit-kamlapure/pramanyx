@@ -120,8 +120,9 @@ const api = vi.hoisted(() => ({
   getQueryHistory: vi.fn(),
 }));
 vi.mock("@/lib/api", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...api }));
+vi.mock("@/lib/events", () => ({ subscribeKernelEvents: () => () => {} }));
 vi.mock("@/lib/schema-context", () => ({
-  useRichSchema: () => ({ schema: null, loading: false, error: null, refresh: () => {} }),
+  useRichSchema: vi.fn(() => ({ schema: null, loading: false, error: null, refresh: () => {} })),
   richSchemaKey: (id: string) => ["schema-rich", id],
 }));
 
@@ -230,6 +231,18 @@ describe("one catalog", () => {
     await waitFor(() => expect(rows.find(r => r.textContent?.includes("inventory_items"))).toHaveTextContent("Inventory item"));
     fireEvent.click(within(rows[0]).getByRole("button", { name: "events" }));
     expect(p.onOpenTable).toHaveBeenCalledWith("thelook", { name: "events", row_count: 2426096 });
+  });
+
+  it("reads the chosen schema for a multi-schema diagram and keeps the native SQLite read", async () => {
+    const { useRichSchema } = await import("@/lib/schema-context");
+    const other = { name: "other", tables: lookTables() };
+    scope({ entry: entry("multi", "Multi", "duckdb", [...DUCKDB.schemas, other]), schema: other });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Diagram" }), { button: 0 });
+    expect(useRichSchema).toHaveBeenLastCalledWith("multi", "other");
+    cleanup();
+    scope({ entry: entry("single", "Single", "sqlite", DUCKDB.schemas) });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Diagram" }), { button: 0 });
+    expect(useRichSchema).toHaveBeenLastCalledWith("single", undefined);
   });
 
   it("offers the Diagram as a tab — on a one-schema connection and at schema scope — not as a tool", async () => {

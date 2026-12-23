@@ -31,6 +31,11 @@ _PATH = resolve_db_path("PRAMANYX_ORG_SETTINGS_FILE",
                         Path(__file__).parent.parent.parent / "data" / "org_settings.json")
 
 
+def settings_path() -> Path:
+    """Return the active settings file for coordinated writes."""
+    return _PATH
+
+
 def load_org_settings() -> OrgSettings:
     """The app-wide settings singleton (model defaults when never configured)."""
     try:

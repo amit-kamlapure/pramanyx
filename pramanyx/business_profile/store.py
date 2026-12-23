@@ -184,7 +184,17 @@ def load_raw(connection_id: str, schema_name: Optional[str] = None) -> Optional[
     Each metric's ``chart_sql`` is re-anchored to the most-recent window on read (see
     ``_anchor_metric_trends``)."""
     if schema_name:
-        return _without_removed(_tidy_model(_anchor_metric_trends(_read(_key(connection_id, schema_name)))), connection_id)
+        raw = _read(_key(connection_id, schema_name))
+        if raw is None and schema_name == "main":
+            # SQLite's sole catalog is main. Discovery stores it at connection
+            # level, while the catalog and ontology open it by its explicit name.
+            from pramanyx.db.registry import get_conn_type
+            try:
+                if get_conn_type(connection_id) == "sqlite":
+                    raw = _read(_key(connection_id))
+            except KeyError:
+                return None  # Connection removed during discovery.
+        return _without_removed(_tidy_model(_anchor_metric_trends(raw)), connection_id)
     conn_level = _read(_key(connection_id))
     if conn_level is not None:
         return _without_removed(_tidy_model(_anchor_metric_trends(conn_level)), connection_id)

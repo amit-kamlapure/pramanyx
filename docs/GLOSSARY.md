@@ -318,7 +318,7 @@ tell Profile, Health or Record from their names).
 | **Discover** | Everything you may open — metrics, tables, apps, saved queries — by area of the business. | — |
 | **Catalog** | Your connected data — catalogs, schemas, tables and their columns; add a connection here. | — |
 | **Business profile** | What the platform has learned about the business behind a connection: its industry, currency and areas. | "Profile" (it is the business's, not the person's) |
-| **Documents** | The files the platform reads to answer questions; upload and search them here. | — |
+| **Pages** | Write and publish pages, organise folders and search uploaded files. | — |
 | **Answer history** | Browse this connection’s conversations and inspect runs across the workspace. | — |
 | **Data Canvas** | A named working space over chosen tables, where questions are asked within that scope. | — |
 | **Apps** | The dashboards and custom apps you keep watching, each built from pieces on one canvas. | — |
@@ -335,6 +335,7 @@ tell Profile, Health or Record from their names).
 | **Agent runs** | Every question asked and deep analysis run, with its answer and how it was reached. | — |
 | **Agent Ops** | Running the agents: their roster, automations, what waits on them and what they send. | — |
 | **AI Factory** | Where the organisation's own models are trained, measured and put in service. | — |
+| **Workers** | Manage background jobs, worker capacity and maintenance. | — |
 | **Evals** | Tests that check the answers, and the context they draw on. | — |
 | **Scorecard** | Each metric scored against the target set for it. | "Health" (it scores metrics against targets; it is not the system's health) |
 | **Delivery** | Where messages go — Slack, webhook and Jira triggers — and what each one sent. | — |

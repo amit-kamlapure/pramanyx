@@ -8,7 +8,7 @@ from uuid import uuid4
 from playwright.sync_api import expect
 
 from .business import text, editor
-from .engineering import _catalog, _upload, _tab, _notebook, _sql
+from .engineering import _catalog, _upload, _tab, _query_editor, _sql
 
 
 def import_divisions(page, capture):
@@ -64,7 +64,7 @@ def import_divisions(page, capture):
                 rejection=str(count + 1),
                 capture=capture if source == "theLook" else None,
             )
-        _notebook(page, "Division keys " + marker)
+        _query_editor(page)
         for source, _, count in exports:
             _sql(
                 page,
@@ -362,14 +362,10 @@ def reopen(p, capture, mobile=False):
 
 
 def restatement(page, capture):
-    from .engineering import _pick, _create_book, _save
-    from urllib.parse import urljoin
+    from .engineering import _open_saved, _save
 
-    page.goto(urljoin(page.url, "/notebooks"))
-    _pick(page, "Connection", "theLook")
-    page.get_by_role("button", name="New notebook", exact=True).click()
+    _query_editor(page, "theLook")
     name = "Returns reconciliation " + uuid4().hex[:8]
-    _create_book(page, name)
     basis = " FROM thelook.order_items WHERE status = 'Returned'"
     published = "SELECT COUNT(*) AS returned_items" + basis
     corrected = (
@@ -377,27 +373,19 @@ def restatement(page, capture):
         + basis
     )
     _sql(page, published, [60])
-    _save(page)
-    expect(text(page, "v2")).to_be_visible()
+    _save(page, name)
     capture(page, "published")
+    _query_editor(page, "theLook")
     _sql(page, corrected, [60, 30])
-    page.get_by_label("Notebook title").fill(name + " · per order")
-    _save(page)
-    expect(text(page, "v3")).to_be_visible()
-    page.reload()
-    expect(page.get_by_label("Cell 1 source")).to_have_value(corrected, timeout=25000)
+    _save(page, name + " · per order")
+    _open_saved(page, name, published, "theLook")
+    _sql(page, published, [60])
+    _open_saved(page, name + " · per order", corrected, "theLook")
     _sql(page, corrected, [60, 30])
-    page.get_by_role("button", name="History", exact=True).click()
-    history = page.get_by_role("region", name="Revision history")
-    history.get_by_label("View revision").click()
-    page.get_by_role("option", name=re.compile("^v2 ")).click()
-    expect(history.locator("pre").first).to_have_text(published)
-    expect(history).to_contain_text(name + " · v2")
-    expect(page.get_by_label("Notebook title")).to_have_value(name + " · per order")
     capture(page, "restated")
     return (
         "pass",
-        "Published v2 counted 60 returned lines. Reopened v3 counted 30 distinct returned orders on the same rows. Both definitions and both units stayed visible.",
+        "Reopened both saved queries and verified 60 returned lines and 30 distinct returned orders on the same rows.",
     )
 
 

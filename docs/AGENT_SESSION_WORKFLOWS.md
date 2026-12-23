@@ -1,5 +1,9 @@
 # One investigation across Coworker, Ask and Data Canvas
 
+The [Business Fabric plan](BUSINESS_FABRIC.md) supplies the source events, object identities
+and permissions for this workflow. A mission can have many sessions. A retry of an existing
+event must resume the same work or return its receipt.
+
 **Design proposal.** The [Databricks Omnigent article and diagrams](https://www.databricks.com/blog/how-databricks-runs-700-software-factories-omnigent) show how a durable session can connect an external trigger, a workflow, a review and a board. The proposal below applies that pattern to governed analytics. The unified board and external adapters are future work.
 
 ## Start with a sales investigation

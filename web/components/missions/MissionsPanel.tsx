@@ -10,6 +10,8 @@
  * not run, and the page says so.
  */
 import { useMemo, useState } from "react";
+import { MissionHistory } from "./MissionHistory";
+import { MissionTrials } from "./MissionTrials";
 
 import type { Connection } from "@/lib/api";
 import { countNoun, formatCount, formatTableNumber } from "@/lib/format";
@@ -33,6 +35,7 @@ import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
 import { MetricField } from "@/components/metrics/MetricField";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select";
 import { Segmented } from "@/components/ui/segmented";
 import { Callout } from "@/components/ui/callout";
 import { FormDialog } from "@/components/ui/dialog";
@@ -72,9 +75,10 @@ function MissionLedger({ connections, selectedConn, onOpen }: {
   connections: Connection[]; selectedConn: string; onOpen: (id: string) => void;
 }) {
   const [writing, setWriting] = useState(false);
+  const [scope, setScope] = useState(selectedConn);
   const load = useLoad(() => listMissions(), []);
   const write = (
-    <Button size="xs" onClick={() => setWriting(true)} aria-haspopup="dialog">Write a mission</Button>
+    <Button size="xs" onClick={() => { setScope(selectedConn); setWriting(true); }} aria-haspopup="dialog">Write a mission</Button>
   );
   return (
     <ClarityPage testId="missions-page">
@@ -84,9 +88,15 @@ function MissionLedger({ connections, selectedConn, onOpen }: {
       {/* The form is a dialog over the page, opened only by its button (CLARITY: read first, edit behind a button;
           the user, 2026-11-07: "a pop-up overlay where I enter the details"). Escape, Close or Cancel puts it away. */}
       <FormDialog open={writing} onOpenChange={o => { if (!o) setWriting(false); }} title="Write a mission"
-        description={selectedConn ? `On ${connectionLabel(selectedConn, connections)}` : "No connection selected — it will span every connection"}
+        description={scope ? `On ${connectionLabel(scope, connections)}` : "No connection selected — it will span every connection"}
         testId="mission-write" width={820}>
-        <MissionForm connectionId={selectedConn} onCancel={() => setWriting(false)}
+        <label className="aug-fs-sm">Mission connection
+          <SelectField aria-label="Mission connection" value={scope} onChange={e => setScope(e.target.value)}>
+            <option value="">Every connection</option>
+            {connections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </SelectField>
+        </label>
+        <MissionForm connectionId={scope} onCancel={() => setWriting(false)}
           onWritten={m => { setWriting(false); load.reload(); onOpen(m.id); }} />
       </FormDialog>
     </ClarityPage>
@@ -356,7 +366,7 @@ function MissionReader({ id, connections, onBack, onMoved, onOpenInquiry, onOpen
 }) {
   const load = useLoad(() => getMission(id), [id]);
   const [error, setError] = useState("");
-  const [panel, setPanel] = useState<"" | "edit" | "report">("");
+  const [panel, setPanel] = useState<"" | "edit" | "report" | "trials">("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const m = load.data;
@@ -387,6 +397,8 @@ function MissionReader({ id, connections, onBack, onMoved, onOpenInquiry, onOpen
             {m.state !== "retired" && (
               <Button size="xs" variant="ghost" aria-haspopup="dialog" onClick={() => setPanel("edit")}>Edit</Button>
             )}
+            {m.scope.connections.length === 1 && <Button size="xs" variant="outline" aria-haspopup="dialog"
+              onClick={() => setPanel("trials")}>Forecasts & trials</Button>}
             <Button size="xs" variant="ghost" aria-expanded={panel === "report"} onClick={() => setPanel(p => (p === "report" ? "" : "report"))}>Report now</Button>
             {(NEXT_STATES[m.state] ?? []).map(s => (
               <Button key={s.to} size="xs" variant={s.to === "active" ? "default" : "outline"} onClick={() => void move(s.to)}>{s.label}</Button>
@@ -413,6 +425,8 @@ function MissionReader({ id, connections, onBack, onMoved, onOpenInquiry, onOpen
       <Gate load={load} what="the mission">
         {detail => (
           <>
+            {panel === "trials" && <MissionTrials key={detail.id} mission={detail} close={() => setPanel("")}
+              connection={connectionLabel(detail.scope.connections[0], connections)} />}
             <MissionBodyView m={detail} connections={connections}
               onOpenInquiry={onOpenInquiry} onOpenDecision={onOpenDecision} onOpenClaim={onOpenClaim} onOpenMonitors={onOpenMonitors} />
             {/* Editing is the same form, in a dialog over the report it will change, opened only by Edit. */}
@@ -554,6 +568,7 @@ function MissionBodyView({ m, connections, onOpenInquiry, onOpenDecision, onOpen
           <Button size="xs" variant="link" onClick={() => setPastId("")}>Back to how it reads now</Button>
         </Callout>
       )}
+      {!pastId && <MissionHistory key={m.id} m={m} inquiry={onOpenInquiry} decision={onOpenDecision} changed={report.reload} />}
       <Gate load={report} what="the mission's report">
         {r => r.report
           ? <ReportView report={r.report} m={m} onOpenInquiry={onOpenInquiry} onOpenDecision={onOpenDecision}

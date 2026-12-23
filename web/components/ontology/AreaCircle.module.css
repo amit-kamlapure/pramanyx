@@ -1,0 +1,57 @@
+/* The portalled positioning wrapper also sits above neighbouring buttons. */
+:global([data-radix-popper-content-wrapper]):has(> .tooltip),
+.tooltip {
+  pointer-events: none;
+}
+
+.tooltip[role="tooltip"] {
+  z-index: 70;
+  width: min(320px, 100vw - 24px);
+  padding: 12px 14px;
+  background: var(--bg-3);
+  border-radius: var(--r3);
+  box-shadow: var(--shadow-md), inset 0 0 0 1px var(--b2);
+}
+
+.tooltip :global(.rt-TooltipArrow) {
+  width: 14px;
+  height: 7px;
+  fill: var(--bg-3);
+}
+
+.body {
+  display: grid;
+  gap: 4px;
+  line-height: 1.45;
+  color: var(--t1);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+
+.domain { color: var(--blue4); }
+.proposed { color: var(--amb4); }
+.usage { color: var(--t2); }
+
+.context {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.guide {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--b2);
+  color: var(--t2);
+}
+
+.guide strong { color: var(--t1); font-weight: 600; }

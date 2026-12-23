@@ -53,14 +53,14 @@ def qualifies(question, catalog):
     names = {words(m["label"]) for m in hits}
     if sum(not any(n != other and n in other for other in names) for n in names) >= 2:
         return True
-    # Ranking or grouping alone does not make an ordinary SQL question
-    # a metric-team request. A single approved reading may supply the cut
-    # only if it was named and the requested aggregation is part of it.
-    if workflow.complex_request(question):
-        operations = {"avg", "average", "mean", "median", "percentile", "variance", "distinct"}
-        if (asked & operations) <= set().union(*(terms(m["label"]) for m in hits)):
-            return True
-        return False
+    # Complexity selects the planner *after* dispatch. A ranking, grouping or
+    # time window over one measure is still one query. In particular an empty
+    # set of requested operations must never be evidence for a team.
+    if re.search(r"\b(?:independently|in parallel|separately|reconcile|cross check)\b", text):
+        return True
+    if re.search(r"\b(?:approved|certified|governed)\b", text) and workflow.complex_request(question):
+        # Keep an explicit request for governed evidence in the bounded planner.
+        return True
     cuts = re.findall(
         r"[<>]|\b(?:above|below|under|over|at least|at most|greater than|less than|more than|up to)\b",
         question,
@@ -298,7 +298,7 @@ async def stream(req, request, connection):
                 else:
                     yield frame
             columns = ["Reading", "Value", "Unit"][: len(rows[0])] if rows else []
-    except workflow.Hold as exc:
+    except (workflow.Hold, teams.team_inference.TeamInferenceUnavailable) as exc:
         headline = str(exc)
         columns = []
     except HTTPException as exc:

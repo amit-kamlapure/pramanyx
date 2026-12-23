@@ -9,7 +9,34 @@ What is being worked on, and what is known to be open. For what the platform doe
 
 - Everything the platform does is on. No feature flag is registered; the only switches are the nine
   organisation settings in `pramanyx/orgsettings/allows.py`.
-- The current work is the fix roadmap from the audit of 2026-12-08, below.
+- The [open audit follow-ups](#open-follow-ups) and production checks below remain in scope.
+
+## Business Fabric and agent teams
+
+**Business Fabric comes first.** Trace one customer across CRM, billing and support. A business
+owner should be able to see why a renewal was flagged, correct a mistaken link, and recover
+the evidence available at review time. Replaying the history must never contact the customer.
+
+The [combined delivery plan](docs/BUSINESS_FABRIC.md) starts with that read-only review before
+expanding the connector catalog or specializing models. It brings 18 AI Factory proposals into
+the existing 35 capabilities. Peer improvement already has a home in L06, giving 52 distinct
+acceptance tests. [The first AI Factory example](docs/BUSINESS_FABRIC.md#first-ai-factory-trial)
+uses the same customer history to test a 60-day churn forecast.
+
+| Priority | Scope | Evidence required before advancing |
+| --- | --- | --- |
+| P0 · 20 | Business Fabric, delegated work and reliable experiments | Replay one review safely, block unauthorized actions and reject a forecast that uses future information. Independently reproduce a baseline comparison. |
+| P1 · 17 | Monitoring, collaboration, reusable integrations and agent-led specialization | Verify a second connector, propagate a correction and take a Coworker request through comparison, human approval and rollback. |
+| P2 · 15 | Simulation, bounded autonomy and continuous learning | Replay a policy, halt a limited trial and trace a proposed improvement from approved outcomes to a new evaluation. |
+
+The [local P0 workflows](docs/BUSINESS_FABRIC.md#local-p0-workflows) cover private reviews,
+delegated metric reads and controlled trials. The [17 local P1 cases](docs/BUSINESS_FABRIC.md#local-p1-workflows)
+cover decisions in Inbox, mission discussions, versioned workflows, connector grants,
+experiments and rule rollback. The [15 local P2 cases](docs/BUSINESS_FABRIC.md#local-p2-workflows)
+cover historical replay, bounded experiments, portable capabilities, worker scale and
+model retirement across two test organizations. Production acceptance remains open.
+The earlier [product direction](#a-product-direction-for-2030)
+continues to govern how answers are calculated and explained.
 
 **About `ROADMAP §…` in code comments.** Comments across `pramanyx/` and `web/` cite numbered sections of an
 earlier, longer roadmap (for example "ROADMAP §3.65", the decision to retire feature flags). That document

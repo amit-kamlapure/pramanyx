@@ -31,19 +31,24 @@ class Task(Decision):
 
 
 class Plan(Decision):
-    action: Literal["report", "match", "difference", "share", "reconcile", "clarify"]
+    action: Literal["report", "match", "compare_values", "difference", "share", "reconcile", "clarify"]
     tasks: list[Task]
     clarification: str
 
 
 RULES = """
-Use only supplied keys and exact field names. Cover the entire request with 1 to 6
-distinct readings. For follow-ups, keep prior requirements except where the latest question changes them. Every named source including the active one must be represented.
+Use only supplied keys and exact field names. Keep internal key names out of clarifications. Cover the entire request with 1 to 6
+distinct readings. For follow-ups, keep prior requirements except where the latest question changes them. All supplied sources are authorized and must be represented. primary_source
+only marks where the question started. Include the other sources equally.
+In clarifications use business labels, never internal keys such as s1m1.
 A reading has zero to three AND filters (numeric on fields, exact string = or != on
 dimensions), at most one dimension for grouping (empty string for none), rank all
 with limit 0 or top/bottom 1-25 per reading. Only use dates on dated measures.
 Dates are ISO start inclusive, end exclusive, both empty strings for all dates.
 Use report for separate results, side by side comparisons, or ranked breakdowns.
+When asked whether two scalar readings from ONE source agree or match numerically,
+use compare_values with two distinct readings for the same dates. This compares
+only the reported numbers. It never joins records or equates definitions.
 Only when shared_identity is supplied, use match for an exact inner match of two
 independently aggregated breakdowns. This is the supported meaning of "join"
 with an explicit dimension mapping. Use one reading per source, the supplied
@@ -74,7 +79,7 @@ def plan(question, scopes, previous=""):
         dict(
             key=key,
             source=scope["name"],
-            active=scope is scopes[0],
+            primary_source=scope is scopes[0],
             **{k: m[k] for k in ("label", "dimensions", "fields", "dated", "additive")},
         )
         for key, (scope, m) in items.items()
@@ -215,6 +220,13 @@ def validate(proposal, items, scopes):
             raise Hold("The selected categories must have the same type.")
         if len({(t.start, t.end) for t in tasks}) != 1:
             raise Hold("Use the same dates for both matched measures.")
+        return
+    if proposal.action == "compare_values":
+        if (
+            len(scopes) != 1 or len(tasks) != 2 or any(t.dimension for t in tasks)
+            or (tasks[0].start, tasks[0].end) != (tasks[1].start, tasks[1].end)
+        ):
+            raise Hold("Choose two totals from one source over the same period.")
         return
     if proposal.action == "report":
         return
@@ -372,7 +384,16 @@ def render(proposal, scopes, results):
     headline = "Results by measure"
     if proposal.action != "report":
         values = [Decimal(str(r[1])) for r in rows]
-        if proposal.action == "difference":
+        if proposal.action == "compare_values":
+            if len(rows) != 2 or grouped or multi:
+                raise Hold("Choose two totals from one source.")
+            if rows[0][2] != rows[1][2]:
+                headline = "The units differ. The readings are shown separately."
+            elif values[0] == values[1]:
+                headline = "The reported numbers match. Their definitions may differ."
+            else:
+                headline = "The reported numbers differ."
+        elif proposal.action == "difference":
             headline = f"Change from the first reading to the second: {values[1] - values[0]:+,f}."
         elif proposal.action == "share":
             if not values[1]:

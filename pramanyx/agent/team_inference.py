@@ -14,10 +14,22 @@ from pydantic import BaseModel
 from pramanyx.evals.enterprise import provider
 from pramanyx.govern.outbound import OutboundBlocked, external_call
 from pramanyx.llm import org_config
+from pramanyx.llm import provider as llm_provider
 from pramanyx.org.context import current_org_id
 from pramanyx.orgsettings.allows import allow_state, allows
+from pramanyx.security.authz import require_identity_enabled
+from pramanyx.security.exposure import bind_host, on_this_machine
+from pramanyx.security.oidc import hosted
 
-personal = provider.personal
+
+def personal(label: str) -> bool:
+    # A signed-in plan is personal even when its model is also available
+    # through a separate organization API key.
+    return provider.personal(label) or label.startswith("chatgpt/")
+
+
+class TeamInferenceUnavailable(RuntimeError):
+    """Only sanitized, actionable provider diagnostics can reach a conversation."""
 
 
 def _binding() -> provider.Binding | None:
@@ -28,6 +40,12 @@ def _binding() -> provider.Binding | None:
     ).get("backend"):
         return None
     # Single-operator installs only. An explicit policy always takes precedence.
+    if hosted() or require_identity_enabled() or not on_this_machine(bind_host()):
+        return None
+    # Use the operator's selected plan only on the same computer as the
+    # signed-in operator. Never silently change accounts if it expires.
+    if llm_provider.active_backend() == "chatgpt":
+        return provider.configured_binding()
     return provider.local_binding()
 
 
@@ -71,6 +89,11 @@ def ask(
             _, decision, usage = provider.structured(
                 binding, system, prompt, schema, role="coworker_team", started=started
             )
+    except provider.LocalInferenceError as exc:
+        raise TeamInferenceUnavailable(
+            f"{exc} Check the local CLI sign-in or ask an administrator to enable "
+            "organization models for Coworker."
+        ) from None
     except OutboundBlocked:
         raise RuntimeError("A usage cap blocked this team request.") from None
     return decision, usage

@@ -15,6 +15,7 @@ import { SqlResultTable } from "@/components/AugTable";
 import { VegaChart } from "@/components/charts/vega/VegaChart";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
+import { getApiBase } from "@/lib/config";
 import { appCall, type QueryShown } from "@/lib/api";
 import { offsetDay, withArgRefs } from "@/lib/dashboards/argRefs";
 import { shapeAnswer, typedColumns, viewRows } from "@/lib/dashboards/answerShape";
@@ -101,13 +102,27 @@ export function forgetAnswers(): void {
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 const epochNow = () => epoch;
 
-function asked(key: string, written: string): Promise<Got> {
+function freshAnswer(key: string) {
   const kept = ANSWERS.get(key);
-  if (kept && Date.now() - kept.at < ANSWER_KEEP_MS) return Promise.resolve(kept);
+  return kept && Date.now() - kept.at < ANSWER_KEEP_MS ? kept : undefined;
+}
+
+// A saved private observation must be reauthorized by Workers on each open.
+async function receipt(conn: string, args: Arg): ReturnType<typeof appCall> {
+  const url = getApiBase() + "/cloud-workers/" + encodeURIComponent(conn) + "/canvas-receipt";
+  const response = await fetch(url, { method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
+  if (!response.ok) return { ok: false, error: "Saved sample unavailable. Check current access in Workers." };
+  return response.json();
+}
+
+function asked(key: string, written: string): Promise<Got> {
+  const kept = freshAnswer(key);
+  if (kept) return Promise.resolve(kept);
   const going = ASKING.get(key);
   if (going) return going;
   const [conn, op, args] = JSON.parse(key) as [string, string, Arg];
-  const p = appCall(conn, op, args).then((out): Got => {
+  const p = (op === "metric" && args.worker_receipt ? receipt(conn, args) : appCall(conn, op, args)).then((out): Got => {
     if (!out.ok) return { answer: null, error: out.error ?? "The query was refused.", at: Date.now() };
     const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
       units?: Record<string, string> };
@@ -116,7 +131,7 @@ function asked(key: string, written: string): Promise<Got> {
   }).then(got => {
     ASKING.delete(key);
     // a refusal is not kept: asked again, it may read
-    if (got.answer) { ANSWERS.set(key, got); LATEST.set(written, key); }
+    if (got.answer && !args.worker_receipt) { ANSWERS.set(key, got); LATEST.set(written, key); }
     return got;
   }, (e: unknown): Got => { ASKING.delete(key); return { answer: null, error: (e as Error)?.message ?? String(e), at: Date.now() }; });
   ASKING.set(key, p);
@@ -132,7 +147,7 @@ export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | nu
   const own = def && args ? JSON.stringify([connectionId, def.op, args]) : "";
   const latest = opts.anyAnswer && written ? LATEST.get(written) : undefined;
   const key = latest && ANSWERS.has(latest) ? latest : own;
-  const kept = key ? ANSWERS.get(key) : undefined;
+  const kept = key ? freshAnswer(key) : undefined;
   const [got, setGot] = useState<{ key: string; ep: number; answer: QueryAnswer | null; error: string } | null>(null);
   useEffect(() => {
     if (!key) return;
@@ -140,7 +155,7 @@ export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | nu
     void asked(key, written).then(g => { if (live) setGot({ key, ep, answer: g.answer, error: g.error }); });
     return () => { live = false; };
   }, [key, written, ep]);
-  const now = got && got.key === key && got.ep === ep ? got : kept && Date.now() - kept.at < ANSWER_KEEP_MS ? { answer: kept.answer, error: "" } : null;
+  const now = got && got.key === key && got.ep === ep ? got : kept;
   return { answer: now?.answer ?? null, error: now?.error ?? "", reading: !!key && !now };
 }
 
@@ -227,7 +242,7 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
     return (
       <div data-testid="query-view-figure" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <ShapedFigure shaped={shaped} label={label} caption={shown.label} big />
-        {(waiting.length > 0 || (answer?.unfollowed ?? []).length > 0) && foot}
+        {(waiting.length > 0 || (answer?.unfollowed ?? []).length > 0 || (answer?.said ?? []).length > 0) && foot}
       </div>
     );
   }

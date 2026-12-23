@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from pramanyx.licensing import Capability, gate
@@ -264,6 +264,43 @@ def withdraw_my_memory(res_id: str, body: WithdrawIn | None = None):
 # ── a person's own memory (punch list 90) ─────────────────────────────────────────────────────────────────────────
 
 
+def _platform_memory(request: Request):
+    from pramanyx.db.history import person_now
+    from pramanyx.memory.person import LedgerMemory, backend
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.security.service_principals import headers_present
+    from pramanyx.workspace.context import current_workspace_id
+    who = person_now()
+    if (not who or is_agent_request(request) or headers_present(request)
+            or "memory" not in allowed_tools(request, current_workspace_id())):
+        raise HTTPException(403, "Personal memory is unavailable in this profile.")
+    keeper = backend()
+    if not isinstance(keeper, LedgerMemory):
+        raise HTTPException(409, "History and index checks require platform memory.")
+    return keeper, who, current_org_id()
+
+
+@router.post("/me/memories/{res_id}/expire")
+def expire_my_memory(res_id: str, request: Request):
+    from pramanyx.semantic.ambiguity_ledger import supersede_resolution
+    keeper, who, org = _platform_memory(request)
+    if not any(m.id == res_id for m in keeper.list(who, org)) or not supersede_resolution(
+            res_id, "expired by its person", org_id=org):
+        raise HTTPException(404, "No such active memory of yours.")
+    return {"id": res_id, "expired": True}
+
+
+class MemorySearch(BaseModel):
+    about: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/me/memories/reindex")
+def rebuild_my_memory_index(body: MemorySearch, request: Request):
+    keeper, who, org = _platform_memory(request)
+    return {"matches": [{"id": m.id, "text": m.text} for m in keeper.recall(who, body.about, org)]}
+
+
 class RememberIn(BaseModel):
     text: str
     #: The id of one of the person's own current memories that this one changes; that one is kept as history.
@@ -284,7 +321,7 @@ def my_memories(history: bool = False, about: str = ""):
     """What the person asking asked to be remembered about how they ask — theirs alone, newest first. ``read_in`` says
     whether a memory is read into their questions: only the newest ``read_into_each_question`` are. With ``history``,
     the memories they replaced follow, each with when and why. With ``about``, the ones about that, best first — the
-    memory service's own recall when it keeps them, every memory when the platform does (it has no ranked recall).
+    memory service's own recall when it keeps them, lexical matches on the platform.
     ``kept_by`` says which keeps them (audit R10b: an organisation's choice)."""
     from pramanyx.db.history import person_now
     from pramanyx.memory.person import LedgerMemory, backend
@@ -816,3 +853,27 @@ def remove_trusted(tq_id: str, request: Request, actor: str = ""):  # `actor` ig
         "question": (tq.question or "")[:120],
     })
     return {"deleted": tq_id}
+
+
+class ResolvePreference(BaseModel, extra="forbid"):
+    keep: str = Field(min_length=1, max_length=256)
+    revision: str = Field(min_length=64, max_length=64)
+
+
+@router.get("/me/memories/summary")
+def my_memory_summary(request: Request, response: Response):
+    from pramanyx.semantic.ambiguity_ledger import memory_summary
+    _, who, org = _platform_memory(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"claims": memory_summary(who, org)}
+
+
+@router.post("/me/memories/summary")
+def resolve_memory_summary(body: ResolvePreference, request: Request):
+    from pramanyx.semantic.ambiguity_ledger import MemoryNotTheirs, memory_summary
+    _, who, org = _platform_memory(request)
+    try:
+        memory_summary(who, org, keep=body.keep, revision=body.revision)
+    except MemoryNotTheirs as exc:
+        raise HTTPException(409, "The sources changed. Review the summary again.") from exc
+    return {"kept": body.keep}

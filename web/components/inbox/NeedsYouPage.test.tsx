@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { render } from "@/lib/testingProfile";
 /**
  * The Inbox — Needs you (the Atlas plan's §7.8, decision 2; 2026-11-26): the lanes with what the person has not opened,
  * each lane's rows as Discover's rows, a row opened in a tab of the side panel and marked read, a review row settled
@@ -16,7 +17,7 @@ import { NeedsYouPage } from "@/components/inbox/NeedsYouPage";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
 import { PageChromeProvider } from "@/components/shell/PageChrome";
 import { STAGED_CHANGE, type NeedsYou } from "@/lib/needsYou";
-import { fireEvent, render, screen, waitFor, within } from "@/lib/testing";
+import { fireEvent, screen, waitFor, within } from "@/lib/testing";
 
 const VIEW: NeedsYou = {
   person: "user:ana", badge: 4, waiting: 6, said: [],

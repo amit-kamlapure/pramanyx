@@ -84,6 +84,8 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
     parser.add_argument("--profile-lifecycle", action="store_true", help="Exercise live assignments and concurrent edits in a fresh disposable signed organization")
     parser.add_argument("--embargo", action="store_true", help="W37 signed app revocation with a disposable local API")
     parser.add_argument("--expiry", action="store_true", help="Revisit signed access after a real session timeout")
+    parser.add_argument("--portfolio", action="store_true",
+                        help="Verify task retirement across two signed test organizations on port 3000")
     parser.add_argument("--headed", action="store_true")
     args = parser.parse_args(argv)
     if embargo_browser is not None and not args.embargo:
@@ -92,7 +94,9 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
         parser.error("--embargo requires --screenshots and its own empty installation")
     if args.expiry and (args.embargo or args.profile_lifecycle or args.fixture):
         parser.error("Expiry needs a fresh installation")
-    if args.profile_lifecycle or args.embargo or args.expiry:
+    if args.portfolio and (args.fixture or args.embargo or args.profile_lifecycle or args.expiry):
+        parser.error("The portfolio check needs its own empty installation")
+    if args.profile_lifecycle or args.embargo or args.expiry or args.portfolio:
         args.year_one = True
     if not args.fixture and not args.year_one:
         parser.error("The legacy retail drill requires the retail fixture.")
@@ -104,6 +108,8 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
             args.screenshots.mkdir(parents=True, exist_ok=False)
     origin = "http://127.0.0.1:3211" if args.year_one else "http://localhost:3001"
     port = "18177" if args.embargo else "18175" if args.expiry else "18174"
+    if args.portfolio:
+        origin, port = "http://127.0.0.1:3000", "18178"
     backend = f"http://127.0.0.1:{port}" if args.year_one else "http://localhost:18174"
 
     def capture(p, filename):
@@ -153,6 +159,7 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
     def check(browser, name):
         p = browser.new_page(viewport={"width": 1370, "height": 850}, color_scheme="dark")
         p.set_default_timeout(9500)
+        p.set_default_navigation_timeout(45000)
         p.goto(origin + "/?tab=settings&layer=system&conn=fixture")
         system = p.get_by_role("tab", name="System", exact=True)
         login = p.get_by_role("button", name="Sign in", exact=True)
@@ -406,7 +413,9 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
                         time.sleep(0.3)
                     assert proc.poll() is None
                     if args.year_one:
-                        if args.expiry:
+                        if args.portfolio:
+                            from verify_signed_portfolio_ui import exercise
+                        elif args.expiry:
                             from year_one.retail import expired as exercise
                         elif args.embargo:
                             from year_one.analytics import signed_embargo as exercise, embargo_receipt

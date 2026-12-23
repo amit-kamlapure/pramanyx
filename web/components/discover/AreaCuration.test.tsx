@@ -37,6 +37,7 @@ function serve(found: DiscoverItem[] = []) {
       put.push({ path, body });
       return new Response(JSON.stringify(path === "/discover/placement" ? { ...body } : { area: {} }));
     }
+    if (path === "/people") return new Response("[]");
     if (path === "/discover/search") return new Response(JSON.stringify({ items: found, total: found.length, by_meaning: true, withheld: {}, said: [] }));
     return new Response("{}", { status: 404 });
   }));
@@ -53,6 +54,7 @@ describe("editing an Area", () => {
     render(<AreaEditor page={page()} onSaved={onSaved} onCancel={() => {}} />);
     await writeIn("Description", "What customers send back.");
     fireEvent.change(screen.getByLabelText("Business contacts"), { target: { value: "cai" } });
+    await screen.findByText(/Nobody by that name yet/);
     fireEvent.keyDown(screen.getByLabelText("Business contacts"), { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Move Return rate down" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

@@ -113,8 +113,10 @@ def _execute(job, stop):
             if index != start and lease.lost.wait(queue.SAMPLE_INTERVAL):
                 raise Lost
             lease.check()
-            value = workload.run(job, lease)
+            value = workload.run(job, lease, index)
             lease.publish(index, value)
+            if job.get("single"):
+                break
     except Lost:
         # Never write a failure over the new owner's work. The due index
         # recovers expired attempts even if this process never returns.

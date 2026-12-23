@@ -224,9 +224,7 @@ export default function Cloud() {
       <nav>
         <a href="/?tab=home">Pramanyx</a>
         <a href="/coworker">Coworker</a>
-        <a href="/notebooks">Notebooks</a>
         <a href="/pipelines">Pipelines</a>
-        <a href="/workers">Workers</a>
         <a href="/?tab=evals">Evaluations</a>
         <AuthControl />
       </nav>

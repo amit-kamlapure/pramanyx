@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { request, type Book, type Library } from "@/components/notebooks/model";
-import { getRelatedJoins, getTableColumns } from "@/lib/api";
+import { getRelatedJoins, getTableColumns, listSavedQueries } from "@/lib/api";
 
 type Impact = {
   removed: boolean;
@@ -10,8 +9,8 @@ type Impact = {
   paths: { column: string; open: string[] }[];
 };
 
-// Read only the operator's visible notebooks. Match identifiers in the same
-// cell, never execute the question or infer a replacement from value overlap.
+// Read only the operator's visible SQL queries. Match identifiers in the same
+// statement, never execute the question or infer a replacement from value overlap.
 export function SchemaImpact({ conn, table }: { conn: string; table: string }) {
   const [field, setField] = useState("");
   const [report, show] = useState<Impact>();
@@ -25,18 +24,11 @@ export function SchemaImpact({ conn, table }: { conn: string; table: string }) {
       const [schema, name] = table.split(".");
       const columns = await getTableColumns(conn, name, schema);
       if (!columns.length) throw new Error();
-      const library = await request<Library>(conn);
-      const questions: string[] = [];
-      for (const summary of library.books) {
-        const book = await request<Book>(conn, "/" + encodeURIComponent(summary.id));
-        book.document.cells.forEach((cell, index) => {
-          if (cell.kind !== "sql") return;
-          const tokens: string[] = cell.source.toLowerCase().match(/[a-z_][a-z_0-9]*/g) ?? [];
-          if (tokens.includes(name.toLowerCase()) && tokens.includes(field.trim().toLowerCase())) {
-            questions.push(book.title + " · v" + book.revision + " · cell " + (index + 1));
-          }
-        });
-      }
+      const questions = (await listSavedQueries(conn)).filter(query => {
+        if (query.connection_id !== conn) return false;
+        const tokens: string[] = query.sql.toLowerCase().match(/[a-z_][a-z_0-9]*/g) ?? [];
+        return tokens.includes(name.toLowerCase()) && tokens.includes(field.trim().toLowerCase());
+      }).map(query => query.name);
       const paths: Impact["paths"] = [];
       for (const { name: column } of columns.filter(c => /_id$/i.test(c.name))) {
         const result = await getRelatedJoins(conn, name, column, schema);
@@ -54,7 +46,7 @@ export function SchemaImpact({ conn, table }: { conn: string; table: string }) {
   return <details>
     <summary className="cursor-pointer">Review schema changes</summary>
     <div className="grid gap-2 mt-3">
-      <p>Find saved SQL cells mentioning this table and field. Includes text matches in comments. Review ID fields before changing a join.</p>
+      <p>Find saved SQL queries mentioning this table and field. Includes text matches in comments. Review ID fields before changing a join.</p>
       <div className="flex gap-2">
         <Input aria-label="Previous field" placeholder="Previous field" value={field} disabled={busy}
           onChange={e => { setField(e.target.value); show(undefined); fail(false); }} />
@@ -62,7 +54,7 @@ export function SchemaImpact({ conn, table }: { conn: string; table: string }) {
           {busy ? "Checking…" : "Check impact"}
         </Button>
       </div>
-      {error && <p role="alert">Could not check all notebooks and catalog joins. Refresh and try again.</p>}
+      {error && <p role="alert">Could not check saved queries and catalog joins. Refresh and try again.</p>}
       {report && <section aria-label="Schema impact" className="grid gap-2">
         <strong>{field.trim()} {report.removed ? "missing from" : "present in"} {table}</strong>
         <h3>Affected questions ({report.questions.length})</h3>

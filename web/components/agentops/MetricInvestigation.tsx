@@ -8,7 +8,7 @@ import { LocalRoutingPilot } from "./LocalRoutingPilot";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { request, type Board, type Job } from "@/app/workers/workerClient";
+import { request, type Board, type Job } from "@/components/workers/workerClient";
 
 type Plan = Board["plans"][number];
 type Ledger = { used: number; limit: number };
@@ -179,7 +179,7 @@ export function MetricInvestigation({ connection, agent }: { connection: string;
     <ol aria-label="Read trace" className="grid gap-2">{findings.map(({ job, role, measure, result }) =>
       <li className="rounded border p-3" key={job.id}>
         <strong>{role} · {measure} · {result}</strong>
-        <p>Approved metric read · {job.id.slice(0, 12)} · {job.events.map(e => e.status).join(" → ")}</p>
+        <p>Approved metric read · {job.id.slice(0, 12)} · {job.events.map(e => e.status).filter((status, i, all) => i === 0 || status !== all[i - 1]).join(" → ")}</p>
         <p>{job.charged} reserved · {job.samples.map(s => s.value).join(" · ")}</p>
       </li>)}</ol>
     {agent && budget && <LocalRoutingPilot />}

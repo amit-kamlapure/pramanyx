@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from sqlglot import exp
 
 from pramanyx.cloud.releases import production, refusal
-from pramanyx.cloud_workers.queue import digest
+from pramanyx.cloud_workers.queue import content_hash, reserve_read
 from pramanyx.db.admission import governed_read
 from pramanyx.db.connection import (
     connection_traits, open_connection_for_with_schema, result_cache_tenancy, result_replay_allowed,
@@ -87,11 +87,11 @@ def authority(connection, principal):
     auth.pop("at")
     return dict(auth, connection=connection, workspace=current_workspace_id(), tenancy=tenancy,
                 dialect=connection_traits(source["conn_type"])["dialect"],
-                source=digest(schemas_key(connection)))
+                source=content_hash(schemas_key(connection)))
 
 
 def owner(auth):
-    return digest(auth["org"], auth["workspace"], auth["person"], auth["connection"])
+    return content_hash(auth["org"], auth["workspace"], auth["person"], auth["connection"])
 
 
 @contextmanager
@@ -239,9 +239,14 @@ def _source(connection, plan, lease):
 def _read(connection, job, lease, principal):
     lease.check()
     auth = job["auth"]
-    if authority(connection, principal) != auth:
+    current = authority(connection, principal)
+    if current != auth:
         raise PermissionError
     plan = require_plan(auth, job["spec"]["plan"])
+    grant = job["grant"]
+    if (grant["action"], grant["recipient"], grant["evidence"]) != (
+            current["purpose"], current["person"], plan.explain()["id"]):
+        raise PermissionError
     lease.check()
     with _source(connection, plan, lease) as db:
         with lease.watching(db) as reader:
@@ -262,10 +267,11 @@ def _read(connection, job, lease, principal):
     return {"value": value, "plan": plan.explain()["id"]}
 
 
-def run(job, lease):
+def run(job, lease, index):
     auth = job["auth"]
     with _acting(auth) as principal:
-        evidence = _read(auth["connection"], job, lease, principal)
+        evidence = _read(auth["connection"], job, lease, principal,
+                         reserve_read=lambda rate: reserve_read(job, index, rate))
         if authority(auth["connection"], principal) != auth:
             raise PermissionError
         require_plan(auth, evidence["plan"])

@@ -17,6 +17,8 @@
 import { connectionLabel, keyToWords } from "@/lib/names";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { compactNumber, countNoun, formatCount, formatTimestamp, pct } from "@/lib/format";
+import { PreferenceSummary } from "./PreferenceSummary";
+import { expirePreference, savePreference, searchPreferences } from "@/lib/record";
 import { dayWords } from "@/lib/home";
 import {
   askForgetEverything, createTrustedQuery, deleteTrustedQuery, editTrustedQuery, forgetEverything, getConnections,
@@ -133,6 +135,13 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
   const [mine, setMine] = useState<MyFeedback | null>(null);
   const [err, setErr] = useState("");
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [draft, setDraft] = useState("");
+  const [replaces, replace] = useState("");
+  const [query, search] = useState("");
+  const [index, matches] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [review, setReview] = useState(false);
   const [showGone, setShowGone] = useState(false);
   const [said, setSaid] = useState("");
   const fetchMine = useCallback(() => getMyFeedback()
@@ -140,7 +149,21 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
     .catch(e => setErr(errText(e))), []);
   useEffect(() => { void fetchMine(); }, [fetchMine]);
   const load = () => { setMine(null); setErr(""); void fetchMine(); };
-  const after = (what: string) => { setSaid(what); void fetchMine(); onChanged(); };
+  const after = (what: string) => { matches(undefined); replace(""); setDraft(""); setSaid(what); void fetchMine(); onChanged(); };
+
+  async function update(check: boolean) {
+    setPending(true); setProblem(""); matches(undefined);
+    try {
+      if (check) {
+        const result = await searchPreferences(query);
+        matches(result.matches.map(m => m.text).join(" · ") || "No active matches.");
+      } else {
+        await savePreference(draft, replaces);
+        after(replaces ? "Correction saved. Show history below to inspect earlier versions." : "Preference saved.");
+      }
+    } catch (e) { setProblem(errText(e)); }
+    finally { setPending(false); }
+  }
 
   const live = <T extends { withdrawn_at: string }>(rows: T[] | undefined) => (rows ?? []).filter(r => !r.withdrawn_at);
   const corrections = live(mine?.corrections);
@@ -220,6 +243,29 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
           answers you corrected or said were right, and what you asked to be remembered. Each changes later answers
           until you withdraw it; a withdrawn one is kept in your history and read by nothing.
         </p>
+        {mine && !inService && <>
+          <div style={{ ...ROW, flexWrap: "wrap" }}>
+            <Input aria-label="Personal preference" placeholder="I prefer figures in EUR" maxLength={500}
+              style={{ flex: 1 }} value={draft} onChange={e => setDraft(e.target.value)} />
+            <Button size="xs" disabled={pending || !draft.trim()} onClick={() => update(false)}>
+              {replaces ? "Save correction" : "Remember"}
+            </Button>
+            {replaces && <Button size="xs" variant="ghost" onClick={() => { replace(""); setDraft(""); }}>Cancel</Button>}
+          </div>
+          <div style={{ ...ROW, flexWrap: "wrap" }}>
+            <Input aria-label="Search active memories" placeholder="Search active memories" maxLength={500}
+              style={{ flex: 1 }} value={query} onChange={e => { search(e.target.value); matches(undefined); }} />
+            <Button size="xs" variant="outline" disabled={pending || !query.trim()} onClick={() => update(true)}>
+              Rebuild index and search
+            </Button>
+          </div>
+          <div><Button size="xs" variant="outline" onClick={() => setReview(!review)}>
+            {review ? "Close summary" : "Review preference summary"}
+          </Button></div>
+          {review && <PreferenceSummary key={mine.memories.map(m => m.id).join("/")} changed={after} />}
+          {index && <div role="status" className="aug-fs-sm">Top active matches · {index}</div>}
+          {problem && <div role="alert">{problem}</div>}
+        </>}
         {said && <p className="aug-fs-xs" role="status" style={{ color: "var(--grn4)", margin: "0 0 4px" }}>{said}</p>}
         {mine === null && !err ? <Loading what="what you told Pramanyx" />
           : err ? <ReadFailed what="what you told Pramanyx" error={err} onRetry={load} />
@@ -257,7 +303,16 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
               )}
               {memories.map((m, i) => (
                 <Line key={m.id} first={i === 0}
-                  actions={withdrawBtn(`yours-withdraw-r${m.id}`, () => withdrawMemory(m.id, m.text, inService))}>
+                  actions={<>
+                    {!inService && <>
+                      <Button variant="ghost" size="xs" onClick={() => { replace(m.id); setDraft(m.text); }}>Correct</Button>
+                      <Button variant="ghost" size="xs" onClick={() => setAsk({
+                        title: "Expire this memory?", body: <>“{m.text}” will remain in history and leave active recall.</>,
+                        action: "Expire", run: async () => { await expirePreference(m.id); after("Expired. Kept in history."); },
+                      })}>Expire</Button>
+                    </>}
+                    {withdrawBtn(`yours-withdraw-r${m.id}`, () => withdrawMemory(m.id, m.text, inService))}
+                  </>}>
                   <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={m.text}>{m.text}</div>
                   <div className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE }} title={formatTimestamp(m.at)}>
                     {dayWords(m.at)} · {inService ? "kept by Hindsight" : m.read_in ? "read into each of your questions"
@@ -288,7 +343,7 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
               {showGone && gone.map(g => (
                 <div key={g.key} className="aug-fs-sm" data-testid="yours-withdrawn-row" style={{ ...MUTED, padding: "4px 0" }}
                   title={g.why || undefined}>
-                  <span style={{ textDecoration: "line-through" }}>{g.text}</span> — {g.what}, withdrawn {dayWords(g.at)}
+                  <span style={{ textDecoration: "line-through" }}>{g.text}</span> — {g.what}, withdrawn {dayWords(g.at)}{g.why && <> · {g.why}</>}
                 </div>
               ))}
             </>

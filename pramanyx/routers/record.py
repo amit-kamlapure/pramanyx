@@ -9,14 +9,20 @@ callers like any organisation-wide fact.
 from __future__ import annotations
 
 import datetime as _dt
+import json
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from pramanyx.db.admission import reserve
 from pramanyx.licensing import Capability, gate
+from pramanyx.rbac import Permission
+from pramanyx.rbac.deps import gate_permission
 from pramanyx.record import claims as C
 from pramanyx.record import decisions as D
+from pramanyx.record import mission_review as MR
+from pramanyx.record import trials as T
 from pramanyx.record.what_if import WhatIf as WhatIfBody
 from pramanyx.security.authz import connection_owner_guard, get_principal
 
@@ -1537,11 +1543,121 @@ def get_record_mission(mission_id: str) -> dict:
     if m is None or not all(_visible(c) for c in m.scope.connections):
         raise HTTPException(status_code=404, detail="No such mission")
     current = latest(m.key) or m
+    if not all(_visible(c) for c in current.scope.connections):
+        raise HTTPException(404, "No such mission")
     view = _mission_view(current)
     view["requested_version"] = m.version
     view["reports"] = [{"id": r["id"], "period": r.get("period"), "headline": r.get("headline"),
                         "verdict": (r.get("objective") or {}).get("verdict")} for r in reports_for(current)]
     return view
+
+
+def _history_mission(mission_id: str, request: Request, response: Response):
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.security.service_principals import headers_present
+    response.headers["Cache-Control"] = "private, no-store"
+    if is_agent_request(request) or headers_present(request):
+        raise HTTPException(403, "Use a personal Record session.")
+    from pramanyx.record import mission as M
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.workspace.context import current_workspace_id
+    if "record" not in allowed_tools(request, current_workspace_id()):
+        raise HTTPException(403, "Record unavailable in this profile.")
+    m = M.get_mission(mission_id)
+    current = M.latest(m.key) if m else None
+    if not current or not all(_visible(c) for c in m.scope.connections + current.scope.connections):
+        raise HTTPException(404, "No such mission.")
+    return current
+
+
+@router.get("/record/missions/{mission_id}/history")
+def mission_history(request: Request, response: Response, m=Depends(_history_mission)):
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.org.context import current_org_id
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.record.mission import history
+    from pramanyx.routers import fabric
+    from pramanyx.secretvault import decrypt_secret, is_encrypted
+    trace = history(m, _gate())
+    for event in trace["events"]:
+        if event["kind"] != "run" or not event["id"].startswith("review-"):
+            continue
+        event["status"] = "Review details withheld"
+        art = Ledger.default().artifact_by_id(event["id"].removeprefix("review-"))
+        if (not art or art["kind"] != "mission_review" or art["org_id"] != current_org_id()
+                or not has_permission(get_principal(request), Permission.ANALYSIS_RUN)):
+            continue
+        sealed = art["payload"]["sealed"]
+        if not is_encrypted(sealed) or not (plain := decrypt_secret(sealed)):
+            continue
+        source = json.loads(plain)
+        try:
+            owner = fabric.review_session(request, response)
+            if owner != source["owner"]:
+                continue
+            review = fabric.review(source["object"], request, through=None, owner=owner)
+        except HTTPException as exc:
+            # Previously accessible evidence can become unreadable after
+            # key rotation or a missing revision. Keep other reviews available.
+            if exc.status_code not in (401, 403, 404, 409, 410):
+                raise
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Review status unavailable for the current reader", counter="record.review_unavailable")
+            continue
+        event["status"] = (f"{review['name']} · revision {source['revision']} · {source['status']} "
+                           f"→ now {review['status']} (revision {review['revision']})")
+    return trace
+
+
+@router.post("/record/missions/{mission_id}/reviews/{object_id}",
+             dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+def run_mission_review(object_id: str, request: Request, response: Response, m=Depends(_history_mission)):
+    """Run the current rule under the reviewer's live grants. Only an opaque run id enters the shared inquiry."""
+    from uuid import uuid4
+
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.record import inquiry as I
+    from pramanyx.routers import fabric
+    from pramanyx.secretvault import encrypt_secret
+    owner = fabric.review_session(request, response)
+    review = fabric.review(object_id, request, through=None, owner=owner)
+    if not review["rule"]:
+        raise HTTPException(422, "Set a review rule in Catalog first.")
+    sources = {e["source"]["conn_id"] for e in review["timeline"] if e.get("source", {}).get("conn_id")}
+    if m.scope.connections and not sources.issubset(m.scope.connections):
+        raise HTTPException(403, "Review uses connections outside this mission.")
+    conn = next(iter(m.scope.connections), "")
+    sealed = encrypt_secret(json.dumps(dict(object=object_id, owner=owner, revision=review["revision"],
+                                          status=review["status"])))
+    rid = "review-" + Ledger.default().artifact_write("mission_review", f"mission_review:{uuid4().hex}",
+        {"sealed": sealed}, conn_id=conn or None, lineage=[("mission", m.id, "")])
+    subject = "review-" + fabric.source_digest([owner, object_id, m.key])[:24]
+    q = I.open_inquiry(question="Does the business review rule hold?", connection_id=conn,
+                       subject=subject, opened_by=f"mission:{m.id}", mission=m.key, run_id=rid)
+    q.extra["pending_runs"] = [r for r in q.extra.get("pending_runs", []) if r != rid]
+    q.runs.append(I.RunNote(run=rid, verdict="withheld", why="Private review. Open mission history to check access.",
+                            at=_dt.datetime.now(_dt.timezone.utc).isoformat()))
+    return {"id": I._book(q).id, "run": rid}
+
+
+@router.post("/record/missions/{mission_id}/inquiries/{inquiry_id}")
+def link_mission_inquiry(inquiry_id: str, m=Depends(_history_mission), principal=Depends(get_principal)):
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.org.context import current_org_id
+    from pramanyx.record import inquiry as I
+    art = Ledger.default().artifact_by_id(inquiry_id)
+    if not art or art["org_id"] != current_org_id() or art["kind"] != I.KIND or art["superseded_by"]:
+        raise HTTPException(404, "Refresh and choose a current inquiry.")
+    q = _inquiry_or_404(inquiry_id)
+    if m.scope.connections and q.connection_id not in m.scope.connections:
+        raise HTTPException(404, "Inquiry outside mission scope.")
+    if q.extra.get("mission") or q.opened_by.startswith("mission:"):
+        raise HTTPException(409, "This inquiry already belongs to a mission.")
+    who = _who(principal)
+    if not who:
+        raise HTTPException(403, "A person must link the inquiry.")
+    q.extra.update(mission=m.key, linked_by=who)
+    return {"id": I._book(q, lineage=[("mission", m.id, who)]).id}
 
 
 @router.post("/record/missions/{mission_id}/state")
@@ -1632,3 +1748,42 @@ def book_record_outcome(decision_id: str, req: OutcomeIn, principal=Depends(get_
         raise HTTPException(status_code=422, detail=str(exc))
     latest = D.latest_decision(d.source)
     return {"outcome_id": oid, "decision": _decision_view(latest) if latest else None}
+
+
+def _mission_discussion(request: Request, m=Depends(_history_mission)):
+    from pramanyx.evals.benchmark_history import access
+    return MR.Review(m, access(request).scope, _gate())
+
+
+@router.get("/record/missions/{mission_id}/discussion")
+def mission_discussion(review=Depends(_mission_discussion)):
+    return review.view()
+
+
+@router.post("/record/missions/{mission_id}/discussion", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
+def update_mission_discussion(body: MR.MissionPost | MR.MissionStatus | MR.DecisionLimits | MR.DecisionUsage,
+                              review=Depends(_mission_discussion)):
+    review.save(body)
+    return {"saved": True}
+
+
+def _mission_trials(request: Request, review=Depends(_mission_discussion),
+                    _read=gate_permission(Permission.RESOURCE_READ),
+                    _run=gate_permission(Permission.ANALYSIS_RUN)):
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.workspace.context import current_workspace_id
+    if "catalog" not in allowed_tools(request, current_workspace_id()):
+        raise HTTPException(403, "Catalog access is required for shipment evidence.")
+    return T.Trials(review, get_principal(request))
+
+
+@router.get("/record/missions/{mission_id}/trials")
+def mission_trials(trials=Depends(_mission_trials)):
+    return trials.view()
+
+
+@router.post("/record/missions/{mission_id}/trials", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
+def update_mission_trials(body: T.Forecast | T.Register | T.Advance, trials=Depends(_mission_trials),
+                          _ticket=Depends(reserve)):
+    trials.save(body)
+    return trials.view()

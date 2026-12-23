@@ -32,6 +32,19 @@ export async function readAreas(connectionId: string, schema?: string): Promise<
   return (await res.json()) as AreasRead;
 }
 
+/** Create one area. Never send the panel's snapshot back as the organisation's complete list. */
+export async function createArea(connectionId: string, area: AreaDeclaration & {
+  name: string; description?: string; icon?: string;
+}, schema?: string): Promise<string> {
+  const res = await fetch(`${getApiBase()}/areas/${encodeURIComponent(connectionId)}${q(schema)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(area),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(fastApiError(out, `Creating the domain failed (${res.status})`));
+  if (out?.id !== area.id) throw new Error("The server did not confirm the new domain. Refresh before trying again.");
+  return out.id;
+}
+
 /** What the organisation has declared, from what it reads back: every area it named, owned or placed under another. */
 export function declarationsOf(areas: BusinessArea[]): AreaDeclaration[] {
   return areas

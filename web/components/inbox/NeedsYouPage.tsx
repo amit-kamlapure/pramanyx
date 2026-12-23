@@ -51,6 +51,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { WAITING_CHANGED_EVENT, setItemAside } from "@/lib/record";
 
+const FabricDecision = dynamic(() => import("../catalog/Fabric").then(m => m.FabricDecision), { ssr: false });
 const OntologyQueue = dynamic(() => import("./OntologyQueue").then(m => m.OntologyQueue),
   { ssr: false, loading: () => <Loading what="ontology proposals" /> });
 
@@ -122,6 +123,20 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane, connections,
     return () => { live = false; };
   }, [workspaceId, tick, readVersion]);
 
+  useEffect(() => {
+    const channels = typeof BroadcastChannel === "undefined" ? [] :
+      ["fabric-updated", "fabric-access"].map(name => new BroadcastChannel(name));
+    channels.forEach(c=>{ c.onmessage = reload; });
+    const check = () => { if (!document.hidden) reload(); };
+    const timer = window.setInterval(check, 30000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      channels.forEach(c=>c.close());
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",check);
+    };
+  }, [reload]);
+
   /** Mark rows read here at once, and for the person on the server; the rail's count follows. */
   const read = useCallback((keys: string[], isRead = true) => {
     setView((v) => (v ? {
@@ -162,7 +177,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane, connections,
     { id: "review", title: review.title, unread: allows("ontology") ? review.mine_unread : null, count: allows("ontology") ? review.count : null },
   ];
   // The approval filter projects To decide. Its rows retain the original read keys and approval cards.
-  const approvals = decide.rows.filter(r => r.source === STAGED_CHANGE || r.source === "automation_approval");
+  const approvals = decide.rows.filter(r => r.source === "fabric_review" || r.source === STAGED_CHANGE || r.source === "automation_approval");
   const openWaiting = (r: WaitingRow) => {
     inspector.inspect(waitingSubject(r, { onOpenRun, done }));
     if (!r.read) read([r.key]);
@@ -431,6 +446,8 @@ function WaitingPage({ r, onOpenRun, done }: {
         ["Severity", r.severity ?? ""],
         ["Metric", r.metric ?? ""],
       ]} />
+      {r.source === "fabric_review" && <FabricDecision key={r.key} id={r.id} evidence={r.resolve.evidence}
+        done={message=>done(`${r.source}:${r.id}`,message)} />}
       {proposal && (
         <ProposalCardById proposalId={proposal} actor={approverName("inbox")}
           onResolved={(status, message) => (status === "ok" ? done(`${r.source}:${r.id}`, message || "Done") : toast.error(message))} />

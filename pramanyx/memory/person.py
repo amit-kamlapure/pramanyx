@@ -109,15 +109,21 @@ class LedgerMemory:
 
     def preferences(self, who: str, org: str) -> Preferences:
         from pramanyx.semantic.ambiguity_ledger import READ_INTO_EACH_QUESTION
-        mine = self.list(who, "")       # as the question's context always read them: the person's, in any org
+        mine = self.list(who, org)
+        if org == "default":  # pre-tenant records belong only to the install's original org
+            mine = sorted(mine + self.list(who, ""), key=lambda m: m.at, reverse=True)
         left = len(mine) - READ_INTO_EACH_QUESTION
         return Preferences([m.text for m in mine[:READ_INTO_EACH_QUESTION]], "the platform's memory",
                            (f"{left} older memor{'y' if left == 1 else 'ies'} of theirs not read into this question: "
                             "only the newest are.") if left > 0 else "")
 
     def recall(self, who: str, about: str, org: str, *, k: int = 5) -> list[Memory]:
-        # The platform's memory has no ranked recall: every live memory (the newest 20) is read into every question.
-        return self.list(who, org)
+        # Build a disposable lexical index from live rows only. No copies survive
+        # erasure and a withdrawn version can never supply a search hit.
+        from pramanyx.semantic.lexical import bm25_scores
+        live = self.list(who, org)
+        scores = bm25_scores(about, [m.text for m in live])
+        return [m for score, m in sorted(zip(scores, live), key=lambda pair: -pair[0]) if score > 0][:k]
 
 
 # ── Hindsight ──────────────────────────────────────────────────────────────────────────────────────────────────────

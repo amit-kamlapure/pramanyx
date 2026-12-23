@@ -37,19 +37,19 @@ export function makeProfile(): Profile {
     perspective:"", focus:[], onboarding:"", subscriptions:[], users:[], groups:[], workspace:"", priority:0,
     is_default:false, revision:0};
 }
-const business = "home intelligence now inbox discover catalog documents conversations canvases dashboards schedules record agentic-ops";
+const business = "home intelligence now inbox discover ontology catalog documents conversations canvases dashboards schedules record agentic-ops";
 export const templates: Profile[] = [
   ["business","Business",business],
-  ["analyst","Analyst",business+" intel-hub builder spreadsheets semantic ontology declared-actions memory"],
-  ["operator","AI operations",business+" ai-factory evals declared-actions memory ontology semantic builder"],
-  ["admin","Administration",business+" intel-hub ai-factory evals spend security"],
+  ["analyst","Analyst",business+" workers intel-hub builder spreadsheets semantic declared-actions memory"],
+  ["operator","AI operations",business+" workers ai-factory evals declared-actions memory semantic builder"],
+  ["admin","Administration",business+" workers intel-hub ai-factory evals spend security"],
   ["all","All tools",catalog.map(s=>s.id).join(" ")],
 ].map(([id,name,keys])=>({...makeProfile(),id,name,sections:NAV_DESTINATIONS.map(d=>({
   label:d.id==="home"?"":d.label,items:d.sections.map(s=>s.id).filter(k=>keys.split(" ").includes(k)),
 })).filter(s=>s.items.length)}));
 
 type Access = {actor:string; org:string; workspace:string; selected:boolean; signedIn:boolean;
-  canAnalyze:boolean; canWrite:boolean; canConnect:boolean;
+  canDeclareDomains?:boolean; canAnalyze:boolean; canWrite:boolean; canConnect:boolean;
   profile:Profile; base:Profile; choices:{id:string;name:string}[]; canManage:boolean};
 type Experience = Access & {ready:boolean; managed:boolean; scope:string; error:string; refresh:()=>void;
   allows:(id:string)=>boolean; choose:(key:string)=>Promise<void>};

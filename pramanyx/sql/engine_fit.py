@@ -52,6 +52,16 @@ def _date_trunc(node: exp.Expression, dialect: str) -> exp.Expression:
     if not isinstance(node, (exp.TimestampTrunc, exp.DateTrunc)):
         return node
     grain = node.text("unit").upper()
+    if dialect == "sqlite":
+        # SQLGlot renders TIMESTAMP_TRUNC(value, MONTH), treating MONTH as a column.
+        # SQLite date modifiers also preserve NULL and Monday week boundaries.
+        if grain in {"YEAR", "MONTH", "DAY"}:
+            return _fn("DATE", node.this, exp.Literal.string("start of " + grain.lower()))
+        if grain == "WEEK":
+            return _fn("DATE", node.this, exp.Literal.string("-6 days"), exp.Literal.string("weekday 1"))
+        if grain in {"HOUR", "MINUTE"}:
+            fmt = "%Y-%m-%d %H:00:00" if grain == "HOUR" else "%Y-%m-%d %H:%M:00"
+            return _fn("STRFTIME", exp.Literal.string(fmt), node.this)
     if dialect == "oracle" and grain in _ORACLE_TRUNC:
         return _fn("TRUNC", node.this, exp.Literal.string(_ORACLE_TRUNC[grain]))
     if dialect == "tsql" and (grain in _TSQL_GRAINS or grain == "WEEK"):
@@ -131,7 +141,7 @@ def _varchar_with_length(node: exp.Expression) -> exp.Expression:
 _QUALIFY_REWRITTEN = frozenset({"tsql", "oracle", "mysql", "postgres"})
 _FILTER_REWRITTEN = frozenset({"tsql", "oracle", "mysql", "clickhouse"})
 #: The dialects `translate_for` is for. Every other engine takes sqlglot's rendering as it is.
-FITTED_DIALECTS = _QUALIFY_REWRITTEN | _FILTER_REWRITTEN
+FITTED_DIALECTS = _QUALIFY_REWRITTEN | _FILTER_REWRITTEN | {"sqlite"}
 
 
 def _is_zero(node: exp.Expression | None) -> bool:

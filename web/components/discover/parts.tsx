@@ -62,7 +62,7 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
   if (!access.item(item)) return null;
   const mark = markOf(item);
   const subject = askSubjectOf(item);
-  const ask = host ? (host.ask ? () => host.ask!(item) : null) : subject ? () => askAbout(subject) : null;
+  const ask = host && !host.platform ? (host.ask ? () => host.ask!(item) : null) : subject ? () => askAbout(subject) : null;
   const also = item.also_on?.length ? `also on ${item.also_on.join(", ")}` : "";
   const homes = item.workspaces?.length ? `in ${item.workspaces.join(", ")}` : "";
   const cite = item.citation;
@@ -72,8 +72,8 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
     cite.updated_at && formatTimestamp(cite.updated_at)].filter(Boolean).join(" · ") : "";
   return (
     <div className={cite ? "aug-discover-row has-citation" : "aug-discover-row"} data-testid="discover-row">
-      <a href={item.href} title={`${KIND_WORDS[item.kind][0]} · ${item.name}`}
-        onClick={e => inPlace(e, () => (onOpen ? onOpen(item) : host ? host.open(item.href) : openInApp(item.href)))}>
+      <a href={item.href} aria-current={host?.selected === item ? "true" : undefined} title={`${KIND_WORDS[item.kind][0]} · ${item.name}`}
+        onClick={e => inPlace(e, () => (onOpen ? onOpen(item) : host?.inspect ? host.inspect(item, areaName) : host ? host.open(item.href) : openInApp(item.href)))}>
         <span className="k" style={tone ? { color: tone } : undefined}><Icon name={KIND_ICON[item.kind]} size={15} /></span>
         <span className="main">
           <span className="n aug-fs-chrome">{item.name}</span>

@@ -10,9 +10,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from pramanyx.custom_agents import peers
 from pramanyx.kernel.agents import (
     charter_for_kind,
     effective_governance,
@@ -21,6 +22,8 @@ from pramanyx.kernel.agents import (
     set_governance,
 )
 from pramanyx.kernel.ledger import Ledger
+from pramanyx.rbac import Permission
+from pramanyx.rbac.deps import gate_permission
 from pramanyx.security.authz import connection_owner_guard
 
 logger = logging.getLogger(__name__)
@@ -866,3 +869,79 @@ def evaluate_user_agent(agent_id: str):
     if agent is None:
         raise HTTPException(status_code=404, detail="No such agent")
     return evaluate_agent(agent)
+
+
+# Private instances and workspace results share the agent's existing connection and profile checks.
+def _agent_reader(agent_id: str, connection_id: str, request: Request, response: Response):
+    from pramanyx.evals.benchmark_history import access
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.security.service_principals import headers_present
+    response.headers["Cache-Control"] = "private, no-store"
+    reader = access(request)
+    if is_agent_request(request) or headers_present(request) or "agentic-ops" not in allowed_tools(request, reader.scope[1]):
+        raise HTTPException(403, "Agents unavailable in this profile.")
+    agent = _release_subject(agent_id, connection_id)
+    if not agent.enabled:
+        raise HTTPException(409, "This agent is paused.")
+    return agent, reader
+
+
+def _instances(subject=Depends(_agent_reader)):
+    from pramanyx.custom_agents.instances import Instances
+    return Instances.open(*subject)
+
+
+@router.get("/agents/custom/{agent_id}/peer-review")
+def read_peer_review(subject=Depends(_agent_reader)):
+    return peers.Reviews(*subject).view()
+
+
+@router.post("/agents/custom/{agent_id}/peer-review",
+             dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+def change_peer_review(body: peers.Change, subject=Depends(_agent_reader)):
+    from pramanyx.ontology.edit_lock import exclusive
+    agent, reader = subject
+    with exclusive("answer-assurance", "registry"):
+        current = _release_subject(agent.id, agent.connection_id)
+        if not current.enabled:
+            raise HTTPException(409, "This agent is paused.")
+        return {"id": peers.Reviews(current, reader).change(body)}
+
+
+class InstanceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    revision: str
+
+
+class MetricSession(BaseModel):
+    metric: str = ""
+    revision: str = ""
+    note: str = Field(default="", max_length=500)
+
+
+@router.get("/agents/custom/{agent_id}/instances")
+def agent_instances(scope=Depends(_instances)):
+    return scope.view()
+
+
+@router.post("/agents/custom/{agent_id}/instances", status_code=201)
+def create_instance(body: InstanceCreate, scope=Depends(_instances)):
+    return {"id": scope.create(body.name, body.revision)}
+
+
+@router.post("/agents/custom/{agent_id}/instances/{instance_id}/sessions", status_code=201,
+             dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+def run_instance(instance_id: str, body: MetricSession, scope=Depends(_instances)):
+    return {"id": scope.run(instance_id, body.metric, body.revision, body.note)}
+
+
+@router.get("/agents/custom/{agent_id}/sessions/{session_id}/transcript")
+def instance_transcript(session_id: str, scope=Depends(_instances)):
+    return {"steps": scope.transcript(session_id)}
+
+
+@router.post("/agents/custom/{agent_id}/sessions/{session_id}/publish", status_code=201,
+             dependencies=[gate_permission(Permission.RESOURCE_EXPORT)])
+def publish_instance_result(session_id: str, scope=Depends(_instances)):
+    return {"id": scope.publish(session_id)}

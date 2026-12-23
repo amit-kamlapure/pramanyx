@@ -174,3 +174,35 @@ def test_registry_exposes_sqlite():
     conn = build_connector("sqlite", dsn=":memory:", connection_id="t")
     assert isinstance(conn, SQLiteConnection)
     conn.close()
+
+
+def test_explorer_profiles_sqlite_after_visibility_filter(tmp_path, monkeypatch):
+    from pramanyx.explorer.agent import SchemaExplorer
+    from pramanyx.ontology import visibility
+
+    conn = SQLiteConnection(_make_db(tmp_path), connection_id="fresh-shop")
+    try:
+        monkeypatch.setattr(visibility, "is_table_off", lambda cid, schema, table: table == "customers")
+        scout = SchemaExplorer("fresh-shop", conn)
+        tables, columns, _ = scout._load_profiler_data()
+        assert set(tables) == {"orders"}
+        assert "amount" in columns["orders"]
+        assert scout._turned_off == 1
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("grain,expected", [
+    ("year", "2024-01-01"), ("month", "2024-03-01"), ("week", "2024-02-26"),
+    ("day", "2024-03-03"), ("hour", "2024-03-03 14:00:00"), ("minute", "2024-03-03 14:35:00"),
+])
+def test_profile_chart_buckets_bind_and_execute(tmp_path, grain, expected):
+    db = open_connection("sqlite", _make_db(tmp_path), connection_id="chart")
+    try:
+        sql = f"SELECT date_trunc('{grain}', '2024-03-03 14:35:41') AS bucket"
+        assert db.dry_run(sql)[0]
+        result = db.execute("chart", sql, sql_dialect="duckdb")
+        assert not result.error
+        assert result.rows == [[expected]]
+    finally:
+        db.close()

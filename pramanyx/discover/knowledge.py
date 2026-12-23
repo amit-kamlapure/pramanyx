@@ -97,7 +97,8 @@ def passages(items: list[Item], words: list[str], said: list[str]) -> dict[str, 
     from pramanyx.semantic.lexical import bm25_scores
     from pramanyx.semantic.vector_store import scroll_points
 
-    allowed = {i.id: i.updated_at for i in items if i.kind == "document" and not is_generated(i.id)
+    allowed = {i.id: i.updated_at for i in items if i.kind == "document" and not i.detail.get("page_id")
+               and not is_generated(i.id)
                and (i.certification or {}).get("status") != "deprecated"}
     if not allowed or not words:
         return {}

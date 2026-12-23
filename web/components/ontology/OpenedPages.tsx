@@ -12,6 +12,7 @@
  * Inside the app a page opens in the shell's one side panel (`shell/Inspector`); outside it — a test, a Data Canvas —
  * the Areas keep a panel of their own, drawn the same way.
  */
+import dynamic from "next/dynamic";
 import { useState, type ReactNode } from "react";
 
 import { Chip, MUTED, ROW } from "@/components/clarity/kit";
@@ -111,7 +112,7 @@ function AreaChips({ ids, ctx }: { ids: string[]; ctx: OpenedContext }) {
   return (
     <Pills of={found.map((id) => {
       const a = ctx.areas.find((x) => x.id === id);
-      return <Pill key={id} icon={areaIcon(a?.icon)} tone={areaTone(id)}>{a?.name ?? id}</Pill>;
+      return <Pill key={id} icon={areaIcon(a?.icon)} tone={areaTone(id)}>{a?.name ?? (id === "other" ? "Unassigned" : id)}</Pill>;
     })} />
   );
 }
@@ -183,6 +184,7 @@ function EntityPage({ o }: { o: Extract<Opened, { what: "entity" }> }) {
   );
 }
 
+const PanelPage = dynamic(() => import("../pages/PanelPage").then(m => m.PanelPage), {ssr:false, loading: () => <span role="status">Loading…</span>});
 const listed = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
 
 /** Any other thing an Area holds — a metric, a table, a dashboard, a Data Canvas, a document — as a page: what it is,
@@ -190,6 +192,9 @@ const listed = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filte
 function ItemPage({ item, ctx }: { item: DiscoverItem; ctx: OpenedContext }) {
   const mark = markOf(item);
   const d = (item.detail ?? {}) as Record<string, unknown>;
+  if (item.kind === "document" && typeof d.page_id === "string") {
+    return <PanelPage key={item.connection_id + ":" + d.page_id} connection={item.connection_id} id={d.page_id} />;
+  }
   const said = new Set(["formula", "dimensions", "tables", "unit", "rows", "schema", "dated_by", "measurable", "right"]);
   const rest = Object.entries(d).filter(([k, v]) => !said.has(k) && (typeof v === "string" || typeof v === "number") && String(v).trim() !== "");
   return (
@@ -301,12 +306,13 @@ export function subjectOf(o: Opened, ctx: OpenedContext): InspectorSubject {
 
 /** The Areas' own side panel, outside the app (a test, a Data Canvas) — drawn as the shell's is: a tab for each thing
  *  open, its glyph, its name and ×, and the page in front under them. */
-export function OpenPanel({ open, active, onActive, onClose, ctx }: {
+export function OpenPanel({ open, active, onActive, onClose, ctx, fill = false }: {
+  fill?: boolean;
   open: Opened[]; active: string | null; onActive: (key: string) => void; onClose: (key: string) => void; ctx: OpenedContext;
 }) {
   const shown = open.find((o) => o.key === active) ?? open[open.length - 1];
   return (
-    <aside aria-label="What is open" data-testid="atlas-open-panel" className="aug-inspector" style={{ flex: "1 1 380px", maxWidth: 560,
+    <aside aria-label="What is open" data-testid="atlas-open-panel" className="aug-inspector" style={{ flex: "1 1 380px", maxWidth: fill ? "100%" : 560,
       minWidth: 0, maxHeight: "100%" }}>
       <div style={SIDE.bar}>
         <div role="tablist" aria-label="Open things" style={SIDE.open}>

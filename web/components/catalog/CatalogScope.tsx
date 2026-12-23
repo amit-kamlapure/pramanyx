@@ -173,7 +173,7 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
             <SchemaShape connectionId={connId} schemaTables={schema.tables.map(t => t.name)} />
           </div>
         )
-        : tab === "diagram" && diagramSchema ? <SchemaDiagram connId={connId} schema={diagramSchema} />
+        : tab === "diagram" && diagramSchema ? <SchemaDiagram connId={connId} schema={diagramSchema} engine={entry.conn_type} />
         : (
           <Page testId={`catalog-scope-${tab}`}>
             {unavailable && (tab === "overview" || tab === "tables") && (
@@ -442,8 +442,10 @@ function TablesTab({ summary, schemas, onOpen, onOpenSchema, connId }: {
 
 /** The schema's tables and their joins, from the one rich-schema read the catalog shares. The rich schema names tables
  *  fully qualified while the tree lists bare names, so they are matched on the bare name within this schema. */
-function SchemaDiagram({ connId, schema }: { connId: string; schema: CatalogSchemaInfo }) {
-  const { schema: full, loading, error } = useRichSchema(connId);
+function SchemaDiagram({ connId, schema, engine }: { connId: string; schema: CatalogSchemaInfo; engine: string }) {
+  // The default catalog response may contain only the connection’s first schema.
+  const scopedRead = ["duckdb", "postgres", "bigquery", "local_upload"].includes(engine);
+  const { schema: full, loading, error } = useRichSchema(connId, scopedRead ? schema.name : undefined);
   const scoped = useMemo<RichSchema | null>(() => {
     if (!full) return null;
     const allowed = new Set(schema.tables.map(t => bare(t.name)));

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from pramanyx.db.admission import reserve
 from pramanyx.licensing import Capability, gate
+from pramanyx.orgsettings.models import AreaDeclaration
 
 logger = logging.getLogger(__name__)
 
@@ -323,20 +324,46 @@ def _persons_own(request, what: str) -> None:
 CURATED_ON_ITS_PAGE = ("description", "featured", "icon")
 
 
+def _area_admin(request: Request) -> None:
+    from pramanyx.rbac.permissions import Permission
+    from pramanyx.rbac.resolver import has_permission
+    _persons_own(request, "declaring the areas of the business")
+    if not has_permission(getattr(request.state, "principal", None), Permission.ADMIN_MANAGE_ORG):
+        raise HTTPException(status_code=403, detail="only a curator — whoever administers the organisation — declares its areas")
+
+
+@router.post("/areas/{conn_id}", status_code=201)
+def post_area(conn_id: str, body: AreaDeclaration, request: Request, schema: Optional[str] = None) -> dict[str, str]:
+    """Create one business area without replacing any organisation or package declaration."""
+    from pramanyx.security.authz import acting_person
+    from pramanyx.semantic.areas import AreaExists, create_area, install_names
+    from pramanyx.semantic.metric_map import map_for
+    _area_admin(request)
+    here = map_for(conn_id, schema or _declared_schema(conn_id)).areas
+    known = set(install_names()) | {a.id for a in here if not a.generic}
+    try:
+        return {"id": create_area(body, by=acting_person(getattr(request.state, "principal", None)), known=known)}
+    except AreaExists as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.put("/areas/{conn_id}")
 def put_areas(conn_id: str, body: AreasIn, request: Request, schema: Optional[str] = None):
     """A curator declares the organisation's areas — new ones, and owners and places for the industry's own — whole,
     as the Settings page saves the organisation's priorities. Refused with every problem said: a parent that is no area,
     a cycle, more than five levels."""
-    from pramanyx.orgsettings.models import AreaDeclaration
+    from pramanyx.semantic.areas import declaration_write
+    _area_admin(request)
+    with declaration_write():
+        return _replace_areas(conn_id, body, schema)
+
+
+def _replace_areas(conn_id: str, body: AreasIn, schema: Optional[str]):
     from pramanyx.orgsettings.store import load_org_settings, save_org_settings
-    from pramanyx.rbac.permissions import Permission
-    from pramanyx.rbac.resolver import has_permission
     from pramanyx.semantic.areas import areas_for, check_declarations
     from pramanyx.semantic.metric_map import map_for
-    _persons_own(request, "declaring the areas of the business")
-    if not has_permission(getattr(request.state, "principal", None), Permission.ADMIN_MANAGE_ORG):
-        raise HTTPException(status_code=403, detail="only a curator — whoever administers the organisation — declares its areas")
     stored = {d.id: d for d in load_org_settings().areas}
     try:
         # A row that does not say an Area's description, what it puts first or its icon keeps what its curators chose on

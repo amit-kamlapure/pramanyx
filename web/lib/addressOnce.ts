@@ -85,6 +85,11 @@ export function openInApp(href: string): void {
   if (typeof window === "undefined") return;
   const u = new URL(href, window.location.origin);
   const tab = u.searchParams.get("tab");
+  // Standalone Coworker has no shell tab listener. Leave the conversation intact.
+  if (window.location.pathname.replace(/\/$/, "") === "/coworker" && u.origin === window.location.origin) {
+    window.open(u.href, "_blank", "noopener,noreferrer");
+    return;
+  }
   if (u.origin !== window.location.origin || u.pathname !== "/" || !tab) {
     window.location.assign(u.toString());
     return;

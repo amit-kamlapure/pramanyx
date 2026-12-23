@@ -15,6 +15,12 @@ import { PageChromeProvider } from "@/components/shell/PageChrome";
 import { act, fireEvent, render, screen, within } from "@/lib/testing";
 import { setActiveWorkspace } from "@/lib/workspace";
 
+vi.mock("@/lib/profiles", async (original) => {
+  const profiles = await original<typeof import("@/lib/profiles")>();
+  const experience = { ready: true, profile: profiles.makeProfile(), allows: () => true };
+  return { ...profiles, useExperience: () => experience };
+});
+
 const area = (id: string, name: string, answers: number, extra: Partial<AtlasArea> = {}): AtlasArea => ({
   id, name, question: `${name}?`, icon: "cart", parent: "", business_owners: [], technical_owners: [], source: "package",
   connections: ["c1"], counts: { metric: 2, table: 3 }, total: 5, answers, review: { gap: 2, candidate: 1, conflict: 0 },
@@ -37,7 +43,7 @@ afterEach(() => { vi.unstubAllGlobals(); forgetDiscoverReads(); });
 
 const item = (kind: DiscoverItem["kind"], id: string, name: string, extra: Partial<DiscoverItem> = {}): DiscoverItem => ({
   kind, id, name, line: "", connection_id: "c1", connection_name: "theLook", area: "orders_sales", area_how: "read from its tables",
-  owner: "", updated_at: "", state: "", certification: null, href: `/x/${id}`, detail: {}, use: null, ...extra,
+  owner: "", updated_at: "", state: "", certification: null, href: kind === "table" ? `/?tab=catalog&conn=c1&table=${id.slice(3)}` : `/?tab=semantic&conn=c1&metric=${id.slice(3)}`, detail: {}, use: null, ...extra,
 });
 
 const PAGE: DiscoverAreaPage = {
@@ -130,7 +136,7 @@ describe("the Atlas, by Area", () => {
     const quiet = screen.getByTestId("atlas-quiet");
     expect(quiet).toHaveTextContent("1 empty area");
     fireEvent.click(quiet);
-    expect(await screen.findByText("Promotions")).toBeVisible();
+    expect(within(await screen.findByLabelText("Empty areas")).getByText("Promotions")).toBeVisible();
     expect(urls[0]).toContain("/discover/atlas");
   });
 
@@ -214,6 +220,106 @@ describe("the Atlas, by Area", () => {
     expect(urls.find((u) => u.includes("/discover/areas/orders_sales"))).toContain("by_use=true");
   });
 
+  it("previews dotted areas without declaring them and follows an explicit request from Browse", async () => {
+    serve();
+    const onBrowse = vi.fn();
+    const ui = render(<AreaMap inlineInspector onBrowse={onBrowse} />);
+    fireEvent.click(await screen.findByTestId("atlas-bubble-suggested"));
+    expect(screen.getByTestId("area-inspector")).toHaveTextContent("Commerce");
+    expect(screen.getByTestId("atlas-bubble-suggested").style.borderStyle).toBe("dotted");
+    ui.rerender(<AreaMap inlineInspector target={{ id: "orders_sales" }} onBrowse={onBrowse} />);
+    expect(await screen.findByTestId("atlas-fan-centre")).toHaveTextContent("Orders & sales");
+    fireEvent.click(screen.getByRole("link", { name: "Open in Browse" }));
+    expect(onBrowse).toHaveBeenCalledWith("orders_sales");
+  });
+
+  it("returns directly to all areas from a circle, expanded asset or proposal", async () => {
+    serve();
+    render(<AreaMap inlineInspector />);
+    const all = () => screen.getByRole("button", { name: "All areas" });
+    fireEvent.click(await screen.findByTestId("atlas-bubble-orders_sales"));
+    fireEvent.click(all());
+    expect(screen.getByTestId("atlas-bubble-returns")).toBeVisible();
+    fireEvent.click(screen.getByTestId("atlas-bubble-orders_sales"));
+    fireEvent.click(await screen.findByTestId("atlas-fan-metric"));
+    openRow((await findListed())[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Expand details" }));
+    fireEvent.click(all());
+    expect(screen.getByTestId("atlas-bubble-orders_sales")).toBeVisible();
+    expect(screen.queryByTestId("atlas-open-panel")).toBeNull();
+    expect(screen.queryByTestId("atlas-kind-list")).toBeNull();
+    fireEvent.click(screen.getByTestId("atlas-bubble-suggested"));
+    fireEvent.click(all());
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("atlas-all-areas")).toBeNull();
+  });
+
+  it("keeps the graph and list in place while Coworker opens and returns from an asset", async () => {
+    serve();
+    render(<AreaMap inlineInspector connectionId="c1" />);
+    fireEvent.click(await screen.findByTestId("atlas-bubble-orders_sales"));
+    expect(screen.queryByTestId("atlas-open-panel")).toBeNull();
+    const metrics = await screen.findByTestId("atlas-fan-metric");
+    fireEvent.click(metrics);
+    const row = (await findListed())[0];
+    openRow(row);
+    expect(screen.getByTestId("atlas-open-item")).toHaveTextContent("Revenue");
+    expect(metrics).toHaveAttribute("aria-pressed", "true");
+    expect(row).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back to 2 metrics" }));
+    expect(row).toBeVisible();
+    expect(screen.queryByTestId("atlas-open-panel")).toBeNull();
+  });
+
+  it("ignores a slow response when the reader has already opened another area", async () => {
+    const urls = serve();
+    const fetched = vi.mocked(fetch);
+    const answer = fetched.getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    fetched.mockImplementation(async (url, init) => {
+      if (String(url).includes("/discover/areas/orders_sales")) {
+        urls.push(String(url));
+        await pending;
+        return new Response(JSON.stringify({ ...PAGE, kinds: [] }));
+      }
+      return answer(url, init);
+    });
+    render(<AreaMap inlineInspector />);
+    fireEvent.click(await screen.findByTestId("atlas-bubble-orders_sales"));
+    await vi.waitFor(() => expect(urls.some(u => u.includes("/discover/areas/orders_sales"))).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Ontology" }));
+    fireEvent.click(screen.getByTestId("atlas-bubble-returns"));
+    expect(await screen.findByTestId("atlas-fan-metric")).toBeVisible();
+    await act(async () => { release(); await pending; });
+    expect(screen.getByTestId("atlas-fan-centre")).toHaveTextContent("Returns");
+    expect(screen.getByTestId("atlas-fan-metric")).toHaveTextContent("2 metrics");
+  });
+
+  it("scopes search to the selected branch and resets it when switching branches", async () => {
+    const urls = serve();
+    render(<AreaMap inlineInspector />);
+    fireEvent.click(await screen.findByTestId("atlas-bubble-orders_sales"));
+    fireEvent.click(await screen.findByTestId("atlas-fan-metric"));
+    fireEvent.click(screen.getByRole("button", { name: "Search metrics" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search metrics" }), { target: { value: "Revenue" } });
+    await vi.waitFor(() => expect(screen.getByTestId("atlas-search")).toHaveTextContent("Revenue"));
+    const search = new URL(urls.find(u => u.includes("/discover/search"))!, "https://test").searchParams;
+    expect(search.get("kind")).toBe("metric");
+    expect(search.get("area")).toBe("orders_sales");
+    fireEvent.click(screen.getByTestId("atlas-fan-table"));
+    expect(screen.queryByTestId("atlas-search")).toBeNull();
+    expect(screen.getByRole("button", { name: "Search tables" })).toBeVisible();
+  });
+
+  it("opens unassigned assets when the workspace has no named areas", async () => {
+    serve({ ...ATLAS, areas: [], suggested: [], quiet: [] });
+    render(<AreaMap inlineInspector />);
+    fireEvent.click(await screen.findByTestId("atlas-bubble-other"));
+    expect(await screen.findByTestId("atlas-fan-centre")).toHaveTextContent("Unassigned");
+    expect(screen.getByTestId("atlas-fan-table")).toHaveTextContent("1 table");
+  });
+
   it("a count opens that kind's list, the most used first with its state, connection and use", async () => {
     serve();
     render(<AreaMap />);
@@ -294,7 +400,7 @@ describe("the Atlas, by Area", () => {
     render(<AreaMap />);
     fireEvent.click(await screen.findByRole("button", { name: "Search every Area" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search every Area" }), { target: { value: "revenue" } });
-    await vi.waitFor(() => expect(screen.getByTestId("atlas-search")).toHaveTextContent("1 found in every Area"));
+    await vi.waitFor(() => expect(screen.getByTestId("atlas-search")).toHaveTextContent("1 shown in every Area"));
     openRow(listed()[0]);
     expect(screen.getByTestId("atlas-open-item")).toHaveTextContent("Revenue");
     fireEvent.click(screen.getByRole("button", { name: "Stop searching" }));

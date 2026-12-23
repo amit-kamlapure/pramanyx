@@ -23,7 +23,7 @@ export interface Atlas {
   connections: { id: string; name: string }[];
   areas: AtlasArea[];
   everything_else: AtlasArea;
-  quiet: { id: string; name: string; question: string }[];
+  quiet: { id: string; name: string; question: string; parent?: string }[];
   suggested: SuggestedInView[];
   figures: { answers: number; previous: number; governed: number; in_an_area: number; window_days: number; given_since: string };
   contacts: { named: number; of: number };
@@ -180,13 +180,13 @@ export function reviewFilters(bySource: Record<string, number>): { word: string;
     .sort((a, b) => (order.indexOf(a.word) + 1 || 99) - (order.indexOf(b.word) + 1 || 99));
 }
 
-/** An Area's fan: each kind with a count, in the plan's order — a kind it holds none of is not drawn. */
-export function fanOf(page: Pick<DiscoverAreaPage, "kinds">, learned: number | null): Fan[] {
+/** An Area's fan: each kind with a count, in the plan's order — editors can also open empty collections to add the first asset. */
+export function fanOf(page: Pick<DiscoverAreaPage, "kinds">, learned: number | null, empty: DiscoverKind[] = []): Fan[] {
   const counts = new Map<FanKind, number>(page.kinds.map((k) => [k.kind, k.count]));
   const certified = page.kinds.reduce((n, k) => n + k.items.filter((i) => i.certification?.status === "certified").length, 0);
   if (certified) counts.set("certified", certified);
   if (learned) counts.set("learned", learned);
-  return FAN_ORDER.filter((k) => (counts.get(k) ?? 0) > 0).map((k) => {
+  return FAN_ORDER.filter((k) => (counts.get(k) ?? 0) > 0 || empty.some(e => e === k)).map((k) => {
     const n = counts.get(k) ?? 0;
     const words = k === "learned" ? "learned" : k === "certified" ? "certified"
       : KIND_WORDS[k][n === 1 ? 0 : 1];
@@ -232,10 +232,10 @@ export function oneSided(w: number, h: number, a: { parent: boolean; siblings: n
     }));
     chosen = siblings[Math.min(Math.max(0, a.chosenAt), n - 1)];
   } else {
-    chosen = { x: w * 0.26, y: mid, r: Math.max(64, Math.min(h * 0.2, 110)) };
+    chosen = { x: w * 0.215, y: mid, r: Math.max(64, Math.min(w * 0.175, h * 0.2, 110)) };
   }
   // what it holds, then its sub-Areas: one column to its right, centred on it, kept inside the canvas
-  const left = chosen.x + chosen.r + 72;
+  const left = Math.min(chosen.x + chosen.r + 72, w - CHIP_W - 18);
   const chipsH = a.chips ? a.chips * (CHIP_H + CHIP_GAP) - CHIP_GAP : 0;
   const subsH = a.subs ? a.subs * (2 * SUB_R + CHIP_GAP) + (a.chips ? CHIP_GAP * 2 : 0) : 0;
   const top = Math.max(16, Math.min(h - 16 - chipsH - subsH, chosen.y - (chipsH + subsH) / 2));

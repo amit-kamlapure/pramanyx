@@ -10,18 +10,8 @@ import { useExperience } from "@/lib/profiles";
 import { tabHidden } from "@/lib/whenShown";
 
 /**
- * The nine dots: the way from the app to the coworker, and the place a person learns there is one.
- *
- * The coworker is a second page of the platform — a chat that works a question through — served beside the app by
- * its own process. The dots are drawn only while one is running: the API is told so by the coworker itself and
- * forgets it two minutes after the last time, so this never offers a way in that leads nowhere. No coworker, no
- * dots, and the top bar is as it was.
- *
- * What is carried across, so the person arrives where they were: the connection in the top bar, light or dark,
- * and this page's own address as the way back. They ride in the address's fragment — the coworker drops a query
- * string on arrival, and a fragment is never sent to a server. The coworker's access rides there too, and so does
- * the person: a short-lived delegation the API mints for whoever is signed in here (`security/delegation.py`), so
- * what the coworker does for them is recorded under them, and reads only what they may read.
+ * The workspace links to built-in Coworker. An optional desktop process advertises
+ * a separate entry point. Its short-lived delegation travels in the URL fragment.
  */
 export type Carried = { connectionId?: string; theme?: string; back?: string; delegation?: string;
   /** A conversation of the app's to carry on there (audit R10, "Continue in coworker"): its id. */
@@ -62,17 +52,21 @@ const tile: React.CSSProperties = {
   display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700,
 };
 
-type SwitcherProps = { connectionId?: string; theme?: string };
+type SwitcherProps = { connectionId?: string; theme?: string; current?: "platform" | "coworker" };
+
+export function platformHref(connectionId?: string) {
+  return connectionId ? "/?tab=home&conn=" + encodeURIComponent(connectionId) : "/";
+}
 
 export function AppSwitcher(props: SwitcherProps) {
   const { ready, allows, scope } = useExperience();
   if (!ready) return null;
-  const coworker = allows("conversations");
+  const coworker = allows("coworker");
   // Drop the previous delegation, open menu and pending launch when the context changes.
   return <Switcher key={JSON.stringify([scope, props.connectionId, coworker])} {...props} coworker={coworker} />;
 }
 
-function Switcher({ connectionId, theme, coworker }: SwitcherProps & { coworker: boolean }) {
+function Switcher({ connectionId, theme, coworker, current = "platform" }: SwitcherProps & { coworker: boolean }) {
   const [door, setDoor] = useState<CoworkerDoor | null>(null);
   const [open, setOpen] = useState(false);
   // The person, handed to the coworker. Asked for once, when the menu first opens: a page that never opens it mints
@@ -112,6 +106,7 @@ function Switcher({ connectionId, theme, coworker }: SwitcherProps & { coworker:
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
   }, [open]);
 
+  const inCoworker = current === "coworker";
   const context = connectionId ? "?conn="+encodeURIComponent(connectionId) : "";
   const hrefOf = (url: string) => coworkerHref(url, {
     connectionId, theme, delegation, back: typeof window === "undefined" ? undefined : window.location.href,
@@ -140,7 +135,7 @@ function Switcher({ connectionId, theme, coworker }: SwitcherProps & { coworker:
   };
   return (
     <div ref={host} style={{ position: "relative" }}>
-      <Button variant="ghost" size="icon-xs" aria-label="Switch to" title="Switch to" aria-expanded={open} data-testid="app-switcher"
+      <Button variant="ghost" size="icon-xs" aria-haspopup="menu" aria-label="Switch to" title="Switch to" aria-expanded={open} data-testid="app-switcher"
         // Drawn as the top bar's other controls are — a soft fill and full-strength ink, no outline (2026-11-20) — where
         // a bare grey glyph beside the avatar went unseen.
         style={{ width: 26, height: 26, borderRadius: "var(--r2)", background: "var(--bg-hover)", color: "var(--t1)" }}
@@ -157,32 +152,32 @@ function Switcher({ connectionId, theme, coworker }: SwitcherProps & { coworker:
       </Button>
       {open && (
         <div role="menu" aria-label="Switch to" style={{
-          position: "absolute", right: 0, top: 30, zIndex: 60, width: 300,
+          position: "absolute", right: 0, top: 30, zIndex: 60, width: "min(300px, 100vw - 70px)",
           background: "var(--bg-3)", border: "1px solid var(--b2)", borderRadius: "var(--r2)",
           boxShadow: "var(--shadow-sm)", padding: 8, display: "flex", flexDirection: "column", gap: 2,
         }}>
           <span className="aug-fs-xs" style={{ color: "var(--t3)", padding: "2px 9px 6px" }}>Switch to</span>
-          <div role="menuitem" aria-current="page" style={{ ...row, background: "var(--bg-2)" }}>
-            <span style={{ ...tile, background: "transparent", border: "none", color: "var(--t1)" }} aria-hidden><PramanyxMark size={22} /></span>
-            <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-              <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Pramanyx</span>
-
-            </span>
-          </div>
           {[
-            ...(coworker ? [["Coworker", "/coworker" + context]] : []),
-            ["Notebooks", "/notebooks" + context], ["Workers", "/workers"], ["Pramanyx Cloud", "/cloud"],
-          ].map(([label,path]) => (
-            <a key={path} role="menuitem" href={path} className="aug-switch-row aug-fs-sm" style={row}>
-              <span style={tile} aria-hidden>{label[0]}</span>{label}
-            </a>
-          ))}
+            { label: "Pramanyx", path: platformHref(connectionId), here: !inCoworker },
+            ...(coworker ? [{ label: "Coworker", path: "/coworker" + context, here: inCoworker }] : []),
+            { label: "Pramanyx Cloud", path: "/cloud", here: false },
+          ].map(({ label, path, here }) => {
+            const content = <>
+              <span style={label === "Pramanyx" ? { ...tile, background: "transparent", border: "none" } : tile} aria-hidden>
+                {label === "Pramanyx" ? <PramanyxMark size={22} /> : label[0]}
+              </span>
+              <span>{label}</span>
+            </>;
+            return here ?
+              <div key={label} role="menuitem" aria-current="page" className="aug-fs-sm"
+                style={{ ...row, background: "var(--bg-2)", fontWeight: 600 }}>{content}</div> :
+              <a key={label} role="menuitem" href={path} className="aug-switch-row aug-fs-sm" style={row}>{content}</a>;
+          })}
           {href ? (
             <a role="menuitem" href={href} className="aug-switch-row" style={row}>
               <span className="aug-fs-chrome" style={tile} aria-hidden>C</span>
               <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-                <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker</span>
-                <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Local desktop</span>
+                <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker Desktop</span>
               </span>
             </a>
           ) : door?.can_start ? (
@@ -191,7 +186,7 @@ function Switcher({ connectionId, theme, coworker }: SwitcherProps & { coworker:
               style={{ ...row, background: "transparent", border: "none", textAlign: "left", cursor: "pointer", font: "inherit" }}>
               <span className="aug-fs-chrome" style={tile} aria-hidden>C</span>
               <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-                <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker</span>
+                <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker Desktop</span>
                 <span className="aug-fs-xs" style={{ color: starting === "failed" ? "var(--amb4)" : "var(--t3)" }}>
                   {starting === "starting" ? "Starting your own coworker — a minute the first time…"
                     : starting === "failed" ? startNote

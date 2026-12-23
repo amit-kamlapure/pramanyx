@@ -94,6 +94,7 @@ def _resolve(request, workspace, db, choose=""):
             profile = base.customized(personal)
     return dict(base=base, profile=profile, choices=[{"id": k, "name": records[k]["published"].name} for k in ids],
                 canManage=Permission.ADMIN_MANAGE_PROFILES in perms,
+                canDeclareDomains=Permission.ADMIN_MANAGE_ORG in perms,
                 canAnalyze=Permission.ANALYSIS_RUN in perms,
                 canWrite=Permission.RESOURCE_WRITE in perms,
                 canConnect=Permission.CONNECTION_CREATE in perms,

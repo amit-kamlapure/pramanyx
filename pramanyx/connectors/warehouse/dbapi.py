@@ -108,6 +108,18 @@ class DbApiWarehouse(Connector):
         finally:
             self._close_cursor(cur)
 
+    def catalog_table_names(self):
+        """Use the driver's scoped metadata query, including on Oracle and other non-ANSI catalogs."""
+        cur = None
+        try:
+            self._before_statement()
+            cur = self._conn.cursor()
+            cur.execute(self._columns_sql())
+            names = dict.fromkeys(str(row[0]) for row in cur.fetchall())
+            return [(self._schema_name, name) for name in names]
+        finally:
+            self._close_cursor(cur)
+
     def get_schema(self) -> str:
         cur = None
         try:

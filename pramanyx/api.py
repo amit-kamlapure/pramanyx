@@ -960,6 +960,7 @@ async def _kernel_boot_recovery() -> None:
                     domain_intel_only=bool(payload.get("domain_intel_only")),
                     schema_name=schema,
                     structure_only=bool(payload.get("structure_only")),
+                    onboarding=bool(payload.get("onboarding")),
                     gaps_only=bool(payload.get("gaps_only")),
                     reason=str(payload.get("reason") or ""),
                     token_cap=payload.get("token_cap") if isinstance(payload.get("token_cap"), int) else None,
@@ -1275,6 +1276,9 @@ from pramanyx.routers import (
     connections,
     exploration,
     catalog,
+    fabric,
+    business_suites,
+    marketplace,
     ontology,
     objects,
     knowledge,
@@ -1319,6 +1323,7 @@ from pramanyx.routers import (
     automations,
     governance,
     discover,
+    pages,
     needs_you,
     access_requests as access_requests_router,
     obs as obs_router,
@@ -1344,10 +1349,14 @@ app.include_router(slackbots.router)
 app.include_router(integrations.router)
 app.include_router(exploration.router)
 app.include_router(catalog.router)
+app.include_router(fabric.router)
+app.include_router(business_suites.router)
+app.include_router(marketplace.router)
 app.include_router(ontology.router)
 app.include_router(objects.router)
 app.include_router(kinetic.router)
 app.include_router(knowledge.router)
+app.include_router(pages.router)
 app.include_router(metrics.router)
 app.include_router(actions.router)
 app.include_router(security.router)
@@ -1359,11 +1368,10 @@ app.include_router(schedules_router.router)
 from pramanyx.routers import invites as invites_router  # noqa: E402 — invite a colleague (audit R9)
 app.include_router(invites_router.router)
 app.include_router(access_requests_router.router)  # Ask for access — a refused canvas or sheet, its maker answers (C5)
-from pramanyx.routers import cloud, cloud_workers, notebooks  # noqa: E402
+from pramanyx.routers import cloud, cloud_workers  # noqa: E402
 
 app.include_router(cloud.router)
 app.include_router(cloud_workers.router)
-app.include_router(notebooks.router)
 app.include_router(admin.router)  # VA-10 — the cross-user view (metadata only, §6.4)
 from pramanyx.identity.scim import router as scim_router  # noqa: E402
 app.include_router(scim_router)

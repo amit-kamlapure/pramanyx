@@ -1,5 +1,8 @@
 # AI Factory — the environment, not the engine (a plan, 2026-11-25)
 
+For current priorities, see [Business Fabric and the first AI Factory trial](BUSINESS_FABRIC.md#first-ai-factory-trial).
+The original design follows.
+
 The user, 2026-11-24/25, after the Databricks AI Runtime study: *"But is it even the right direction for Pramanyx?"*,
 then *"There are way better RL companies out there.."*, and, on the answer below: *"Yes, write the plan"*.
 

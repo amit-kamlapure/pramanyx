@@ -192,43 +192,51 @@ def _progress(page, rows, cursor, batches):
         expect(_metric(page, key)).to_have_text(value, timeout=20000)
 
 
-def _notebook(page, name):
+def _query_editor(page, connection="Workspace", *, new=True):
+    from .analytics import _connection
+
     page.bring_to_front()
-    page.goto(urljoin(page.url, "/notebooks"), wait_until="domcontentloaded")
-    _pick(page, "Connection", "Workspace")
-    expect(_button(page, "New notebook")).to_be_enabled(timeout=15000)
-    _button(page, "New notebook").click()
-    _create_book(page, name)
-
-
-def _create_book(page, name):
-    _label(page, "Notebook name").fill(name)
-    _button(page, "Create").click()
-    expect(_label(page, "Notebook title")).to_have_value(name, timeout=15000)
-    expect(_text(page, "v1")).to_be_visible()
+    page.goto(urljoin(page.url, "/?tab=query"), wait_until="domcontentloaded")
+    _connection(page, connection)
+    if new:
+        _button(page, "New query").click()
+        expect(page.locator(".cm-content:visible")).to_be_visible()
 
 
 def _sql(page, query, expected):
     page.bring_to_front()
-    cell = page.get_by_role("region", name="SQL cell 1")
-    if _button(page, "Clear outputs").is_enabled():
-        _button(page, "Clear outputs").click()
-    _label(page, "Cell 1 source").fill(query)
-    _button(cell, "Run").click()
-    result = cell.get_by_role("table")
-    expect(result.or_(cell.get_by_role("alert"))).to_be_visible(timeout=20000)
-    if cell.get_by_role("alert").is_visible():
-        raise AssertionError(cell.get_by_role("alert").inner_text())
-    expect(result.get_by_role("cell")).to_have_text([str(x) for x in expected])
+    editor = page.locator(".cm-content:visible")
+    editor.click()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.insert_text(query)
+    page.get_by_test_id("sql-run").click()
+    rows = page.locator('div[data-index]:has(> [data-testid="grid-rownum"])')
+    cells = rows.locator(':scope > div:not([data-testid="grid-rownum"])')
+    expect(cells).to_have_text(
+        [f"{x:,}" if isinstance(x, int) else str(x) for x in expected], timeout=15000
+    )
 
 
-def _save(page):
-    _button(page, "Save revision").click()
-    expect(_text(page, "Saved")).to_be_visible(timeout=15000)
+def _save(page, name):
+    save = page.get_by_test_id("saved-save")
+    creating = save.get_attribute("title") == "Save the current query"
+    save.click()
+    if creating:
+        page.get_by_label("Save query as").fill(name)
+        _button(page, "Save").click()
+    expect(save).to_have_attribute("title", "Update this saved query")
+    expect(save).to_contain_text("Saved")
+
+
+def _open_saved(page, name, query, connection="Workspace"):
+    _query_editor(page, connection, new=False)
+    page.get_by_role("radio", name=re.compile("^Saved")).click()
+    page.get_by_test_id("query-start-saved").get_by_text(name, exact=True).click()
+    expect(page.locator(".cm-content:visible")).to_have_text(query)
 
 
 def _time_boundary(page, name):
-    _notebook(page, name)
+    _query_editor(page)
     # Compare local business cutoffs with a real UTC leap-day boundary. The two
     # repeated hours are separate instants, independent of the browser's locale.
     _sql(
@@ -246,7 +254,7 @@ def _time_boundary(page, name):
     FROM events""",
         [18, 7, 2, 1],
     )
-    _save(page)
+    _save(page, name)
     with _installation(page, clock=True) as (private, _):
         return _scheduled(private, name)
 
@@ -485,35 +493,14 @@ def _conflict(page, name):
     first = "SELECT 11 AS units UNION ALL SELECT 23"
     second = "SELECT 41 AS units"
     with _tab(page) as peer:
-        _notebook(page, name)
-        peer.bring_to_front()
-        peer.goto(page.url, wait_until="domcontentloaded")
-        expect(_label(peer, "Notebook title")).to_have_value(name, timeout=35000)
-        expect(_text(peer, "v1")).to_be_visible()
-        _label(peer, "Cell 1 source").fill(second)
-        page.bring_to_front()
+        _query_editor(page)
+        _query_editor(peer)
         _sql(page, first, [11, 23])
-        _label(page, "Cell 2 source").fill("print(sum(row[0] for row in rows))")
-        python = page.get_by_role("region", name="Python cell 2")
-        _button(python, "Run").click()
-        expect(python.locator("pre")).to_have_text("34", timeout=30000)
-        _save(page)
-        expect(_text(page, "v2")).to_be_visible()
-        # Library polling may signal the conflict before the second save.
-        peer.bring_to_front()
-        save = _button(peer, "Save revision")
-        copy = _button(peer, "Save private copy")
-        if save.is_enabled():
-            save.click()
-        expect(copy).to_be_visible(timeout=15000)
-        expect(_label(peer, "Cell 1 source")).to_have_value(second)
-        copy.click()
-        _create_book(peer, name + " B")
-        for tab, title, source in [(page, name, first), (peer, name + " B", second)]:
-            tab.bring_to_front()
-            tab.reload(wait_until="domcontentloaded")
-            expect(_label(tab, "Notebook title")).to_have_value(title, timeout=15000)
-            expect(_label(tab, "Cell 1 source")).to_have_value(source)
+        _sql(peer, second, [41])
+        _save(page, name)
+        _save(peer, name + " B")
+        _open_saved(page, name, first)
+        _open_saved(peer, name + " B", second)
 
         _pipeline(page, name)
         peer.bring_to_front()
@@ -539,7 +526,7 @@ def _conflict(page, name):
         _recheck(page, 2)
         _recheck(page, 2)
     return "pass", (
-        "Two tabs, one operator. Reopened v2 and private draft B, Python total 34. "
+        "Two tabs, one operator. Reopened both independent SQL drafts. "
         "Stale run refused, inputs restored, two rechecks added zero rows to 600 at key 898."
     )
 
@@ -659,7 +646,7 @@ def _refresh(page, name, capture=None):
     with _tab(page) as files, _tab(page) as pipeline:
         _catalog(files)
         _upload(files, table, base)
-        _notebook(page, name)
+        _query_editor(page)
         _sql(page, totals, [2, 2, 34, 0])
         _upload(
             files,
@@ -706,7 +693,7 @@ def _refresh(page, name, capture=None):
         )
         _observe(pipeline, 2, 41, 3, replay=True)
         _sql(page, totals, [3, 3, 41, 0])
-        _save(page)
+        _save(page, name)
         # Same keys but a low-key correction, then a removal.
         _upload(
             files,
@@ -762,9 +749,9 @@ def _review(page, table, name, *, repaired=False, origin=None):
     review = page.get_by_role("region", name="Schema impact")
     expect(review).to_be_visible(timeout=45000)
     expect(review).to_contain_text("customer_id missing from main." + table)
-    expected = [name + " totals · v2 · cell 1"]
+    expected = [name + " totals"]
     if not repaired:
-        expected.append(name + " · v2 · cell 1")
+        expected.append(name)
     assert sorted(review.get_by_role("list").first.get_by_role("listitem").all_inner_texts()) == sorted(expected)
     for col in ("buyer_id", "bill_to_id"):
         assert _text(review, col + " · None").is_visible(), review.inner_text()
@@ -782,19 +769,16 @@ def _schema(page, name):
             files, table, "event_id,units,customer_id\n10,11,50\n20,23,51\n30,7,50\n"
         )
         _upload(files, customers, "id,label\n50,A\n51,B\n52,C\n")
-        _notebook(page, name)
+        _query_editor(page)
         _sql(page, old, [50, 11, 51, 23, 50, 7])
-        _save(page)
-        _notebook(page, name + " totals")
+        _save(page, name)
+        _query_editor(page)
         _sql(page, f"SELECT count(distinct customer_id) FROM main.{table}", [2])
-        _save(page)
-        _notebook(page, name + " unaffected")
+        _save(page, name + " totals")
+        _query_editor(page)
         _sql(page, f"SELECT sum(units) FROM main.{table}", [41])
-        _save(page)
-        page.get_by_role("navigation", name="Notebook list").get_by_role(
-            "button", name=re.compile("^" + re.escape(name) + r"\s*owner")
-        ).click()
-        expect(_label(page, "Cell 1 source")).to_have_value(old)
+        _save(page, name + " unaffected")
+        _open_saved(page, name, old)
         _sql(page, old, [50, 11, 51, 23, 50, 7])
         _upload(
             files,
@@ -804,10 +788,8 @@ def _schema(page, name):
             replace=True,
         )
         page.bring_to_front()
-        _button(page, "Clear outputs").click()
-        cell = page.get_by_role("region", name="SQL cell 1")
-        _button(cell, "Run").click()
-        expect(cell.get_by_role("alert")).to_contain_text(
+        page.get_by_test_id("sql-run").click()
+        expect(page.get_by_test_id("run-error-message")).to_contain_text(
             re.compile("customer_id.*not found", re.I), timeout=15000
         )
         with page.context.new_page() as impact:
@@ -821,10 +803,10 @@ def _schema(page, name):
         JOIN customers b ON b.id=e.buyer_id JOIN customers t ON t.id=e.bill_to_id""",
             [3, 41, 3],
         )
-        _save(page)
+        _save(page, name)
     _review(page, table, name, repaired=True)
     return "pass", (
-        "Private Workspace. Two saved notebook questions listed, one after repair. Saved customer_id question broke after rename. Buyer and billing joins both "
+        "Private Workspace. Two saved SQL questions listed, one after repair. Saved customer_id question broke after rename. Buyer and billing joins both "
         "match 41 units but disagree on 3/3 events. Neither ID has a declared or openable join."
     )
 

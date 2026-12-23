@@ -115,6 +115,7 @@ async def spawn_explorer(
     domain_intel_only: bool = False,
     schema_name: str | None = None,
     structure_only: bool = False,
+    onboarding: bool = False,
     gaps_only: bool = False,
     reason: str = "",
     token_cap: int | None = None,
@@ -193,7 +194,7 @@ async def spawn_explorer(
     job_id = await kernel().submit(
         "exploration",
         lambda: explorer.explore(domain_intel_only=domain_intel_only, structure_only=structure_only,
-                                 gaps_only=gaps_only, reason=reason),
+                                 gaps_only=gaps_only, reason=reason, onboarding=onboarding),
         conn_id=conn_id,
         canvas_id=canvas_id,
         idempotency_key=f"explore:{'canvas:' + canvas_id if canvas_id else key}",
@@ -204,7 +205,7 @@ async def spawn_explorer(
                  "tables_filter": tables_filter or None,
                  "schema_name": schema_name or None,
                  # the job rides the payload too, so a restart resumes the same job (§2)
-                 "structure_only": structure_only, "gaps_only": gaps_only, "reason": reason or "",
+                 "structure_only": structure_only, "onboarding": onboarding, "gaps_only": gaps_only, "reason": reason or "",
                  # an automatic run is capped at what is left of the month's budget (kernel reads it)
                  **({"token_cap": int(token_cap)} if token_cap else {})},
         on_finish=_cleanup,
@@ -647,10 +648,14 @@ def _read_schemas_of_connection(conn_id: str) -> list[str]:
     an explicit "explore schema main" to the bare key, silently resuming whatever old
     run lived there and never exploring the main-schema data at all. A DB whose only
     schema is main still resolves to the bare key via the callers' len<=1 rule."""
+    db = None
     try:
         from pramanyx.db.connection import open_connection_for
         db = open_connection_for(conn_id)
         # A connector scoped to one schema: exploring the rest would read the server's own (mysql, sys, system), and spend on them.
+        if getattr(db, "dialect", "") == "bigquery":
+            dataset = getattr(db, "_dataset", "")
+            return [dataset] if dataset else db.datasets()
         if getattr(db, "reads_one_schema", False) and getattr(db, "_schema_name", None):
             return [str(db._schema_name)]
         res = db.execute(
@@ -664,6 +669,9 @@ def _read_schemas_of_connection(conn_id: str) -> list[str]:
         return [str(r[0]) for r in (getattr(res, "rows", None) or []) if r and r[0] and not server_schema(str(r[0]))]
     except Exception:
         return []
+    finally:
+        if db is not None:
+            db.close()
 
 
 def canonical_schema(conn_id: str, schema: str | None) -> str | None:
@@ -774,10 +782,18 @@ def kickoff_exploration(conn_id: str, schema_name: str | None = None, *, auto: b
         if jobs is not None and not jobs:
             continue          # a system dataset is never read
         if jobs is not None and "questions" not in jobs:
-            # Exploration principles §5, decision 2 — on its own the platform learns this dataset's structure only:
-            # its layer is unset (a person sets it) or says it is not explored. Nothing below calls a model, so no
-            # birth rite either (its eager intelligence build is one).
+            from pramanyx.ontology.dataset_layers import layer_of
+            # Discovery is a first-use event. It never enables recurring questions.
+            onboarding = birth and not layer_of(conn_id, layer_scope(conn_id, sch))
+            cap = None
+            if onboarding:
+                from pramanyx.explorer.budget import standing
+                budget = standing(conn_id)
+                onboarding = not budget["spent_out"]
+                if budget["remaining"]:
+                    cap = max(1, budget["remaining"] // len(targets))
             spawn(spawn_explorer(conn_id, schema_name=sch, structure_only=True,
+                                 onboarding=onboarding, token_cap=cap,
                                  reason=structure_only_reason(conn_id, sch)),
                   name=f"kickoff-{key}")
         elif birth:

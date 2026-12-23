@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from pramanyx.evals import benchmark_history, cohort, reliability, studies
 from pramanyx.security.authz import caller
 
 router = APIRouter(tags=["ai-factory"])
@@ -22,7 +23,7 @@ def _refused(exc: Exception, status: int = 409) -> HTTPException:
     return HTTPException(status_code=status, detail=str(exc))
 
 
-def _allowed() -> None:
+def require_training_allowed() -> None:
     from pramanyx.orgsettings.allows import WHERE, allows
     if not allows("train_own_model"):
         raise HTTPException(status_code=409, detail=f"the organisation does not allow training its own model — an "
@@ -103,7 +104,7 @@ class BaseChoice(BaseModel):
 def post_base(body: BaseChoice):
     """Fetch the base the organisation's model starts from and record it."""
     from pramanyx.training import base
-    _allowed()
+    require_training_allowed()
     try:
         return base.fetch(body.source, by=caller())
     except base.BaseRefused as exc:
@@ -115,7 +116,7 @@ def post_training_set():
     """Build the training set from what the organisation settled — a new version only when something changed — and
     say what it holds and what it withheld."""
     from pramanyx.learning import knowledge
-    _allowed()
+    require_training_allowed()
     return knowledge.export_knowledge()
 
 
@@ -197,7 +198,7 @@ def get_answers(number: int):
 def post_publish(number: int):
     """Put a model in service — served through Ollama, asked here, pickable as a model."""
     from pramanyx.training import runs, serve
-    _allowed()
+    require_training_allowed()
     try:
         return runs.publish(number, by=caller())
     except runs.TrainingRefused as exc:
@@ -236,3 +237,45 @@ def post_ask(number: int, body: AskBody):
         raise _refused(exc)
     except serve.ServingUnavailable as exc:
         raise _refused(exc, 503)
+
+
+def reliability_access(request: Request):
+    from pramanyx.routers.profiles import allowed_tools
+
+    reader = benchmark_history.access(request)
+    if not reader.traces or "ai-factory" not in allowed_tools(request):
+        raise HTTPException(403, "AI Factory administration is required in this workspace and profile.")
+    return reader
+
+
+@router.post("/ai-factory/reliability/check")
+def check_cohort(request: Request, body: cohort.Cohort):
+    reliability_access(request)
+    return cohort.inspect(body)[0]
+
+
+@router.post("/ai-factory/reliability/run")
+def run_cohort(request: Request, body: cohort.Trial):
+    reader = reliability_access(request)
+    require_training_allowed()
+    return reliability.run(reader, body)
+
+
+@router.post("/ai-factory/reliability/verify")
+def verify_cohort(request: Request, body: reliability.Claim):
+    return reliability.verify(reliability_access(request), body)
+
+
+@router.post("/ai-factory/studies")
+def start_study(request: Request, body: studies.Forecast | studies.Prompts):
+    return studies.run(reliability_access(request), body, require_training_allowed)
+
+
+@router.get("/ai-factory/studies")
+def recent_studies(request: Request):
+    return studies.recent(reliability_access(request))
+
+
+@router.get("/ai-factory/studies/{study_id}")
+def get_study(request: Request, study_id: str):
+    return studies.read(reliability_access(request), study_id)

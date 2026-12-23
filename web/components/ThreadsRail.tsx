@@ -51,6 +51,7 @@ export function ThreadsRail({
   onSelect,
   onNew,
   page = false,
+  coworker = false,
   connections,
   onConnectionChange,
 }: {
@@ -63,9 +64,11 @@ export function ThreadsRail({
   /** The rail's Conversations page (audit R9): the same list across the page's width, its running ones said
    *  ("Answering now"), and an empty list says so rather than drawing nothing. */
   page?: boolean;
+  coworker?: boolean;
 }) {
   const [threads, setThreads] = useState<ChatSessionSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [sharedOnly, setSharedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -118,9 +121,8 @@ export function ThreadsRail({
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter((t) => t.title.toLowerCase().includes(q));
-  }, [threads, query]);
+    return threads.filter(t => (!sharedOnly || t.shared) && t.title.toLowerCase().includes(q));
+  }, [threads, query, sharedOnly]);
 
   // An empty store renders nothing rather than an empty shell: the rail earns its
   // pixels only once there is a second conversation worth returning to.
@@ -132,8 +134,8 @@ export function ThreadsRail({
       style={page
         ? { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: "8px 14px" }
         : {
-          width: 208, flexShrink: 0, display: "flex", flexDirection: "column",
-          borderRight: "1px solid var(--divide)", background: "var(--bg-1)",
+          width: coworker ? "100%" : 208, flex: coworker ? 1 : undefined, minHeight: 0, flexShrink: 0, display: "flex", flexDirection: "column",
+          borderRight: coworker ? undefined : "1px solid var(--divide)", background: coworker ? "transparent" : "var(--bg-1)",
           overflow: "hidden",
         }}
     >
@@ -148,13 +150,15 @@ export function ThreadsRail({
         {page && threads.some(t => t.running) && <span className="aug-label">
           {threads.filter(t => t.running).length} answering now
         </span>}
-        <Button variant={page ? "outline" : "ghost"} size="xs" onClick={onNew}>{page ? "New conversation" : "New"}</Button>
+        {coworker && <Button variant="ghost" size="xs" aria-pressed={sharedOnly}
+          onClick={() => setSharedOnly(v => !v)}>{sharedOnly ? "Show all" : "With others"}</Button>}
+        {!coworker && <Button variant={page ? "outline" : "ghost"} size="xs" onClick={onNew}>{page ? "New conversation" : "New"}</Button>}
       </div>
       {page && loaded && threads.length === 0 && (
         <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "0 10px" }}>No conversations here yet.</p>
       )}
 
-      {threads.length > FILTER_THRESHOLD && (
+      {(coworker || threads.length > FILTER_THRESHOLD) && (
         <div style={{ padding: "0 8px 6px" }}>
           <Input
             value={query}
@@ -166,9 +170,9 @@ export function ThreadsRail({
       )}
 
       <div style={{ flex: 1, overflowY: "auto", padding: "0 6px 8px" }}>
-        {shown.length === 0 && query.trim() !== "" && (
+        {shown.length === 0 && (sharedOnly || query.trim() !== "") && (
           <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "6px 8px" }}>
-            No conversation matches “{query.trim()}”.
+            {query.trim() ? `No conversation matches “${query.trim()}”.` : "No shared conversations."}
           </div>
         )}
         {shown.map((t) => {

@@ -21,14 +21,14 @@ export type DiscoverKind = (typeof KINDS)[number];
 export const KIND_WORDS: Record<DiscoverKind, [string, string]> = {
   metric: ["metric", "metrics"], table: ["table", "tables"], definition: ["Definition", "Definitions"],
   dashboard: ["dashboard", "dashboards"], canvas: ["Data Canvas", "Data Canvases"], agent: ["agent", "agents"],
-  schedule: ["schedule", "schedules"], document: ["document", "documents"], sheet: ["spreadsheet", "spreadsheets"],
+  schedule: ["schedule", "schedules"], document: ["page", "pages"], sheet: ["spreadsheet", "spreadsheets"],
   trusted_query: ["trusted query", "trusted queries"], saved_query: ["saved query", "saved queries"],
 };
 
 /** Each kind's section title, as the server names it (`discover/items.TITLES`). */
 export const KIND_TITLES: Record<DiscoverKind, string> = {
   metric: "Metrics", table: "Tables", definition: "Definitions", dashboard: "Dashboards", canvas: "Data Canvases",
-  agent: "Agents", schedule: "Schedules", document: "Documents", sheet: "Spreadsheets", trusted_query: "Trusted queries",
+  agent: "Agents", schedule: "Schedules", document: "Pages", sheet: "Spreadsheets", trusted_query: "Trusted queries",
   saved_query: "Saved queries",
 };
 
@@ -120,6 +120,8 @@ export interface DiscoverArea {
   business_owners: string[];
   technical_owners: string[];
   source: string;
+  /** Display name of the package supplying this area, by visible connection. */
+  packages?: Record<string, string>;
   connections: string[];
   counts: Partial<Record<DiscoverKind, number>>;
   total: number;

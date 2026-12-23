@@ -1078,7 +1078,7 @@ class SchemaExplorer:
     # ── Main loop ─────────────────────────────────────────────────────────────
 
     async def explore(self, domain_intel_only: bool = False, *, structure_only: bool = False,
-                      gaps_only: bool = False, reason: str = "") -> None:
+                      gaps_only: bool = False, reason: str = "", onboarding: bool = False) -> None:
         """Concurrency-bounded entry point for an exploration run (scheduled as an
         asyncio.Task by the kernel). Acquires a shared slot so at most
         PRAMANYX_MAX_CONCURRENT_EXPLORERS run their phases at once; excess explorers wait
@@ -1096,10 +1096,10 @@ class SchemaExplorer:
         async with sem:
             async with lane.gate():
                 await self._explore_run(domain_intel_only=domain_intel_only, structure_only=structure_only,
-                                        gaps_only=gaps_only, reason=reason)
+                                        gaps_only=gaps_only, reason=reason, onboarding=onboarding)
 
     async def _explore_run(self, domain_intel_only: bool = False, *, structure_only: bool = False,
-                           gaps_only: bool = False, reason: str = "") -> None:
+                           gaps_only: bool = False, reason: str = "", onboarding: bool = False) -> None:
         """Full exploration run.
 
         If domain_intel_only=True (triggered by "Explore 5 more") skips the structure passes
@@ -1117,7 +1117,7 @@ class SchemaExplorer:
         self._job = "structure" if structure_only else ("questions" if domain_intel_only else "full")
         self._job_reason = reason
         _job_words = {
-            "structure": "structure only — no model call",
+            "structure": "structure and initial discovery" if onboarding else "structure only — no model call",
             "questions": "questions only — the structure is already learned",
             "full": "full run — structure, then questions, then synthesis",
         }[self._job] + (" (only the questions not yet asked)" if gaps_only else "")
@@ -1246,7 +1246,13 @@ class SchemaExplorer:
                 self._save_state()
 
             if self._structure_only:
-                # The structure job ends here: nothing below it may call a model (§2, decision 2).
+                if onboarding and not self.canvas_id:
+                    from pramanyx.explorer.onboarding import discover
+                    try:
+                        self._job_reason = await discover(self, tp, cp, self._job_reason)
+                    except Exception:
+                        logger.exception("[explorer:%s] onboarding incomplete", self.connection_id)
+                        self._job_reason = "Structure learned. Retry exploration to finish business analysis."
                 self._status.domain_intel_skipped = True
                 self._status.domain_intel_note = (self._job_reason or
                     "structure learned; its questions wait for this dataset's layer to be set")
@@ -1490,31 +1496,36 @@ class SchemaExplorer:
         col_profiles_by_table: {table: {col_name: ColumnProfile}}
         """
         try:
-            # Discover tables (SHOW TABLES is blocked by the SELECT-only validator,
-            # so use information_schema for both dialects)
             schema = getattr(self._conn, "_schema_name", None)
-            if self._conn.dialect == "duckdb":
-                if schema:
-                    schema_filter = f"= '{schema}'"
-                else:
-                    # No specific schema configured — scan all user-defined schemas.
-                    # DuckDB databases can store tables in non-default schemas
-                    # (e.g. samples.duckdb uses 'ecommerce'). Exclude system catalogs.
-                    schema_filter = "NOT IN ('information_schema', 'pg_catalog', 'temp')"
+            if callable(getattr(type(self._conn), "catalog_table_names", None)):
+                # Native catalogs include engines without INFORMATION_SCHEMA.
+                raw_tables = [(s, t) for s, t in self._conn.catalog_table_names()
+                              if not schema or s == schema]
             else:
-                schema_filter = f"= '{schema or 'public'}'"
-            # INFORMATION_SCHEMA spelled uppercase is the portable form: BigQuery
-            # REQUIRES it (lowercase resolves as a dataset named information_schema
-            # and 404s), Postgres folds unquoted identifiers down, DuckDB/MySQL/
-            # Snowflake are case-insensitive here.
-            r = self._conn.execute(
-                "__explorer_catalog__",  # catalog probe, not a data query — stays out of the audit trail
-                f"SELECT table_schema, table_name FROM INFORMATION_SCHEMA.TABLES "
-                f"WHERE table_schema {schema_filter} "
-                f"AND table_type = 'BASE TABLE' ORDER BY table_schema, table_name",
-                sql_dialect="duckdb",
-             internal=True)
-            raw_tables = [(row[0], row[1]) for row in (r.rows or [])] if not r.error else []
+                # Discover tables (SHOW TABLES is blocked by the SELECT-only validator,
+                # so use information_schema where supported)
+                if self._conn.dialect == "duckdb":
+                    if schema:
+                        schema_filter = "= '" + schema.replace("'", "''") + "'"
+                    else:
+                        # No specific schema configured — scan all user-defined schemas.
+                        # DuckDB databases can store tables in non-default schemas
+                        # (e.g. samples.duckdb uses 'ecommerce'). Exclude system catalogs.
+                        schema_filter = "NOT IN ('information_schema', 'pg_catalog', 'temp')"
+                else:
+                    schema_filter = "= '" + (schema or "public").replace("'", "''") + "'"
+                # INFORMATION_SCHEMA spelled uppercase is the portable form: BigQuery
+                # REQUIRES it (lowercase resolves as a dataset named information_schema
+                # and 404s), Postgres folds unquoted identifiers down, DuckDB/MySQL/
+                # Snowflake are case-insensitive here.
+                r = self._conn.execute(
+                    "__explorer_catalog__",  # catalog probe, not a data query — stays out of the audit trail
+                    f"SELECT table_schema, table_name FROM INFORMATION_SCHEMA.TABLES "
+                    f"WHERE table_schema {schema_filter} "
+                    f"AND table_type = 'BASE TABLE' ORDER BY table_schema, table_name",
+                    sql_dialect="duckdb",
+                 internal=True)
+                raw_tables = [(row[0], row[1]) for row in (r.rows or [])] if not r.error else []
             # Exploration principles §6 — a table or schema a person turned off is never explored.
             from pramanyx.ontology.visibility import is_table_off
             _listed = len(raw_tables)

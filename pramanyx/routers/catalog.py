@@ -179,6 +179,12 @@ def quick_schemas(conn_id: str, conn_type: str) -> list[dict] | None:
             if not read_any:
                 db.close()
                 return None
+        elif callable(getattr(type(db), "catalog_table_names", None)):
+            try:
+                rows = [(s, t, None) for s, t in db.catalog_table_names()]
+            except Exception:
+                db.close()
+                raise
         elif getattr(db, "dialect", "") != "postgres":
             # Every other engine: no pg_stat_user_tables, so the Postgres read below can only fail, and with it the
             # catalog rendered empty. The schema the connection connected to is what it reads: a server's own schemas

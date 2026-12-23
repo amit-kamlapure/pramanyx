@@ -89,10 +89,11 @@ const RecentWork = dynamic(() => import("@/components/home/RecentWork").then(m =
 const Welcome = dynamic(() => import("@/components/home/Welcome").then(m => ({ default: m.Welcome })), { ssr: false });
 const InviteColleague = dynamic(() => import("@/components/access/InviteColleague").then(m => ({ default: m.InviteColleague })), { ssr: false, loading });
 const InviteArrival = dynamic(() => import("@/components/access/InviteArrival").then(m => ({ default: m.InviteArrival })), { ssr: false });
+const WorkersPanel = dynamic(() => import("@/components/workers/WorkersPanel"), { ssr: false, loading });
 const SchedulesPage = dynamic(() => import("@/components/schedules/SchedulesPage").then(m => ({ default: m.SchedulesPage })), { ssr: false, loading });
 const NeedsYouPage = dynamic(() => import("@/components/inbox/NeedsYouPage").then(m => ({ default: m.NeedsYouPage })), { ssr: false, loading });
-const DiscoverPage      = dynamic(() => import("@/components/discover/DiscoverPage").then(m => ({ default: m.DiscoverPage })),{ ssr: false, loading });
-const DocumentsPage     = dynamic(() => import("@/components/documents/DocumentsPage").then(m => ({ default: m.DocumentsPage })),{ ssr: false, loading });
+const Discovery         = dynamic(() => import("@/components/discover/Discovery").then(m => ({ default: m.Discovery })),{ ssr: false, loading });
+const PagesHome = dynamic(() => import("@/components/pages/PagesHome").then(m => ({ default: m.PagesHome })),{ ssr: false, loading });
 const SpreadsheetsPage  = dynamic(() => import("@/components/sheets/SpreadsheetsPage").then(m => ({ default: m.SpreadsheetsPage })),{ ssr: false, loading });
 const CatalogScreen     = dynamic(() => import("@/components/CatalogScreen").then(m => ({ default: m.CatalogScreen })),      { ssr: false, loading });
 const CanvasBrowser     = dynamic(() => import("@/components/CanvasBrowser").then(m => ({ default: m.CanvasBrowser })),      { ssr: false, loading });
@@ -195,6 +196,7 @@ type NavTab =
   | "ontology"          // legacy deep-link → intelligence/ontology layer
   | "dashboards"        // deep-link → intelligence/dashboards layer (the process designer hands a new dashboard over)
   | "operations"        // unified Operations workspace (Monitors / Action Hub / Security)
+  | "workers"
   | "agentic-ops"       // Agentic Ops — runs · agents · attention · activity · run graphs
   | "control-room"      // legacy deep-link → agentic-ops (Wave CR's original id)
   | "evals"             // unified Evals workspace (Suites / Runs) — Wave E
@@ -203,7 +205,7 @@ type NavTab =
   | "health"
   | "playbook"
   | "discover"         // Discover — everything a person may open, by Area (Data's first row; `?id=` opens an Area)
-  | "documents"        // the global document corpus — see the nav comment on why it is here
+  | "documents"        // Pages and uploaded files
   | "spreadsheets"     // Arc SH — the sheets people make, edit, combine and chat with
   | "catalog"
   | "builder"           // legacy deep link — resolves to the Query workbench (SE-1)
@@ -937,7 +939,7 @@ const VALID_TABS = new Set<NavTab>([
   "home", "spend", "chat", "canvases", "canvas-workspace", "recents", "fleet", "agents",
   "inbox", "conversations", "schedules", "briefing", "intelligence", "intel-hub", "intel",
   "graph", "memory", "declared-actions", "evidence",
-  "ontology", "dashboards", "operations", "agentic-ops", "control-room", "evals", "ai-factory", "data",
+  "ontology", "dashboards", "operations", "workers", "agentic-ops", "control-room", "evals", "ai-factory", "data",
   "health", "playbook", "discover", "documents", "spreadsheets", "catalog", "builder", "query", "connections", "metrics",
   // AO-4 — `integrations` is an Operations layer alias like `monitors`; it was missing
   // here, so `?tab=integrations` (the link every Slack door hands out) opened Home.
@@ -2485,6 +2487,12 @@ export default function Home() {
               </ErrorBoundary>
             )}
 
+            {tab === "workers" && (
+              <ErrorBoundary label="Workers could not be opened.">
+                <WorkersPanel key={selectedWorkspace} connections={wsConnections} connectionId={selectedConn} onChange={setSelectedConn} />
+              </ErrorBoundary>
+            )}
+
             {/* ── Agent Ops ── */}
             {tab === "agentic-ops" && (
               <ErrorBoundary label="The Agents workspace hit an error.">
@@ -2533,15 +2541,15 @@ export default function Home() {
 
             {tab === "discover" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <DiscoverPage openId={openId} onOpenArea={setOpenId} onName={setDiscoverName}
-                  workspaceId={selectedWorkspace} ready={contextReady}
-                  connections={wsConnections.map(c => ({ id: c.id, name: c.name }))} />
+                {contextReady && <Discovery key={selectedWorkspace} conn={selectedConn || ""} openId={openId}
+                  onOpenArea={setOpenId} onName={setDiscoverName}
+                  connections={wsConnections.map(c => ({ id: c.id, name: c.name }))} />}
               </div>
             )}
 
             {tab === "documents" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <DocumentsPage connectionId={selectedConn} connections={connections} />
+                <PagesHome key={selectedConn} connectionId={selectedConn} connections={connections} />
               </div>
             )}
 

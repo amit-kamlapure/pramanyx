@@ -2962,8 +2962,9 @@ export async function setDatasetOff(connId: string, schema: string, off: boolean
   return res.json();
 }
 
-export async function getExplorationStatus(connectionId: string): Promise<ExplorationStatus> {
-  const res = await fetch(`${getApiBase()}/exploration/${encodeURIComponent(connectionId)}/status`);
+export async function getExplorationStatus(connectionId: string, schema?: string): Promise<ExplorationStatus> {
+  const query = schema ? "?schema=" + encodeURIComponent(schema) : "";
+  const res = await fetch(`${getApiBase()}/exploration/${encodeURIComponent(connectionId)}/status${query}`);
   if (!res.ok) throw new Error("Exploration status not available");
   return res.json();
 }

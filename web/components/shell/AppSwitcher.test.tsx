@@ -11,24 +11,47 @@ vi.mock("@/lib/api", () => ({
   startMyCoworker: () => { door.starts += 1; return Promise.resolve(door.started); },
 }));
 
+const access = vi.hoisted(() => ({ coworker: true }));
+vi.mock("@/lib/profiles", () => ({ useExperience: () => ({
+  ready: true, scope: "test", allows: (tool: string) => tool === "coworker" && access.coworker,
+}) }));
+
 import { AppSwitcher, coworkerHref } from "@/components/shell/AppSwitcher";
 
 describe("the way to the coworker", () => {
-  beforeEach(() => { door.asked = 0; door.minted = 0; door.starts = 0; });
+  beforeEach(() => { access.coworker = true; door.asked = 0; door.minted = 0; door.starts = 0; });
   afterEach(cleanup);
 
-  it("draws nothing when no coworker is running", async () => {
+  it("returns to the platform with the selected connection from Coworker", async () => {
     door.answer = { available: false };
-    const { container } = render(<AppSwitcher connectionId="c1" theme="dark" />);
-    await waitFor(() => expect(door.asked).toBe(1));
-    expect(container.innerHTML).toBe("");
+    render(<AppSwitcher current="coworker" connectionId="north & west" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to" }));
+    expect(screen.getByRole("menuitem", { name: "Pramanyx" }).getAttribute("href")).toBe("/?tab=home&conn=north%20%26%20west");
+    const here = screen.getByRole("menuitem", { name: "Coworker" });
+    expect(here.getAttribute("aria-current")).toBe("page");
+    expect(here.hasAttribute("href")).toBe(false);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("draws nothing for a coworker that gave no address", async () => {
-    door.answer = { available: true, url: null };
-    const { container } = render(<AppSwitcher />);
+  it.each([
+    [false, "c1", "/coworker?conn=c1"],
+    [true, undefined, "/coworker"],
+  ] as const)("keeps built-in Coworker when desktop has no URL (%s)", async (available, connectionId, path) => {
+    door.answer = { available, url: null };
+    render(<AppSwitcher connectionId={connectionId} />);
     await waitFor(() => expect(door.asked).toBe(1));
-    expect(container.innerHTML).toBe("");
+    fireEvent.click(screen.getByTestId("app-switcher"));
+    expect(screen.getByText("Coworker").closest("a")?.getAttribute("href")).toBe(path);
+    expect(screen.queryByText(/Notebooks|Workers|Coworker Desktop/)).toBeNull();
+  });
+
+  it("does not offer or probe Coworker if the profile excludes it", () => {
+    access.coworker = false;
+    render(<AppSwitcher />);
+    fireEvent.click(screen.getByTestId("app-switcher"));
+    expect(screen.queryByText(/Coworker/)).toBeNull();
+    expect(door.asked).toBe(0);
   });
 
   it("draws nine dots when one is running, and they open the two places", async () => {
@@ -44,7 +67,7 @@ describe("the way to the coworker", () => {
     expect(here?.getAttribute("aria-current")).toBe("page");
     expect(here?.tagName).toBe("DIV");                       // where you are is not a link to it
 
-    const there = screen.getByText("Coworker").closest("a") as HTMLAnchorElement;
+    const there = screen.getByText("Coworker Desktop").closest("a") as HTMLAnchorElement;
     const to = new URL(there.href);
     // The coworker's own entry page, and nothing in the query: its access is not sent in a request line.
     expect(to.origin + to.pathname + to.search).toBe("http://127.0.0.1:3090/pramanyx-enter");
@@ -54,7 +77,7 @@ describe("the way to the coworker", () => {
     expect(carried.get("theme")).toBe("light");
     expect(carried.get("back")).toBe(window.location.href);
     // The person rides along once the API has minted their delegation — asked for once, on the first open.
-    await waitFor(() => expect(new URLSearchParams(new URL((screen.getByText("Coworker").closest("a") as HTMLAnchorElement).href).hash.slice(1)).get("d")).toBe("person-token"));
+    await waitFor(() => expect(new URLSearchParams(new URL((screen.getByText("Coworker Desktop").closest("a") as HTMLAnchorElement).href).hash.slice(1)).get("d")).toBe("person-token"));
     fireEvent.click(dots); fireEvent.click(dots);
     expect(door.minted).toBe(1);
   });
@@ -65,7 +88,7 @@ describe("the way to the coworker", () => {
     const dots = await screen.findByRole("button", { name: "Switch to" });
     door.answer = { available: false };
     fireEvent.click(dots);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Switch to" })).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Coworker Desktop")).toBeNull());
     expect(door.asked).toBe(2);
   });
 
@@ -109,7 +132,7 @@ describe("what is carried to the coworker", () => {
     vi.stubGlobal("location", { ...window.location, href: window.location.href, assign });
     render(<AppSwitcher connectionId="c1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Switch to" }));
-    const start = screen.getByTestId("app-switcher-start");
+    const start = await screen.findByTestId("app-switcher-start");
     expect(start).toHaveTextContent("Your own coworker: started for you when you open it.");
     fireEvent.click(start);
     await waitFor(() => expect(assign).toHaveBeenCalled());
@@ -124,7 +147,7 @@ describe("what is carried to the coworker", () => {
     door.started = { available: false, can_start: false, reason: "The coworker's shell is not installed." };
     render(<AppSwitcher />);
     fireEvent.click(await screen.findByRole("button", { name: "Switch to" }));
-    fireEvent.click(screen.getByTestId("app-switcher-start"));
+    fireEvent.click(await screen.findByTestId("app-switcher-start"));
     await waitFor(() => expect(screen.getByTestId("app-switcher-start")).toHaveTextContent("The coworker's shell is not installed."));
   });
 });
