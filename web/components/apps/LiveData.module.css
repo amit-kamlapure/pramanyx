@@ -1,0 +1,44 @@
+.panel, .setup, .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--t2);
+  font-size: var(--font-size-2, 13px);
+  overflow-wrap: anywhere;
+}
+.stack { border: 0; padding: 0; margin: 0; }
+.setup { border-top: 1px solid var(--b0); padding-top: 10px; }
+.panel {
+  background: var(--bg-2);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r3);
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 40vh;
+  flex-shrink: 0;
+}
+.panel a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.panel strong, .setup strong { color: var(--t1); font-weight: 600; }
+.panel [role=alert], .setup [role=alert] { color: var(--t1); background: var(--amber-3); padding: 6px; }
+.panel [role=status] { font-weight: 500; color: var(--t1); }
+.grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(170px,100%),1fr)); }
+.grid label, .setup label { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
+.grid input { width: 100%; }
+.fields { display: flex; flex-wrap: wrap; gap: 8px; max-height: 145px; overflow-y:auto; }
+.fields label, .line { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+.line > strong { margin-right:auto; }
+.line > input { max-width: 200px; }
+.live { display:flex; flex-direction:column; height:100%; min-height:0; gap:8px; overflow:auto; }
+.output { flex: 1 0 220px; min-height:0; }
+.output { position:relative; overflow:clip; isolation:isolate; }
+.slot { position:absolute; display:none; overflow:hidden; }
+.planningTable {
+  display:flex; flex-direction:column; width:100%; min-width:0;
+  border:1px solid var(--b2); border-radius:var(--r2);
+  background:var(--bg-0); color:var(--t1);
+}
+.planningTable [role=gridcell] { color:var(--blue4); font-weight:600; }
+.inlineTable { display:flex; flex:0 0 140px; overflow:hidden; }
+.planningTable [role=columnheader] { background:var(--bg-3); }
+.planningTable [role=gridcell]:hover { box-shadow:inset 0 0 0 1px var(--blue3); cursor:text; }

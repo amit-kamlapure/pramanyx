@@ -34,11 +34,29 @@ type Metric = {
   additive: boolean;
 };
 type Recent = { id: string; goal: string; started: number; state: string };
-type Roster = { id: string; name: string; shared: boolean; mine: boolean; stale: boolean };
+type Schedule = {
+  hours: number;
+  enabled: boolean;
+  running: boolean;
+  due: number;
+  last_at: number;
+  outcome: string;
+  id?: string;
+  run_id?: string;
+};
+type Roster = { id: string; name: string; shared: boolean; mine: boolean; stale: boolean; schedule?: Schedule };
+const cadence: Record<number, string> = { 1: "Hourly", 24: "Daily", 168: "Weekly" };
+const attention: Record<string, string> = {
+  missed: "Missed the 15-minute start window. No catch-up run.",
+  interrupted: "The worker timed out. Some requests may have incurred usage.",
+  blocked: "Check access, department membership, metrics and model settings.",
+  failed: "The team could not complete its checks.",
+};
 type Home = {
   teams: Roster[];
   department: string;
   can_save: boolean;
+  schedule_clock: boolean;
   catalog: Metric[];
   revision: string;
   model: string;
@@ -52,6 +70,7 @@ type Home = {
   };
 };
 type Usage = {
+  gateway_retries?: number;
   input_tokens?: number;
   output_tokens?: number;
   duration_ms: number;
@@ -87,6 +106,8 @@ type Run = Recent & {
   previous?: string;
   planning: Usage | null;
   team?: string;
+  shared_roster?: string;
+  scheduled_for?: number;
   mode?: string;
   request_limit: number;
   tasks: Task[];
@@ -336,6 +357,7 @@ function Log({ run }: { run: Run }) {
       {used.map(({ role, usage: u }, i) => (
         <div key={i} className={s.row}>
           <strong>{role}</strong>
+          {!!u?.gateway_retries && <small>Retried after a service interruption</small>}
           {u?.duration_ms != null && (
             <span>{formatCount(u.duration_ms)} ms</span>
           )}
@@ -393,6 +415,23 @@ export default function Team({
   const [department, share] = useState("");
   const [savedRun, saved] = useState("");
   const [removing, remove] = useState("");
+  const [hours, setHours] = useState(24);
+  async function updateSchedule(path = "", body?: object) {
+    const id = ++generation.current;
+    setBusy("schedule");
+    fail("");
+    try {
+      const updated = await read<Home>(base + path, undefined, body);
+      if (id === generation.current) {
+        setHome(updated);
+        if (path) draft();
+      }
+    } catch (e) {
+      if (id === generation.current) fail(errorText(e));
+    } finally {
+      if (id === generation.current) setBusy("");
+    }
+  }
   async function updateTeams(path: string, body: object) {
     const id = ++generation.current;
     fail("");
@@ -555,6 +594,8 @@ export default function Team({
     run?.tasks.flatMap((t) => (t.compute ? [t.compute.worker] : [])),
   ).size;
   const planned = run?.state === "planned";
+  const roster = home?.teams.find(t => t.id === run?.shared_roster);
+  const alerts = home?.teams.filter(t => t.schedule && attention[t.schedule.outcome]) ?? [];
   const next = run ? followUp(run, home) : "";
   const suggestion = home && example(home.catalog);
   return (
@@ -609,20 +650,52 @@ export default function Team({
           </p>
         )}
         {home && !run && !parent && !!home.teams?.length && (
-          <details open={!goal}>
+          <details open={!goal || !!alerts.length}>
             <summary>Saved teams</summary>
+            {home.department && <div className={s.row}>
+              {!!alerts.length && <strong role="alert" className={s.warn}>
+                Needs attention · {alerts.map(t => t.name).join(", ")}
+              </strong>}
+              {!home.schedule_clock && <small className={s.warn}>Department schedule clock is offline.</small>}
+              <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void updateSchedule()}>
+                Refresh schedules
+              </Button>
+            </div>}
             {home.teams.map(t => <div key={t.id} className={s.row}>
               <strong>{t.name}</strong>
               <small>{t.shared ? home.department : "Private"}</small>
               {t.stale ? <small>Metrics changed · Plan again</small> :
                 <Button size="sm" disabled={!!busy || !home.model}
                   onClick={() => void act("reuse", () => read<Run>(base + "/teams/" + t.id + "/reuse", undefined, {}))}>
-                  Review plan
+                  {t.shared && t.mine && !t.schedule?.enabled ? "Review or schedule" : "Review plan"}
                 </Button>}
               {home.can_save && t.mine && (removing === t.id ? <>
                 <Button size="sm" disabled={!!busy} onClick={() => void updateTeams("/teams/" + t.id + "/remove", {})}>Confirm removal</Button>
                 <Button size="sm" variant="ghost" onClick={() => remove("")}>Cancel</Button>
               </> : <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => remove(t.id)}>Remove</Button>)}
+              {t.schedule && <div className={s.schedule}>
+                <div className={s.row}>
+                  <strong>{cadence[t.schedule.hours]} · {t.schedule.enabled
+                    ? t.schedule.running ? "Running" : "Scheduled" : "Paused"}</strong>
+                  {t.schedule.enabled && !t.schedule.running && !attention[t.schedule.outcome] &&
+                    <small>Next · {formatTimestamp(t.schedule.due * 1000, "short")}</small>}
+                  {!!t.schedule.last_at && <small>Last update · {formatTimestamp(t.schedule.last_at * 1000, "short")}</small>}
+                  {t.schedule.run_id && !t.stale &&
+                    <Button variant="secondary" size="sm" disabled={!!busy}
+                      onClick={() => void act("open", () => read<Run>(base + "/" + t.schedule?.run_id))}>
+                      Open last run
+                    </Button>}
+                  {home.can_save && t.mine && t.schedule.enabled &&
+                    <Button variant="secondary" size="sm" disabled={!!busy}
+                      onClick={() => void updateSchedule("/teams/" + t.id + "/pause", { schedule_id: t.schedule?.id })}>
+                      Pause schedule
+                    </Button>}
+                </div>
+                {attention[t.schedule.outcome] && <p className={s.warn}>
+                  {attention[t.schedule.outcome]} Due {formatTimestamp(t.schedule.due * 1000, "short")}.
+                  {" "}The owner must review the plan to restart.
+                </p>}
+              </div>}
             </div>)}
           </details>
         )}
@@ -729,6 +802,26 @@ export default function Team({
             )}
             <h1>{run.goal}</h1>
             {run.team && <small>{run.team} · Saved plan</small>}
+            {run.scheduled_for && <small>Scheduled for {formatTimestamp(run.scheduled_for * 1000, "short")}</small>}
+            {planned && !run.scheduled_for && home?.can_save && roster?.mine && roster.shared && !roster.schedule?.enabled &&
+              <details className={s.log}>
+                <summary>Schedule for {home.department}</summary>
+                <p>Review the assignments below. Each run uses your access and up to {run.tasks.length + 2} requests
+                  {" "}on {run.model}. Results stay private. Department members with access see the schedule
+                  and alerts here. A missed or failed run pauses the schedule.</p>
+                {!home.schedule_clock ? <p className={s.warn}>The department schedule clock is offline.</p> :
+                  <div className={s.row}>
+                    <SelectField aria-label="Repeat department plan" disabled={!!busy} value={String(hours)}
+                      onChange={e => setHours(Number(e.target.value))}>
+                      {Object.entries(cadence).map(([h, text]) => <option key={h} value={h}>{text}</option>)}
+                    </SelectField>
+                    <small>First run in {hours === 1 ? "1 hour" : hours === 24 ? "24 hours" : "7 days"}</small>
+                    <Button size="sm" disabled={!!busy}
+                      onClick={() => void updateSchedule("/" + run.id + "/schedule", { hours, reviewed: true })}>
+                      Approve recurring runs
+                    </Button>
+                  </div>}
+              </details>}
             {home?.can_save && (planned || run.state === "complete") && <div className={s.row}>
               {savedRun === run.id && <small role="status">Team saved</small>}
               {saving === run.id ? <>

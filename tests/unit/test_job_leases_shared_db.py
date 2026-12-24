@@ -151,3 +151,23 @@ def test_reclaim_by_same_owner_and_release_frees_the_scope(shared_ledgers):
     assert a.renew_claim("explore:c1:angle9", "worker-a", lease_s=60) is True
     assert a.release_claim("explore:c1:angle9", "worker-a") is True
     assert b.try_claim("explore:c1:angle9", "worker-b", lease_s=60) is True   # freed
+
+
+def test_peer_fences_expired_answer_and_keeps_same_name_per_org(shared_ledgers):
+    from pramanyx.kernel.ledger import ClaimExpired
+    from pramanyx.org.context import using_org
+
+    old, new = shared_ledgers
+    with using_org("west"):
+        assert old.try_claim("west:message", "old", -1)
+        assert new.try_claim("west:message", "new", 30)
+        answer = new.artifact_write("test", "same", {}, claim=("west:message", "new"))
+        with pytest.raises(ClaimExpired):
+            old.artifact_write("test", "same", {}, claim=("west:message", "old"))
+    with using_org("east"):
+        assert old.receipt_by_id(answer) is None
+        old.artifact_write("test", "same", {})
+        assert new.artifact_latest("same")["version"] == 1
+    with using_org("west"):
+        assert old.artifact_latest("same")["id"] == answer
+        assert old.artifact_latest("same")["superseded_by"] is None

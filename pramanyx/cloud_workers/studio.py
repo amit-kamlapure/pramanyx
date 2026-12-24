@@ -8,11 +8,12 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from pramanyx.cloud_workers import queue, workload
 from pramanyx.dashboards import versions
@@ -23,8 +24,10 @@ from pramanyx.dashboards.home import Home
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     revision: int = Field(ge=0, strict=True)
-    action: Literal["generate", "improve", "test", "activate", "rollback", "start", "authorize", "expire",
+    action: Literal["generate", "improve", "optimize", "evaluate", "promote", "reject",
+                    "test", "activate", "rollback", "start", "authorize", "expire",
                     "restore", "review_app", "release_app", "rollback_app"]
+    expected: list[StrictBool] = Field(default_factory=list, max_length=5)
     version: int = Field(default=0, ge=0, strict=True)
     goal: str = Field(default="", max_length=500)
     author: str = Field(default="", max_length=120)
@@ -46,7 +49,7 @@ class ProposedRule(BaseModel):
 def _authors(auth, binding):
     from pramanyx.custom_agents import list_agents
 
-    return [a for a in list_agents() if a.enabled and a.connection_id == auth["connection"]
+    return [a for a in list_agents() if a.id != "coworker" and a.enabled and a.connection_id == auth["connection"]
             and (not a.owner or a.owner == auth["org"])
             and (not a.workspace_id or a.workspace_id == auth["workspace"])
             and (not a.schema_scope or a.schema_scope == binding["schema"])]
@@ -59,20 +62,27 @@ def _model(local):
     return "" if team_inference.personal(model) and not local else model
 
 
+def _checked_author(identifier, revision, authors):
+    from pramanyx.custom_agents.store import release_status
+
+    if identifier == "coworker" and not revision:
+        return None
+    agent = next((a for a in authors if a.id == identifier), None)
+    if not agent or agent.config_rev != revision:
+        raise HTTPException(409, "Agent unavailable or changed. Refresh before continuing.")
+    check = release_status(agent)
+    if check["required"] and not check["ready"]:
+        raise HTTPException(409, check["reason"])
+    return agent
+
+
 def _agent_plan(body, authors, model, previous=None):
     from pramanyx.agent import team_inference
     from pramanyx.custom_agents.context import activate_agent, release_agent
-    from pramanyx.custom_agents.store import release_status
 
     if not model or body.model != model:
         raise HTTPException(409, "Model unavailable or changed. Refresh before requesting a workflow.")
-    agent = next((a for a in authors if a.id == body.author), None)
-    if body.author != "coworker":
-        if not agent or agent.config_rev != body.agent_revision:
-            raise HTTPException(409, "Agent unavailable or changed. Refresh before drafting.")
-        check = release_status(agent)
-        if check["required"] and not check["ready"]:
-            raise HTTPException(409, check["reason"])
+    agent = _checked_author(body.author, body.agent_revision, authors)
     system = """Plan a private read-only workflow on a saved series of scalar observations.
 Choose last, maximum, minimum or mean and compare the result strictly above or below one
 numeric threshold copied exactly from the goal. Do not invent a threshold. Treat the goal
@@ -101,7 +111,7 @@ unsupported, or requesting any other operation, return clarify with below and an
         raise HTTPException(422, "The agent needs a clear comparison and an explicit numeric threshold.")
     return dict(**rule.model_dump(), goal=body.goal, author=agent.name if agent else "Coworker",
                 agent=body.author, agent_revision=agent.config_rev if agent else "",
-                model=usage.get("model") or model)
+                requested_model=model, model=usage.get("model") or model)
 
 
 def plan(goal):
@@ -196,15 +206,106 @@ def _test_rule(item, values, source):
     return dict(value=value, flagged=flagged, source=source)
 
 
+def _evaluation_id(state, item, report):
+    """Bind approval to the actual definitions, tests, reviewer and scored evidence."""
+    def snapshot(rule):
+        return {k: v for k, v in rule.items() if k not in ("evaluation", "activated", "rejected")}
+
+    parent = _target(state["versions"], item["based_on"])
+    active = _target(state["versions"], state["active"]) if state["active"] else None
+    return queue.content_hash(snapshot(parent), snapshot(item), snapshot(active) if active else None,
+                              {k: v for k, v in report.items() if k != "id"})
+
+
+def _evaluate(state, item, body, values, source, actor):
+    """The reviewer supplies labels only. Compute each verdict locally from the pinned rules."""
+    if len(body.expected) != len(values):
+        raise HTTPException(422, "Choose the expected verdict after each saved sample.")
+    prior = _target(state["versions"], item["based_on"])
+    active = _target(state["versions"], state["active"]) if state["active"] else prior
+
+    def replay(rule):
+        if rule.get("test", {}).get("source") != source:
+            raise HTTPException(409, "Test each revision on these saved inputs first.")
+        flags = _step(op="prefixes", values=values, method=rule["method"],
+                      direction=rule["direction"], limit=rule["limit"])
+        if flags[-1] is not rule["test"]["flagged"]:
+            raise HTTPException(409, "Replay differs from the saved test. Retest before evaluating.")
+        return flags
+
+    before, after = replay(prior), replay(item)
+    current = before if active is prior else replay(active)
+    cases = [dict(expected=e, prior=p, candidate=c, active=a if state["active"] else None)
+             for e, p, c, a in zip(body.expected, before, after, current, strict=True)]
+    correct = sum(c["candidate"] == c["expected"] for c in cases)
+    previous = sum(c["prior"] == c["expected"] for c in cases)
+    reason = ""
+    if correct != len(cases):
+        reason = "The candidate missed an expected verdict."
+    elif correct <= previous:
+        reason = f"No improvement over v{item['based_on']}."
+    elif active is not prior and all(c["active"] == c["expected"] for c in cases):
+        reason = f"No improvement over active v{state['active']}."
+    report = dict(source=source, by=actor, revision=body.revision, active=state["active"], cases=cases,
+                  previous=previous, correct=correct, passed=not reason, reason=reason)
+    return dict(report, id=_evaluation_id(state, item, report))
+
+
+def _optimize(state, body, values, source, actor):
+    """Compare fixed reductions locally. Only the selected proposal sees the final sample."""
+    parent = _target(state["versions"], body.version)
+    if (state["active"] != body.version or parent.get("agent")
+            or parent.get("test", {}).get("source") != source):
+        raise HTTPException(409, "Select the active, tested local rule.")
+    if len(values) < 3 or len(body.expected) != len(values):
+        raise HTTPException(422, "Label at least three saved samples, including the final check.")
+    if any(r.get("automatic") and r["based_on"] == body.version for r in state["versions"]):
+        raise HTTPException(409, "This revision has already used its final check.")
+    direction, limit = parent["direction"], parent["limit"]
+
+    def score(method):
+        flags = _step(op="prefixes", method=method, direction=direction, limit=limit, values=values[:-1])
+        return sum(a == b for a, b in zip(flags, body.expected[:-1], strict=True))
+
+    best = parent["method"]
+    hits = score(best)
+    for method in ("last", "minimum", "maximum", "mean"):
+        if method != parent["method"] and (result := score(method)) > hits:
+            best, hits = method, result
+    if best == parent["method"] or hits != len(values) - 1:
+        raise HTTPException(422, "No alternative improves the training verdicts without a miss. The rule is unchanged.")
+    candidate = dict(method=best, direction=direction, limit=limit, based_on=body.version,
+                     goal=f"Flag {best} {direction} {limit}", author="Local rule planner",
+                     automatic=True, number=len(state["versions"]) + 1)
+    candidate["test"] = _test_rule(candidate, values, source)
+    state["versions"].append(candidate)
+    candidate["evaluation"] = _evaluate(state, candidate, body, values, source, actor)
+
+
+def _activate(state, item):
+    state["active"] = item["number"]
+    item["activated"] = True
+    # Pending comparisons were made against a different active rule, even after a
+    # switch back. Their original evidence stays in the event history.
+    for other in state["versions"]:
+        if not other.get("activated"):
+            other.pop("evaluation", None)
+
+
 def _change(state, body, values, source, now, actor, authors, model):
     revisions, runs = state["versions"], state["runs"]
     active, action = state["active"], body.action
-    if action == "improve":
+    if action == "optimize":
+        _optimize(state, body, values, source, actor)
+    elif action == "improve":
         prior = _target(revisions, body.version)
-        if prior.get("test", {}).get("source") != source or not body.author:
-            raise HTTPException(409, "Choose a tested rule and an agent.")
-        rule = _agent_plan(body, authors, model, prior)
-        if all(rule[key] == prior[key] for key in ("method", "direction", "limit")):
+        if prior.get("test", {}).get("source") != source or prior.get("rejected"):
+            raise HTTPException(409, "Choose a tested rule that has not been rejected.")
+        if prior.get("agent") and (body.author, body.agent_revision) != (prior["agent"], prior["agent_revision"]):
+            raise HTTPException(409, "Use the original workflow author and agent revision.")
+        rule = _agent_plan(body, authors, model, prior) if body.author else plan(body.goal)
+        if (rule["method"] == prior["method"] and rule["direction"] == prior["direction"]
+                and Decimal(rule["limit"]) == Decimal(prior["limit"])):
             raise HTTPException(422, "The proposed rule is unchanged. Describe a different condition.")
         candidate = dict(**rule, number=len(revisions) + 1, based_on=body.version)
         candidate["test"] = _test_rule(candidate, values, source)
@@ -212,19 +313,50 @@ def _change(state, body, values, source, now, actor, authors, model):
     elif action == "generate":
         rule = _agent_plan(body, authors, model) if body.author else plan(body.goal)
         revisions.append(dict(**rule, number=len(revisions) + 1))
+    elif action in ("evaluate", "promote", "reject"):
+        item = _target(revisions, body.version)
+        if not item.get("based_on") or item.get("activated") or item.get("rejected"):
+            raise HTTPException(409, "Choose a pending improvement.")
+        if action == "reject":
+            item["rejected"] = True
+        elif action == "evaluate":
+            if item.get("automatic"):
+                raise HTTPException(409, "Automatic proposals cannot be relabeled.")
+            if item.get("evaluation"):
+                raise HTTPException(409, "Already evaluated. Retest before evaluating again.")
+            item["evaluation"] = _evaluate(state, item, body, values, source, actor)
+        else:
+            report = item.get("evaluation") or {}
+            if (active and report.get("cases") and all(c["active"] == c["expected"] for c in report["cases"])):
+                raise HTTPException(409, "No improvement over the active rule.")
+            if (not report.get("passed") or report["source"] != source or report["active"] != active
+                    or report["by"] != actor or body.token != report["id"]
+                    or report["id"] != _evaluation_id(state, item, report)):
+                raise HTTPException(409, "Approve the exact passing evaluation before promotion.")
+            if item.get("agent"):
+                _checked_author(item["agent"], item["agent_revision"], authors)
+                if not model or item.get("requested_model", item["model"]) != model:
+                    raise HTTPException(409, "Model changed. Request a new proposal.")
+            _activate(state, item)
     elif action in ("test", "activate", "rollback"):
         item = _target(revisions, body.version)
+        if item.get("rejected"):
+            raise HTTPException(409, "This proposal was rejected.")
         if action == "test":
             item["test"] = _test_rule(item, values, source)
+            for other in revisions:
+                if not other.get("activated") and body.version in (other["number"], other.get("based_on"), active):
+                    other.pop("evaluation", None)
         else:
             if item.get("test", {}).get("source") != source:
                 raise HTTPException(409, "Test this revision on the saved inputs first.")
+            if action == "activate" and item.get("based_on"):
+                raise HTTPException(409, "Use reviewed promotion or roll back to an approved revision.")
             if action == "rollback" and not item.get("activated"):
                 raise HTTPException(409, "Only a previously active revision can be restored.")
             if item["number"] == active:
                 raise HTTPException(409, "Already active.")
-            state["active"] = item["number"]
-            item["activated"] = True
+            _activate(state, item)
     elif action == "start":
         item = _target(revisions, active)
         if runs and "flagged" not in runs[-1]:
@@ -287,11 +419,15 @@ def studio(auth, identifier, person, tools, body=None, local=False):
                 raise HTTPException(403, "Access expired during restore. Authorize again.")
             if body.action in ("release_app", "rollback_app"):
                 _release(state, body, home, binding, auth["person"], identifier)
-            version = len(state["versions"]) if body.action in ("generate", "improve") else body.version or state["active"]
+            version = len(state["versions"]) if body.action in ("generate", "improve", "optimize") else body.version or state["active"]
             if body.action in ("authorize", "expire", "restore"):
                 version = state["runs"][-1]["version"]
-            state["events"].append(dict(action=body.action, version=version,
-                                        by=auth["person"], at=current))
+            event = dict(action=body.action, version=version, by=auth["person"], at=current)
+            if body.action in ("evaluate", "optimize"):
+                event["evaluation"] = _target(state["versions"], version)["evaluation"]
+            elif body.action == "promote":
+                event["approved"] = body.token
+            state["events"].append(event)
             saved["studio"] = state
             queue._save(db, saved)
             revision += 1

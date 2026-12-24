@@ -18,7 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { formatTimestamp } from "@/lib/format";
 import { proposeProfile } from "@/lib/profileIntelligence";
 import {
-  catalog, makeProfile, manage, customize, templates, useExperience, ProfileConflict, type AdminData, type Profile,
+  catalog, fixedNavigation, makeProfile, manage, customize, templates, useExperience, ProfileConflict, type AdminData, type Profile,
 } from "@/lib/profiles";
 import { downloadText } from "@/lib/query/csv";
 import { labelFor } from "./Navigation";
@@ -34,7 +34,7 @@ type Review = {
   impact: NonNullable<Awaited<ReturnType<typeof manage>>["impact"]>;
 };
 
-const modes = { locked: "Locked", flexible: "Flexible", personal: "Personal" };
+const modes = { locked: "Managed pins", flexible: "Editable pins", personal: "Editable pins" };
 const actions = { publish: "Publish", retire: "Retire", rollback: "Roll back" };
 const endRow = { ...ROW, justifyContent: "flex-end" };
 const saveBar = { ...endRow, ...RULE, position: "sticky" as const, bottom: 0, zIndex: 1,
@@ -118,18 +118,18 @@ function Directory({ data, edit, query, retired }: {
   })}</>;
 }
 
-function Shortcuts() {
+function MyPins() {
   const { base, profile, workspace, refresh } = useExperience();
   const [value, setValue] = useState(profile);
   const [busy, setBusy] = useState(false);
 
   async function save(reset: boolean) {
-    if (reset && !await askConfirm({ title: "Reset your shortcuts?", body: `Restore the shortcuts from ${base.name}.`, confirm: "Reset" })) return;
+    if (reset && !await askConfirm({ title: "Reset your pins?", body: `Restore the pins from ${base.name}.`, confirm: "Reset" })) return;
     setBusy(true);
     try {
       await customize(workspace, reset ? base : value, reset);
       if (reset) setValue(base);
-      toast.success(reset ? "Shortcuts reset" : "Shortcuts saved");
+      toast.success(reset ? "Pins reset" : "Pins saved");
       refresh();
     } catch (error) {
       toast.error(message(error));
@@ -145,7 +145,7 @@ function Shortcuts() {
         <Chip>{modes[base.mode]}</Chip>
       </div>
       {base.mode === "locked" ? (
-        <Empty>Your administrator manages these shortcuts.</Empty>
+        <Empty>Your administrator manages these pins.</Empty>
       ) : (
         <>
           <div inert={busy}>
@@ -153,7 +153,7 @@ function Shortcuts() {
           </div>
           <div style={saveBar}>
             <Button variant="outline" disabled={busy} onClick={() => save(true)}>Reset to profile</Button>
-            <Button disabled={busy} onClick={() => save(false)}>Save my shortcuts</Button>
+            <Button disabled={busy} onClick={() => save(false)}>Save my pins</Button>
           </div>
         </>
       )}
@@ -187,7 +187,7 @@ function ProfileList({ data, edit, reload }: {
       const parsed = layout.parse(JSON.parse(await file.text()));
       const required = Array.from(new Set(["home", "inbox", ...parsed.required]));
       edit(unassigned({ ...makeProfile(), ...parsed, required,
-        hidden: parsed.hidden.filter(id => !required.includes(id)),
+        hidden: [],
         widgets: Array.from(new Set([...parsed.widgets, "needs"])) }));
     } catch {
       toast.error("Could not import this profile. Choose a valid profile JSON export.");
@@ -248,23 +248,12 @@ function changes(before: Profile | undefined, next: Profile, impact: Review["imp
     if (old !== now && (old || now)) rows.push([label, before ? `${old || "None"} → ${now || "None"}` : now]);
   };
   if (before) compare("Name", p => p.name);
-  compare("Shortcut controls", p => modes[p.mode]);
-  compare("Opens on", p => labelFor(p, p.landing));
+  compare("Home pins", p => modes[p.mode]);
+  compare("Opens on", p => labelFor(p.landing));
   if (before && before.priority !== next.priority) compare("Priority", p => String(p.priority));
-  if (impact.added.length) rows.push(["Added", impact.added.map(id => labelFor(next, id)).join(", ")]);
-  if (impact.removed.length && before) rows.push(["Removed", impact.removed.map(id => labelFor(before, id)).join(", ")]);
+  if (impact.added.length) rows.push(["Added", impact.added.map(id => labelFor(id)).join(", ")]);
+  if (impact.removed.length && before) rows.push(["Removed", impact.removed.map(id => labelFor(id)).join(", ")]);
   if (before) {
-    const renamed = catalog.flatMap(({ id }) => {
-      if (!next.sections.some(s => s.items.includes(id)) || impact.added.includes(id)) return [];
-      const old = labelFor(before, id), name = labelFor(next, id);
-      return old === name ? [] : [`${old} → ${name}`];
-    });
-    if (renamed.length) rows.push(["Renamed", renamed.join(", ")]);
-    if (JSON.stringify(before.sections) !== JSON.stringify(next.sections) && !impact.added.length && !impact.removed.length) {
-      rows.push(["Navigation", "Section or shortcut order changed"]);
-    }
-    compare("Required tools", p => p.required.map(id => labelFor(p, id)).join(", "));
-    compare("Hidden tools", p => p.hidden.map(id => labelFor(p, id)).join(", "));
     compare("Home", p => p.widgets.map(id => widgets[id]).join(", "));
     compare("Focus", p => p.focus.join(", "));
     compare("Subscriptions", p => p.subscriptions.join(", "));
@@ -340,7 +329,7 @@ function Administration() {
   }, [workspace, attempt]);
 
   function edit(next?: Profile, target?: Row) {
-    setValue(next && { ...next, id: target?.id ?? "", revision: target?.revision ?? 0 });
+    setValue(next && { ...fixedNavigation(next), id: target?.id ?? "", revision: target?.revision ?? 0 });
     setDirty(false);
     setConflict(false);
     setHistory(!!target?.retired);
@@ -524,18 +513,18 @@ function Administration() {
 export default function ProfilesPanel() {
   const { ready, canManage, scope, workspace, base, profile } = useExperience();
   const [tab, setTab] = useState<"profiles" | "mine">("profiles");
-  if (!ready) return <Empty>Loading shortcuts…</Empty>;
+  if (!ready) return <Empty>Loading pins…</Empty>;
   return (
     <Stack>
       {canManage && <div className={s.title}>
         <h2 className="aug-fs-h1">Profiles</h2>
         <TabStrip label="Profile settings" value={tab} onChange={setTab} tabs={[
-          { id: "profiles", label: "Manage" }, { id: "mine", label: "My shortcuts" },
+          { id: "profiles", label: "Manage" }, { id: "mine", label: "My pins" },
         ]} />
       </div>}
       {canManage && <div hidden={tab !== "profiles"}><Administration key={JSON.stringify([scope, workspace])} /></div>}
       <div hidden={canManage && tab !== "mine"}>
-        <Shortcuts key={JSON.stringify([scope, workspace, base.id, base.revision, profile])} />
+        <MyPins key={JSON.stringify([scope, workspace, base.id, base.revision, profile])} />
       </div>
     </Stack>
   );

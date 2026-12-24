@@ -81,6 +81,14 @@ worked out by the table itself: [{"name": "Signal", "rules": [{"when": [{"column
 with — a top N, a threshold, a target — that a person may change later in Edit without asking for a change. Read every \
 such number through it (never a literal in the code), with `part` the data-pramanyx-block id it belongs to.
 
+For live planning inputs, expose a named Pramanyx.setting per input, and recompute dependent figures from it. \
+The native Live data panel in Edit links these settings to sheet fields and handles reviewed writes and declared \
+actions. Set data-pramanyx-setting on each editable input to its exact setting name. Never simulate a save or send write requests from HTML.
+When a person wants a linked editable planning table, reserve a full-width 132px-high empty \
+<div data-pramanyx-workbook="inputs"></div> for the native linked sheet's current record. Keep it in the layout \
+above calculated outputs. Label this Planning table. The Saved row is protected, the Plan row is editable. Use input listeners on mapped controls to redraw all dependent values when the grid \
+changes. A preset must update those controls too. The host handles the grid, review and saving.
+
 Data comes ONLY through the `Pramanyx` object the platform injects (never import it). Every call runs as the person \
 reading the page, under their row policies. You write no SQL.
 - Pramanyx.metric(name, {metric, by?, grain?, start?, end?, filters?, window?, limit?}) — a GOVERNED metric by its \

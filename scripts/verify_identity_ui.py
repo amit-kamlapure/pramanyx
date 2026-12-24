@@ -86,6 +86,8 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
     parser.add_argument("--expiry", action="store_true", help="Revisit signed access after a real session timeout")
     parser.add_argument("--portfolio", action="store_true",
                         help="Verify task retirement across two signed test organizations on port 3000")
+    parser.add_argument("--channels", action="store_true",
+                        help="Verify private Coworker conversations with three signed editors on port 3000")
     parser.add_argument("--headed", action="store_true")
     args = parser.parse_args(argv)
     if embargo_browser is not None and not args.embargo:
@@ -96,7 +98,9 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
         parser.error("Expiry needs a fresh installation")
     if args.portfolio and (args.fixture or args.embargo or args.profile_lifecycle or args.expiry):
         parser.error("The portfolio check needs its own empty installation")
-    if args.profile_lifecycle or args.embargo or args.expiry or args.portfolio:
+    if args.channels and (args.fixture or args.embargo or args.profile_lifecycle or args.expiry or args.portfolio):
+        parser.error("The channels check needs its own empty installation")
+    if args.profile_lifecycle or args.embargo or args.expiry or args.portfolio or args.channels:
         args.year_one = True
     if not args.fixture and not args.year_one:
         parser.error("The legacy retail drill requires the retail fixture.")
@@ -108,8 +112,8 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
             args.screenshots.mkdir(parents=True, exist_ok=False)
     origin = "http://127.0.0.1:3211" if args.year_one else "http://localhost:3001"
     port = "18177" if args.embargo else "18175" if args.expiry else "18174"
-    if args.portfolio:
-        origin, port = "http://127.0.0.1:3000", "18178"
+    if args.portfolio or args.channels:
+        origin, port = "http://127.0.0.1:3000", "18179" if args.channels else "18178"
     backend = f"http://127.0.0.1:{port}" if args.year_one else "http://localhost:18174"
 
     def capture(p, filename):
@@ -367,6 +371,10 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
             PRAMANYX_CORS_ORIGINS=origin,
             PRAMANYX_STATE_DIR=str(root / "data"),
         )
+        if args.channels:
+            env["PRAMANYX_HOME"] = str(root / "home")
+            if config := os.getenv("PRAMANYX_BUZZ_CONFIG"):
+                env["PRAMANYX_BUZZ_CONFIG"] = str(Path(config).absolute())
         with open(root / "startup.log", "w") as f:
             proc = subprocess.Popen(
                 [
@@ -413,7 +421,9 @@ def main(argv=None, *, embargo_browser=None, embargo_capture=None):
                         time.sleep(0.3)
                     assert proc.poll() is None
                     if args.year_one:
-                        if args.portfolio:
+                        if args.channels:
+                            from verify_signed_channels_ui import exercise
+                        elif args.portfolio:
                             from verify_signed_portfolio_ui import exercise
                         elif args.expiry:
                             from year_one.retail import expired as exercise

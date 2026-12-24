@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pramanyx · Query execution plan</title>
+<style>
+:root{--ink:#152638;--muted:#465d71;--line:#dbe4ea;--d:#00756b;--c:#7353b4;--paper:#fff;--soft:#eff5f6}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{margin:0;background:#f6f8fa;color:var(--ink);font:16px/1.56 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main,nav{max-width:1140px;margin:auto;width:92%}header{position:sticky;top:0;z-index:2;background:white;border-bottom:1px solid var(--line)}
+nav,.spread,.controls,.keys,.control{display:flex;align-items:center;gap:14px;flex-wrap:wrap}nav,.spread{justify-content:space-between}
+nav{min-height:58px;font-size:14px}nav a{font-weight:550;text-decoration:none;color:var(--muted)}nav .title{margin-right:auto;font-weight:700;color:var(--ink);font-size:16px}
+em{font-style:normal;color:var(--d)}a{color:#17599b;text-underline-offset:3px}nav a:hover{color:var(--d)}
+h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.18;letter-spacing:-.035em}h1{font-size:clamp(34px,4.6vw,59px);max-width:850px;font-weight:640;margin:15px 0}h2{font-size:clamp(25px,3.2vw,36px);margin:9px 0 14px}h3{font-size:20px}
+p{color:var(--muted);margin-top:9px}p.lead{font-size:18px;max-width:855px}b,strong{font-weight:640}small,.small{font-size:13px;color:var(--muted);line-height:1.55}
+code,.over,.seq,.no{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.over,.seq,.no{text-transform:uppercase;font-weight:600;letter-spacing:.1em;font-size:12px;color:var(--d)}
+section{padding:36px 0;border-bottom:1px solid var(--line)}.hero{padding:42px 0 28px}.hero>p{max-width:860px}
+.grid,.two{display:grid;gap:14px;margin-top:22px;grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr 1fr}
+.card,.panel,details,.stage{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:22px;min-width:0}
+.card p{font-size:15px}.big{font-size:34px;letter-spacing:-1.3px;font-weight:650;line-height:1.25;margin-top:8px}.d{color:var(--d)}.c{color:var(--c)}
+.callout{border-left:4px solid var(--d);background:#e6f4ef;padding:17px 20px;border-radius:0 9px 9px 0;margin-top:18px;color:#174840}.callout a{color:#006059}
+.panel{margin-top:18px}.keys{font-size:13px;color:var(--muted);gap:18px}.keys span:before{content:"";width:10px;height:10px;background:currentColor;display:inline-block;border-radius:3px;margin-right:7px}
+button,select{font:inherit;font-size:14px;border:1px solid #b8c7d4;background:white;color:var(--ink);padding:8px 13px;border-radius:7px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}:is(button,select,a,summary):focus-visible{outline:3px solid #f1ae51;outline-offset:3px}
+.controls{gap:8px;margin:16px 0}.controls label{font-size:14px;color:var(--muted);margin-left:10px}.compare{display:grid;grid-template-columns:1fr 1fr;gap:32px;padding:12px 0}
+.track{display:grid;grid-template-columns:64px 1fr 72px;gap:8px;align-items:center;margin:11px 0;font-size:13px}.track strong{text-align:right}.rail{height:18px;background:#eff3f7;border-radius:4px}.rail div{height:100%;border-radius:4px;transition:width .22s}.rail .d{background:var(--d)}.rail .c{background:var(--c)}
+.winner{font-size:14px;font-weight:550}.table{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left}td,th{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px;letter-spacing:.03em;background:#f6f9fb}td:first-child{font-weight:600}tr:last-child td{border:0}td a{text-decoration:none}td a:hover{text-decoration:underline}#measure td,#measure th{white-space:nowrap;text-align:right}#measure td:first-child,#measure th:first-child{text-align:left}
+details{margin-top:12px;padding:0}summary{cursor:pointer;padding:16px 21px;font-weight:600}details>div{padding:0 21px 19px}
+summary .seq{margin:0 16px 0 6px}summary small{font-weight:450;float:right}.arch{padding:25px;background:#112438;color:white;border-radius:14px;margin-top:22px}
+.arch p{color:#c3d4e4}.arch .over{color:#80dccc}.stage{background:#1b344b;border-color:#3d5369;padding:16px}.arch .stage strong{font-size:17px}.stage p{font-size:14px;margin:3px 0}.arch .test{border:1px dashed #baa4fa;background:#2b2b50}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:16px}.arrow{display:block;text-align:center;line-height:28px;color:#92bdce}.arch .overlay{margin-top:15px;font-size:14px}
+.card .over{margin-bottom:7px}.list{display:grid;grid-template-columns:minmax(120px,18%) 1fr;gap:11px;margin:0;font-size:15px}dt{font-weight:600}dd{margin:0;color:var(--muted)}
+.muted{color:var(--muted)}.tag{font-size:12px;font-weight:600;letter-spacing:.02em;background:#eae5fa;color:#6046a6;border-radius:5px;padding:3px 7px}
+.range{display:block;width:100%;accent-color:var(--d);margin:9px 0 18px}#gain{font-size:35px}.rule{margin:15px 0 4px;border-bottom:1px solid var(--line)}#sources li{margin:7px 0;font-size:14px}#sources ol{padding-left:20px}footer{padding:23px 0 38px;color:var(--muted);font-size:13px}
+@media(max-width:780px){nav{gap:12px;padding:10px 0;font-size:13px}nav .title{width:100%;font-size:14px}section,.hero{padding:24px 0}html{scroll-padding-top:114px}.grid,.two,.compare,.fork{grid-template-columns:1fr}.compare{gap:18px}.card,.panel,.arch{padding:16px}.controls label{margin-left:0}summary small{display:block;float:none;padding:5px 0 0 20px}.list{grid-template-columns:1fr;gap:5px}.list dd{margin-bottom:8px}.matrix{min-width:660px}.track{grid-template-columns:55px 1fr 71px}h3{font-size:18px}.big{font-size:29px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+@media print{header,.controls,.range{display:none}body{background:white;font-size:11pt}main{width:100%}section{padding:16px 0}.hero{padding:0}.card,.panel,details,.arch,tr{break-inside:avoid}.table{overflow:visible}td,th{font-size:9pt;padding:6px}.arch,.stage,.arch .test,.arch .stage p,.arch p,.arch .over{background:white;color:var(--ink)}.grid{grid-template-columns:repeat(3,1fr)}.two,.compare,.fork{grid-template-columns:1fr 1fr}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}a{text-decoration:none;color:inherit}}
+</style></head>
+<body>
+<header><nav aria-label="Plan sections"><a class="title" href="#top">Pramanyx <em> / </em> Engine research</a><a href="#evidence">Evidence</a><a href="#design">Architecture</a><a href="#plan">Build plan</a><a href="#fork">Fork decision</a><a href="#sources">Sources</a></nav></header>
+<main>
+<section id="top" class="hero">
+<div class="over">Engineering proposal &nbsp; / &nbsp; 23 December 2026</div>
+<h1>Keep DuckDB in charge of parallel execution.</h1>
+<p class="lead">Build a visual query profiler first. If a recurring metric is expensive enough, test one aggregate inside DuckDB. The prototype won on one thread and lost on four. That reversal sets the order of work.</p>
+<div class="grid">
+<div class="card"><div class="over">01 &nbsp; Build first</div><h3>Execution inspector</h3><p>Show the slowest operators, how much data reached them and which work the user actually waited for.</p></div>
+<div class="card"><div class="over">02 &nbsp; Test next</div><h3>Parallel aggregate</h3><p>Keep scanning, filtering, grouping and scheduling in DuckDB. Combine five measures in a single native aggregate state.</p></div>
+<div class="card"><div class="over">03 &nbsp; Hold</div><h3>Engine fork</h3><p>Require a repeatable gain that a supported extension and an upstream change cannot deliver economically.</p></div>
+</div>
+</section>
+<section id="evidence">
+<div class="over">01 / New local evidence</div>
+<h2>More threads changed the winner</h2>
+<p>One million synthetic orders, six channels and five exact metrics. The two paths read the same Parquet file. Each case had three warm-ups and 30 timed rounds with randomized order. A case win uses median wall time. The thread setting belongs to DuckDB. The C++ consumer still reduces one Arrow batch at a time.</p>
+<div class="panel">
+<div class="spread"><h3>Explore the measured runs</h3><div class="keys"><span class="d">DuckDB SQL</span><span class="c">DuckDB scan + Arrow + C++</span></div></div>
+<div class="controls" id="choose">
+<button data-key="Mixed" aria-pressed="true">Mixed</button><button data-key="Complete" aria-pressed="false">Complete</button><button data-key="Scattered" aria-pressed="false">Scattered</button>
+<label for="floor">Minimum gross</label><select id="floor"><option value="0">All orders</option><option value="15000">€150</option></select>
+</div>
+<div class="compare" id="comparison" aria-live="polite"></div>
+<p class="small" id="pattern"></p>
+</div>
+<div class="grid">
+<div class="card"><div class="over">1 DuckDB thread</div><div class="big c">6 of 6</div><p>Hybrid wins. The median of the six SQL / hybrid time ratios was <b>1.16×</b>. It won 162 of 180 paired rounds.</p></div>
+<div class="card"><div class="over">4 DuckDB threads</div><div class="big d">6 of 6</div><p>SQL wins. The median of the six hybrid / SQL time ratios was <b>1.93×</b>. SQL won 179 of 180 paired rounds.</p></div>
+<div class="card"><div class="over">Filter placement</div><div class="big">28% less time</div><p>Median reduction in hybrid time when DuckDB filtered before Arrow across six €150 cases. It passed 508,528 of 1,000,000 rows.</p></div>
+</div>
+<div class="callout"><b>What changed.</b> The earlier 270 paired configurations showed a possible single-thread gain. This follow-up tested parallelism and a control with no per-vector specialization. The median saving from the null-based dispatch alone was about 0.04% across 12 cases. Treat that as inconclusive. The current crossover could reflect Arrow conversion, the serial reducer, scheduling or several factors together. Measure those costs separately.</div>
+<details open><summary>All 12 cases <small>Median wall time in milliseconds · lower is better</small></summary><div>
+<div class="table"><table id="measure"><thead><tr><th>Refund pattern</th><th>Threads</th><th>Minimum</th><th>SQL</th><th>Hybrid</th><th>Generic</th><th>Late filter</th></tr></thead><tbody></tbody></table></div>
+<p class="small"><b>Hybrid</b> uses the adaptive C++ loop, with any €150 filter in DuckDB. <b>Generic</b> checks refund validity per row. <b>Late filter</b> moves the threshold to C++. Bold marks the faster of SQL and the adaptive hybrid. All timed results matched the same grouped SQL values. This checks values on bounded inputs, without proving type or overflow equivalence.</p>
+</div></details>
+<details><summary>Method, limitations and reproduction</summary><div>
+<p>DuckDB 1.5.2, PyArrow 24.0.0, arm64, 512 MB DuckDB limit, 65,536-row Arrow batches and 2,048-row C++ slices. One process, one active query, local warm files. Six cases had three arms and six had four. Across the 1,260 timed executions, each output was compared with a reference result outside the timer. The five measures are orders, gross cents, net cents, refunded orders and orders with net of at least €150. Missing refunds count as zero only for this fixture.</p>
+<p>The clock includes planning, scanning, conversion, the C++ trace where used and result materialization. It excludes compilation, generation and the Pramanyx application. The four-thread setting allows up to four DuckDB threads and does not measure actual CPU occupancy. Randomization is within each case. One machine, one run sequence and related cases cannot establish a production service level. No Photon cluster was benchmarked.</p>
+<p>From the repository root, run <code>.venv/bin/python scripts/engine_lab/study.py /tmp/pramanyx-study-repeat.json</code>. The script builds an isolated generic C++ control from the same reducer in a temporary folder. Compare its medians with the <a href="../scripts/engine_lab/study-results.json">original samples</a>. The <a href="../scripts/engine_lab/study.py">study script</a> and <a href="../scripts/engine_lab/aggregate.cpp">kernel</a> are in the project. This page embeds the original medians.</p>
+</div></details>
+</section>
+<section id="design">
+<div class="over">02 / Architecture</div>
+<h2>One governed query, two implementation choices</h2>
+<p>Photon leaves planning with Spark and accelerates supported work. Pramanyx can use DuckDB as the host. The first version should use an explicit, typed aggregate in a controlled comparison. Only consider transparent substitution after that proves valuable.</p>
+<div class="arch">
+<div class="over">Proposed execution flow · local DuckDB only</div>
+<div class="stage" style="margin-top:14px"><strong>1 &nbsp; Bind the metric and apply policy</strong><p>Keep the approved definition, parameters, access scope, source and receipt. A denied read stops here. An authorized cache hit returns with its original provenance.</p></div>
+<span class="arrow">↓</span>
+<div class="stage"><strong>2 &nbsp; Check the exact supported shape</strong><p>Read-only, deterministic, approved metric with known types, filters, semantics and bounded state. Respect existing admission and workspace limits. An eligible shape must also have a proven performance advantage.</p></div>
+<div class="fork"><span class="arrow">↓ &nbsp; Default</span><span class="arrow">↓ &nbsp; Candidate</span></div>
+<div class="fork">
+<div class="stage"><strong>3A &nbsp; DuckDB SQL</strong><p>Keep normal SQL for every unsupported or unproven case, including median, arbitrary queries and unknown data types.</p></div>
+<div class="stage test"><strong>3B &nbsp; Native aggregate <span class="tag">Proposed</span></strong><p>DuckDB scans, filters and groups. The extension updates local states, merges partials, then returns the five typed results. No Python row loop or Arrow export in the target path.</p></div>
+</div>
+<span class="arrow">↓</span>
+<div class="stage"><strong>4 &nbsp; Return the result with its execution record</strong><p>Preserve row caps, type information, error classification, redaction, audit and the original semantic binding. Add the route, reason, physical implementation version and allowed profile fields.</p></div>
+<p class="overlay">Remote warehouse queries stay with their connector. The engine lab receives only synthetic or explicitly authorized replay data. There is no production switch in this proposal.</p>
+</div>
+<div class="two">
+<div class="card"><div class="over">What an analyst sees</div><h3>Query editor → Execution</h3><p>Open a completed query. Follow rows from scan to filter, grouping and result. Select a node for actual rows, operator time, filters applied, and why a route was chosen. Mark cached, denied, estimated and unmeasured results distinctly.</p><p>Show end-to-end latency separately from operator work. Parallel operator times overlap and must never be added up as wall time.</p></div>
+<div class="card"><div class="over">What an engineer builds visually</div><h3>Engine Lab → Compare</h3><p>Choose an approved fixture. Connect source, filter, calculation, grouping and result blocks. Select a reference or candidate implementation, thread budget and data distribution. Inspect differences, tail latency, memory, fallback reasons and repeatability.</p><p>The canvas edits a typed experiment definition. A deterministic compiler emits both plans. Users cannot rearrange permissions or run arbitrary native code.</p></div>
+</div>
+</section>
+<section id="plan">
+<div class="over">03 / Build sequence</div>
+<h2>Six weeks to a decision</h2>
+<p>Planning estimate for one database engineer and one product engineer with review support. Dates assume access to a representative workload and supported build targets. The only unconditional commitment is the first two weeks. Open each step for its deliverables and exit criteria.</p>
+<details open><summary><span class="seq">W1</span> Capture one real execution <small>Platform + UI</small></summary><div>
+<dl class="list">
+<dt>Build</dt><dd>Add a sanitized execution profile to the existing query result and receipt. Extend <code>web/components/query/ResultsPanel.tsx</code> in its Execution view. Keep the current outcome, cache, row count, guard and receipt information.</dd>
+<dt>Implementation</dt><dd>On a dedicated local test connection, <code>SET enable_profiling = 'no_output'</code> followed by fetching the original result and calling <code>get_profiling_information()</code> returned a JSON operator tree on 1.5.2. Capture before any other statement. Isolate connection scope, restore prior settings in cleanup and prevent cross-request profile reuse. Never issue automatic <code>EXPLAIN ANALYZE</code> against a user's query.</dd>
+<dt>Show</dt><dd>One click from a completed query to a scan, filter and group graph. Allow only vetted names, counters and timings. Exclude raw query text, literal values, file paths and unreviewed operator metadata from the profile. Mark unavailable values explicitly.</dd>
+<dt>Pass</dt><dd>One submitted read executes once. Cache hits, denied queries and canceled reads have truthful states. A second user cannot see the first user's profile. Run tests through the visible controls. Target under 3% median overhead on representative queries, sampling or narrowing profile collection if needed.</dd>
+</dl></div></details>
+<details open><summary><span class="seq">W2</span> Rank workloads and freeze the baseline <small>Performance + analytics</small></summary><div>
+<dl class="list">
+<dt>Build</dt><dd>Show a workload list ranked by total avoidable local processing time. Separate queueing, model calls, remote execution, planning, local scans, compute, fetching and rendering. Capture trace coverage so missing profiles are visible. Reuse the existing receipt and run identity.</dd>
+<dt>Cases</dt><dd>Start with net revenue by channel, campaign spend and conversions, repeated briefing comparisons and an order-to-product join. Add Northwind and theLook fixtures, selective and full reads, a cache hit, a deliberately unsupported median and a remote query. Obtain permission before using any private query history.</dd>
+<dt>Controls</dt><dd>Compare the locked 1.5.2 baseline to an isolated compatible newer stock release before maintaining a custom build. Keep plans, input versions, cache state, hardware and resource budgets comparable. Try projection, filter pushdown, shared scans and ordinary SQL first.</dd>
+<dt>Decision</dt><dd>Proceed only if recurring eligible work has room to save at least 5% of total measured workload time or resolves a documented latency target. Otherwise ship the inspector and prioritize the measured bottleneck. This threshold is a proposal.</dd>
+</dl></div></details>
+<details><summary><span class="seq">W3</span> Build one parallel native aggregate <small>Database engineering</small></summary><div>
+<dl class="list">
+<dt>Hypothesis</dt><dd>One update loop for five measures may save expression work while retaining DuckDB scheduling. Compare stock grouped SQL, the existing Arrow prototype and a registered aggregate. Do not assume the new variant wins. The old direct-index array also bypassed the cost of general grouping.</dd>
+<dt>Interface</dt><dd>Use the DuckDB 1.5 C aggregate interface from C++ in a version-tested extension. Prove registration, explicit null handling, vector access and structured return support on the target Python distribution. Start with an explicit invocation in the lab. Check that the physical plan computes the state once when projecting its fields.</dd>
+<dt>State</dt><dd>DuckDB owns group lookup. Initialize one fixed-size accumulator per active group. Update using valid input positions, combine partial states associatively and finalize named fields. Preserve <code>BIGINT</code> for count and <code>HUGEINT</code> for integer and Boolean sums as verified on the installed version. Explicitly define null refunds. Reject unsupported gross values, casts, decimals, and unproven overflow semantics before execution.</dd>
+<dt>Proof</dt><dd>Demonstrate the merge callback on partitioned input and compare arbitrary merge orders. Inspect CPU parallelism, Arrow conversion and state costs separately. Use approved extension packaging. Keep unsigned extension loading disabled in production.</dd>
+</dl></div></details>
+<details><summary><span class="seq">W4</span> Prove result and policy equivalence <small>Correctness + governance</small></summary><div>
+<dl class="list">
+<dt>Test</dt><dd>Run deterministic unit cases, full SQL comparisons and seeded random inputs. Cover empty results, all-null refunds, zero and negative values, missing and duplicate keys, range boundaries, key skew, final partial vectors, scalar versus grouped results, ordering, overflow, decimal precision and unsupported shapes. Verify types, column names, multiplicity, truncation and errors as well as values.</dd>
+<dt>Preserve</dt><dd><code>pramanyx/semantic/execution_plan.py</code> binds approved definitions and checks actual SQL. Preserve <code>MetricPlan.matches</code> and <code>matches_receipt</code>. A different explicit SQL implementation needs a separately authorized, versioned binding that links the logical definition to the exact submitted SQL. Otherwise keep that candidate in the lab. Never replace the recorded SQL with a convenient equivalent.</dd>
+<dt>Integrate</dt><dd>Use <code>pramanyx/db/connection.py</code> and <code>doors.py</code> for validation, row policies, parameter binding, typed output and post-execution checks. Respect <code>metric_snapshot.py</code> restrictions. A pinned read keeps its existing path. Do not reuse its bounded local snapshot mechanism for million-row replays.</dd>
+<dt>Pass</dt><dd>Zero mismatches on supported cases, including a proposed 10,000 seeded cases. Unsupported cases choose SQL before work begins. A denial stays denied. A mismatch blocks promotion and preserves a minimal reproducible fixture. Never replay a canceled or partially emitted query automatically.</dd>
+</dl></div></details>
+<details><summary><span class="seq">W5</span> Test parallelism and memory pressure <small>Runtime + reliability</small></summary><div>
+<dl class="list">
+<dt>Scale</dt><dd>Stage the tests. First compare 1, 4 and 8 worker limits where available at 100k, 1M and 10M rows. Vary group counts from 6 to 100k, hot keys, selectivity and null distribution. For promising shapes, test 1, 4 and 16 simultaneous client requests with fixed total machine resources. Include cold and warm reads and separate cache hits.</dd>
+<dt>Stress</dt><dd>Exercise workspace admission, low-memory runs, disk spill, cancellation, timeouts and cleanup. Track process peak resident memory separately from DuckDB buffer memory and temporary disk usage. Include aggregate state, allocator overhead and scratch memory in budgets. Do not infer peak process usage from the DuckDB memory setting.</dd>
+<dt>Measure</dt><dd>Use randomized paired comparisons, at least three independent runs and enough observations for tail latency, provisionally 200+ per finalist and concurrency level. Report p50, p95, throughput, CPU time, bytes scanned, spill and confidence intervals. Hold back some query shapes until thresholds are fixed.</dd>
+<dt>Pass</dt><dd>Proposed target of at least 20% lower end-to-end p95 for eligible workloads at deployment concurrency, with a supported improvement across repeat runs, no more than 5% regression in unrelated p95 or throughput, no budget violations and no failed cancellation or isolation test.</dd>
+</dl></div></details>
+<details><summary><span class="seq">W6</span> Choose what ships <small>Product + platform</small></summary><div>
+<dl class="list">
+<dt>Review</dt><dd>Display each workload's eligibility, execution route, evidence volume, release compatibility, costs, failure modes and estimated savings. Run a held-out evaluation and replay a failure through the UI. Keep every unproven query on its existing path.</dd>
+<dt>Release</dt><dd>Only a proven implementation enters the normal release process. Resolve version compatibility and trusted builds on deployment architectures. Test a rollback by reverting the implementation and reissuing a fresh authorized read. Preserve past receipts and invalidate incompatible derived caches. No new feature flag or second policy system.</dd>
+<dt>Stop rule</dt><dd>If native code loses, retain the profiler and successful SQL improvements. If an extension wins, ship only that narrow shape. If an engine limitation remains, document a minimal patch, compare it against the same extension, and approach upstream before starting a permanent fork.</dd>
+</dl></div></details>
+<div class="callout"><b>First demo.</b> An analyst runs net revenue by channel once, selects Execution, and sees where time went. An engineer opens an authorized synthetic replay, changes the thread budget from one to four, and sees the winning path reverse. Opening a median query shows the exact reason for staying in SQL.</div>
+</section>
+<section id="research">
+<div class="over">04 / Findings from the research</div>
+<h2>Which ideas survive the move from Spark?</h2>
+<div class="panel table"><table class="matrix"><thead><tr><th style="width:19%">Mechanism</th><th style="width:39%">Evidence from Photon</th><th>Pramanyx decision</th></tr></thead><tbody>
+<tr><td>Host integration</td><td>The 2022 rule walked from scans toward the root, stopping at unsupported work to bound layout conversions. Spark retained scheduling. <a href="#s1">[1, §5.1–2]</a></td><td>Respect DuckDB's push-based pipelines. Preserve scan pushdown and avoid repeated conversion. Use an explicit aggregate first. The public aggregate interface is not a general physical-plan substitution API. <a href="#s4">[4–6]</a></td></tr>
+<tr><td>Execution kernels</td><td>Photon specializes on nulls, active positions and sometimes string encoding. Its position lists allow conditionals to leave inactive output lanes untouched. <a href="#s1">[1, §4]</a></td><td>Reuse DuckDB vectors and validity handling. Test constant and dictionary inputs alongside flat data. Compare the generic reducer before adding more specializations. Never assume SIMD just because code processes batches.</td></tr>
+<tr><td>Joins and sparse batches</td><td>Batch hashing, probing and comparison overlap memory accesses. In the paper's TPC-DS Q24 test, compaction improved the Photon variant by 1.5×. <a href="#s1">[1, §6.4]</a></td><td>Measure post-filter batch sizes and lookup cost first. DuckDB already has dynamic join filtering and its own compaction research. A fixed four- or six-key array is not evidence for a new join engine. <a href="#s8">[8–9]</a></td></tr>
+<tr><td>Memory and spill</td><td>Photon reserves memory before allocating and coordinates spills with Spark. Batch scratch, string storage and long-lived hash state have different lifetimes. <a href="#s1">[1, §4.5 and §5.3–4]</a></td><td>Start with fixed-size state owned through the host interface. Keep general grouping and out-of-core work in DuckDB. Verify actual accounting. Reuse <code>db/lanes.py</code> and <code>db/admission.py</code>. <a href="#s7">[7]</a></td></tr>
+<tr><td>Correctness and rollout</td><td>Photon used expression tests, differential SQL tests and fuzzing. Runtime documentation exposes operator coverage and fallback. <a href="#s1">[1, §5.6]</a> <a href="#s2">[2]</a></td><td>Expose the actual chosen path, reason and data version. Preselect SQL for uncertainty. Preserve policy decisions on both paths. The earlier lab selected two fixed query shapes and did not transparently replace operators.</td></tr>
+<tr><td>Specialized operators</td><td>Databricks' later NEAREST BY design defines an equivalent relational calculation, then fuses expensive steps and bounds intermediate results. <a href="#s3">[3]</a></td><td>Follow the same design discipline for recurring business metrics. First define a reference query. Then measure shared expressions or a mergeable state. Consider exact top-k per segment only if it appears in actual profiles.</td></tr>
+<tr><td>Benchmark scope</td><td>The paper reports a 4× average across 22 TPC-H queries against its Spark-based runtime on eight workers, using the best of three warm runs. <a href="#s1">[1, §6.2]</a></td><td>That comparison gives no DuckDB speedup target. Local millisecond gains can disappear inside agent planning, queues or remote I/O. Measure the entire workflow before committing.</td></tr>
+</tbody></table></div>
+</section>
+<section id="fork">
+<div class="over">05 / Investment decision</div>
+<h2>What would justify a fork?</h2>
+<div class="two">
+<div class="card"><h3>Estimate the user-visible gain</h3><p>Illustrative only. The share is the fraction of total elapsed time the change can actually accelerate. Assumes sequential work and no additional overhead.</p>
+<div class="rule"></div>
+<label for="share" class="spread">Eligible share <strong id="shareValue">20%</strong></label>
+<input class="range" type="range" id="share" min="0" max="100" value="20">
+<label for="speed" class="spread">Speedup of that work <strong id="speedValue">1.5×</strong></label>
+<input class="range" type="range" id="speed" min="0.5" max="5" step="0.1" value="1.5">
+<strong id="gain" class="d" aria-live="polite">6.7% less time</strong><p id="example">A 10-second workflow would take 9.33 seconds.</p><p class="small">New time = old time × (1 − share + share / speedup).</p></div>
+<div class="card"><h3>Require all four conditions</h3>
+<p><b>01 &nbsp; A named obstacle.</b> An actual profile identifies a host limitation, such as an unavoidable materialization or missing scheduler interaction. Quantify its cost.</p>
+<p><b>02 &nbsp; Alternatives tested.</b> Tuned SQL, an extension and a compatible newer stock build all miss the target. An upstream contribution has been evaluated.</p>
+<p><b>03 &nbsp; A minimal patch wins.</b> Benchmark a small, reversible change against the best extension on the same held-out workload, resource budget and supported platforms.</p>
+<p><b>04 &nbsp; Ownership is funded.</b> Assign maintainers, upgrade tests, an upstream sync schedule, build provenance and rollback. Estimate yearly savings against ongoing maintenance.</p></div>
+</div>
+<p><b>Outside the pilot.</b> Spark compatibility, a distributed scheduler, shuffle transport, general joins, storage formats and an autonomous routing model are separate investments. Reopen distributed execution only when approved workloads exceed single-node targets after tuning and existing warehouse execution is unsuitable.</p>
+</section>
+<section id="sources">
+<div class="over">06 / Primary sources</div><h2>Study references</h2>
+<ol>
+<li id="s1"><a href="https://people.eecs.berkeley.edu/~matei/papers/2022/sigmod_photon.pdf">Behm et al., Photon: A Fast Query Engine for Lakehouse Systems</a> · SIGMOD 2022. Sections 3–6 and figures 3, 8 and 9.</li>
+<li id="s2"><a href="https://docs.databricks.com/aws/en/compute/photon">Databricks · What is Photon?</a> · Current coverage, operation fallback and monitoring.</li>
+<li id="s3"><a href="https://www.databricks.com/blog/nearest-join-scaling-vector-search-databricks-runtime">Databricks · NEAREST BY Join</a> · Relational reference, bounded top-k and fused execution.</li>
+<li id="s4"><a href="https://duckdb.org/docs/1.5/internals/overview">DuckDB 1.5 · Internals</a> · Logical optimization and push-based execution.</li>
+<li id="s5"><a href="https://duckdb.org/docs/1.5/internals/vector">DuckDB 1.5 · Execution format</a> · Data chunks and vector representations.</li>
+<li id="s6"><a href="https://duckdb.org/docs/1.5/clients/c/api#aggregate-functions">DuckDB 1.5 · Aggregate functions</a> · State, update, combine, finalize and null handling.</li>
+<li id="s7"><a href="https://www.duckdb.org/2024/03/29/external-aggregation">DuckDB · External aggregation</a> · Thread-local state, partitions and buffer management.</li>
+<li id="s8"><a href="https://duckdb.org/2024/09/09/announcing-duckdb-110">DuckDB · Dynamic filter pushdown from joins</a>.</li>
+<li id="s9"><a href="https://duckdb.org/library/data-chunk-compaction/">DuckDB research · Data Chunk Compaction in Vectorized Execution</a> · Research context, not a claim about a specific installed optimization.</li>
+<li><a href="https://duckdb.org/docs/1.5/dev/profiling">DuckDB 1.5 · Profiling</a> and <a href="https://duckdb.org/docs/1.5/clients/python/reference/">Python API</a> · Capturing the operator tree and distinguishing measurements from estimates.</li>
+</ol>
+</section>
+<footer>Pramanyx · Local checkout at dbc1fad2 with working-tree changes · Proposed implementation sequence · No production routing changes</footer>
+</main>
+<script>
+const cases=[{"missing":"Complete","threads":1,"floor_cents":0,"qualifying_rows":1000000,"medians_ms":{"sql":18.2503955,"adaptive":13.563020999999999,"generic":13.4848335}},{"missing":"Mixed","threads":1,"floor_cents":0,"qualifying_rows":1000000,"medians_ms":{"sql":35.6148545,"adaptive":29.698396000000002,"generic":26.100146000000002}},{"missing":"Scattered","threads":1,"floor_cents":0,"qualifying_rows":1000000,"medians_ms":{"sql":21.739521,"adaptive":20.311916500000002,"generic":20.6151665}},{"missing":"Complete","threads":1,"floor_cents":15000,"qualifying_rows":508528,"medians_ms":{"sql":14.2244585,"adaptive":11.9223955,"generic":11.9688955,"late":16.223042}},{"missing":"Mixed","threads":1,"floor_cents":15000,"qualifying_rows":508528,"medians_ms":{"sql":18.2333335,"adaptive":16.252146,"generic":16.257563,"late":21.2431045}},{"missing":"Scattered","threads":1,"floor_cents":15000,"qualifying_rows":508528,"medians_ms":{"sql":17.573354000000002,"adaptive":16.9297915,"generic":16.938354,"late":23.054291499999998}},{"missing":"Complete","threads":4,"floor_cents":0,"qualifying_rows":1000000,"medians_ms":{"sql":6.8167915,"adaptive":11.7705005,"generic":11.8903335}},{"missing":"Mixed","threads":4,"floor_cents":0,"qualifying_rows":1000000,"medians_ms":{"sql":7.502063,"adaptive":14.585646,"generic":14.889021}},{"missing":"Scattered","threads":4,"floor_cents":0,"qualifying_rows":1000000,"medians_ms":{"sql":7.7809795,"adaptive":17.711125,"generic":17.6221255}},{"missing":"Complete","threads":4,"floor_cents":15000,"qualifying_rows":508528,"medians_ms":{"sql":6.2277085,"adaptive":10.987354,"generic":11.0984795,"late":16.062792}},{"missing":"Mixed","threads":4,"floor_cents":15000,"qualifying_rows":508528,"medians_ms":{"sql":6.990125,"adaptive":13.447312499999999,"generic":13.2273755,"late":20.182291499999998}},{"missing":"Scattered","threads":4,"floor_cents":15000,"qualifying_rows":508528,"medians_ms":{"sql":7.093208000000001,"adaptive":15.620666499999999,"generic":14.9695415,"late":22.1657085}}];
+const by=id=>document.getElementById(id);
+let missing='Mixed';
+function metric(label,x,cls,scale){
+ return '<div class="track"><span>'+label+'</span><div class="rail"><div class="'+cls+'" style="width:'+100*x/scale+'%"></div></div><strong>'+x.toFixed(2)+' ms</strong></div>';
+}
+function compare(){
+ const chosen=cases.filter(x=>x.missing===missing&&x.floor_cents===Number(by('floor').value));
+ const scale=Math.max(...chosen.flatMap(x=>[x.medians_ms.sql,x.medians_ms.adaptive]));
+ by('comparison').innerHTML=chosen.map(x=>{
+  const {sql,adaptive}=x.medians_ms;
+  return '<div><b>'+x.threads+' DuckDB thread'+(x.threads===1?'':'s')+'</b>'+metric('SQL',sql,'d',scale)+metric('Hybrid',adaptive,'c',scale)+'<div class="winner">'+(sql<adaptive?'DuckDB SQL':'Hybrid')+' finished '+Math.abs(sql-adaptive).toFixed(2)+' ms sooner</div></div>';
+ }).join('');
+ by('pattern').textContent=({Complete:'No missing refunds.',Mixed:'16,384-row blocks alternate between complete data and blocks missing every seventh refund.',Scattered:'Every seventh refund is missing.'})[missing]+' '+chosen[0].qualifying_rows.toLocaleString('en-US')+' qualifying rows. Both charts share the same scale.';
+}
+document.querySelectorAll('#choose button').forEach(b=>b.onclick=()=>{
+ missing=b.dataset.key;
+ document.querySelectorAll('#choose button').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
+ compare();
+});
+by('floor').onchange=compare;
+function adjust(){
+ const f=Number(by('share').value)/100,s=Number(by('speed').value),ratio=1-f+f/s;
+ by('shareValue').textContent=Math.round(100*f)+'%';
+ by('speedValue').textContent=s.toFixed(1)+'×';
+ by('gain').textContent=Math.abs(1-ratio)<0.000001?'No change':(Math.abs(1-ratio)*100).toFixed(1)+'% '+(ratio>1?'more':'less')+' time';
+ by('example').textContent='A 10-second workflow would take '+(10*ratio).toFixed(2)+' seconds.';
+}
+by('share').oninput=by('speed').oninput=adjust;
+by('measure').tBodies[0].innerHTML=cases.map(x=>{
+ const m=x.medians_ms;
+ const cell=k=>'<td>'+(m[k]===undefined?'—':m[k].toFixed(2))+'</td>';
+ return '<tr><td>'+x.missing+'</td><td>'+x.threads+'</td><td>'+(x.floor_cents?'€150':'All')+'</td>'+['sql','adaptive'].map(k=>m[k]===Math.min(m.sql,m.adaptive)?'<td><b>'+m[k].toFixed(2)+'</b></td>':cell(k)).join('')+cell('generic')+cell('late')+'</tr>';
+}).join('');
+compare();adjust();
+let closed=[];
+window.addEventListener('beforeprint',()=>{closed=[...document.querySelectorAll('details:not([open])')];closed.forEach(d=>d.open=true)});
+window.addEventListener('afterprint',()=>closed.forEach(d=>d.open=false));
+</script>
+</body></html>

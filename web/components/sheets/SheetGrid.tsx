@@ -462,8 +462,8 @@ export function GridFoot({ shown, totals, rows, label = "total" }: {
 /** A row's number, with the rules marking it as a bar at its start, and the button that opens it as a record. In the
  *  flat grid a click on it selects the whole row — with Shift, the rows from where the selection began — and a
  *  right-click opens the selection's menu, as a spreadsheet's row numbers do. */
-export function RowNumber({ row, marks, rules, onOpen, onSelect, onMenu, selected = false }: {
-  row: number; marks: string[]; rules: SheetRule[]; onOpen: () => void;
+export function RowNumber({ row, label, marks, rules, onOpen, onSelect, onMenu, selected = false }: {
+  label?: string; row: number; marks: string[]; rules: SheetRule[]; onOpen: () => void;
   /** Select the row; `extend` (Shift) selects the rows between it and where the selection began. */
   onSelect?: (extend: boolean) => void;
   /** A right-click on the number: the selection's menu, at the pointer. */
@@ -489,7 +489,7 @@ export function RowNumber({ row, marks, rules, onOpen, onSelect, onMenu, selecte
         onSelect(e.shiftKey);
       }}
       onContextMenu={onMenu ? e => { e.preventDefault(); onMenu({ x: e.clientX, y: e.clientY }); } : undefined}>
-      {row}
+      {label ?? row}
       <Button variant="ghost" size="icon-xs" aria-label={`Open row ${row}`} onClick={onOpen}>
         <Icon name="expand" size={11} />
       </Button>
@@ -702,7 +702,7 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
 }) {
   const [selected, setSelected] = useState<Selected | null>(null);
   const [anchor, setAnchor] = useState<Selected | null>(null);
-  const [editing, setEditing] = useState<{ row: number; column: string; text: string; original: string; typed: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ row: number; column: string; text: string; original: string; typed: boolean; version: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   // The values on their way to the server, by `row:column` — shown in their cells meanwhile. A kept edit no longer holds
@@ -754,7 +754,7 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
   // the selection's menu, from a right-click: where it opens, and the row it was opened on (Open row's)
   const [ctx, setCtx] = useState<{ x: number; y: number; row: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const closeMenu = useCallback(() => setCtx(null), []);
+  const closeMenu = useCallback(() => setCtx(null), [setCtx]);
   useCloseOutside(menuRef, closeMenu);
   /** A right-click on a row's number: that row selected, unless it is among the rows selected, and the menu. */
   const rowMenu = (index: number, row: number, at: { x: number; y: number }) => {
@@ -769,7 +769,7 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
 
   const save = async (row: number, c: SheetColumn, value: unknown, then?: string) => {
     const key = `${row}:${c.id}`;
-    const version = versionOf(row, c.id);
+    const version = editing?.row === row && editing.column === c.id ? editing.version : versionOf(row, c.id);
     // Closed and moved on at once, as a spreadsheet does: the next key lands in the next cell while this one saves.
     setEditing(null);
     setError(null);
@@ -788,7 +788,7 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
     if (c.kind === "yesno") { void save(row, c, !(v === true || v === "true")); return; }
     const text = v === null || v === undefined ? "" : String(v);
     setAnchor(selected);
-    setEditing({ row, column: c.id, text: typed ?? text, original: text, typed: typed !== undefined });
+    setEditing({ row, column: c.id, version:versionOf(row,c.id), text: typed ?? text, original: text, typed: typed !== undefined });
   };
 
   const cell = (row: number, c: ShownColumn, v: unknown, set: boolean, index?: number) => {
@@ -1045,7 +1045,7 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
   };
   /** Whether a press on a cell is being dragged over others — the grid scrolls at its edges meanwhile. */
   const isDragging = () => dragging.current;
-  return { cell, bar, menu, keys, paste, selected, select, span, settle, reset, isDragging, selectRows, rowSelected,
+  return { cell, bar, menu, keys, paste, error, said, selected, select, span, settle, reset, isDragging, selectRows, rowSelected,
     allSelected, rowMenu, closeMenu, copyText: toClipboard };
 }
 
@@ -1081,9 +1081,11 @@ export function rangeWords(r: Range, got: { cols: SheetColumn[]; rows: unknown[]
 }
 
 /** The flat grid: every row of the view in one scroll, read a block at a time as it comes into sight. */
-export function SheetGrid({ sheet, rows, hidden, editable, onEdit, onEditMany, onUndo, onRedo, onOpenRow, onCellHistory, footer, sort,
+export function SheetGrid({ comparison, sheet, rows, hidden, editable, onEdit, onEditMany, onUndo, onRedo, onOpenRow, onCellHistory, footer, sort,
   onSort, reading = "", widths, onWidth, frozen = 0, onColumnAction, onMoveColumn, canFill, filter, search, onFilter,
   onFormatColumn }: {
+  /** A single record embedded in an app needs no totals or pager. */
+  comparison?: { saved: (id: string) => unknown; changed: (id: string) => boolean };
   /** SH-5: a column a model writes offers Fill in its menu. */
   canFill?: boolean;
   /** The view's filter and search as on screen, and a column's conditions set from its menu (`GridHeader`) or a
@@ -1272,17 +1274,37 @@ export function SheetGrid({ sheet, rows, hidden, editable, onEdit, onEditMany, o
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      {work.bar}
-      <div ref={scrollRef} role="grid" aria-label={sheet.name} aria-rowcount={total} aria-busy={rows.stale} tabIndex={0}
+      {comparison ? <div className="aug-fs-xs" style={{ ...ELLIPSIS, padding:"5px 9px", color:"var(--t2)", background:"var(--bg-1)" }}>
+        {work.error ? <span role="alert" style={{color:"var(--red4)"}} title={work.error}>{work.error}</span> :
+          <span role="status">{work.said || (work.selected
+            ? shown.find(c => c.id === work.selected?.column)?.name + " · " + String(rows.rowByNumber(work.selected.row)?.[index[work.selected.column]] ?? "")
+            : editable ? "Double-click to edit or select a cell and type" : "Select cells to copy")}</span>}
+      </div> : work.bar}
+      <div ref={scrollRef} role="grid" aria-label={sheet.name} aria-rowcount={comparison ? total + 1 : total} aria-busy={rows.stale} tabIndex={0}
         aria-multiselectable onKeyDown={work.keys} onPaste={work.paste} onScroll={work.closeMenu}
         style={{ flex: 1, minHeight: 0, overflow: "auto", background: "var(--bg-0)", outline: "none" }}>
         <div style={{ width: span, minWidth: "100%", position: "relative" }}>
-          <GridHeader sheet={sheet} shown={shown} sort={sort} onSort={onSort} onWidth={onWidth} onFit={fit}
+          {comparison ? <>
+          <div role="row" className="aug-fs-xs" style={{display:"flex", background:"var(--bg-2)"}}>
+            <span style={{...MUTED, width:NUMBER_WIDTH, borderRight:LINE, borderBottom:LINE, display:"grid", placeItems:"center"}}>Inputs</span>
+            {shown.map(c => <span key={c.id} role="columnheader" title={c.name}
+              style={{...cellStyle(c), height:32, color:"var(--t2)", lineHeight:"15px", textAlign:"right", fontWeight:600}}>
+              {c.name}
+            </span>)}
+          </div>
+          <div className="aug-fs-chrome" style={{display:"flex", background:"var(--bg-1)", color:"var(--t3)"}}>
+            <span className="aug-fs-xs" style={{width:NUMBER_WIDTH, paddingLeft:8, display:"flex", alignItems:"center",
+              borderRight:LINE, borderBottom:LINE}}>Saved</span>
+            {shown.map(c => <span key={c.id} style={cellStyle(c)} aria-label={"Saved " + c.name}>
+              <CellValue column={c} value={comparison.saved(c.id)} />
+            </span>)}
+          </div>
+          </> : <GridHeader sheet={sheet} shown={shown} sort={sort} onSort={onSort} onWidth={onWidth} onFit={fit}
             onAction={onColumnAction ? (a, col) => (a === "fit" ? fit(col) : a === "copy-name" ? copyName(col)
               : onColumnAction(a, col)) : undefined}
             onMove={onMoveColumn} canFill={canFill} filter={filter} search={search} onFilter={onFilter}
             onFormat={onFormatColumn} allSelected={work.allSelected}
-            onSelectAll={() => { nav.current?.all(); scrollRef.current?.focus({ preventScroll: true }); }} />
+            onSelectAll={() => { nav.current?.all(); scrollRef.current?.focus({ preventScroll: true }); }} />}
           <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
             {items.map(item => {
               const r = rows.rowAt(item.index);
@@ -1297,24 +1319,24 @@ export function SheetGrid({ sheet, rows, hidden, editable, onEdit, onEditMany, o
               return (
                 <div key={rowNo} role="row" className="aug-fs-chrome" style={{ position: "absolute", top: item.start, left: 0,
                   display: "flex", width: span, minWidth: "100%", height: ROW_HEIGHT, background: "var(--bg-0)" }}>
-                  <RowNumber row={rowNo} marks={rows.marksOf(rowNo)} rules={sheet.rules} onOpen={() => onOpenRow(rowNo)}
+                  <RowNumber row={rowNo} label={comparison ? "Plan" : undefined} marks={rows.marksOf(rowNo)} rules={sheet.rules} onOpen={() => onOpenRow(rowNo)}
                     selected={work.rowSelected(item.index)}
                     onSelect={extend => work.selectRows(item.index, rowNo, extend)}
                     onMenu={at => work.rowMenu(item.index, rowNo, at)} />
-                  {shown.map(c => work.cell(rowNo, c, r[index[c.id]], !!rows.changedOf(rowNo, c.id), item.index))}
+                  {shown.map(c => work.cell(rowNo, c, r[index[c.id]], comparison ? comparison.changed(c.id) : !!rows.changedOf(rowNo, c.id), item.index))}
                 </div>
               );
             })}
           </div>
-          <GridFoot shown={shown} totals={rows.totals} rows={total} />
+          {!comparison && <GridFoot shown={shown} totals={rows.totals} rows={total} />}
         </div>
       </div>
       {work.menu}
-      <div className="aug-fs-xs" style={{ ...MUTED, ...NUM, padding: "4px 12px",
+      {!comparison && <div className="aug-fs-xs" style={{ ...MUTED, ...NUM, padding: "4px 12px",
         background: "var(--bg-1)" }}>
         Rows {formatCount(total === 0 ? 0 : (sight?.startIndex ?? 0) + 1)}–{formatCount(Math.min(total, (sight?.endIndex ?? 0) + 1))} of{" "}
         {formatCount(total)}{footer ? ` · ${footer}` : ""}
-      </div>
+      </div>}
     </div>
   );
 }

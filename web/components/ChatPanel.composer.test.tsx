@@ -46,7 +46,7 @@ function render(children: React.ReactElement, catalog = true) {
     profile, base:profile, actor:"ana", org:"demo", workspace:"default", scope:"demo/ana",
     canAnalyze:true, canWrite:true, canConnect:true, ready:true, managed:true,
     signedIn:true, selected:true, canManage:false, error:"", choices:[],
-    allows:tool => catalog || tool !== "catalog", choose:async () => {}, refresh:() => {},
+    allows:tool => catalog || tool !== "catalog", refresh:() => {},
   }}>{children}</ExperienceContext.Provider>);
 }
 

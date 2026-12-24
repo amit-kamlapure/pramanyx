@@ -665,6 +665,10 @@ _MIGRATIONS = [
 ]
 
 
+class ClaimExpired(RuntimeError):
+    """Another worker can now own this operation. Discard this worker's output."""
+
+
 class Ledger:
     """Thread-safe transactional store. One instance per database path."""
 
@@ -991,6 +995,7 @@ class Ledger:
         org_id: Optional[str] = None,
         created_by_job: Optional[str] = None,
         lineage: Optional[list[tuple[str, str, Optional[str]]]] = None,
+        claim: Optional[tuple[str, str]] = None,
     ) -> str:
         """Write a new VERSION of an artifact (id returned). The previous
         version (if any) gets `superseded_by` set — never deleted. ``lineage``
@@ -1000,9 +1005,16 @@ class Ledger:
         art_id = _uuid.uuid4().hex[:12]
         oid = org_id or current_org_id()
         with self._lock, self._conn:
+            # Fence the write in the same transaction as the claim check, including
+            # on Postgres where another process can take over an expired lease.
+            if claim and self._conn.execute(
+                "UPDATE claims SET owner=owner WHERE scope=? AND owner=? AND lease_until>?",
+                (*claim, _now()),
+            ).rowcount != 1:
+                raise ClaimExpired("Operation lease expired")
             row = self._conn.execute(
-                "SELECT id, version FROM artifacts WHERE natural_key=? AND superseded_by IS NULL "
-                "ORDER BY version DESC LIMIT 1", (natural_key,)
+                "SELECT id, version FROM artifacts WHERE natural_key=? AND org_id=? "
+                "ORDER BY version DESC LIMIT 1", (natural_key, oid)
             ).fetchone()
             prev_id, prev_ver = (row[0], row[1]) if row else (None, 0)
             self._conn.execute(
@@ -1039,8 +1051,8 @@ class Ledger:
     def artifact_latest(self, natural_key: str) -> Optional[dict]:
         with self._lock:
             cur = self._conn.execute(
-                "SELECT * FROM artifacts WHERE natural_key=? ORDER BY version DESC LIMIT 1",
-                (natural_key,),
+                "SELECT * FROM artifacts WHERE natural_key=? AND org_id=? ORDER BY version DESC LIMIT 1",
+                (natural_key, current_org_id()),
             )
             return self._artifact_row(cur, cur.fetchone())
 
@@ -1054,8 +1066,8 @@ class Ledger:
         """
         with self._lock:
             cur = self._conn.execute(
-                "SELECT * FROM artifacts WHERE natural_key=? ORDER BY version DESC LIMIT ?",
-                (natural_key, int(limit)),
+                "SELECT * FROM artifacts WHERE natural_key=? AND org_id=? ORDER BY version DESC LIMIT ?",
+                (natural_key, current_org_id(), int(limit)),
             )
             rows = cur.fetchall()
             return [a for a in (self._artifact_row(cur, r) for r in rows) if a]
@@ -1200,7 +1212,8 @@ class Ledger:
         Unlike ``artifact_latest`` (keyed by natural_key → newest version) this resolves
         the EXACT version a caller was handed, so a receipt link is immutable."""
         with self._lock:
-            cur = self._conn.execute("SELECT * FROM artifacts WHERE id=? LIMIT 1", (art_id,))
+            cur = self._conn.execute("SELECT * FROM artifacts WHERE id=? AND org_id=? LIMIT 1",
+                                     (art_id, current_org_id()))
             return self._artifact_row(cur, cur.fetchone())
 
     def lineage_of_many(self, artifact_ids: "list[str]", *, relations: "Optional[list[str]]" = None) -> list[tuple]:
@@ -1212,7 +1225,8 @@ class Ledger:
         for at in range(0, len(ids), 500):
             batch = ids[at:at + 500]
             sql = f"SELECT artifact_id, relation, ref, detail FROM lineage WHERE artifact_id IN ({','.join('?' * len(batch))})"
-            params: list[Any] = list(batch)
+            sql += " AND org_id=?"
+            params: list[Any] = [*batch, current_org_id()]
             if relations:
                 sql += f" AND relation IN ({','.join('?' * len(relations))})"
                 params += list(relations)
@@ -1227,12 +1241,13 @@ class Ledger:
             return None
         with self._lock:
             edges = self._conn.execute(
-                "SELECT relation, ref, detail FROM lineage WHERE artifact_id=?", (art["id"],)
+                "SELECT relation, ref, detail FROM lineage WHERE artifact_id=? AND org_id=?",
+                (art["id"], current_org_id())
             ).fetchall()
         job = self.job_get(art["created_by_job"]) if art.get("created_by_job") else None
         job_view = (
             {k: job.get(k) for k in ("id", "kind", "state", "started_at", "finished_at", "metrics")}
-            if job else None
+            if job and job.get("org_id") == art["org_id"] else None
         )
         # One normalized cost field for consumers: the job-row metrics (full per-run
         # total) when this artifact was produced by a kernel job, else the cost
@@ -1443,6 +1458,13 @@ class Ledger:
                 (scope, owner, until, now.isoformat()),
             )
             return cur.rowcount == 1
+
+    def claim_active(self, scope: str) -> bool:
+        """Read-only hint for retry controls. Only try_claim admits an attempt."""
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM claims WHERE scope=? AND lease_until>?", (scope, _now())
+            ).fetchone() is not None
 
     def lapsed_claim_owner(self, scope: str) -> str:
         """The owner of a LAPSED claim on ``scope``, or ``""``.

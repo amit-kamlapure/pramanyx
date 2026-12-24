@@ -651,6 +651,10 @@ class _ChunkStream(httpx.SyncByteStream):
                 # Mid-stream: the OpenAI client raises on an `error` member in a chunk.
                 yield f"data: {json.dumps(self._asm.failed[1])}\n\n".encode()
                 return
+            if not self._asm.done:
+                error = _error_body("stream_interrupted", "The answer stopped before it was complete.")
+                yield f"data: {json.dumps(error)}\n\n".encode()
+                return
             yield self._asm.chunk({}, self._asm.finish)
             if self._usage and self._asm.usage:
                 tail = {"id": self._asm.id, "object": "chat.completion.chunk", "created": self._asm.created,
@@ -694,10 +698,13 @@ class PlanTransport(httpx.BaseTransport):
             "POST", f"{API_BASE}/responses", json=rbody,
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
                      "Accept": "text/event-stream"}), stream=True)
-        rid = {"x-request-id": up.headers["x-request-id"]} if up.headers.get("x-request-id") else {}
+        rid = {key: up.headers[key] for key in ("x-request-id", "retry-after", "retry-after-ms")
+               if key in up.headers}
         if up.status_code != 200:
-            raw = up.read()
-            up.close()
+            try:
+                raw = up.read()
+            finally:
+                up.close()
             return self._json(up.status_code, self._refusal(up.status_code, raw), request, rid)
         asm = _Assembly(str(body.get("model") or ""))
         events = _sse_events(up.iter_lines(), deadline=time.monotonic() + CALL_DEADLINE_S)
@@ -718,14 +725,21 @@ class PlanTransport(httpx.BaseTransport):
         # Streamed: hold the answer until its first word, so a refusal before any output is still an HTTP error
         # the retry ladder and the fallback chain can read — not a 200 whose body turns out to be an error.
         head: list[bytes] = []
-        for ev in events:
-            deltas = asm.take(ev)
-            head.extend(asm.chunk(d) for d in deltas)
-            if asm.failed:                       # nothing written yet: refused as an HTTP error
+        try:
+            for ev in events:
+                deltas = asm.take(ev)
+                head.extend(asm.chunk(d) for d in deltas)
+                if asm.failed:                       # nothing written yet: refused as an HTTP error
+                    up.close()
+                    return self._json(asm.failed[0], asm.failed[1], request, rid)
+                if asm.done or any(d.get("content") or d.get("tool_calls") for d in deltas):
+                    break
+            else:
                 up.close()
-                return self._json(asm.failed[0], asm.failed[1], request, rid)
-            if asm.done or any(d.get("content") or d.get("tool_calls") for d in deltas):
-                break
+                return self._json(502, _error_body("stream_interrupted", "No answer received."), request, rid)
+        except BaseException:
+            up.close()
+            raise
         return httpx.Response(200, headers={"content-type": "text/event-stream", **rid},
                               stream=_ChunkStream(asm, head, events, up, include_usage), request=request)
 

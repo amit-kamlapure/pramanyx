@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from contextlib import nullcontext
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -192,6 +193,38 @@ class LocalInferenceError(RuntimeError):
     """Only fixed, user-facing CLI diagnostics may cross the request boundary."""
 
 
+def _respond(binding, system, prompt, output_schema, evaluation, role, started):
+    """One tool-free decision. A gateway refusal before SSE can be retried once."""
+    from pramanyx.govern.outbound import external_call
+    from pramanyx.kernel import cancellation
+
+    prefix = "Independent evaluation" if evaluation else "Independent request"
+    instructions = f"{prefix} {uuid4().hex}.\n{system}"
+    for attempt in range(2):
+        if attempt:
+            cancellation.checkpoint()
+            metering.check_budget()
+            if configured_binding() != binding:
+                raise RuntimeError("Inference binding changed")
+        gate = external_call("model_door", "responses.retry", attributes={
+            "backend": binding.backend, "model": binding.name, "caller": role,
+        }) if attempt else nullcontext()
+        token = (chatgpt_plan.access_token() if binding.backend == "chatgpt"
+                 else binding.key.get_secret_value())
+        try:
+            with gate:
+                raw, response = _complete(binding.name, token, instructions, prompt, output_schema,
+                                          "actions_plan" if evaluation else "structured_output")
+                return raw, response, attempt
+        except httpx.HTTPStatusError as exc:
+            if attempt or exc.response.status_code not in (502, 503, 504):
+                raise
+            delay = max(1.0, provider.retry_after_header(exc) or 0.0)
+            if time.monotonic() + delay >= started + 15:
+                raise
+            time.sleep(delay)
+
+
 def structured(
     binding: Binding,
     system: str,
@@ -201,7 +234,8 @@ def structured(
     role: str,
     started: float,
 ) -> tuple[str, BaseModel, dict]:
-    """Use one resolved binding once. Keep the original JSON for enterprise replay."""
+    """Use one pinned binding. Keep the original JSON for enterprise replay."""
+    retries = 0
     try:
         backend, name = binding.backend, binding.name
         metering.check_budget()
@@ -235,20 +269,7 @@ def structured(
                 name, system, prompt, output_schema, personal=not evaluation
             )
         elif backend in ("chatgpt", "openai"):
-            token = (
-                chatgpt_plan.access_token()
-                if backend == "chatgpt"
-                else binding.key.get_secret_value()
-            )
-            prefix = "Independent evaluation" if evaluation else "Independent request"
-            raw, response = _complete(
-                name,
-                token,
-                f"{prefix} {uuid4().hex}.\n{system}",
-                prompt,
-                output_schema,
-                "actions_plan" if evaluation else "structured_output",
-            )
+            raw, response, retries = _respond(binding, system, prompt, output_schema, evaluation, role, started)
         else:
             raise RuntimeError
         duration = round((time.monotonic() - started) * 1000)
@@ -260,6 +281,8 @@ def structured(
             "input_tokens": counts.get("input_tokens"),
             "output_tokens": counts.get("output_tokens"),
         }
+        if retries:
+            usage["gateway_retries"] = retries
         if response.get("id") or not evaluation:
             usage["response_id"] = response.get("id")
         metering.record_llm(

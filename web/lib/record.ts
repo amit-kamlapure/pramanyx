@@ -936,6 +936,7 @@ export const verdictWords = (v: string | null | undefined) => (v ? VERDICT_WORDS
 export type MissionEvent = {
   kind: "mission" | "inquiry" | "run" | "decision" | "outcome";
   id: string; at: string; status: string; parent?: string; measured_for?: string;
+  review?: string; label?: string;
 };
 export const missionHistory = (id: string) =>
   read<{ events: MissionEvent[]; limited: boolean }>(`/record/missions/${encodeURIComponent(id)}/history`, { cache: "no-store" });
@@ -972,7 +973,11 @@ export const searchPreferences = (about: string) =>
 export const missionReviews = () => read<{items: {id: string; name: string}[]; withheld: boolean}>(
   "/catalog/fabric", { cache: "no-store" });
 export const runMissionReview = (id: string, review: string) =>
-  send(`/record/missions/${encodeURIComponent(id)}/reviews/${encodeURIComponent(review)}`);
+  send<{ id: string; run: string }>(`/record/missions/${encodeURIComponent(id)}/reviews/${encodeURIComponent(review)}`);
+export const missionReviewStatus = (id: string) =>
+  read<{ id: string; name: string; status: string; evidence: number; approval: number | null; rejection: number | null;
+    timeline: { source?: { conn_id?: string } }[] }>(
+    `/catalog/fabric/reviews/${encodeURIComponent(id)}`, { cache: "no-store" });
 
 interface ReviewEntry { id: string; by: string; at: string; revision: number; ref: string }
 export interface OutcomeComparison {
@@ -983,14 +988,91 @@ export interface OutcomeComparison {
   usage: (ReviewEntry & { evidence: string; cost: number; seconds: number }) | null;
   checks: { metric: string; cost: string; service: string };
 }
-interface MissionDiscussion {
-  audience: string; by: string; members: string[]; limited: boolean;
-  posts: (ReviewEntry & { channel?: string; sender: string; text: string })[]; comparisons: OutcomeComparison[];
+export type CollabAgent = { id: string; handle: string; name: string; purpose: string };
+export interface MissionChannel {
+  agent?: CollabAgent;
+  activity?: { id: string; flags: string[]; at: string; sender: string; text: string; replies: number; last: string; author: string }[];
+  private?: boolean;
+  team?: boolean;
+  id: string; name: string; mission: string; title: string; members: string[]; connections: string[];
+  reader: string; incoming: string; at: string; sender: string; preview: string;
+}
+// Bind the read to the workspace verified by Coworker's profile and connection picker.
+// A second mount can run while the standalone shell is reinstalling the ambient header.
+function channelRead<T>(path: string, workspace: string, signal: AbortSignal) {
+  return read<T>(path, { cache: "no-store", signal, headers: { "X-Pramanyx-Workspace": workspace } });
+}
+
+export const missionChannels = (connection_id: string, workspace: string, signal: AbortSignal) =>
+  channelRead<{ channels: MissionChannel[]; limited: boolean }>(
+    `/record/mission-channels${qs({ connection_id })}`, workspace, signal);
+
+export interface MissionDiscussion {
+  cursor?: string | null;
+  reader: string;
+  audience: string; mission: string; by: string; members: string[]; limited: boolean;
+  channels: { id: string; name: string }[];
+  posts: (ReviewEntry & { channel?: string; sender: string; text: string; conversation?: string; reply_to?: string;
+    grid?: { columns: string[]; rows: unknown[][]; row_count?: number } | null;
+    answer_to?: string; warnings?: string[]; details?: string; sources?: string[];
+    addressed?: string; retry_id?: string;
+    agent?: string; routed?: boolean; unverified?: boolean; models?: string[]; receipt?: string; failed?: boolean; target?: string; ask_connection?: string;
+    pinned?: boolean; attachment?: { name: string; size: number }; reactions?: { emoji: string; count: number; mine: boolean }[] })[];
+  comparisons: OutcomeComparison[];
 }
 const discussionPath = (id: string) => `/record/missions/${encodeURIComponent(id)}/discussion`;
-export const missionDiscussion = (id: string) => read<MissionDiscussion>(discussionPath(id));
-export const postDiscussion = (id: string, audience: string, data: object) =>
-  send(discussionPath(id), { ...data, audience });
+export const missionDiscussion = (id: string) => read<MissionDiscussion>(discussionPath(id), { cache: "no-store" });
+export const channelDiscussion = (id: string, workspace: string, signal: AbortSignal) =>
+  channelRead<Omit<MissionDiscussion, "comparisons">>(discussionPath(id) + "?compact=true", workspace, signal);
+const teamPath = (conn: string) => `/record/team-channels/${encodeURIComponent(conn)}`;
+export const teamDiscussion = (conn: string, workspace: string, signal: AbortSignal) =>
+  channelRead<Omit<MissionDiscussion, "comparisons">>(teamPath(conn), workspace, signal);
+const privatePath = (conn: string) => "/record/private-channels/" + encodeURIComponent(conn);
+export const privateChannels = (conn: string, workspace: string, signal: AbortSignal) =>
+  channelRead<{ people: { id: string; name: string }[]; channels: MissionChannel[] }>(privatePath(conn) + "?agents=true", workspace, signal);
+export const activityChannels = (conn: string, workspace: string, signal: AbortSignal) =>
+  channelRead<{ channels: MissionChannel[] }>(`/record/mission-channels${qs({ connection_id: conn, with_activity: true })}`, workspace, signal);
+export const privateActivity = (conn: string, workspace: string, signal: AbortSignal) =>
+  channelRead<{ channels: MissionChannel[] }>(privatePath(conn) + "?with_activity=true&agents=true", workspace, signal);
+export const createPrivateChannel = (conn: string, members: string[], title?: string) =>
+  send<{ id: string }>(privatePath(conn), { members, title });
+
+function threadPath(id: string, team: boolean, privateConn?: string) {
+  if (privateConn) return privatePath(privateConn) + "/" + encodeURIComponent(id);
+  return team ? teamPath(id) : discussionPath(id);
+}
+export const privateDiscussion = (conn: string) => (id: string, workspace: string, signal: AbortSignal) =>
+  channelRead<Omit<MissionDiscussion, "comparisons">>(threadPath(id, false, conn), workspace, signal);
+export const channelFile = (id: string, team: boolean, privateConn: string | undefined, post: string,
+  workspace: string, signal: AbortSignal) =>
+  channelRead<{name: string; data: string}>(threadPath(id, team, privateConn) + "/files/" + encodeURIComponent(post),
+    workspace, signal);
+export const channelChanges = (id: string, team: boolean, privateConn: string | undefined, cursor: string,
+  workspace: string, signal: AbortSignal) =>
+  channelRead<{ changed: boolean; offline?: boolean }>(
+    threadPath(id, team, privateConn) + "/changes" + qs({ cursor }), workspace, signal);
+
+export function askCollab(conn: string, workspace: string, body: object) {
+  return read<{saved: boolean}>("/record/collab/" + encodeURIComponent(conn) + "/ask", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Pramanyx-Workspace": workspace },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function postDiscussion(id: string, audience: string, data: object, team = false, privateConn?: string) {
+  try {
+    return await send(threadPath(id, team, privateConn), { ...data, audience });
+  } catch (error) {
+    if (error instanceof RecordError && error.status === 422 && "attachment" in data) {
+      throw new RecordError(422, "Check the file name, format and size.");
+    }
+    // Union validation errors can echo the entire pasted URL and draft.
+    if (error instanceof RecordError && error.status === 422 && "conversation" in data) {
+      throw new RecordError(422, "Check the summary and use a direct Slack or Teams message link or GitHub issue or pull request link without extra parameters.");
+    }
+    throw error;
+  }
+}
 
 interface PreferenceClaim {
   claim: string; topic: string; revision: string; conflict: boolean;

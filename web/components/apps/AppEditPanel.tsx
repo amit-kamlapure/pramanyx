@@ -28,6 +28,7 @@ import { frameWords } from "@/components/apps/NewCustomApp";
 import {
   AppEditsNotKept, appBuilding, buildCustomApp, followBuild, keepAppEdits, stopBuild, type CustomAppPart,
 } from "@/lib/api";
+import { BindingSetup } from "./BindingSetup";
 import { changesBetween, type AppAddedPart, type AppEdits, type AppPartSetup, type AppQueryOp, type AppSetting } from "@/lib/apps/edits";
 import { withUniqueKeys } from "@/lib/listKeys";
 
@@ -65,6 +66,7 @@ export function AppEditPanel(props: EditPanelProps) {
           <Button size="xs" variant="ghost" onClick={() => props.onPick(null)}>The whole app instead</Button></>
           : "Click a part of the app to change it, or say what to change about the whole app."}
       </div>
+      <BindingSetup connectionId={props.connectionId} appId={props.appId} settings={settings} draft={draft} onDraft={onDraft} />
       {part && part.kind === "container" && <BoardSection {...props} board={part} />}
       {part && part.kind === "block" && <PartSection {...props} part={part} />}
       <SettingsSection settings={settings.filter(s => (s.part || "") === (picked?.id ?? ""))} draft={draft} onDraft={onDraft} />

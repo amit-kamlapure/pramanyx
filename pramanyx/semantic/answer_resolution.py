@@ -350,7 +350,7 @@ _COMPUTE_WORDS = frozenset({
     "first", "latest", "earliest", "recent", "previous", "current",
     # aggregation / arithmetic / set vocabulary
     "average", "avg", "mean", "median", "sum", "min", "max", "minimum", "maximum",
-    "distinct", "unique", "different", "ratio", "rate", "share", "percent", "percentage",
+    "ids", "identifiers", "distinct", "unique", "different", "ratio", "rate", "share", "percent", "percentage",
     "difference", "delta", "change", "growth", "cumulative", "running", "rolling",
     "each", "every", "all", "any", "most", "least", "highest", "lowest", "best", "worst",
     # logic / negation / comparison
@@ -407,6 +407,10 @@ def _split_candidates(question: str) -> tuple[list[str], list[str]]:
     # …" is not the value "LuxExperience. Include" (2026-11-26, a helper's rewording of a question).
     for m in re.finditer(
             r"\b(?:for|of|in|at|from)\s+([A-Za-z][\w'&-]*(?:\.[\w'&-]+)*(?:\s+(?:&\s+)?[A-Za-z][\w'&-]*(?:\.[\w'&-]+)*)?)", q):
+        # "Check for ties" asks about a ranking. Preserve literal categories like "sales for ties".
+        if (m.group(1).lower().split()[0] in {"ties", "tie"}
+                and re.search(r"\b(?:check|checking|look|looking|test|account|allow)\s*$", q[:m.start()], re.I)):
+            continue
         cands.append(m.group(1).strip())
     # Capitalised proper-noun PHRASES, not tokens: "First Class", "Same Day", "New York"
     # are one value each. The old per-token rule yielded "Class" from "First Class" and

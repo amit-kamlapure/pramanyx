@@ -154,7 +154,6 @@ import {
 import { costSummary, fmtCompact, fmtMs } from "@/lib/cost";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { Input } from "@/components/ui/input";
-import { ProfilePicker } from "@/components/shell/NavigationProfile";
 import { ExperienceContext, primarySection, useExperience, useResolvedExperience, useProfileVisit, catalog } from "@/lib/profiles";
 const ProfilesPanel = dynamic(() => import("@/components/profiles/ProfilesPanel"), {ssr:false});
 import { Segmented } from "@/components/ui/segmented";
@@ -356,13 +355,11 @@ const DATA_LAYERS: WorkspaceLayer<DataLayer>[] = [
 ];
 
 function Sidebar({
-  onSystemSettings,
   tab,
   onNavigate,
   selectedConn,
   counts,
 }: {
-  onSystemSettings: () => void;
   tab: NavTab;
   onNavigate: (t: NavTab) => void;
   selectedConn: string;
@@ -475,11 +472,7 @@ function Sidebar({
     const dest = destinationOf(sections[0].id);
     return <div key={index} className="aug-nav-section" role="group" aria-label={group.label || "Navigation"} data-destination={dest?.id}>
       {group.label && <div className="aug-nav-group" aria-hidden>{group.label}</div>}
-      {sections.map(s => renderItem({ ...s, label: profile.labels[s.id] || s.label }))}
-      {sections.some(s=>s.id==="security") && (profile.id==="admin" || profile.id==="all") && navRow("system", {
-        icon:"settings", label:"System settings", name:"System settings", tip:"Advanced system settings",
-        onClick:onSystemSettings, href:"?tab=settings&layer=system",
-      })}
+      {sections.map(s => renderItem(s))}
     </div>;
   };
 
@@ -488,7 +481,6 @@ function Sidebar({
   return (
     <nav className="aug-sidebar">
       <div className="aug-nav-dests" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        {!collapsed && <ProfilePicker />}
         {profile.sections.map(renderDestination)}
       </div>
       <div className="aug-nav-foot">
@@ -2195,8 +2187,7 @@ export default function Home() {
       <div className="aug-body">
 
         {/* Sidebar */}
-        <Sidebar onSystemSettings={() => { setSettingsSection("system"); handleNavigate("settings"); }}
-          tab={railTab} onNavigate={handleNavigate} selectedConn={selectedConn} counts={navCounts} />
+        <Sidebar tab={railTab} onNavigate={handleNavigate} selectedConn={selectedConn} counts={navCounts} />
 
         {/* Content — beside the open Ask panel it keeps its width and moves left, scrolling sideways (`AskPushedPage`) */}
         <SchemaProvider connId={selectedConn}>

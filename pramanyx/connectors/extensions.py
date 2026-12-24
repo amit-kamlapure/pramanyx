@@ -19,13 +19,56 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 _IDENTIFIER = r"^[A-Za-z_][A-Za-z_0-9]*$"
 
 
+# API mirrors can contain personal and financial data. Only these record keys
+# and projections can be installed, including through an edited/imported manifest.
+_API_MAPPINGS = {
+    ("hubspot", "main.deals"): (
+        "hs_object_id", "Deal", (("dealstage", "Deal stage"), ("amount", "Deal amount")),
+    ),
+    ("hubspot", "main.tickets"): (
+        "hs_object_id", "Ticket", (("hs_pipeline_stage", "Ticket stage"), ("hs_ticket_priority", "Priority")),
+    ),
+    ("stripe", "main.invoices"): (
+        "id", "Invoice", (("status", "Invoice status"), ("currency", "Currency")),
+    ),
+    ("stripe", "main.subscriptions"): (
+        "id", "Subscription", (("status", "Subscription status"), ("cancel_at_period_end", "Cancels at period end")),
+    ),
+    ("frappe", "main.deals"): (
+        "name", "CRM Deal", (
+            ("status", "Deal status"), ("deal_value", "Deal value"),
+            ("organization", "Organization"), ("currency", "Currency"),
+        ),
+    ),
+    ("frappe", "main.leads"): (
+        "name", "CRM Lead", (("status", "Lead status"), ("source", "Lead source")),
+    ),
+    ("frappe", "main.customers"): (
+        "name", "Customer", (("customer_group", "Customer group"), ("territory", "Territory")),
+    ),
+    ("frappe", "main.invoices"): (
+        "name", "Sales Invoice", (
+            ("status", "Invoice status"), ("currency", "Currency"),
+            ("customer", "Customer"), ("grand_total", "Grand total"),
+            ("outstanding_amount", "Outstanding amount"), ("docstatus", "Document status"),
+            ("due_date", "Due date"), ("posting_date", "Posting date"),
+        ),
+    ),
+    ("frappe", "main.issues"): (
+        "name", "Issue", (("status", "Issue status"), ("priority", "Priority"), ("customer", "Customer")),
+    ),
+}
+API_MIRROR_ENGINES = tuple(dict.fromkeys(engine for engine, _ in _API_MAPPINGS))
+FRAPPE_DOCTYPES = {table: mapping[1] for (engine, table), mapping in _API_MAPPINGS.items() if engine == "frappe"}
+
+
 class ConnectorManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     sdk: Literal["fabric/1"] = "fabric/1"
     package: str = Field(pattern=r"^[a-z][a-z0-9-]{1,49}$")
     version: int = Field(ge=1, le=999999)
-    engine: Literal["duckdb", "sqlite", "local_upload", "postgres"]
+    engine: Literal["duckdb", "sqlite", "local_upload", "postgres", "hubspot", "stripe", "frappe"]
     table: str = Field(pattern=r"^[a-zA-Z_]\w*\.[a-zA-Z_]\w*$", max_length=200)
     key: str = Field(pattern=_IDENTIFIER, max_length=80)
     column: str = Field(pattern=_IDENTIFIER, max_length=80)
@@ -45,6 +88,10 @@ class ConnectorManifest(BaseModel):
             raise ValueError(
                 "Use schema.table with ASCII identifiers and main for SQLite."
             )
+        if self.engine in API_MIRROR_ENGINES:
+            mapping = _API_MAPPINGS.get((self.engine, self.table))
+            if not mapping or self.key != mapping[0] or self.column not in dict(mapping[2]):
+                raise ValueError("Choose a supported API record key and field.")
         if self.key.lower() == self.column.lower():
             raise ValueError("Choose a field distinct from the record key.")
         if (
@@ -95,7 +142,27 @@ def parse_manifest(document: str) -> ConnectorManifest:
     return ConnectorManifest.model_validate(raw)
 
 
+def api_releases() -> list[ConnectorManifest]:
+    return [
+        ConnectorManifest(
+            package=f"{engine}-{table.split('.')[1]}",
+            version=version,
+            engine=engine,
+            table=table,
+            key=key,
+            column=column,
+            object_type=subject,
+            field=field,
+        )
+        for (engine, table), (key, subject, mappings) in _API_MAPPINGS.items()
+        for version, (column, field) in enumerate(mappings, 1)
+    ]
+
+
 def releases() -> list[ConnectorManifest]:
+    # Offer templates only when the review service can actually read them.
+    from pramanyx.pipeline.incremental import FABRIC_ENGINES
+
     return [
         ConnectorManifest(
             package=package,
@@ -124,7 +191,7 @@ def releases() -> list[ConnectorManifest]:
             ),
         )
         for version, (column, field) in enumerate(mappings, 1)
-    ]
+    ] + [m for m in api_releases() if m.engine in FABRIC_ENGINES]
 
 
 def propose(engine: str, table: str, columns: list[str], subject: str, field: str):
@@ -144,8 +211,12 @@ def propose(engine: str, table: str, columns: list[str], subject: str, field: st
         raise ValueError("No visible match. Check the field name and table ID column.")
 
     entity = term(table.split(".")[-1]).removesuffix("s")
-    key = find(["id", entity + "id", term(subject) + "id"])
-    column = find([term(field), entity + term(field)])
+    api = _API_MAPPINGS.get((engine, table))
+    key = find([term(api[0])] if api else ["id", entity + "id", term(subject) + "id"])
+    candidates = [term(field), entity + term(field)]
+    if engine == "frappe" and api:
+        candidates = [term(col) for col, label in api[2] if term(label) == term(field)] + candidates
+    column = find(candidates)
     slug = hashlib.sha256(
         json.dumps([engine, table, key, column, subject, field]).encode()
     ).hexdigest()[:16]

@@ -35,7 +35,7 @@ EVIDENCE = {
     "company": "Saved organization defaults",
     ARRIVAL: "Viewer arrival",
     "invites": "Used invitations",
-    "old-preference": "Saved preference",
+    "old-preference": "Role default",
     "directory": "Draft and published assignments",
     "fallback": "Organization fallback",
     "direct": "Direct assignment",
@@ -161,7 +161,7 @@ def edit(page, name):
 def verify(page, name, sql):
     page.bring_to_front()
     expect(page.get_by_text(name, exact=True).first).to_be_visible(timeout=38000)
-    expect(_role(page, "Save my shortcuts")).to_be_visible()
+    expect(_role(page, "Save my pins")).to_be_visible()
     for link in ("Home", "Inbox"):
         expect(
             page.get_by_role("link", name=re.compile(f"^{link}(,|$)"))
@@ -214,12 +214,10 @@ def exercise(browser, check, capture):
             assign(owner, name)
         junior = login("Junior")
         _tab(junior, "Profiles")
-        picker = _role(junior, "Navigation profile", "combobox")
-        picker.click()
-        _role(junior, "AI operations", "option").click()
-        expect(picker).to_have_text("AI operations")
+        expect(_role(junior, "Navigation profile", "combobox")).to_have_count(0)
+        expect(_role(junior, "SQL Editor", "link")).to_be_visible()
         junior.reload()
-        expect(picker).to_have_text("AI operations", timeout=15000)
+        expect(_role(junior, "Navigation profile", "combobox")).to_have_count(0)
         expect(_role(junior, "SQL Editor", "link")).to_be_visible()
         capture(junior, "old-preference.png")
         admin = login("Profile admin")

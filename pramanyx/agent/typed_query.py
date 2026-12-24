@@ -238,7 +238,13 @@ def ask(question: str, connection_id: str, *, dialect: str = "duckdb", schema_sc
                 problem = extra_group_key(question, groups)
                 if problem:
                     raise ObjectQueryRefused(problem)
+            # A superlative asks for the leaders, even when the model chose LIMIT 1.
+            # An explicit single-row request still wins.
+            joint = bool(re.search(r"\b(most|least|fewest|highest|lowest|largest|smallest|maximum|minimum|ties)\b",
+                                   question, re.I) and not re.search(
+                r"\b(single|only one|just one|(?:top|limit|bottom) (?:1|one))\b", question, re.I))
             compiled = compile_object_query(query, graph, dialect=dialect, fiscal_start_month=fiscal_start(),
+                                            include_first_ties=joint,
                                             overlay=overlay, metrics=keyed_metrics_for(connection_id, graph.schema_name))
         except ObjectQueryRefused as exc:
             out.query, out.refused = query, str(exc)

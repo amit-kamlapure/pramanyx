@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import ExitStack
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -477,21 +478,35 @@ async def get_federation_members(conn_id: str):
 
 @router.post("/connections/{conn_id}/sync")
 async def trigger_sync(conn_id: str, incremental: bool = True):
-    try:
-        conn = open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-    if not hasattr(conn, "sync_all"):
-        raise HTTPException(status_code=400, detail="Not a syncable API connector")
-
-    async def _run():
-        try:
-            conn.sync_all(incremental=incremental)
-        except Exception as exc:
-            logger.warning("Sync failed for %s: %s", conn_id, exc)
-
+    from pramanyx.automations.metric_lock import reserve
     from pramanyx.kernel.concurrency import spawn
-    spawn(_run(), name=f"sync-{conn_id}")
+
+    # A manual sync and a scheduled refresh share the checkpoint file.
+    # Transfer the reservation to the worker so cancellation cannot release
+    # the lock while the provider is still writing.
+    resources = ExitStack()
+    try:
+        if not resources.enter_context(reserve("fabric-mirror:" + conn_id)):
+            raise HTTPException(409, "A sync is already running for this connection.")
+        try:
+            conn = open_connection_for(conn_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Connection not found") from None
+        resources.callback(conn.close)
+        if not hasattr(conn, "sync_all"):
+            raise HTTPException(status_code=400, detail="Not a syncable API connector")
+
+        def sync():
+            with resources:
+                try:
+                    conn.sync_all(incremental=incremental)
+                except Exception as exc:
+                    logger.warning("Sync failed for %s (%s)", conn_id, type(exc).__name__)
+
+        spawn(asyncio.to_thread(sync), name=f"sync-{conn_id}")
+    except BaseException:
+        resources.close()
+        raise
     return {"message": f"Sync triggered for {conn_id}", "incremental": incremental}
 
 

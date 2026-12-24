@@ -62,6 +62,10 @@ jobs:
       # from 2026-11-05 to 11-08 every run stopped on `pramanyx 0.1.0` before auditing a single dependency (it found 186
       # advisories in 23 packages the first time it ran whole).
       - name: pip-audit over uv.lock
+        # Use the PR test interpreter. On 3.14 Coincurve 21 fails to build
+        # metadata before pip-audit can scan. The full lock is audited below.
+        env:
+          UV_PYTHON: "3.11"
         run: |
           uv export --all-extras --frozen --no-hashes --no-emit-project --format requirements-txt -o requirements-audit.txt
           python3 scripts/check_python_audit.py uvx pip-audit@2.9.0 -r requirements-audit.txt --strict --desc on --format json

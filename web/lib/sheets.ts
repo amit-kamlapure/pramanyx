@@ -8,6 +8,7 @@
  * Every write is the server's to check — the kinds, the versions, who may — and a refusal comes back as an Error
  * carrying the server's own sentence, which the screen shows as said.
  */
+import { notifySheet } from "./sheetEvents";
 import { isPeriodColumn } from "@/components/charts/columnRoles";
 import { fastApiError, type QueryShaped, type QueryShown } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
@@ -346,7 +347,11 @@ async function call<T>(path: string, init: RequestInit | undefined, what: string
     // the status rides along: a 409 is a cell someone changed since it was read, and the page reads it again
     throw Object.assign(new Error(fastApiError(body, `${what} failed (${res.status})`)), { status: res.status });
   }
-  return res.json() as Promise<T>;
+  const data = await res.json() as T;
+  if (init?.method && init.method !== "GET" && /^\/[^/]+\/(cells|undo|redo|rows|rows\/remove|put-back)$/.test(path)) {
+    notifySheet(path.split("/")[1]);
+  }
+  return data;
 }
 
 const json = (method: string, body: unknown): RequestInit => ({
@@ -534,7 +539,7 @@ export const removeRule = (id: string, ruleId: string) =>
 
 export const csvUrl = (id: string, q: RowsQuery) => `${getApiBase()}/sheets/${id}/csv${rowsQuery(q)}`;
 
-export const setCells = (id: string, cells: { row: number; column: string; value: unknown; version?: number }[]) =>
+export const setCells = (id: string, cells: { row: number; column: string; value: unknown; version?: number; app_before?: unknown }[]) =>
   call<{ change_id: string; cells: { row: number; column: string; value: unknown; version: number }[] }>(
     `/${id}/cells`, json("PATCH", { cells }), "Changing the cell");
 

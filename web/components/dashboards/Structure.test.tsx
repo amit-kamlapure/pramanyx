@@ -178,6 +178,13 @@ describe("the piece picker", () => {
     ...split(),
     sets: { late: { label: "Shipped late", entity: "order", segment: "late_dispatch" } },
   });
+  it("offers live records on a chart box and requires a sheet before placement", () => {
+    const { button, onPlace } = pick(split(), "right", "chart");
+    const place = button("AddRow");
+    expect(screen.getByLabelText("Source sheet")).toBeTruthy();
+    fireEvent.click(place);
+    expect(onPlace).not.toHaveBeenCalled();
+  });
   function pick(spec: DashboardSpec, section: string | null = "right", only?: "chart" | "filter") {
     const onPlace = vi.fn(), onHandOff = vi.fn(), onClose = vi.fn();
     render(<PiecePicker spec={spec} section={section} connectionId="thelook" onPlace={onPlace} onHandOff={onHandOff} onClose={onClose} only={only} />);

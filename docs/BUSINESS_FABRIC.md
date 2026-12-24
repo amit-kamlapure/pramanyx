@@ -38,12 +38,89 @@ below match the [17 acceptance cases](#p1--monitoring-collaboration-and-agent-le
 | A12–A15 | Coworker → Propose forecast, AI Factory → Experiments | Confirm the horizon, target, evidence date and budget. Review a skip or inspect the candidate and worker receipts. Compare revisions on validation data and stop on a regression or exhausted budget. |
 | A16, A17 | AI Factory → Business suites | Add approved CSV examples and exceptions. Compare a threshold in shadow, inspect the independent recomputation and approve a revision. Exercise the exception veto, restore the prior rule after a breach, then revoke a source and check blocked runs. |
 
-**Local boundaries.** Listen polls an open review every 30 seconds. Reported events are
-assessed on receipt. Mission messages and status replies stay inside Pramanyx. The local
-workflow planner uses constrained rules. Generated apps stay private. Checkpoint and study
+### Operating the local workflows
+
+- **Background refresh.** Listen only runs while the review is open. To continue after
+  closing the tab, start background refresh on an accepted field in Catalog → Business
+  Fabric. Local checks run every 30 seconds. A provider refresh also syncs the shared
+  collection every 5, 15 or 60 minutes. This requires sync authority. Check the verification
+  timestamp and unchanged count, then stop the grant when finished. A failed read cannot
+  renew the previous evidence. A changed mapping needs review.
+- **Provider connections.** The supported mirrors include HubSpot deals and tickets,
+  Stripe subscriptions and invoices, and [Frappe CRM and ERPNext](#frappe-crm-and-erpnext). In Settings → Integrations → Marketplace, a deployment
+  administrator can separately enable signed change notices and a read-only MCP tool.
+  Configure the exact HTTPS callback with the provider. Notices are deduplicated and
+  counted. They do not replace verified source reads or trigger a write. The MCP tool
+  reads the first granted field on a single record, with a client key and current access.
+  Withdraw the installation to close both paths.
+- **Coworker → Channels.** Use a team channel for anyone with matching connection access
+  in the same workspace and policy partition. Use a mission channel for its current
+  participants. Both have threaded replies, search over channel details and latest
+  messages, and per-reader unread positions in this browser. A copied link grants no
+  access. Changes in membership or policy can make earlier threads inaccessible.
+- **Decisions.** Open Approvals in a mission channel to inspect a linked review. Share a summary and an existing Slack,
+  Teams or GitHub permalink with participants. This does not import an external thread
+  or post a reply. Review evidence in Inbox before approving. If the revision changes,
+  reload the review and decide again.
+- **Department plans.** The creator can schedule a department plan hourly, daily or
+  weekly with a service model and verified identity. Access, plan and model are checked
+  again before execution. Held work pauses for review. Personal sign-in remains manual.
+- **Workflow studio.** Start with a tested revision. Request a proposal, label expected
+  verdicts and compare with both the original and active rules. For an active local rule
+  with at least three samples, use Find a better rule to compare reductions with the same
+  threshold and direction. Only the selected reduction is tested on the last sample.
+  These small, potentially correlated observations cannot establish predictive quality.
+  Reviewers must explicitly approve activation. Existing runs retain their pinned revisions.
+- **AI Factory.** Replay reviewed questions and check the serving version. Use the active
+  promotion's approved report as a regression baseline. Reverted or stale evidence cannot
+  anchor checks. A matching replay measures consistency with prior SQL on today's data.
+
+See the [signed load and recovery drill](SIGNED_LOAD.md) for scope and local measurements.
+
+**Local boundaries.** Generated apps stay private. Checkpoint and study
 workers run local processes. Prompt trials use a statistical text classifier. The budget counts
 local credits. The final test set stays outside the experiment workers. A suite approval
 changes a private rule only.
+
+## Frappe CRM and ERPNext
+
+Use a site with [CRM](https://github.com/frappe/crm) and
+[ERPNext](https://github.com/frappe/erpnext) installed together. The connector reads
+the [Frappe resource API](https://docs.frappe.io/framework/user/en/api/rest).
+
+1. Create a dedicated API user. Grant read access only to the chosen DocTypes and
+   fields. Verify visible records as that user. CRM hierarchy and assignment rules
+   can return an empty list even with DocType read permission.
+2. In **Catalog → Add data → Frappe CRM & ERPNext**, enter the HTTPS site origin,
+   API key and secret. Choose comma-separated collections or leave blank for all five.
+3. Open **Catalog → Settings → Sync and files → Sync now**. Refresh status, then check
+   counts, document names, currency, posting state and balances against the source.
+   Each successful collection sync replaces its saved snapshot. Account names alone
+   are unreliable join keys across systems. Confirm the mapping before using a result.
+4. In **Integrations → Marketplace**, choose a package and field, then grant a single
+   record using its exact document name. Confirm the link in **Catalog → Business Fabric**.
+   **Review evidence → Start Frappe sync** refreshes the entire selected collection
+   and verifies the granted field. Stop it in the same panel.
+5. Optional signed notices need the displayed template, per-channel secret and a public
+   HTTPS callback. Frappe signs the body without a delivery timestamp. Notices are
+   deduplicated by document version and never establish the current value.
+
+| Collection | Frappe DocType | Example field |
+| --- | --- | --- |
+| deals | CRM Deal | Deal value |
+| leads | CRM Lead | Lead status |
+| customers | Customer | Territory |
+| invoices | Sales Invoice | Outstanding amount |
+| issues | Issue | Issue status |
+
+For the isolated Harbor Retail demo only, the backend can opt into exactly
+`PRAMANYX_FRAPPE_LOCAL_ORIGIN=http://127.0.0.1:18085`. Keep the port on loopback.
+The [browser check](../scripts/verify_frappe_ui.py) expects the training records,
+Pramanyx on port 3000 and credentials in private files outside the checkout.
+The reader file contains the 15-character key followed immediately by its secret.
+Use `--help` for document overrides. The default check posts a training thread,
+changes a training issue and stops its temporary refresh. Run `--step schedule`
+separately to keep the three demo reviews refreshing.
 
 ## Local P2 workflows
 
@@ -118,6 +195,9 @@ when its Coworker permission is enabled. Restore any temporary permission after 
 
 ```sh
 python scripts/verify_routing_ui.py ../Routing --tag review01
+# Reuse only the two known ranking questions above. This consumes plan usage.
+python scripts/verify_retail_replay_ui.py ../Replay --live-inference --northwind "$NORTHWIND_ID" --thelook "$THELOOK_ID"
+python scripts/verify_fabric_ui.py ../Background --background
 # Use this in place of the standard workflow studio check for a live draft on each dataset.
 python scripts/verify_workflow_studio_ui.py ../Business-Fabric-P1 --live-model chatgpt/gpt-5.6-luna
 ```
@@ -285,9 +365,10 @@ agent-led experiments. Training requires organization opt-in and purpose-specifi
 | A16 | Business evaluation sets | Turn approved cases and exceptions into a versioned suite for one organization. Revoke a source and verify that affected cases and runs are blocked. |
 | A17 | Governed promotion and rollback | Observe shadow results, approve one audited revision, simulate a breach and restore the previous authorized version. Block stale approvals. |
 
-Pilot a mission thread in an existing channel before choosing a relay. Evaluate
-[Buzz](https://github.com/block/buzz) alongside existing adapters for A04. Require a stable link
-to the Pramanyx mission, individual attribution and membership checks on every delivery.
+[Coworker Collab](COWORKER_BUZZ.md) uses a private [Buzz](https://github.com/block/buzz)
+group for live updates in the local deployment. Pramanyx stores messages, verifies access
+when readers retrieve them, links mission threads and records individual review decisions.
+External handoffs share a permalink internally. They do not synchronize external conversations.
 
 ### P2 · Simulation, bounded autonomy and continuous learning (15)
 

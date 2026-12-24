@@ -23,6 +23,8 @@ import json
 import logging
 from abc import abstractmethod
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import duckdb
 
@@ -54,6 +56,11 @@ class RestApiSync(Connector):
     """Base for REST API connectors. Subclasses add _objects() + _fetch_page()."""
 
     connector_category = "api"
+    key_column = KEY_COLUMN
+    supports_incremental = True
+    validated_pages = False
+    # A fixed projection can publish a keyed table even on an empty first sync.
+    snapshot_fields: dict[str, dict[str, str]] = {}
     # DE-1 — the mirror is a DuckDB file this connector writes on every sync; the door's checks are the read-only
     # boundary for a person's or a model's statement, said on every result's doors.
     engine_read_only = False
@@ -88,7 +95,15 @@ class RestApiSync(Connector):
         return {}
 
     def _save_state(self, state: dict) -> None:
-        self._state_path.write_text(json.dumps(state, indent=2))
+        # Status reads can race a background sync. Never publish half a checkpoint.
+        temp = NamedTemporaryFile("w", dir=_STATE_ROOT, delete=False)
+        path = Path(temp.name)
+        try:
+            with temp:
+                json.dump(state, temp, indent=2)
+            path.replace(self._state_path)
+        finally:
+            path.unlink(missing_ok=True)
 
     # ── Subclass contract ──────────────────────────────────────────────────────
 
@@ -131,16 +146,16 @@ class RestApiSync(Connector):
         """Sync one API object. Returns count of records written.
 
         `since` set → incremental: the records changed since then replace their rows by
-        KEY_COLUMN. `since` None → full: every record is fetched and the table is replaced,
+        key_column. `since` None → full: every record is fetched and the table is replaced,
         which is the only way a deletion at the source reaches the mirror. An object with no
-        KEY_COLUMN, or no table yet, has nothing to replace rows by — appended, every changed
+        key_column, or no table yet, has nothing to replace rows by — appended, every changed
         row would sit in the mirror twice — so its sync is a full one whatever `since` says.
         """
         state      = self._load_state()
         table_name = obj.lower().replace("-", "_").replace(" ", "_")
         table      = quote_ident(self, table_name)
         columns    = self._table_columns(table_name)
-        if since is not None and KEY_COLUMN not in {c.lower() for c in columns}:
+        if not self.supports_incremental or self.key_column not in {c.lower() for c in columns}:
             since = None
 
         # The watermark is when the fetch STARTS. Stamped after it, a record changed while the
@@ -148,44 +163,75 @@ class RestApiSync(Connector):
         started = datetime.now(timezone.utc)
         cursor  = None
         records: list[dict] = []
+        cursors: set[str] = set()
 
         while True:
             page, next_cursor = self._fetch_page(obj, after=cursor, since=since)
             records.extend(page)
             if not next_cursor:
                 break
+            if next_cursor in cursors:
+                raise ValueError("Repeated pagination cursor")
+            cursors.add(next_cursor)
             cursor = next_cursor
 
-        if not records:
-            return 0
+        fields = self.snapshot_fields.get(obj)
+        if records or fields:
+            if self.validated_pages and len({r[self.key_column] for r in records}) != len(records):
+                raise ValueError("Duplicate record ID in API response")
+            flat_records = [self._flatten(r) for r in records]
+            all_keys = list(fields) if fields else sorted({k for r in flat_records for k in r})
+            tmp = quote_ident(self, f"_tmp_{table_name}")
+            try:
+                self._load_records(tmp, all_keys, flat_records)
+                if fields and since is None:
+                    self._replace_keyed_snapshot(table, tmp, fields)
+                elif since is None:
+                    self._duckdb.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM {tmp}")
+                else:
+                    self._merge_page_set(table, tmp, columns, all_keys)
+            finally:
+                self._duckdb.execute(f"DROP TABLE IF EXISTS {tmp}")
+        elif since is None and columns and self.validated_pages:
+            # An explicitly empty, successful snapshot means the last record left.
+            # Keep its schema. Failed and malformed pages raise before this point.
+            self._duckdb.execute(f"DELETE FROM {table}")
 
-        flat_records = [self._flatten(r) for r in records]
-        all_keys = sorted({k for r in flat_records for k in r})
-
-        tmp = quote_ident(self, f"_tmp_{table_name}")
-        self._load_records(tmp, all_keys, flat_records)
-        try:
-            if since is None:
-                self._duckdb.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM {tmp}")
-            else:
-                # By NAME, over the union of columns. By position (`SELECT *`), a page that
-                # lacks one field and adds another wrote its values into the wrong columns,
-                # without an error. A field the table has not seen is added to it, nullable.
-                known = {c.lower() for c in columns}
-                for key in all_keys:
-                    if key.lower() not in known:
-                        self._duckdb.execute(f"ALTER TABLE {table} ADD COLUMN {quote_ident(self, key)} VARCHAR")
-                id_col = quote_ident(self, KEY_COLUMN)
-                self._duckdb.execute(f"DELETE FROM {table} WHERE {id_col} IN (SELECT {id_col} FROM {tmp})")
-                self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
-        finally:
-            self._duckdb.execute(f"DROP TABLE IF EXISTS {tmp}")
-
-        # Update state
-        state[obj] = {"last_sync": started.isoformat(), "rows": len(records)}
+        rows = self._duckdb.execute(f"SELECT count(*) FROM {table}").fetchone()[0] if records or columns else 0
+        state[obj] = {"last_sync": started.isoformat(), "rows": rows, "fetched": len(records)}
         self._save_state(state)
         logger.info("API sync: %s.%s → %d records", self._connection_id, obj, len(records))
         return len(records)
+
+    def _replace_keyed_snapshot(self, table: str, tmp: str, fields: dict[str, str]) -> None:
+        # CREATE TABLE AS discards constraints. Keep the swap atomic, including the key.
+        columns = ", ".join(f"{quote_ident(self, k)} {dtype}" for k, dtype in fields.items())
+        self._duckdb.execute("BEGIN TRANSACTION")
+        try:
+            self._duckdb.execute(
+                f"CREATE OR REPLACE TABLE {table} ({columns}, PRIMARY KEY ({quote_ident(self, self.key_column)}))")
+            self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
+            self._duckdb.execute("COMMIT")
+        except Exception:
+            self._duckdb.execute("ROLLBACK")
+            raise
+
+    def _merge_page_set(self, table: str, tmp: str, columns: list[str], all_keys: list[str]) -> None:
+        # Add nullable columns and replace changed rows by name as one transaction.
+        # A failed insert must never leave the previous versions deleted.
+        known = {c.lower() for c in columns}
+        id_col = quote_ident(self, self.key_column)
+        self._duckdb.execute("BEGIN TRANSACTION")
+        try:
+            for key in all_keys:
+                if key.lower() not in known:
+                    self._duckdb.execute(f"ALTER TABLE {table} ADD COLUMN {quote_ident(self, key)} VARCHAR")
+            self._duckdb.execute(f"DELETE FROM {table} WHERE {id_col} IN (SELECT {id_col} FROM {tmp})")
+            self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
+            self._duckdb.execute("COMMIT")
+        except Exception:
+            self._duckdb.execute("ROLLBACK")
+            raise
 
     def _table_columns(self, table_name: str) -> list[str]:
         """The mirror table's column names — none when it has not been synced yet."""
@@ -202,6 +248,8 @@ class RestApiSync(Connector):
         self._duckdb.execute(
             f"CREATE OR REPLACE TEMP TABLE {tmp} ("
             + ", ".join(f"{quote_ident(self, k)} VARCHAR" for k in keys) + ")")
+        if not flat_records:
+            return
         self._duckdb.executemany(
             f"INSERT INTO {tmp} VALUES ({', '.join('?' for _ in keys)})",
             [[r.get(k) for k in keys] for r in flat_records])
@@ -221,16 +269,25 @@ class RestApiSync(Connector):
                 count = self.sync_object(obj, since=since)
                 results[obj] = count
             except Exception as exc:
-                logger.warning("API sync failed for %s.%s: %s", self._connection_id, obj, exc)
+                # Exception text may include remote data. Keep the last good watermark.
+                failed = self._load_state()
+                failed.setdefault(obj, {})["failed_at"] = datetime.now(timezone.utc).isoformat()
+                self._save_state(failed)
+                logger.warning("API sync failed for %s.%s: %s", self._connection_id, obj, type(exc).__name__)
                 results[obj] = -1
         return results
 
     def sync_status(self) -> dict:
         state = self._load_state()
         tables = {r[0] for r in self._duckdb.execute("SHOW TABLES").fetchall()}
+        selected = self._objects()
+        # A partial run must not present the newest object as the freshness of all.
+        stamps = [state.get(obj, {}).get("last_sync") for obj in selected]
         return {
             "connection_id": self._connection_id,
-            "synced_objects": list(tables),
+            "synced_objects": sorted(tables),
+            "last_sync": min(stamps) if stamps and all(stamps) else None,
+            "failed_objects": [obj for obj in selected if state.get(obj, {}).get("failed_at")],
             "last_sync_per_object": state,
             "total_tables": len(tables),
         }
@@ -293,7 +350,45 @@ class RestApiSync(Connector):
         return "\n".join(lines) or f"(no data synced yet — run POST /connections/{self._connection_id}/sync)"
 
     def close(self) -> None:
+        session = getattr(self, "_session", None)
+        if session is not None:
+            session.close()
         try:
             self._duckdb.close()
         except Exception:
             pass
+
+
+class ScopedApiSync(RestApiSync):
+    """Only the selected collections may be probed or synced. No account-wide probe."""
+
+    validated_pages = True
+    provider: str
+    allowed_objects: tuple[str, ...]
+
+    def __init__(self, dsn="", schema_name=None, connection_id="", meta=None):
+        selection = (meta or {}).get("objects", "")
+        if not isinstance(selection, str):
+            raise ValueError("Use a comma-separated list of objects")
+        selected = [o.strip() for o in selection.split(",") if o.strip()]
+        if (selection.strip() and not selected) or not set(selected) <= set(self.allowed_objects):
+            raise ValueError(f"Choose {self.provider} objects from {', '.join(self.allowed_objects)}")
+        self._obj_list = list(dict.fromkeys(selected or self.allowed_objects))
+        super().__init__(dsn, schema_name, connection_id, meta)
+
+    def _objects(self) -> list[str]:
+        return self._obj_list.copy()
+
+    def _check_object(self, obj):
+        if obj not in self._obj_list:
+            raise ValueError(f"Object outside this {self.provider} connection")
+
+    def test(self) -> tuple[bool, str]:
+        for obj in self._objects():
+            try:
+                self._fetch_page(obj, after=None, since=None, limit=1)
+            except Exception as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                reason = f"HTTP {status}" if status else "unexpected or unavailable response"
+                return False, f"{self.provider} could not read {obj} ({reason}). Check read permissions and retry."
+        return True, f"{self.provider} read access verified for {', '.join(self._objects())}"

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 
 import styles from "./Coworker.module.css";
 
+const Channels = dynamic(() => import("./Channels").then(m => m.Channels));
 const Agents = dynamic(() => import("@/components/AgenticAgentsPanel").then(m => m.AgenticAgentsPanel));
 const Schedules = dynamic(() => import("@/components/schedules/SchedulesPage").then(m => m.SchedulesPage));
 const Discovery = dynamic(() => import("@/components/discover/Discovery").then(m => m.Discovery));
@@ -77,6 +78,7 @@ export function WorkspaceViews(props: Props) {
   const {allows, workspace} = useExperience();
   const admin = useMe()?.permissions.includes("admin.manage_org");
   const [choice, choose] = useState("");
+  if (view === "Collab") return allows("record") && allows("coworker") ? <Channels conn={conn} docked /> : null;
   if (view === "Agents" && allows("agentic-ops")) return (
     <Agents workspaceId={workspace} onChatWithAgent={onChat} />
   );

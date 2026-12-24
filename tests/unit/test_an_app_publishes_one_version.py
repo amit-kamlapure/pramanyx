@@ -214,11 +214,22 @@ def client():
     return TestClient(app)
 
 
-def test_the_lifecycle_doors_read_an_apps_versions_and_refuse_to_write_one(client):
+def test_the_lifecycle_doors_read_an_apps_versions_and_refuse_to_write_one(client, monkeypatch):
+    monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
+    monkeypatch.setenv("PRAMANYX_TIER", "enterprise")
     o = Office()
     assert o.keep().kept and o.publish().kept and o.keep("At a glance").kept
     q = {"natural_key": o.home.key}
-    hist = client.get(f"/lifecycle/{versions.KIND}/history", params=q)
+    path = f"/lifecycle/{versions.KIND}/history"
+    # Even the same user with the exact key cannot read versions across organisations.
+    other = Office()
+    outside = client.get(path, params=q, headers=_as(other.org, AMIT))
+    assert outside.status_code == 200, outside.text
+    hidden = outside.json()
+    assert hidden["revisions"] == []
+    assert hidden["published_version"] is None and hidden["editor_version"] is None
+    headers = _as(o.org, AMIT)
+    hist = client.get(path, params=q, headers=headers)
     assert hist.status_code == 200, hist.text
     body = hist.json()
     assert (body["published_version"], body["editor_version"]) == (2, 3)
@@ -226,7 +237,7 @@ def test_the_lifecycle_doors_read_an_apps_versions_and_refuse_to_write_one(clien
 
     # A version written by the generic door would hold no spec: an App its readers read empty.
     for door in ("publish", "revert"):
-        refused = client.post(f"/lifecycle/{versions.KIND}/{door}", params={**q, "to_version": 1})
+        refused = client.post(f"/lifecycle/{versions.KIND}/{door}", params={**q, "to_version": 1}, headers=headers)
         assert refused.status_code == 409 and "dashboard's own doors" in refused.json()["detail"]
     assert o.latest()["version"] == 3 and o.latest()["spec"]
 

@@ -63,6 +63,7 @@ OPENERS = {   # by module: two stores' persisted names carry a retired word (doc
     "pramanyx.actions.inbox": _ensured("_conn", "_ensure_schema"),
     "pramanyx.actions.overlay": _ensured("_conn", "_ensure_schema"),
     "pramanyx.automations.store": _init_then("_connect"),
+    "pramanyx.cards.store": _ensured("_conn"),
     "pramanyx.custom_agents.store": _ensured("_connect"),
     "pramanyx.db.history": _ensured("_conn", "_ensure_schema"),
     "pramanyx.db.registry": _ensured("_db"),

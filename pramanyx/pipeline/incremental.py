@@ -20,6 +20,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from pramanyx.connectors.extensions import API_MIRROR_ENGINES
 from pramanyx.db.admission import reserve
 from pramanyx.db.connection import gate_user_sql, open_connection_for, result_cache_tenancy, rbac_filtered_tables
 from pramanyx.db.errors import CONNECTION, TIMEOUT, classify_error
@@ -52,7 +53,7 @@ router = APIRouter(
 )
 _WRITE = [gate_permission(Permission.RESOURCE_WRITE)]
 _CONFLICT = {409: {"description": "Refresh to resolve a conflicting name, revision or automation change."}}
-FABRIC_ENGINES = ("duckdb", "postgres", "local_upload", "sqlite")
+FABRIC_ENGINES = ("duckdb", "postgres", "local_upload", "sqlite", *API_MIRROR_ENGINES)
 SOURCE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _INTEGER = re.compile(r"U?(?:(?:TINY|SMALL|BIG|HUGE)?INT(?:EGER)?|INT[248])")
 _NUMERIC = re.compile(r"DECIMAL|NUMERIC|FLOAT[48]?|REAL|DOUBLE")

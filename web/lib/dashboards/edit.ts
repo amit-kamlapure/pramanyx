@@ -464,7 +464,7 @@ export function placeImage(spec: unknown, objectId: string, caption: string, sec
  *  the new element's key — a detail names the table it follows by that key. An action button goes in a detail
  *  (`addAction`), never in a section. */
 export function placePiece(
-  spec: unknown, type: "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButtons" | "ObjectFigure" | "ObjectChart"
+  spec: unknown, type: "AddRow" | "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButtons" | "ObjectFigure" | "ObjectChart"
     | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period"
     | "ScenarioInputs" | "ScenarioCompare" | "MetricsLedger",
   props: Record<string, unknown>, sectionKey?: string,
@@ -477,6 +477,7 @@ export function placePiece(
       : type === "ObjectFigure" ? `figure-${props.set || props.entity}` : type === "ObjectChart" ? `chart-${props.set || props.entity}`
         : type === "ObjectBreakdown" ? `breakdown-${props.set || props.entity}`
         : type === "MetricBreakdown" ? `metric-${props.metric}`
+        : type === "AddRow" ? "live-records"
         : type === "CustomApp" ? `app-${props.app}`
         : type === "QueryView" ? `view-${props.query}`
         : type === "ObjectDetail" ? `detail-${props.follows}`

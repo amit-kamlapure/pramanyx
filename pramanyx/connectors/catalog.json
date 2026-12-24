@@ -853,6 +853,69 @@
       "metadata_detail": "members are attached as views; a member's declared keys and comments do not survive the attach"
     },
     {
+      "type": "frappe",
+      "label": "Frappe CRM & ERPNext",
+      "category": "api",
+      "blurb": "Read-only CRM, billing and support data",
+      "badge": null,
+      "support_tier": "supported",
+      "dsn_preview": "frappe://",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "Site URL",
+          "placeholder": "https://your-site.frappe.cloud",
+          "secret": false
+        },
+        {
+          "key": "api_key",
+          "label": "API key",
+          "placeholder": "",
+          "secret": true
+        },
+        {
+          "key": "api_secret",
+          "label": "API secret",
+          "placeholder": "",
+          "secret": true
+        },
+        {
+          "key": "objects",
+          "label": "Objects to sync (optional, blank selects all)",
+          "placeholder": "deals,leads,customers,invoices,issues",
+          "secret": false,
+          "optional": true
+        }
+      ],
+      "secret_fields": [
+        "api_key",
+        "api_secret"
+      ],
+      "drivers": [
+        "requests"
+      ],
+      "install": "crm",
+      "connector": "pramanyx.connectors.api.frappe:FrappeConnector",
+      "dialect": "duckdb",
+      "native_sql": false,
+      "param_style": "duckdb",
+      "engine_read_only": false,
+      "metadata_strategy": "information_schema",
+      "refuses": {
+        "functions": [],
+        "features": []
+      },
+      "brand_color": "#0089FF",
+      "engine_family": "postgres",
+      "metadata": {
+        "columns": "supported",
+        "primary_keys": "supported",
+        "foreign_keys": "unsupported",
+        "comments": "unsupported"
+      },
+      "metadata_detail": "each synced DocType has a name primary key, without foreign keys or comments"
+    },
+    {
       "type": "greenplum",
       "label": "Greenplum",
       "category": "warehouse",

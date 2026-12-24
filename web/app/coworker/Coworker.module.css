@@ -13,6 +13,16 @@
 .nav .item { display: flex; align-items: center; background: transparent; border: 0; border-radius: 8px; color: var(--t1); cursor: pointer; justify-content: flex-start; gap: 11px; padding: 0 12px; height: 38px; font-size: 14px; font-weight: 400; }
 .nav .item:hover { background: var(--bg-hover); }
 .nav .item[aria-current="page"] { color: var(--blue4); background: color-mix(in srgb, var(--blue4) 12%, transparent); }
+.side[data-compact] { width: 78px; background: var(--bg-0); }
+.side[data-compact] .bar { flex-direction: column; padding: 15px 6px 8px; }
+.side[data-compact] .brand span { display: none; }
+.side[data-compact] .nav { grid-template-columns: minmax(0, 1fr); padding: 6px; gap: 6px; border: 0; }
+.side[data-compact] .item {
+  height: auto; min-height: 54px; flex-direction: column; padding: 7px 2px; gap: 5px;
+  font-size: 11px; white-space: normal; text-align: center;
+}
+.side[data-compact] .item svg { width: 21px; height: 21px; }
+.side[data-compact] .item span { max-width: 100%; }
 .body, .view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .body { background: var(--bg-1); }
 .body > .bar { border-bottom: 1px solid var(--divide); }
@@ -29,4 +39,23 @@
   .shade { position: absolute; inset: 0; background: #0008; z-index: 24; }
   .bar { gap: 5px; padding: 8px; flex-wrap: wrap; }
   .side .bar { padding: 8px 16px; }
+}
+
+.backIcon { display: none; }
+@media (max-width: 540px) {
+  .backText { display: none; }
+  .backIcon { display: inline-flex; }
+  .body > .bar h1 { min-width: 0; max-width: 24vw; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+  .body > .bar [role="combobox"] { max-width: 29vw !important; }
+}
+
+.panes { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; }
+.assistant { order: 2; }
+.agentBar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-size: 18px; }
+.body[data-split] .panes { gap: 6px; padding: 0 7px 7px 0; background: var(--bg-0); }
+.body[data-split] .panes > .view { border-radius: 12px; background: var(--bg-1); border: 1px solid var(--divide); }
+.body[data-split] .tabs { padding-block: 2px 8px; border-bottom: 1px solid var(--divide); }
+.body[data-split] .panes > .assistant { flex: 0 0 46%; }
+@media(max-width: 940px) {
+  .body[data-split] .panes > .assistant { position: absolute; inset: 0; z-index: 12; }
 }

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from contextvars import ContextVar
 
 from pydantic import BaseModel
 
@@ -21,6 +22,8 @@ from pramanyx.security.authz import require_identity_enabled
 from pramanyx.security.exposure import bind_host, on_this_machine
 from pramanyx.security.oidc import hosted
 
+scheduled_team = ContextVar("scheduled_team", default=False)
+
 
 def personal(label: str) -> bool:
     # A signed-in plan is personal even when its model is also available
@@ -32,9 +35,35 @@ class TeamInferenceUnavailable(RuntimeError):
     """Only sanitized, actionable provider diagnostics can reach a conversation."""
 
 
+def _organization_key(binding: provider.Binding) -> bool:
+    """Never take the installation's personal fallback key into an unattended task."""
+    import secrets
+    from pramanyx.secretvault import decrypt_secret, is_encrypted
+
+    org = current_org_id()
+    config = org_config._row(org) if org else None
+    if not config or config["backend"] != binding.backend or config["updated_at"] != org_config.config_stamp(org):
+        return False
+    sealed = config["keys"].get(binding.backend)
+    if not is_encrypted(sealed):
+        return False
+    expected = decrypt_secret(sealed)
+    return bool(expected and secrets.compare_digest(expected, binding.key.get_secret_value()))
+
+
 def _binding() -> provider.Binding | None:
     if allows("coworker_models"):
-        return provider.configured_binding()
+        binding = provider.configured_binding()
+        if scheduled_team.get() and (
+            not binding or personal(binding.label)
+            or (binding.key and not _organization_key(binding))
+            or binding.backend in llm_provider.SIGN_IN_BACKENDS
+            or not allows("scheduled_model_work")
+        ):
+            return None
+        return binding
+    if scheduled_team.get():
+        return None
     if allow_state("coworker_models")["set"] or org_config.overlay_for(
         current_org_id()
     ).get("backend"):

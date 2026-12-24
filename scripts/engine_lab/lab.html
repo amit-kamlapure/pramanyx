@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engine Lab · Pramanyx</title>
+<style>
+:root{--ink:#182335;--muted:#5d6b80;--border:#dce3ec;--purple:#6949d7;--teal:#087e73;--amber:#c87914;--blue:#2f6bbd;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+button,select{color:inherit;font:inherit;cursor:pointer}button{border:0;background:none;padding:0}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #8ab4ff;outline-offset:3px}button:disabled{opacity:.6;cursor:wait}
+header{background:#fff;border-bottom:1px solid var(--border)}header>div,main{max-width:1440px;width:94%;margin:auto}header>div,.line,nav,.brand,.tag,.action,.legend,.nodeTitle{display:flex;align-items:center;gap:10px}
+header>div{height:64px;justify-content:space-between}nav{height:100%;gap:26px}nav button,.tabs button{font-weight:550;color:var(--muted);height:100%;border-bottom:2px solid transparent}nav button[aria-selected=true],.tabs button[aria-selected=true]{color:var(--purple);border-color:var(--purple)}
+.brand{font-size:16px;font-weight:650;letter-spacing:-.5px}.logo{width:31px;height:31px}.slash{color:#c0c8d4;font-weight:400}.tag{font-size:12px;gap:7px;color:var(--muted)}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--teal)}.replay{background:var(--purple)}
+main{padding:26px 0 42px}.line{justify-content:space-between;gap:14px}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,2.2vw,32px);letter-spacing:-1px;font-weight:650}h2{font-size:17px;letter-spacing:-.4px;font-weight:620}h3{font-size:14px}p,.sub{color:var(--muted);font-size:13px}.action{padding:10px 16px;border-radius:8px;background:var(--ink);color:white;font-size:13px;font-weight:600}.action:hover{background:#35425b}
+svg.icon{width:18px;height:18px;flex-shrink:0}.controls,.card{background:white;border:1px solid var(--border);border-radius:13px;box-shadow:0 2px 3px #23365003}
+.controls{display:grid;grid-template-columns:repeat(7,1fr);margin:20px 0 16px;padding:13px 0;gap:0}
+label{padding:0 18px;min-width:0;font-size:12px;color:var(--muted)}label+label{border-left:1px solid var(--border)}select{display:block;border:0;border-radius:4px;background:#fff;width:100%;font-weight:590;font-size:14px;color:var(--ink);padding:3px 0;margin-left:-3px}select:hover{color:var(--purple)}select:disabled{opacity:.45}
+.stage{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(290px,1fr);gap:16px;margin-bottom:16px}
+.canvas{background-color:#fafbfd;background-image:radial-gradient(#dce2ee .9px,transparent 1px);background-size:15px 15px;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;min-height:345px}
+.cap{font-size:11px;font-weight:650;letter-spacing:1.1px;color:var(--muted);text-transform:uppercase}.cap.line{margin:18px 20px 0}.cap small{font-weight:450;letter-spacing:0;text-transform:none;font-size:12px}
+.flow{position:relative;display:grid;grid-template-columns:26% 31% 26%;grid-template-rows:1fr 1fr;align-items:center;justify-content:space-between;gap:25px 0;margin:18px 3%;isolation:isolate}
+.wires{position:absolute;width:100%;height:100%;inset:0;z-index:-1;overflow:visible}.wires path{stroke-width:2;fill:none;vector-effect:non-scaling-stroke}.spark{stroke-dasharray:4 21;animation:move 2s linear infinite}@keyframes move{to{stroke-dashoffset:-50}}@media(prefers-reduced-motion:reduce){.spark{animation:none}}
+.node{position:relative;background:white;border:1px solid #cfd9e5;border-radius:11px;box-shadow:0 3px 8px #3649740a;padding:15px;text-align:left;min-width:0;width:100%;transition:box-shadow .15s}.node:hover{box-shadow:0 2px 0 var(--purple),0 4px 14px #23365016}.nodeTitle{font-size:15px;font-weight:620;letter-spacing:-.25px;gap:8px;margin-bottom:6px}.node p{font-size:12px;line-height:1.55}.node .small{font-size:11px;color:var(--muted);margin-top:7px;font-family:var(--mono)}
+.start,.end{grid-row:1/3}.start{grid-column:1}.end{grid-column:3}.baseline,.custom{grid-column:2}.baseline{grid-row:1;border-color:#b5caf1}.baseline .nodeTitle{color:#235da7}.custom{grid-row:2;border-color:#b7a4f6;background:#f8f6ff}.custom .nodeTitle{color:#6243ca}.end .nodeTitle{color:var(--teal)}.off{background:#f4f5f7;border-color:var(--border)}.off .nodeTitle{color:#657389}
+.canvasFoot{font-size:12px;color:var(--muted);padding:0 20px 16px}.timing{padding:20px 22px;display:flex;flex-direction:column;justify-content:space-between;gap:14px}.number{font-weight:620;font-size:39px;letter-spacing:-1.8px;line-height:1.2}.strong{font-size:14px;font-weight:600}.timing p{font-size:12px}.bar{height:8px;border-radius:5px;background:#eef1f6;margin-top:7px;overflow:hidden}.bar i{display:block;height:100%;background:var(--blue);border-radius:5px}.bar .violet{background:var(--purple)}.split{border-top:1px solid var(--border);padding-top:12px}
+.tabs{display:flex;height:52px;padding:0 22px;gap:24px;border-bottom:1px solid var(--border);overflow:auto;white-space:nowrap;font-size:13px}
+#detail{padding:20px 22px;min-height:190px}.legend{font-size:12px;color:var(--muted);flex-wrap:wrap;gap:14px}.legend .dot{border-radius:2px;margin-right:6px}
+.trace{display:grid;grid-template-columns:repeat(auto-fill,minmax(6px,1fr));gap:2px;margin:16px 0 8px}.trace i{height:12px;border-radius:1.5px;cursor:crosshair}.trace i:hover{outline:2px solid var(--ink)}
+.mono,code,pre{font-family:var(--mono);font-size:12px}.explain{margin-top:10px;max-width:940px}.tableWrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;text-align:right;white-space:nowrap}th,td{padding:10px 12px;border-bottom:1px solid #e7ebf1}th{font-weight:550;color:var(--muted);background:#f7f9fc}td:first-child,th:first-child{text-align:left}tbody tr:last-child td{border:0}pre{padding:18px;color:#e7ecff;background:#192436;border-radius:9px;line-height:1.75;overflow:auto;white-space:pre-wrap}
+footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 2px;color:#677689;font-size:12px}a{color:var(--purple);text-decoration:none}a:hover{text-decoration:underline}
+#message{padding:14px;border-radius:10px;margin-top:16px;background:#ede9ff}#message.error{background:#ffebeb;color:#922e2e}
+.arch{padding:24px;margin-top:20px}.layers{display:grid;grid-template-columns:minmax(250px,1fr) 1fr;gap:24px}.layer{padding:17px;border:1px solid var(--border);border-radius:10px;background:#f8fafc}.layer p,.arch p{margin-top:6px}.arrow{text-align:center;color:#8a99b4;font-size:19px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.built{background:#f1edff;border-color:#cbbcfb}.future{border-style:dashed}.notes h2{margin:18px 0 4px}.notes h2:first-child{margin-top:0}.notes p{line-height:1.65}.notes a{display:inline-block;margin:18px 16px 0 0}.selectRun{color:var(--purple);font-weight:600}.selectRun:hover{text-decoration:underline}
+[hidden]{display:none!important}
+@media(max-width:1100px){.controls{grid-template-columns:repeat(3,1fr);row-gap:16px}label:nth-child(4){border-left:0}.stage{grid-template-columns:1fr}.timing{display:grid;grid-template-columns:1fr 1fr;column-gap:25px}.timing .cap,.timing .split{grid-column:1/3}.timing .summary{grid-row:2/4;align-self:center}.canvas{min-height:320px}}
+@media(max-width:760px){header>div{flex-wrap:wrap;height:auto;padding-top:13px}nav{order:3;height:40px;width:100%;justify-content:start;gap:22px;font-size:13px}.brand{font-size:14px}main{padding-top:18px}.controls{grid-template-columns:repeat(2,1fr)}label{padding:0 12px}label:nth-child(odd){border-left:0}label:nth-child(4){border-left:1px solid var(--border)}.line:not(.cap){flex-wrap:wrap}.action{padding:8px 12px}.flow{grid-template-columns:1fr 1fr;grid-template-rows:auto auto auto;gap:20px 10px;margin:15px}.start,.end{grid-column:1/3;width:75%;justify-self:center}.start{grid-row:1}.end{grid-row:3}.baseline,.custom{grid-row:2;grid-column:auto;align-self:stretch}.wires{display:none}.baseline:after,.custom:after,.baseline:before,.custom:before{content:"";position:absolute;left:50%;height:21px;border-left:2px solid #a798de;top:100%}.baseline:before,.custom:before{top:-21px}.node{padding:11px}.nodeTitle{font-size:13px}.timing{display:flex;padding:17px}.timing .summary{align-self:start}.tabs{padding:0 14px;gap:18px}.layers,.pair{grid-template-columns:1fr}.arch,#detail{padding:15px}.cap small{display:none}h1{font-size:23px}.number{font-size:33px}.canvasFoot{padding-left:15px}.trace{gap:1px}.trace i{height:8px}}
+</style>
+</head><body>
+<header><div>
+<div class="brand"><svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="g"><stop stop-color="#ff4bae"/><stop offset=".52" stop-color="#a679ff"/><stop offset="1" stop-color="#49e5ff"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="#151b2b"/><g fill="none" stroke-width="2.3"><path stroke="white" d="M18 6Q21 5 24 8Q29 9 29 14Q33 18 29 22Q29 27 24 28Q20 32 16 30Q11 31 9 26Q5 24 6 19Q4 14 8 11Q9 7 14 7Z"/><circle cx="18" cy="18" r="6.5" stroke="url(#g)"/></g></svg>Pramanyx <span class="slash">/</span> Engine Lab</div>
+<nav id="nav"><button data-view="experiment" aria-selected="true">Experiment</button><button data-view="bench">Benchmarks</button><button data-view="map">Engine map</button></nav>
+<div class="tag" id="mode"></div></div></header>
+<main>
+<div class="line"><div><h1 id="heading">Retail order analysis</h1><p id="intro">Change the plan to compare DuckDB with a custom C++ aggregate.</p></div><button class="action" id="run"></button></div>
+<div id="message" role="status" hidden></div>
+<section id="experiment">
+<div class="controls" id="controls">
+<label>Input rows<select id="rows"><option value="1000000">1 million</option><option value="100000">100 thousand</option><option value="2000000">2 million</option></select></label>
+<label>Refund data<select id="missing"><option>Mixed</option><option>Complete</option><option>Scattered</option></select></label>
+<label>Minimum gross<select id="floor"><option value="0">All orders</option><option value="5000">€50</option><option value="15000">€150</option></select></label>
+<label>Filter in<select id="filter"><option>C++</option><option>DuckDB</option></select></label>
+<label>Group by<select id="key"><option value="channel">Channel</option><option value="market">Market</option></select></label>
+<label>Calculation<select id="metric"><option value="Revenue">Revenue mix</option><option value="Median">Median net</option></select></label>
+<label>C++ vector size<select id="width"><option value="2048">2,048 rows</option><option value="512">512 rows</option><option value="8192">8,192 rows</option></select></label>
+</div>
+<div id="output" hidden>
+<div class="stage"><div class="card canvas">
+<div class="line cap">Execution paths <small>Select a node to inspect it</small></div>
+<div class="flow">
+<svg class="wires" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+<path d="M255 100 C305 100 297 45 350 45 M650 45 C707 45 693 100 745 100" stroke="#9ab8dd"/>
+<path class="spark" d="M255 100 C305 100 297 45 350 45 M650 45 C707 45 693 100 745 100" stroke="#3166aa"/>
+<g id="wire"><path d="M255 100 C305 100 297 155 350 155 M650 155 C707 155 693 100 745 100" stroke="#c0b1ee"/>
+<path class="spark" d="M255 100 C305 100 297 155 350 155 M650 155 C707 155 693 100 745 100" stroke="#6949d7"/></g>
+</svg>
+<button class="node start" data-detail="Source"></button><button class="node baseline" data-detail="Physical plan"></button><button class="node custom" data-detail="Batch trace"></button><button class="node end" data-detail="Results"></button>
+</div><div class="canvasFoot" id="foot"></div></div>
+<div class="card timing" id="timing" aria-live="polite"></div></div>
+<div class="card"><div class="tabs" id="tabs"></div><div id="detail"></div></div>
+</div></section>
+<section id="bench" hidden></section>
+<section id="map" class="card arch" hidden>
+<div class="layers"><div>
+<div class="layer"><div class="cap">Existing Pramanyx</div><h2>Governed query</h2><p>Keep validation, row access rules, audit records and workspace budgets on the query path.</p></div>
+<div class="arrow">↓</div><div class="layer future"><div class="cap">Proposed integration</div><h2>Check the plan</h2><p>Recognize supported types, expressions and group limits after access rules apply. Keep unknown plans in DuckDB.</p></div>
+<div class="arrow">↓</div><div class="pair"><div class="layer"><div class="cap">Reference</div><h2>DuckDB</h2><p>Parquet scan, SQL filter, aggregation and order. Handles median.</p></div><div class="layer built"><div class="cap">Built in the lab</div><h2>DuckDB + C++</h2><p>Scan into Arrow batches. Filter and aggregate in one loop per vector.</p></div></div>
+<div class="arrow">↓</div><div class="layer"><div class="cap">Experiment</div><h2>Compare all groups</h2><p>Check every integer result against SQL. Stop on a mismatch. Record timings separately.</p></div></div>
+<div class="notes"><h2>What we borrowed from Photon</h2><p>The paper describes how Spark delegates supported parts of a plan to native code. We can test that idea at a smaller boundary. DuckDB reads the same file for both paths. The C++ loop chooses a specialized implementation for each slice by examining its refund validity bits.</p>
+<h2>Where a fork could help</h2><p>DuckDB already has vectorized execution. First move the winning operation into a version-pinned native extension and measure the cost of removing Arrow conversion. Fork only if a measured bottleneck requires a change inside the planner, scheduler or memory manager that the extension cannot provide.</p>
+<h2>What the lab leaves open</h2><p>This is a single-threaded experiment on generated data. The lab chooses between two fixed query shapes. It has no general SQL rewrite, distributed shuffle, Spark compatibility or integration with production queries. The existing workspace gates must apply before any production trial.</p>
+<h2>Next experiment</h2><p>The filter control tests moving the predicate ahead of the Arrow handoff. Next, measure peak memory, concurrent latency and exact results on approved workloads. A win on this data alone does not justify routing user queries.</p>
+<a href="https://people.eecs.berkeley.edu/~matei/papers/2022/sigmod_photon.pdf" target="_blank" rel="noopener">Photon paper ↗</a><a href="https://duckdb.org/docs/current/internals/vector" target="_blank" rel="noopener">DuckDB vectors ↗</a>
+</div></div></section>
+<footer><span id="env"></span><span id="stamp"></span></footer>
+</main>
+<script>
+const saved=/*DATA*/null;
+const $=id=>document.getElementById(id);
+const names=['rows','missing','floor','key','metric','width','filter'];
+const details=['Batch trace','Results','Physical plan','SQL','Timings','Source'];
+const icons={source:'M3 6a9 3 0 1 0 18 0a9 3 0 1 0 -18 0M3 6v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
+sql:'M4 4H20V20H4ZM4 10H20M10 10V20',native:'M6 6H18V18H6ZM9 2V6M15 2V6M9 18V22M15 18V22M2 9H6M2 15H6M18 9H22M18 15H22M10 10H14V14H10Z',
+check:'M21 12a9 9 0 1 1 -18 0a9 9 0 1 1 18 0M8 12L11 15L16 9',play:'M6 4L20 12L6 20Z',reset:'M3 4V10H9M3 10A9 9 0 1 1 5 18'};
+function icon(name){return '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[name]+'"/></svg>'}
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const num=n=>n.toLocaleString('en-US'), ms=n=>n.toFixed(2)+' ms', cap=s=>s[0].toUpperCase()+s.slice(1);
+const fmtEuro=n=>'€'+(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3});
+const historyRows=saved?saved.runs:[];
+let active='Batch trace',current,view='experiment';
+$('mode').innerHTML='<i class="dot '+(saved?'replay':'')+'"></i>'+(saved?'Recorded runs':'Local engine');
+$('stamp').textContent=saved?historyRows.length+' recorded configurations · '+new Date(saved.time).toLocaleDateString('en-GB'):'Local measurements · Synthetic data only';
+$('tabs').innerHTML=details.map(t=>'<button data-detail="'+t+'">'+t+'</button>').join('');
+function config(){
+ const cfg=Object.fromEntries(names.map(k=>[k,['rows','width','floor'].includes(k)?Number($(k).value):$(k).value]));
+ $('width').disabled=cfg.metric==='Median';
+ $('filter').disabled=!cfg.floor||cfg.metric==='Median';
+ if($('width').disabled) cfg.width=2048;
+ if($('filter').disabled) cfg.filter='C++';
+ return cfg;
+}
+function same(a,b){return names.every(k=>a[k]===b[k])}
+function loadPlan(c){for(const k of names) $(k).value=c[k];switchView('experiment');run()}
+function busy(on){$('run').disabled=on; for(const el of document.querySelectorAll('select')) el.disabled=on;
+ if(!on)config();
+ $('run').innerHTML=on?'Measuring…':saved?icon('reset')+'Reset plan':icon('play')+'Run again';
+}
+async function run(){
+ const cfg=config();busy(true);$('message').hidden=true;
+ try{
+  if(saved){current=historyRows.find(r=>same(r.config,cfg));if(!current)throw Error('No matching recording.')}
+  else {
+   $('output').hidden=true;$('message').hidden=false;$('message').className='';$('message').textContent='Comparing five timed runs after warm-up…';
+   const response=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
+   const data=await response.json();if(!response.ok)throw Error(data.error||'Run failed');
+   current=data; const idx=historyRows.findIndex(r=>same(r.config,cfg));if(idx<0)historyRows.push(data);else historyRows[idx]=data;
+  }
+  render();$('output').hidden=false;$('message').hidden=true;if(view==='bench')benchmarks();
+ }catch(err){$('output').hidden=true;$('message').hidden=false;$('message').className='error';$('message').textContent=err.message}
+ finally{busy(false)}
+}
+function node(cls,sym,title,desc,small){
+ document.querySelector('.'+cls).innerHTML='<div class="nodeTitle">'+icon(sym)+title+'</div><p>'+desc+'</p><div class="small">'+small+'</div>';
+}
+function timingBar(label,value,other,extra){
+ return '<div><div class="line"><span class="sub">'+label+'</span><b>'+ms(value)+'</b></div><div class="bar"><i class="'+extra+'" style="width:'+value/Math.max(value,other)*100+'%"></i></div></div>';
+}
+function render(){
+ const r=current,c=r.config,a=r.median.sql,b=r.median.cpp,native=!!r.scan,pushed=c.filter==='DuckDB';
+ $('env').textContent='DuckDB '+r.engine+' · '+r.arch+' · One thread · 512 MB DuckDB limit';
+ node('start','source','Orders','Synthetic Parquet<br>'+num(c.rows)+' rows',(r.bytes/1e6).toFixed(2)+' MB');
+ node('baseline','sql','DuckDB SQL',native?'Filter and group by '+c.key:'Median by '+c.key,ms(a));
+ document.querySelector('.custom').classList.toggle('off',!native);
+ $('wire').style.display=native?'':'none';
+ node('custom','native',native?'DuckDB + C++':'C++ skipped',native?(pushed?'DuckDB filter → C++ totals':'Arrow → fused aggregate'):'Median is unsupported',native?ms(b):'SQL fallback');
+ node('end',native?'check':'sql',native?'Exact match':'SQL result',r.rows.length+' '+c.key+'s · '+r.columns.length+' metric'+(native?'s':''),
+ native?r.rows.length*r.columns.length+' values / run':'Single path');
+ $('foot').textContent=native?(pushed?'DuckDB filters before Arrow. C++ receives only qualifying rows.':'DuckDB reads three columns. C++ checks the gross amount and updates five totals in one pass.'):'Median needs a different algorithm. The entire query stays in DuckDB.';
+ const faster=b<a?'C++ path':'DuckDB SQL';
+ $('timing').innerHTML='<div class="cap">Median latency</div><div class="summary"><div class="number">'+(native?(Math.max(a,b)/Math.min(a,b)).toFixed(2)+'×':ms(a))+'</div><span class="strong">'+(native?faster+' was faster':'DuckDB only')+'</span></div>'+
+ timingBar('DuckDB SQL',a,b,'')+(native?timingBar('DuckDB + C++',b,a,'violet'):'')+'<p class="split">Five timed runs after warm-up. '+(native?'Includes the Arrow handoff.':'No C++ comparison for median.')+'</p>';
+ showDetail(active);
+}
+function table(head,rows){return '<div class="tableWrap"><table><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'}
+function showDetail(tab){
+ active=tab;
+ document.querySelectorAll('#tabs button').forEach(el=>el.setAttribute('aria-selected',el.dataset.detail===active));
+ const r=current,c=r.config,area=$('detail'),t=r.trace;
+ const seen=c.filter==='DuckDB'?r.rows.reduce((s,v)=>s+v[1],0):c.rows;
+ const checked=t.split('1').length-1;
+ let html='';
+ if(tab==='Batch trace'){
+  if(!r.scan)html='<h2>DuckDB handled this query</h2><p class="explain">The C++ code tracks five running totals. Those totals cannot recover the middle sale value. Choose Revenue mix to inspect C++ vectors.</p>';
+  else html='<div class="line"><h2>'+num(t.length)+' C++ vectors</h2><div class="legend"><span><i class="dot"></i>'+num(t.length-checked)+' without nulls</span><span><i class="dot" style="background:var(--amber)"></i>'+num(checked)+' with null checks</span></div></div><div class="trace" aria-label="Recorded vector decisions">'+Array.from(t,(v,i)=>'<i data-index="'+i+'" style="background:var(--'+(v==='1'?'amber':'teal')+')"></i>').join('')+'</div><p id="hint" class="mono">'+num(seen)+' input rows · Up to '+num(c.width)+' rows per vector · Inspect a cell for details</p><p class="explain">Each cell records one C++ decision. Teal vectors skip per-row null checks. Amber vectors read the validity bits and treat missing refunds as zero. The vector size control affects only C++.</p>';
+ }
+ if(tab==='Results')html=table([cap(c.key),...r.columns],r.rows.map(row=>row.map((v,i)=>!i?esc(v):['Gross','Net','Median net'].includes(r.columns[i-1])?fmtEuro(v):num(v))))+'<p class="explain">'+(r.scan?'Each count and cent total matched SQL on every run. Refunded counts orders with a positive refund.':'Median net is the middle sale value after refunds, calculated by DuckDB.')+'</p>';
+ if(tab==='SQL')html='<h3>Reference query · money in cents</h3><pre>'+esc(r.sql)+'</pre>'+(r.scan?'<h3>Input to C++</h3><pre>'+esc(r.scan)+'</pre>':'');
+ if(tab==='Physical plan')html='<p>DuckDB SQL operators in execution order from a separate EXPLAIN ANALYZE run. Times exclude the C++ experiment.</p><br>'+table(['Operator','Output rows','Time','Operation'],r.plan.map(o=>[esc(o.name),num(o.rows),o.ms<.01?'&lt;0.01 ms':ms(o.ms),esc(o.detail.Filters||o.detail.Aggregates||o.detail.Projections||o.detail['Order By']||'')]));
+ if(tab==='Timings')html=table(['Path','1','2','3','4','5','Median'],['sql','cpp'].filter(k=>r.samples[k].length).map(k=>[k==='sql'?'DuckDB SQL':'DuckDB + C++',...r.samples[k].map(ms),ms(r.median[k])]))+'<p class="explain">Each path runs once to warm up, then five times with alternating order. Wall time includes planning, reading the file and materializing results. Data generation, compilation and profiling are excluded. File cache stays warm. Small margins can change between runs.</p>';
+ if(tab==='Source')html='<h2>Generated retail orders</h2><p class="explain">One Parquet file with '+num(c.rows)+' orders, six channels and four markets. Sales range from €5 to €300. Some orders have a full or partial refund. The minimum applies to gross sales.</p><p class="explain"><b>Mixed</b> alternates 16,384-row blocks of complete data with blocks where every seventh refund is missing. <b>Scattered</b> removes every seventh refund throughout. <b>Complete</b> keeps all refunds. Missing refunds count as zero.</p><p class="explain">The C++ route reads batches of up to 65,536 rows and splits them into vectors. DuckDB SQL can apply its own optimizations.</p>';
+ area.innerHTML=html;
+ area.onpointerover=e=>{if(e.target.dataset.index===undefined)return;const i=Number(e.target.dataset.index);$('hint').textContent='Vector '+num(i+1)+' · '+num(Math.min(c.width,seen-i*c.width))+' rows · '+(t[i]==='1'?'Check each refund for null':'No missing refunds')};
+}
+function benchmarks(){
+ const all=historyRows.filter(r=>r.scan);
+ const groups=[['All orders',0,'C++'],['€50 or more',5000,'C++'],['€50 or more',5000,'DuckDB'],['€150 or more',15000,'C++'],['€150 or more',15000,'DuckDB']];
+ const rows=[];
+ for(const [label,f,place] of groups){
+  const set=all.filter(r=>r.config.floor===f&&r.config.filter===place).sort((a,b)=>a.median.sql/a.median.cpp-b.median.sql/b.median.cpp);
+  if(!set.length)continue;
+  const win=set.filter(r=>r.median.cpp<r.median.sql).length,mid=Math.floor(set.length/2);
+  const ratio=i=>set[i].median.sql/set[i].median.cpp;
+  const example=set.find(r=>r.config.rows===1000000&&r.config.key==='channel'&&r.config.width===2048&&r.config.missing==='Mixed')||set[mid];
+  rows.push([label,f?place:'None',num(set.length),win,set.length-win,((ratio(mid)+ratio(Math.floor((set.length-1)/2)))/2).toFixed(2)+'×','<button class="selectRun" data-run="'+historyRows.indexOf(example)+'">Open plan →</button>']);
+ }
+ $('bench').innerHTML='<div class="card arch"><h2>'+all.length+' comparisons · '+(historyRows.length-all.length)+' SQL-only plans</h2><p>Each comparison uses the same file for both paths. A median ratio above 1 means the C++ path was faster. Filter location applies to that path only.</p><br>'+table(['Minimum gross','Filter in','Plans','C++ wins','SQL wins','Median SQL / C++','Example'],rows)+'<p class="explain">'+(saved?'Each row combines three input sizes, three refund patterns, two grouping keys and three C++ vector sizes. These are related experiments on synthetic files, not independent production workloads.':'This table uses the latest run of each plan in this session. Change a control in Experiment to add another result.')+'</p></div>';
+}
+function switchView(v){
+ view=v;
+ for(const id of ['experiment','bench','map'])$(id).hidden=id!==v;
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.view===v));
+ $('heading').textContent={experiment:'Retail order analysis',bench:'Where each path wins',map:'How the engine fits Pramanyx'}[v];
+ $('intro').textContent={experiment:saved?'Explore measured runs on synthetic orders. Each control selects a recorded plan.':'Change the plan to run DuckDB and a custom C++ aggregate locally.',bench:'Compare filter placement across the measured plans.',map:'The working experiment and the proposed path into the platform.'}[v];
+ $('run').hidden=v!=='experiment';
+ if(v==='bench')benchmarks();
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.view)switchView(b.dataset.view);
+ if(b.dataset.detail&&current){showDetail(b.dataset.detail);if(b.classList.contains('node')) $('tabs').scrollIntoView({block:'nearest'})}
+ if(b.dataset.run!==undefined)loadPlan(historyRows[Number(b.dataset.run)].config);
+});
+$('controls').onchange=run;
+$('run').onclick=()=>{if(saved){active='Batch trace';loadPlan(saved.runs[0].config)}else run()};
+switchView('experiment');run();
+</script></body></html>

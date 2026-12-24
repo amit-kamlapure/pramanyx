@@ -74,6 +74,8 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("rbac.db", RECORD, "pramanyx/rbac/store.py", "who holds which role in which organisation"),
     Entry("identity_links.db", RECORD, "pramanyx/identity/store.py",
           "which platform user an external identity (Slack, the sign-in provider) is"),
+    Entry("integration_channels.db", RECORD, "pramanyx/integrations/mirror_store.py",
+          "encrypted integration settings and the event hashes used to deduplicate change notices"),
     Entry("org_llm.db", RECORD, "pramanyx/llm/org_config.py",
           "each organisation's own model-provider keys and model picks"),
     Entry("user_prefs.db", RECORD, "pramanyx/db/user_prefs.py", "each person's own preferences"),

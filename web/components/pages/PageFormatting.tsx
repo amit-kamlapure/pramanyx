@@ -84,7 +84,7 @@ function matrix(rows:string[][],colors:Tone[][]=[]):JSONContent {
   }))}))};
 }
 const templates = [
-  {name:"Prioritization matrix",summary:"Rank work by impact and effort.", blocks:[
+  {id:"priority",name:"Prioritization matrix",summary:"Rank work by impact and effort.", blocks:[
     panel("blue","Start with the outcome. Place each idea where its expected impact meets the work required."),
     heading("Impact and effort"),
     matrix([["Impact","Low effort","Medium effort","High effort"],["High","Do first","Plan next","Assess trade-offs"],
@@ -92,15 +92,15 @@ const templates = [
       [["green","green","amber"],["green","amber","red"],["amber","red","red"]]),
     heading("Next steps"),tasks("Choose the first priority","Assign an owner and a review date"),
   ]},
-  {name:"Decision record",summary:"Capture evidence, choices and follow-up.",blocks:[
+  {id:"decision",name:"Decision record",summary:"Capture evidence, choices and follow-up.",blocks:[
     heading("Decision"),panel("green","Record the agreed outcome."),heading("Options"),
     matrix([["Option","Benefits","Risks"],["A","",""],["B","",""]]),heading("Next steps"),tasks("Assign an owner","Review the result"),
   ]},
-  {name:"Deep analysis brief",summary:"Organize questions, evidence and risks.",blocks:[
+  {id:"analysis",name:"Deep analysis brief",summary:"Organize questions, evidence and risks.",blocks:[
     heading("Question"),p(),heading("Evidence"),matrix([["Measure","Baseline","Current"],["","",""]]),
     panel("amber","What might change the interpretation?"),heading("Recommendations"),p(),
   ]},
-  {name:"Team onboarding",summary:"Share key resources and a plan for the first week.",blocks:[
+  {id:"onboarding",name:"Team onboarding",summary:"Share key resources and a plan for the first week.",blocks:[
     heading("Quick links"),panel("blue","Add the team directory, working agreements and help channels."),
     heading("First week"),tasks("Meet the team","Confirm access","Review the first assignment"),
     {type:"horizontalRule"},heading("First month"),p(),
@@ -112,10 +112,10 @@ export function Templates({editor,finish}:{editor:Editor;finish:()=>void}) {
   const current=templates[selected];
   return <div className={styles.templates}>
     <div className={styles.choices}>
-    {templates.map((t,i)=><Button size="sm" variant="ghost" key={t.name} aria-pressed={i===selected}
+    {templates.map((t,i)=><Button size="sm" variant="ghost" key={t.id} aria-pressed={i===selected}
       onClick={()=>select(i)}>{t.name}</Button>)}
     </div>
-    <div className={styles.preview} role="region" aria-label="Template preview" key={current.name}>
+    <div className={styles.preview} role="region" aria-label="Template preview" key={current.id}>
       <PageDocument doc={{type:"doc",content:current.blocks}} resolve={()=>null}/>
     </div>
     <div className={styles.line}>

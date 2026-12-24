@@ -31,11 +31,8 @@ def cases(sample):
 
 def navigate(page):
     page.goto(BASE + "?tab=catalog", wait_until="domcontentloaded")
-    profile = page.get_by_role("combobox", name="Navigation profile")
-    expect(profile).to_be_visible()
-    if profile.inner_text().strip() != "All tools":
-        profile.click()
-        page.get_by_role("option", name="All tools", exact=True).click()
+    expect(page.get_by_role("link", name="AI Factory", exact=True)).to_be_visible()
+    expect(page.get_by_role("combobox", name="Navigation profile")).to_have_count(0)
     page.get_by_role("link", name="AI Factory", exact=True).click()
     page.get_by_role("tab", name="Business suites", exact=True).click()
     panel = page.get_by_test_id("business-suites")

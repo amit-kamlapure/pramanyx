@@ -1939,7 +1939,7 @@ _RETRY_AFTER_RE = re.compile(
 _RETRY_AFTER_MAX_S = 120.0
 
 
-def _retry_after_header(exc: BaseException) -> Optional[float]:
+def retry_after_header(exc: BaseException) -> Optional[float]:
     """Seconds a refusal's own ``Retry-After`` header asks for (``retry-after-ms`` too), or None. The provider's
     header is its number; until 2026-12-10 only a number in the error's TEXT was read, so a 429 that said when to come
     back in its header was retried on our guess and the deep run died on it (the deep-analysis audit, runs 3 and 4)."""
@@ -1950,7 +1950,7 @@ def _retry_after_header(exc: BaseException) -> Optional[float]:
         if headers is not None:
             try:
                 ms = headers.get("retry-after-ms")
-                if ms:
+                if ms and re.fullmatch(r"\d+(?:\.\d+)?", str(ms).strip()):
                     return float(ms) / 1000.0
                 after = headers.get("retry-after")
                 if after:
@@ -1970,7 +1970,7 @@ def _retry_after_header(exc: BaseException) -> Optional[float]:
 def _retry_after_seconds(exc: BaseException) -> Optional[float]:
     """Seconds the provider asked us to wait — its header first, then a number in its words — or None. Capped so a
     pathological value cannot park a request for minutes; the overall deadline still bounds everything."""
-    header = _retry_after_header(exc)
+    header = retry_after_header(exc)
     if header is not None:
         return min(_RETRY_AFTER_MAX_S, max(0.0, header))
     m = _RETRY_AFTER_RE.search(_error_text(exc))
@@ -2033,12 +2033,24 @@ def patiently(call: Callable[[], _R], *, waits: tuple = RATE_LIMIT_WAITS_S,
     return None
 
 
+def _provider_status(exc: BaseException) -> Optional[int]:
+    """Read HTTP metadata even when the SDK has wrapped an httpx error."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        for value in (getattr(exc, "status_code", None), getattr(exc, "status", None),
+                      getattr(getattr(exc, "response", None), "status_code", None)):
+            if isinstance(value, int) and 400 <= value <= 599:
+                return value
+        exc = exc.__cause__ or exc.__context__  # type: ignore[assignment]
+    return None
+
+
 def _is_rate_limited(exc: BaseException) -> bool:
     """True when the failure is the endpoint refusing on volume, not a transient fault."""
     if type(exc).__name__ == "RateLimitError":
         return True
-    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-    if status == 429:
+    if _provider_status(exc) == 429:
         return True
     msg = _error_text(exc).lower()
     return any(k in msg for k in _RATE_LIMIT_MSGS) or bool(_STATUS_429.search(msg))
@@ -2061,12 +2073,10 @@ def _is_transient(exc: BaseException) -> bool:
     three and be retried pointlessly."""
     if _is_quota_exhausted(exc):
         return False
+    status = _provider_status(exc)
+    if status is not None:
+        return status in (408, 429) or 500 <= status < 600
     if type(exc).__name__ in _TRANSIENT_TYPES:
-        return True
-    status = getattr(exc, "status_code", None)
-    if not isinstance(status, int):
-        status = getattr(exc, "status", None)
-    if isinstance(status, int) and (status == 429 or 500 <= status < 600):
         return True
     msg = _error_text(exc).lower()
     return any(k in msg for k in _TRANSIENT_MSGS)
@@ -2393,6 +2403,7 @@ def _run_resilient(do, base_url: str, *, stats: dict | None = None,
                    else max(0, _int_env("PRAMANYX_LLM_MAX_RETRIES", 3)))
     deadline = time.monotonic() + max(1.0, _float_env("PRAMANYX_LLM_DEADLINE_S", _DEADLINE_S))
     attempt = 0
+    last_failure: Optional[Exception] = None
     while True:
         # Every request — first attempt, retry, fallback link, blocking redo — passes here,
         # so this is the one place an abandoned run stops spending.
@@ -2403,6 +2414,11 @@ def _run_resilient(do, base_url: str, *, stats: dict | None = None,
         # Acquired fresh per attempt — the slot is a single-use context manager, and a
         # retry must re-queue for the gate rather than re-enter a spent one.
         with _concurrency_slot(base_url):  # held only during the call, never during backoff
+            cancellation.checkpoint()
+            if last_failure is not None and time.monotonic() >= deadline:
+                raise last_failure
+            if stats is not None:
+                stats["retries"] = attempt
             try:
                 return do()
             except Exception as e:
@@ -2422,8 +2438,7 @@ def _run_resilient(do, base_url: str, *, stats: dict | None = None,
                 if not _is_transient(e) or attempt >= budget or time.monotonic() >= deadline:
                     raise
                 attempt += 1
-                if stats is not None:
-                    stats["retries"] = attempt
+                last_failure = e
                 err_name = type(e).__name__   # `e` is unbound after the except block
                 err_budget = budget           # ditto — report the ladder we actually ran
                 wait = min(30.0, 2.0 ** attempt) + random.uniform(0.0, 0.5 * attempt)
@@ -2432,8 +2447,8 @@ def _run_resilient(do, base_url: str, *, stats: dict | None = None,
                 asked = _retry_after_seconds(e)
                 if asked is not None and asked > wait:
                     wait = asked
-        if time.monotonic() + wait >= deadline:
-            wait = max(0.0, deadline - time.monotonic())
+                if time.monotonic() + wait >= deadline:
+                    raise
         logger.warning("llm: transient error (%s); retry %d/%d in %.1fs",
                        err_name, attempt, err_budget, wait)
         time.sleep(wait)

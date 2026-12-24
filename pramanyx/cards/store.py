@@ -10,25 +10,41 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import List, Optional
 
 from pramanyx.cards.models import CardProvenance, CardRefresh, StoredCard
 from pramanyx.util.time import now_iso as _now
 from pramanyx.db.sqlite_util import resolve_db_path
-from pramanyx.db.backend import connect_store
+from pramanyx.db.backend import connect_store, is_postgres
 from pramanyx.db.store_pool import ensure_once
+from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrations
+from pramanyx.org.context import current_org_id, current_user_id
+from pramanyx.security.authz import Principal, check_owner, org_visible_conn_ids, tenant_scope
 
 _DB_PATH = resolve_db_path(
     "PRAMANYX_DASHBOARD_DB", Path(__file__).parent.parent.parent / "data" / "dashboard_cards.db"
 )
 
 
+# Concurrent first opens can race both WAL setup in connect_store and the
+# migration version check. Release before actual reads and writes.
+_open_lock = threading.Lock()
+
+
 def _conn() -> sqlite3.Connection:
-    c = connect_store(_DB_PATH)
-    c.row_factory = sqlite3.Row
-    return c
+    with nullcontext() if is_postgres() else _open_lock:
+        c = connect_store(_DB_PATH)
+        try:
+            c.row_factory = sqlite3.Row
+            ensure_once(c, _ensure_schema)
+            return c
+        except Exception:
+            c.close()
+            raise
 
 
 def _ensure_schema(c: sqlite3.Connection) -> None:
@@ -84,7 +100,27 @@ def _ensure_schema(c: sqlite3.Connection) -> None:
             PRIMARY KEY (scope_key, target_id, user_id)
         )
     """)
+    if run_migrations(c, _MIGRATIONS, store="dashboard_cards") < 2:
+        raise RuntimeError("Card migration held pending a verified backup")
     c.commit()
+
+
+def _bind_legacy_cards(c):
+    """Only a registered owner can attribute a legacy card. Keep ambiguous
+    rows intact for local use, never assign them to the first signed-in caller."""
+    from pramanyx.db.registry import get_connection_org
+
+    add_column_if_missing(c, "dashboard_cards", "org_id", "TEXT NOT NULL DEFAULT ''")
+    rows = c.execute("SELECT DISTINCT connection_id FROM dashboard_cards WHERE org_id = ''").fetchall()
+    for row in rows:
+        owner = get_connection_org(row[0])
+        if owner:
+            c.execute("UPDATE dashboard_cards SET org_id = ? WHERE connection_id = ? AND org_id = ''",
+                      (owner, row[0]))
+    c.execute("CREATE INDEX IF NOT EXISTS idx_dashboard_cards_org ON dashboard_cards(org_id, updated_at)")
+
+
+_MIGRATIONS = [Migration(2, "card organization", _bind_legacy_cards)]
 
 
 def _loads(raw: str, fallback):
@@ -125,19 +161,27 @@ def upsert_card(card: StoredCard) -> StoredCard:
     updated_at. Returns the persisted card."""
     now = _now()
     cid = card.id or uuid.uuid4().hex[:8]
+    org = tenant_scope()
+    if org:
+        principal = Principal(user_id=current_user_id(), org_id=org)
+        check_owner("connection", card.connection_id, principal)
     c = _conn()
-    ensure_once(c, _ensure_schema)
     existing = c.execute(
-        "SELECT created_at FROM dashboard_cards WHERE id = ?", (cid,)
+        "SELECT created_at, org_id, connection_id FROM dashboard_cards WHERE id = ?", (cid,)
     ).fetchone()
+    if org and existing:
+        if existing["org_id"] != org:
+            raise PermissionError("Card unavailable")
+        if existing["connection_id"] != card.connection_id:
+            check_owner("connection", existing["connection_id"], principal)
     created_at = existing["created_at"] if existing else (card.created_at or now)
     card = card.model_copy(update={"id": cid, "created_at": created_at, "updated_at": now})
-    c.execute(
+    result = c.execute(
         """INSERT INTO dashboard_cards
             (id, connection_id, scope, scope_ref, source, kind, title, sql, query_ref, body,
              author, render_json, refresh_json, thresholds_json, provenance_json, links_json,
-             created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             created_at, updated_at, org_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET
              connection_id=excluded.connection_id, scope=excluded.scope,
              scope_ref=excluded.scope_ref, source=excluded.source, kind=excluded.kind,
@@ -145,7 +189,8 @@ def upsert_card(card: StoredCard) -> StoredCard:
              body=excluded.body, author=excluded.author, render_json=excluded.render_json,
              refresh_json=excluded.refresh_json, thresholds_json=excluded.thresholds_json,
              provenance_json=excluded.provenance_json, links_json=excluded.links_json,
-             updated_at=excluded.updated_at""",
+             updated_at=excluded.updated_at
+           WHERE ? = 0 OR dashboard_cards.org_id = excluded.org_id""",
         (
             card.id, card.connection_id, card.scope, card.scope_ref, card.source, card.kind,
             card.title, card.sql, card.query_ref, card.body, card.author,
@@ -154,9 +199,12 @@ def upsert_card(card: StoredCard) -> StoredCard:
             json.dumps(card.thresholds or {}),
             card.provenance.model_dump_json(),
             json.dumps(card.links or []),
-            card.created_at, card.updated_at,
+            card.created_at, card.updated_at, current_org_id(), int(org is not None),
         ),
     )
+    if not result.rowcount:
+        c.rollback()
+        raise PermissionError("Card unavailable")
     c.commit()
     if existing:
         _record_revision(card)
@@ -191,18 +239,35 @@ def _record_revision(card: Optional[StoredCard]) -> None:
 
 def get_card(card_id: str) -> Optional[StoredCard]:
     c = _conn()
-    ensure_once(c, _ensure_schema)
-    row = c.execute("SELECT * FROM dashboard_cards WHERE id = ?", (card_id,)).fetchone()
+    org = tenant_scope()
+    if org:
+        row = c.execute("SELECT * FROM dashboard_cards WHERE id = ? AND org_id = ?", (card_id, org)).fetchone()
+        if row and row["connection_id"] not in org_visible_conn_ids():
+            return None
+    else:
+        row = c.execute("SELECT * FROM dashboard_cards WHERE id = ?", (card_id,)).fetchone()
     return _row_to_card(row) if row else None
+
+
+def _preference_scope(key: str) -> str:
+    """Same email can sign in to multiple orgs. Keep existing keys for a
+    registered source of this org. Partition shared and opaque scope keys."""
+    org = tenant_scope()
+    if not org:
+        return key
+    from pramanyx.db.registry import get_connection_org
+
+    if get_connection_org(key.partition(":")[0]) == org:
+        return key
+    return json.dumps([org, key], separators=(",", ":"))
 
 
 def get_layout(connection_id: str, user_id: str) -> dict:
     """The saved dashboard layout ({card_id: {x, y, w, h}}) for a user on a connection ({} if none)."""
     c = _conn()
-    ensure_once(c, _ensure_schema)
     row = c.execute(
         "SELECT layout_json FROM card_layouts WHERE connection_id = ? AND user_id = ?",
-        (connection_id, user_id),
+        (_preference_scope(connection_id), user_id),
     ).fetchone()
     return _loads(row["layout_json"] or "{}", {}) if row else {}
 
@@ -210,13 +275,12 @@ def get_layout(connection_id: str, user_id: str) -> dict:
 def set_layout(connection_id: str, user_id: str, layout: dict) -> None:
     """Persist a user's dashboard layout (position + size per card) for a connection."""
     c = _conn()
-    ensure_once(c, _ensure_schema)
     c.execute(
         """INSERT INTO card_layouts (connection_id, user_id, layout_json, updated_at)
            VALUES (?,?,?,?)
            ON CONFLICT(connection_id, user_id) DO UPDATE SET
              layout_json = excluded.layout_json, updated_at = excluded.updated_at""",
-        (connection_id, user_id, json.dumps(layout or {}), _now()),
+        (_preference_scope(connection_id), user_id, json.dumps(layout or {}), _now()),
     )
     c.commit()
 
@@ -227,10 +291,9 @@ def get_viz_configs(scope_key: str, user_id: str) -> dict:
     Returned whole rather than per-chart: a brief renders many charts at once, and one fetch
     on mount beats N round-trips as rows expand."""
     c = _conn()
-    ensure_once(c, _ensure_schema)
     rows = c.execute(
         "SELECT target_id, config_json FROM viz_configs WHERE scope_key = ? AND user_id = ?",
-        (scope_key, user_id),
+        (_preference_scope(scope_key), user_id),
     ).fetchall()
     return {r["target_id"]: _loads(r["config_json"] or "{}", {}) for r in rows}
 
@@ -239,8 +302,8 @@ def set_viz_config(scope_key: str, target_id: str, user_id: str, config: dict) -
     """Persist one chart's display config. An EMPTY config deletes the row — "back to default"
     must leave no trace, so a later change to the default is picked up rather than shadowed by
     a stored copy of the old one."""
+    scope_key = _preference_scope(scope_key)
     c = _conn()
-    ensure_once(c, _ensure_schema)
     if not config:
         c.execute(
             "DELETE FROM viz_configs WHERE scope_key = ? AND target_id = ? AND user_id = ?",
@@ -264,8 +327,12 @@ def list_cards(
 ) -> List[StoredCard]:
     """Cards matching the given filters, newest-updated first. Any filter left None is
     ignored, so `list_cards(scope='canvas', scope_ref=canvas_id)` returns one canvas's
-    dashboard and `list_cards()` returns everything."""
+    dashboard and `list_cards()` returns every visible card."""
     clauses, params = [], []
+    org = tenant_scope()
+    if org:
+        clauses.append("org_id = ?")
+        params.append(org)
     if connection_id is not None:
         clauses.append("connection_id = ?"); params.append(connection_id)
     if scope is not None:
@@ -274,28 +341,32 @@ def list_cards(
         clauses.append("scope_ref = ?"); params.append(scope_ref)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     c = _conn()
-    ensure_once(c, _ensure_schema)
     rows = c.execute(
         f"SELECT * FROM dashboard_cards{where} ORDER BY updated_at DESC", params
     ).fetchall()
-    return [_row_to_card(r) for r in rows]
+    visible = org_visible_conn_ids()
+    return [_row_to_card(r) for r in rows if visible is None or r["connection_id"] in visible]
 
 
 def purge_scope(scope: str, scope_ref: str) -> int:
     """Delete every card in one scope, and the chart configs saved against it — what a
     deleted canvas leaves here (`scope='canvas'`, `scope_ref=<id>`). Returns rows removed."""
     c = _conn()
-    ensure_once(c, _ensure_schema)
-    n = c.execute("DELETE FROM dashboard_cards WHERE scope = ? AND scope_ref = ?",
-                  (scope, scope_ref)).rowcount
-    n += c.execute("DELETE FROM viz_configs WHERE scope_key = ?", (f"{scope}:{scope_ref}",)).rowcount
+    org = tenant_scope()
+    n = c.execute("DELETE FROM dashboard_cards WHERE scope = ? AND scope_ref = ? AND (? = 0 OR org_id = ?)",
+                  (scope, scope_ref, int(org is not None), org or "")).rowcount
+    key = _preference_scope(f"{scope}:{scope_ref}")
+    n += c.execute("DELETE FROM viz_configs WHERE scope_key = ?", (key,)).rowcount
     c.commit()
     return max(n, 0)
 
 
 def delete_card(card_id: str) -> bool:
+    org = tenant_scope()
+    if org and not get_card(card_id):
+        return False
     c = _conn()
-    ensure_once(c, _ensure_schema)
-    affected = c.execute("DELETE FROM dashboard_cards WHERE id = ?", (card_id,)).rowcount
+    affected = c.execute("DELETE FROM dashboard_cards WHERE id = ? AND (? = 0 OR org_id = ?)",
+                         (card_id, int(org is not None), org or "")).rowcount
     c.commit()
     return bool(affected and affected > 0)

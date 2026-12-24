@@ -8,7 +8,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise(page, out):
+def exercise(page, out, *, background=False):
     page.set_default_timeout(20000)
     page.goto("http://127.0.0.1:3000/?tab=catalog", timeout=60000)
 
@@ -89,6 +89,27 @@ def exercise(page, out):
         click("Grant read and verify")
         see("Country · " + expected)
         link()
+        if background:
+            click("Start background refresh")
+            see("Background refresh on")
+            try:
+                # Leave the view before the next tick. Reopening must read a durable receipt.
+                page.reload()
+                click("Business Fabric")
+                choose("Business object", "Customer · " + conn + " · " + record + " · " + tag)
+                receipt = page.get_by_role("status").filter(has_text="Background refresh on")
+                expect(receipt).to_contain_text("Last verified", timeout=45000)
+                expect(receipt).to_contain_text("Unchanged checks 2", timeout=50000)
+                see("Country · " + expected)
+                receipt.scroll_into_view_if_needed()
+                shot(conn + "-background")
+            finally:
+                stop = page.get_by_role("button", name="Stop background refresh", exact=True)
+                if stop.is_visible():
+                    stop.click()
+                    see("Background refresh off")
+                    shot(conn + "-stopped")
+            continue
         click("Verify again")
         see("Repeated #2")
         click("Reload")
@@ -106,6 +127,8 @@ def exercise(page, out):
             )
             see("Revision 5 · Repeated #2")
         shot(conn)
+    if background:
+        return
     create("Acme · Renewal · " + tag)
     report("CRM", "ACC-123", "Renewal", "Postponed", "crm-1")
     link()
@@ -243,55 +266,39 @@ def restricted(page, out):
     base = "http://127.0.0.1:3000/"
     page.set_default_timeout(10000)
 
-    def personal():
-        page.goto(base + "?tab=settings", timeout=60000)
-        page.get_by_role("tab", name="Profiles", exact=True).click()
-        page.get_by_role("tab", name="My shortcuts", exact=True).click()
-
-    def click(label):
-        page.get_by_role("button", name=label, exact=True).click()
-
-    def save():
-        click("Save my shortcuts")
-        expect(page.get_by_text("Shortcuts saved", exact=True).first).to_be_visible()
-
-    personal()
-    click("Hide Catalog")
-    try:
-        save()
-        page.goto(base + "?tab=catalog", timeout=60000)
-        expect(page.get_by_test_id("ask-panel-toggle")).to_be_visible()
-        expect(page.get_by_role("link", name="Catalog", exact=True)).to_have_count(0)
-        expect(
-            page.get_by_role("button", name="Business Fabric", exact=True)
-        ).to_have_count(0)
-        click("Search, ask, or run a command")
-        page.get_by_label("Search, or ask anything", exact=True).fill("Catalog")
-        expect(
-            page.get_by_text("No results in this profile.", exact=True)
-        ).to_be_visible()
-        page.screenshot(path=out / "profile-search.png")
-        page.keyboard.press("Escape")
-        page.get_by_test_id("ask-panel-toggle").click()
-        box = page.locator('textarea[aria-label="Your question"]:visible').first
-        box.fill("/quick")
-        expect(page.get_by_test_id("composer-offer").first).to_be_visible()
-        box.fill("/review")
-        expect(page.get_by_test_id("composer-offer")).to_have_count(0)
-        print(
-            "Verified hidden catalog, navigation, search and review command", flush=True
-        )
-    finally:
-        personal()
-        click("Show Catalog")
-        save()
-        expect(page.get_by_role("link", name="Catalog", exact=True)).to_be_visible()
+    # Use a workspace assigned a profile without Catalog. A personal override
+    # can no longer simulate a restricted assignment.
+    page.goto(base + "?tab=catalog", timeout=60000)
+    expect(page.get_by_role("link", name="Home", exact=True)).to_be_visible()
+    expect(page.get_by_role("combobox", name="Navigation profile")).to_have_count(0)
+    expect(page.get_by_test_id("ask-panel-toggle")).to_be_visible()
+    expect(page.get_by_role("link", name="Catalog", exact=True)).to_have_count(0)
+    expect(
+        page.get_by_role("button", name="Business Fabric", exact=True)
+    ).to_have_count(0)
+    page.get_by_role("button", name="Search, ask, or run a command", exact=True).click()
+    page.get_by_label("Search, or ask anything", exact=True).fill("Catalog")
+    expect(
+        page.get_by_text("No results in this profile.", exact=True)
+    ).to_be_visible()
+    page.screenshot(path=out / "profile-search.png")
+    page.keyboard.press("Escape")
+    page.get_by_test_id("ask-panel-toggle").click()
+    box = page.locator('textarea[aria-label="Your question"]:visible').first
+    box.fill("/quick")
+    expect(page.get_by_test_id("composer-offer").first).to_be_visible()
+    box.fill("/review")
+    expect(page.get_by_test_id("composer-offer")).to_have_count(0)
+    print(
+        "Verified hidden catalog, navigation, search and review command", flush=True
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--inspect")
+    parser.add_argument("--background", action="store_true", help="Exercise durable scheduled refresh only")
     parser.add_argument("--restricted", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -306,7 +313,7 @@ if __name__ == "__main__":
             elif args.inspect:
                 inspect(page, args.out, args.inspect)
             else:
-                exercise(page, args.out)
+                exercise(page, args.out, background=args.background)
         except Exception:
             print(page.locator("body").inner_text()[-800:])
             page.screenshot(path=args.out / "failure.png")

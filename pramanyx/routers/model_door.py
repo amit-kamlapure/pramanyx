@@ -21,7 +21,9 @@ What it does not do: keep the words. The conversation is the other runtime's, an
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 import logging
 import re
 import time
@@ -235,6 +237,7 @@ class _StreamedUsage:
         self.signatures = signatures
         self._tail = b""
         self.found: Optional[dict] = None
+        self.failed = False
 
     def feed(self, chunk: bytes) -> None:
         *lines, self._tail = (self._tail + chunk).split(b"\n")
@@ -252,6 +255,13 @@ class _StreamedUsage:
             usage = _usage_on(line)
             if usage is not None:
                 self.found = usage
+            if line.startswith(b"data:") and b'"error"' in line:
+                try:
+                    event = json.loads(line[5:])
+                except ValueError:
+                    event = None
+                if isinstance(event, dict) and event.get("error"):
+                    self.failed = True
             if self.signatures and line.startswith(b"data:"):
                 self.signatures.capture(line[5:])
             out.append(_noted_line(line, note))
@@ -334,19 +344,9 @@ async def door_chat(request: Request):
     if streamed:
         # Asked for, so the call can be counted: without it a streamed reply says nothing of what it cost.
         upstream["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
-    headers = {"content-type": "application/json"}
-    if key:
-        headers["authorization"] = f"Bearer {key}"
-
-    # A cap that blocks is said before anything is sent, as a status the caller can show.
-    gate = external_call("model_door", "chat.completions",
-                         attributes={"role": role, "backend": backend, "model": model, "caller": caller or "unnamed"})
-    try:
-        note = gate.__enter__()
-    except OutboundBlocked as exc:
-        return _said(429, f"A usage cap stopped this call before it was sent: {exc.reason}", "usage_cap")
-
+    gate = gate_note = None
     started = time.monotonic()
+    retry_deadline = started + 15.0
 
     def settle(*, ok: bool, usage: Optional[dict], error: Optional[BaseException] = None) -> None:
         """Record the call and close the outbound door — once, on every path."""
@@ -354,7 +354,7 @@ async def door_chat(request: Request):
         from pramanyx.org.context import reset_session_id, set_session_id
 
         prompt_tokens, completion_tokens = _usage(usage)
-        note.update({"role": role, "streamed": streamed, "prompt_tokens": prompt_tokens,
+        gate_note.update({"role": role, "streamed": streamed, "prompt_tokens": prompt_tokens,
                      "completion_tokens": completion_tokens})
         # Bound here and not around the request: a streamed reply is settled from the response's own iterator, which
         # does not run in the context the request was read in.
@@ -380,7 +380,7 @@ async def door_chat(request: Request):
     from pramanyx.llm.tool_signatures import ToolSignatures
     signatures = None
 
-    async def send(target: tuple):
+    async def send_once(target: tuple):
         nonlocal signatures
         b, m, u, k = target
         signatures = ToolSignatures(m, turn_session) if b == "gemini" else None
@@ -394,19 +394,68 @@ async def door_chat(request: Request):
             body_out["stream_options"] = upstream.get("stream_options")
         heads = {"content-type": "application/json", **({"authorization": f"Bearer {k}"} if k else {})}
         c = _plan_client() if b in SIGN_IN_BACKENDS else _client()
-        return c, await c.send(c.build_request("POST", u, json=body_out, headers=heads), stream=True)
+        try:
+            return c, await c.send(c.build_request("POST", u, json=body_out, headers=heads), stream=True)
+        except BaseException:
+            await c.aclose()
+            raise
 
-    try:
-        client, answer = await send(bound)
-    except Exception as exc:
-        settle(ok=False, usage=None, error=exc)
-        return _said(502, f"The organisation's model provider ({backend}) did not answer: {type(exc).__name__}.",
-                     "provider_unreachable")
+    async def send(target: tuple, spent: str = ""):
+        """Retry only a refused inference request. Never replay a started stream."""
+        nonlocal gate, gate_note, started
+        from pramanyx.llm.provider import retry_after_header
+        attributes = {"role": role, "backend": backend, "model": model, "caller": caller or "unnamed"}
+        if spent:
+            attributes["fallback_of"] = role
+        attempt = 0
+        while True:
+            gate = external_call("model_door", "chat.completions", attributes=attributes)
+            try:
+                gate_note = gate.__enter__()
+            except OutboundBlocked as exc:
+                return _said(429, f"A usage cap stopped this call before it was sent: {exc.reason}", "usage_cap")
+            started = time.monotonic()
+            try:
+                client, answer = await send_once(target)
+            except BaseException as exc:
+                settle(ok=False, usage=None, error=exc)
+                if not isinstance(exc, Exception):
+                    raise
+                if spent:
+                    return _said(502, _spent_said(spent, model, type(exc).__name__), "fallback_unreachable")
+                return _said(502, f"The organisation's model provider ({backend}) did not answer: {type(exc).__name__}.",
+                             "provider_unreachable")
+            if answer.status_code not in (502, 503, 504) or attempt >= 2:
+                return client, answer
+            refusal = httpx.HTTPStatusError("Provider unavailable", request=answer.request, response=answer)
+            delay = max(retry_after_header(refusal) or 0, 2 ** attempt + random.uniform(0, 0.5))
+            if time.monotonic() + delay >= retry_deadline:
+                return client, answer
+            try:
+                await answer.aclose()
+                await client.aclose()
+            finally:
+                settle(ok=False, usage=None, error=refusal)
+            attempt += 1
+            await asyncio.sleep(delay)
+            if await request.is_disconnected():
+                return _said(499, "The caller disconnected.", "cancelled")
+            if time.monotonic() >= retry_deadline:
+                return _said(503, "The provider is temporarily unavailable.", "provider_unavailable")
+            closed = _off()
+            if closed is not None:
+                return closed
+
+    result = await send(bound)
+    if isinstance(result, JSONResponse):
+        return result
+    client, answer = result
 
     # Refused for a spent allowance, before a byte was relayed: the next link of the chain answers instead — and when
     # none can, the caller is told so in a sentence. Until 2026-12-09 a spent primary with no usable fallback (none
     # set, or the fallback cooling down too) handed the coworker the provider's raw 429 — JSON on the person's screen,
     # saying "calls go to the fallback" over a turn no fallback had answered (the 2026-12-08 audit).
+    retry_headers = {k: answer.headers[k] for k in ("retry-after", "retry-after-ms") if k in answer.headers}
     if answer.status_code in (402, 429):
         first_status = answer.status_code
         first_type = answer.headers.get("content-type", "application/json")
@@ -417,26 +466,18 @@ async def door_chat(request: Request):
             await client.aclose()
         settle(ok=False, usage=None)
         if not door_quota_spent(backend, refused, model):          # a throttle, not a spent allowance: the caller's to retry
-            return StreamingResponse(iter([refused]), status_code=first_status, media_type=first_type)
+            return StreamingResponse(iter([refused]), status_code=first_status, media_type=first_type,
+                                     headers=retry_headers)
         spent_model = model
         if not fallbacks:
             return _said(429, _spent_said(spent_model), "allowance_spent")
         stood_in = {"backend": backend, "model": spent_model, "why": "quota_exhausted"}
         backend, model, url, key = fallbacks.pop(0)
         logger.info("model door: %s is out of allowance; the fallback %s answers", role, backend)
-        gate = external_call("model_door", "chat.completions",
-                             attributes={"role": role, "backend": backend, "model": model, "caller": caller or "unnamed",
-                                         "fallback_of": str(body.get("model") or "")})
-        try:
-            note = gate.__enter__()
-        except OutboundBlocked as exc:
-            return _said(429, f"A usage cap stopped this call before it was sent: {exc.reason}", "usage_cap")
-        started = time.monotonic()
-        try:
-            client, answer = await send((backend, model, url, key))
-        except Exception as exc:
-            settle(ok=False, usage=None, error=exc)
-            return _said(502, _spent_said(spent_model, model, f"{type(exc).__name__}"), "fallback_unreachable")
+        result = await send((backend, model, url, key), spent_model)
+        if isinstance(result, JSONResponse):
+            return result
+        client, answer = result
         if answer.status_code >= 400:
             status = answer.status_code
             try:
@@ -467,7 +508,7 @@ async def door_chat(request: Request):
         note = _served_note(backend, model, stood_in)
         return StreamingResponse(iter([_noted(raw, note) if ok else raw]), status_code=answer.status_code,
                                  media_type=answer.headers.get("content-type", "application/json"),
-                                 headers=_served_headers(note) if ok else None)
+                                 headers=_served_headers(note) if ok else retry_headers)
 
     reader = _StreamedUsage(signatures)
     note = _served_note(backend, model, stood_in)
@@ -493,7 +534,7 @@ async def door_chat(request: Request):
             if isinstance(failed, Exception):
                 settle(ok=False, usage=reader.found, error=failed)
             else:
-                settle(ok=failed is None, usage=reader.found)
+                settle(ok=failed is None and not reader.failed, usage=reader.found)
 
     return StreamingResponse(relay(), status_code=answer.status_code,
                              media_type=answer.headers.get("content-type", "text/event-stream"),

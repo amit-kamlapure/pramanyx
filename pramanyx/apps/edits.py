@@ -38,6 +38,26 @@ def empty() -> dict:
     return {"queries": {}, "charts": {}, "settings": {}, "added": []}
 
 
+def valid_binding(b: Any) -> bool:
+    """Only references travel with the app. No cell data, SQL, destinations or credentials."""
+    if not isinstance(b, dict) or set(b) != {"sheet", "fields", "settings", "action"}:
+        return False
+    sheet, fields, settings, action = (b[k] for k in ("sheet", "fields", "settings", "action"))
+    if not isinstance(sheet, str) or not isinstance(action, str) or not (sheet or action):
+        return False
+    if sheet and not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", sheet):
+        return False
+    if action and not _NAME.fullmatch(action):
+        return False
+    if not isinstance(fields, list) or len(fields) > 32 or bool(fields) != bool(sheet):
+        return False
+    if any(not isinstance(c, str) or not re.fullmatch(r"c[0-9]{1,9}", c) for c in fields):
+        return False
+    return (len(set(fields)) == len(fields) and isinstance(settings, dict) and len(settings) <= 32
+            and all(isinstance(k, str) and _NAME.fullmatch(k) and k not in {"constructor", "prototype", "__proto__"}
+                    and v in fields for k, v in settings.items()))
+
+
 def of(html: str) -> dict:
     """The edits a page holds — none when it holds none, or holds what cannot be read."""
     m = _BLOCK.search(html or "")
@@ -54,6 +74,8 @@ def of(html: str) -> dict:
                 out[k] = got[k]
         if isinstance(got.get("added"), list):
             out["added"] = got["added"]
+        if valid_binding(got.get("binding")):
+            out["binding"] = got["binding"]
     return out
 
 
@@ -63,7 +85,7 @@ def without(html: str) -> str:
 
 
 def is_empty(edits: dict) -> bool:
-    return not any(edits.get(k) for k in ("queries", "charts", "settings", "added"))
+    return not any(edits.get(k) for k in ("queries", "charts", "settings", "added", "binding"))
 
 
 def check(edits: Any) -> list[str]:
@@ -71,7 +93,9 @@ def check(edits: Any) -> list[str]:
     if not isinstance(edits, dict):
         return ["The edits are not an object of queries, charts, settings and added parts."]
     said: list[str] = []
-    unknown = sorted(set(edits) - {"queries", "charts", "settings", "added"})
+    unknown = sorted(set(edits) - {"queries", "charts", "settings", "added", "binding"})
+    if "binding" in edits and not valid_binding(edits["binding"]):
+        said.append("Choose valid live fields or a declared action before saving.")
     if unknown:
         said.append(f"The edits hold what Edit does not keep: {', '.join(unknown)}.")
     if len(json.dumps(edits, default=str)) > MAX_BYTES:
@@ -123,7 +147,10 @@ def with_edits(html: str, edits: dict) -> str:
     page = without(html)
     if is_empty(edits):
         return page
-    text = json.dumps({k: edits.get(k) or ({} if k != "added" else []) for k in ("queries", "charts", "settings", "added")},
+    data = {k: edits.get(k) or ({} if k != "added" else []) for k in ("queries", "charts", "settings", "added")}
+    if valid_binding(edits.get("binding")):
+        data["binding"] = edits["binding"]
+    text = json.dumps(data,
                       separators=(",", ":"), ensure_ascii=False, default=str)
     # inside <script> nothing may close it: "</" is written "<\/", which JSON reads the same
     safe = text.replace("</", "<" + "\\" + "/")
@@ -154,7 +181,11 @@ def still_reads(edits: dict, html: str) -> dict:
     charts = {p: s for p, s in (edits.get("charts") or {}).items()
               if isinstance(s, dict) and _part_in(page, p) and (_named(page, str(s.get("query") or "")) or s.get("query") in added_queries)}
     settings = {n: v for n, v in (edits.get("settings") or {}).items() if _named(page, n)}
-    return {"queries": queries, "charts": charts, "settings": settings, "added": added}
+    out = {"queries": queries, "charts": charts, "settings": settings, "added": added}
+    if valid_binding(edits.get("binding")):
+        b = edits["binding"]
+        out["binding"] = {**b, "settings": {k: v for k, v in b["settings"].items() if _named(page, k)}}
+    return out
 
 
 def said(edits: dict) -> str:

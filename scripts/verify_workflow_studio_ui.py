@@ -33,8 +33,11 @@ def saved_inputs(page, connection, port):
         expect(page.locator("body")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
         expect(page.locator("body")).to_contain_text("Development only · Start two workers")
         start.click()
-    expect(page.locator("body")).to_contain_text(LOCAL)
-    expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
+        expect(page.locator("body")).to_contain_text(LOCAL)
+        expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
+    else:
+        # A local installation with schedulers enabled already runs a queue consumer.
+        expect(page.get_by_text(re.compile(r"^[1-9]\d* workers? online$"))).to_be_visible(timeout=30000)
     expect(page.get_by_role("combobox", name="Approved metric")).to_contain_text(metric)
     expect(form).to_contain_text(UNPRICED)
     choose(page, "Samples", "2")
@@ -97,7 +100,7 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
     fill("Workflow goal", "Send a message")
     click("Generate workflow")
     see("Choose any, every, latest or average")
-    for n, goal, outcome in [(1, "Flag any above 50", "Needs review"), (2, "Flag average below 10", "Within rule")]:
+    for n, goal, outcome in [(1, "Flag any above 50", "Needs review"), (2, "Flag average above 10", "Needs review")]:
         if n == 1 and live_model:
             choose(page, "Workflow author", "Coworker")
             expect(scope).to_contain_text(f"One request to {live_model} sends")
@@ -122,7 +125,13 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
         click("Improve v1")
         fill("Workflow goal", "Keep the maximum comparison but set the threshold to above 100000")
         click("Propose and test")
-        expect(button(scope, "Activate v3")).to_be_enabled(timeout=90000)
+        expect(button(scope, "Evaluate v3")).to_be_disabled(timeout=90000)
+        expect(button(scope, "Activate v3")).to_have_count(0)
+        for sample in (1, 2):
+            choose(page, f"Expected verdict after sample {sample} for v3", "Within rule")
+        click("Evaluate v3")
+        expect(button(scope, "Approve and activate v3")).to_be_enabled()
+        see("Matched 0/2 → 2/2")
         expect(revision(3)).to_contain_text("Based on v1")
         expect(revision(3)).to_contain_text("maximum → above 100000 → verdict")
         expect(revision(3)).to_contain_text(live_model)
@@ -133,7 +142,7 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
     click("Run to checkpoint")
     see("Pinned v2 · Checkpoint saved")
     if live_model:
-        click("Activate v3")
+        click("Approve and activate v3")
         see("Active revision 3")
         expect(revision(3)).to_contain_text("v3 · Active")
         see("Pinned v2 · Checkpoint saved")
@@ -149,10 +158,11 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
         expect(revision(3)).to_contain_text(f"{value} · Within rule")
     shot("A06-pinned-rollback")
     scope.get_by_text("Workflow history", exact=True).click()
-    history = scope.locator("details")
+    history = scope.locator("details").filter(has_text="Workflow history")
     if live_model:
         expect(history).to_contain_text("improve v3")
-        expect(history).to_contain_text("activate v3")
+        expect(history).to_contain_text("evaluate v3")
+        expect(history).to_contain_text("promote v3")
     expect(history).to_contain_text("rollback v1")
     shot("A06-history")
     scope.get_by_text("Workflow history", exact=True).click()
@@ -170,7 +180,7 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
     click("Authorize for 60 seconds")
     expect(button(scope, "Expire access")).to_be_visible()
     click("Restore checkpoint")
-    see("Pinned v2 · Within rule")
+    see("Pinned v2 · Needs review")
     see("Restored and completed")
     shot("A07-isolated-restore")
 

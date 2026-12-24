@@ -24,9 +24,7 @@ def _scope(page, workspace):
     expect(page.get_by_title("Switch workspace", exact=True)).to_contain_text(
         workspace, timeout=WAIT
     )
-    expect(_role(page, "combobox", "Navigation profile")).to_have_text(
-        "Analyst", timeout=WAIT
-    )
+    expect(_role(page, "combobox", "Navigation profile")).to_have_count(0)
 
 
 def _switch(page, workspace):
@@ -40,14 +38,14 @@ def _switch(page, workspace):
 def _shortcuts(page):
     _scope(page, "Default")
     _click(page, "link", "Settings")
-    for name in ("Profiles", "My shortcuts", "Pins"):
+    for name in ("Profiles", "My pins"):
         _click(page, "tab", name)
     expect(_role(page, "textbox", "Find resource")).to_be_visible(timeout=WAIT)
 
 
 def _save(page):
-    _click(page, "button", "Save my shortcuts")
-    expect(page.get_by_text("Shortcuts saved", exact=True).first).to_be_visible(
+    _click(page, "button", "Save my pins")
+    expect(page.get_by_text("Pins saved", exact=True).first).to_be_visible(
         timeout=WAIT
     )
 
@@ -223,7 +221,7 @@ def run(page: Page) -> tuple[str, str]:
         page.go_back(wait_until="domcontentloaded", timeout=60000)
         _thread(page, first, targets[first], chats[first])
     return "pass", (
-        "Local Analyst profile. Harbour West → Every workspace → Default. Both Home pin destinations, "
+        "Fixed navigation. Harbour West → Every workspace → Default. Both Home pin destinations, "
         "connection chips and saved threads matched after reload and browser Back. "
         f"theLook 60 ({chats[first]}), Northwind 64,942.69 ({chats[second]})."
     )

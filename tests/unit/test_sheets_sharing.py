@@ -416,3 +416,26 @@ def test_no_profile_or_ontology_is_built_over_the_sheets(env, monkeypatch):
         block.append(line)
     assert any("order_status" in line for line in block)                    # its columns are told
     assert not any(SAMPLE_MARK in line for line in block)                    # its values are not
+
+
+def test_reviewed_app_changes_check_access_and_versions(env, monkeypatch):
+    sheet = _make(env)
+    _share(sheet, BO_READS_CY_EDITS)
+    client = _client()
+    path = f"/sheets/{sheet.id}/cells"
+    change = {"row": 1, "column": sheet.column("order_status").id, "app_before": "delivered",
+              "value": "lost", "version": 0}
+
+    def send(*changes):
+        return client.patch(path, json={"cells": list(changes)})
+
+    _as(monkeypatch, "bo")
+    assert send(change).status_code == 403
+    _as(monkeypatch, "cy")
+    assert send(change, change).status_code == 422
+    assert send(change, dict(change, row=2)).status_code == 422
+    assert send(dict(change, version=None)).status_code == 422
+    assert send(dict(change, app_before="stale")).status_code == 409
+    assert send(change).status_code == 200
+    assert send(dict(change, app_before="lost", value="other")).status_code == 409
+    assert send(dict(change, app_before="lost", value="other", version=1)).status_code == 200

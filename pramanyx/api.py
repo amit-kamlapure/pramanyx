@@ -223,7 +223,12 @@ async def _lifespan(app: "FastAPI"):
             start_managed_supervisor(api_url=f"http://127.0.0.1:{_port}")
         except Exception as exc:                        # noqa: BLE001 — never aborts boot
             logger.warning("managed Slack supervisor not started: %s", exc)
-    yield
+    from pramanyx.record import buzz
+    relay = buzz.start()
+    try:
+        yield
+    finally:
+        await buzz.stop(relay)
     try:
         from pramanyx.slackbots.managed import stop_managed_supervisor
         stop_managed_supervisor()
