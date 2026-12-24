@@ -37,7 +37,7 @@ def socket(url):
                            ping_interval=10, ping_timeout=5, compression=None)
 
 
-def digest(pub, timestamp, kind, tags, content):
+def event_hash(pub, timestamp, kind, tags, content):
     wire = json.dumps([0, pub, timestamp, kind, tags, content], ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(wire.encode()).digest()
 
@@ -45,7 +45,7 @@ def digest(pub, timestamp, kind, tags, content):
 def event(key, kind, tags, content=""):
     pub = key.public_key_xonly.format().hex()
     now = int(time.time())
-    identifier = digest(pub, now, kind, tags, content)
+    identifier = event_hash(pub, now, kind, tags, content)
     return dict(id=identifier.hex(), pubkey=pub, created_at=now, kind=kind, tags=tags,
                 content=content, sig=key.sign_schnorr(identifier).hex())
 
@@ -116,7 +116,7 @@ class Relay:
             if (item["pubkey"] != self.public.hex() or item["kind"] != 9 or abs(time.time() - stamp) > 60
                     or tags != [["h", self.group]] or item["id"] in self.seen):
                 return False
-            identifier = digest(self.public.hex(), stamp, 9, tags, body)
+            identifier = event_hash(self.public.hex(), stamp, 9, tags, body)
             if identifier.hex() != item["id"] or not self.key.public_key_xonly.verify(
                     bytes.fromhex(item["sig"]), identifier):
                 return False

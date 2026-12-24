@@ -1044,7 +1044,7 @@ describe("an App publishes one version (Arc ED, ED-4)", () => {
 
   it("says when its pieces were read, with a door to read them again; published, opens the version its readers read and back (2026-12-03)", async () => {
     api.getDashboard.mockResolvedValue(withNewest({ ...version(3), spec: SPEC, published_to: [sales], state: "draft", published_version: 2 }));
-    api.getSharedDashboard.mockResolvedValue({ ...READ, cockpit: { ...READ.cockpit, version: 2 }, published_by: "user:local", published_to: [sales] });
+    api.getSharedDashboard.mockResolvedValue({ ...withNewest({ ...READ.cockpit, version: 2 }), published_by: "user:local", published_to: [sales] });
     const { PageChromeProvider, PageHeader } = await import("@/components/shell/PageChrome");
     render(
       <PageChromeProvider pageKey="dashboards">

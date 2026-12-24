@@ -63,7 +63,7 @@ def withhold(post: dict, *, blocked=False, clarification="") -> dict:
 
 
 def thread_for_reader(posts: list[dict]) -> list[dict]:
-    """Older composers silently reused a routed specialist on unmentioned follow-ups."""
+    """Older composers silently reused a routed agent on unmentioned follow-ups."""
     questions = {p["id"]: p for p in posts if p.get("ask_connection")}
     previous = {}
     visible = []

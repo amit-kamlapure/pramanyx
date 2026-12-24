@@ -100,7 +100,7 @@ def notices(binding, raw, *, channel):
         except ValueError:
             raise HTTPException(400, "Invalid modification time.") from None
         # Site-local document time identifies a revision, not request freshness.
-        # mirror_store persists one digest per channel (one granted record).
+        # mirror_store persists one event hash per channel (one granted record).
         return [(version, doctype + " changed")] if name == record else []
 
     if binding["engine"] == "stripe":

@@ -465,11 +465,11 @@ it("keeps an unsent reply only in its own room while browsing Collab", async () 
 });
 
 const auto = { id: "coworker", name: "Coworker", handle: "Coworker", purpose: "Route questions" };
-const specialist = { id: "ret", name: "Returns", handle: "Returns", purpose: "Refunds" };
+const returnsAgent = { id: "ret", name: "Returns", handle: "Returns", purpose: "Refunds" };
 const agentDM = { ...direct, agent: auto, title: "Coworker", id: "auto", mission: "auto", members: ["user:ana"] };
 
-it("selects a specialist with the keyboard and asks in the current room only", async () => {
-  inbox.channels = [agentDM, { ...agentDM, id: "returns", mission: "returns", agent: specialist, title: "Returns" }];
+it("selects an agent with the keyboard and asks in the current room only", async () => {
+  inbox.channels = [agentDM, { ...agentDM, id: "returns", mission: "returns", agent: returnsAgent, title: "Returns" }];
   await open();
   const composer = screen.getByLabelText("Mission message");
   fill("Mission message", "@ret");
@@ -509,8 +509,8 @@ it("shows the public Coworker name and plain text in channel previews", async ()
   expect(await screen.findByText("Coworker · We counted 60 items.")).toBeVisible();
 });
 
-it("keeps Coworker as the speaker and follow-up target when it routes to a specialist", async () => {
-  inbox.channels = [agentDM, { ...agentDM, id: "returns", mission: "returns", agent: specialist, title: "Returns" }];
+it("keeps Coworker as the speaker and follow-up target when it routes to an agent", async () => {
+  inbox.channels = [agentDM, { ...agentDM, id: "returns", mission: "returns", agent: returnsAgent, title: "Returns" }];
   data.posts[0] = { ...first, ask_connection: "orders" };
   data.posts.push({ ...first, id: "answer", reply_to: "root", answer_to: "root", sender: "agent:Coworker",
     agent: "ret", routed: true, text: "Customers returned 60 items." });
