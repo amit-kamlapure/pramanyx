@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from pramanyx.agent.collab_analysis import analysis_question, checked_measure, metric_question
 from pramanyx.answer import collab
 from pramanyx.db.metric_snapshot import source_fingerprint
 from pramanyx.rbac import Permission
@@ -66,7 +67,7 @@ async def choose(agents, target, question):
     if target["id"] != AUTO:
         return target
     candidates = [a for a in agents if a.get("bound")]
-    # Prefer a unique explicit name. Never resolve a tie by directory order.
+    # Prefer a unique explicit name. Never resolve a tie by position in the directory.
     named = [a for a in candidates if a["name"].strip() and
              re.search(r"(?<!\w)" + re.escape(a["name"].strip()) + r"(?!\w)", question, re.I)]
     if len(named) == 1:
@@ -127,7 +128,7 @@ def resolve(connection, body, request, response):
 
     for permission in (Permission.RESOURCE_READ, Permission.RESOURCE_WRITE, Permission.ANALYSIS_RUN):
         require_permission(permission)(request)
-    _, _, team = record._channel_session(connection, request, response)
+    _, _, team = record.channel_session(connection, request, response)
     if body.destination == "private":
         room = record.PC.private_session(connection, body.subject, request, response)
         if body.channel != "General" or (isinstance(room, AgentChat) and room.agent["id"] != body.target):
@@ -158,58 +159,6 @@ def history_for(posts, root, connection, dm):
             history.append(dict(question=q["question"], headline=p["text"][:1600], sql="",
                                 columns=grid.get("columns", []), key_rows=grid.get("rows", [])))
     return history[-6:]
-
-
-# In a passive count question "by customers" names the actor. The query
-# planner also uses "by" for grouping. Use active voice for these unambiguous
-# cases only, preserving explicit grouping, time windows and the original post.
-_ACTIONS = {"sent back": "send back", "returned": "return", "purchased": "purchase",
-            "placed": "place", "bought": "buy", "ordered": "order", "cancelled": "cancel",
-            "canceled": "cancel", "submitted": "submit"}
-_PASSIVE_COUNT = re.compile(
-    r"^(how many [\w -]+?) (?:were|was) (" + "|".join(_ACTIONS) + r") by "
-    r"((?:our |the )?(?:customers|shoppers|users|buyers))"
-    r"(?=$|[.,?!]| (?:across|in|on|during|for|since|last|this|per|by|over|from)\b)", re.I)
-
-
-def analysis_question(question: str) -> str:
-    active = _PASSIVE_COUNT.sub(
-        lambda m: f"{m[1]} did {m[3]} {_ACTIONS[m[2].lower()]}", question, count=1)
-    # "Across" normally asks the metric compiler for a breakdown.
-    if active != question and not re.search(r"\b(per|each|by|trend|monthly|weekly|daily)\b", active, re.I):
-        return re.sub(r"\bacross all available (?:months|weeks|days|years)(?=[?.!]|$)", "overall", active, flags=re.I)
-    return active
-
-
-def metric_question(question, connection, schema):
-    """Match e.g. 'approved ticket count' to 'Tickets' only in the scoped catalog.
-    Leave exact names, ambiguous matches and all user qualifiers intact."""
-    match = re.search(r"\bapproved ([\w-]+(?: [\w-]+){0,4}?) count\b", question, re.I)
-    if not match:
-        return question
-    from pramanyx.semantic.metrics import home_schema, list_metrics
-
-    try:
-        catalog = list_metrics(connection_id=connection, schema_name=schema or None)
-    except Exception as exc:
-        log.info("Metric name resolution unavailable (%s)", type(exc).__name__)
-        return question
-
-    def terms(m):
-        return {(m.label or "").casefold(), m.name.replace("_", " ").casefold()}
-
-    singular = match[1].casefold()
-    if any(singular + " count" in terms(m) for m in catalog):
-        return question
-    matches = [m for m in catalog if m.status == "approved" and singular + "s" in terms(m)]
-    # A legacy definition and a schema-scoped copy can express the same count.
-    # Resolve the spelling only. The governed engine still selects the definition
-    # and enforces its usage rules, scope and cutoff.
-    identities = {(m.connection, home_schema(m).casefold(), m.name, m.sql, m.time_column, m.unit)
-                  for m in matches}
-    if len(identities) != 1 or not re.fullmatch(r"[\w-]+", matches[0].name):
-        return question
-    return question[:match.start()] + "approved metric " + matches[0].name + question[match.end():]
 
 
 async def answer(req, request, org):
@@ -251,8 +200,8 @@ async def answer(req, request, org):
     if grid and len(json.dumps(grid)) > 12000:
         grid = None
         warnings.append("The result table is too large for the conversation.")
-    measure = collab.checked_measure(req.question, req.connection_id, req.schema_name, folded["sql"],
-                                     plan=folded.get("semantic_plan"))
+    measure = checked_measure(req.question, req.connection_id, req.schema_name, folded["sql"],
+                              plan=folded.get("semantic_plan"))
     return collab.compose(
         dict(text=text, models=models, receipt=folded["receipt_id"], warnings=warnings, grid=grid,
              details=details, sources=provenance.get("tables_used") or []),

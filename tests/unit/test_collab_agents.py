@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, Request, Response
 
+from pramanyx.agent import collab_analysis
 from pramanyx.org.context import current_org_id
 from pramanyx.record import collab_agents as agents
 from pramanyx.record.mission_review import MissionPost, TeamChannels
@@ -56,7 +57,7 @@ def channel(monkeypatch):
     room = team(conn=uuid4().hex)
     roster = [AUTO, RETURNS]
     monkeypatch.setattr(agents, "match_purpose", lambda *_: 0)
-    monkeypatch.setattr(record, "_channel_session", lambda *a: (None, None, room))
+    monkeypatch.setattr(record, "channel_session", lambda *a: (None, None, room))
     monkeypatch.setattr(agents, "directory", lambda c: roster)
     monkeypatch.setattr(investigations, "ask_agent_refusal", lambda req: "")
     monkeypatch.setattr(agents, "require_permission", lambda p: lambda r: None)
@@ -156,8 +157,8 @@ def test_customer_as_actor_is_not_a_group_key(channel):
     assert seen[0].question == "How many items did customers send back overall?"
     for original in ("How many items per customer?", "How many orders by customer?",
                      "How many orders were placed by customer type?", "How many returns by customers in each city?"):
-        assert agents.analysis_question(original) == original
-    assert agents.analysis_question("How many orders were placed by buyers per month?") == (
+        assert collab_analysis.analysis_question(original) == original
+    assert collab_analysis.analysis_question("How many orders were placed by buyers per month?") == (
         "How many orders did buyers place per month?")
 
 
@@ -178,13 +179,13 @@ def test_count_binding_respects_exact_names_and_scope(monkeypatch):
     monkeypatch.setattr(metrics, "list_metrics", scoped)
     q = "Use the approved returned item count for last week."
     expected = "Use the approved metric returned_items for last week."
-    assert agents.metric_question(q, "shop", "retail") == expected
+    assert collab_analysis.metric_question(q, "shop", "retail") == expected
     catalog.append(SimpleNamespace(**(vars(approved) | {"schema_name": None})))
-    assert agents.metric_question(q, "shop", "retail") == expected
+    assert collab_analysis.metric_question(q, "shop", "retail") == expected
     catalog[-1].sql += " WHERE refunded"
-    assert agents.metric_question(q, "shop", "retail") == q
+    assert collab_analysis.metric_question(q, "shop", "retail") == q
     catalog[-1] = SimpleNamespace(name="returned_item_count", label="", status="draft")
-    assert agents.metric_question(q, "shop", "retail") == q
+    assert collab_analysis.metric_question(q, "shop", "retail") == q
 
 
 def test_chat_delivery_keeps_the_analysis_and_drops_report_structure(channel):
@@ -247,23 +248,23 @@ def test_chat_confirmations_are_grounded_in_the_executed_query(monkeypatch):
     sql = "SELECT COUNT(*) AS returned_items FROM retail.items WHERE status = 'Returned'"
     m = metrics.MetricDefinition(name="returned_items", label="Returned items", sql=sql, status="approved")
     monkeypatch.setattr(metrics, "metrics_named_in", lambda *args: [m])
-    label = collab.checked_measure(q, "shop", "retail", sql)
+    label = collab_analysis.checked_measure(q, "shop", "retail", sql)
     wrapped = ("SELECT __metric__returned_items AS returned_items FROM "
                "(SELECT COUNT(*) AS __metric__returned_items FROM retail.items AS t0 "
                "WHERE ((t0.status = 'Returned')) LIMIT 1000) AS governed")
     assert label == "Returned items"
     plan = bind(m, "shop", "retail", sql=wrapped).explain()
-    assert collab.checked_measure(q, "shop", "retail", wrapped, plan=plan) == label
-    assert not collab.checked_measure(q, "other", "retail", wrapped, plan=plan)
-    assert not collab.checked_measure(q, "shop", "retail", sql, plan=plan)
-    assert not collab.checked_measure(q, "shop", "retail", wrapped, plan={**plan, "metric": "other"})
-    assert collab.checked_measure(q, "shop", "retail", wrapped) == label
-    assert not collab.checked_measure(q, "shop", "retail", wrapped.replace("Returned", "Cancelled"))
-    assert not collab.checked_measure(q, "shop", "retail", wrapped.replace("SELECT __", "SELECT 2 * __"))
-    assert collab.checked_measure(q, "shop", "retail", sql.replace(" AS returned_items", "")) == label
-    assert not collab.checked_measure(q, "shop", "retail", sql.replace("Returned", "Cancelled"))
-    assert not collab.checked_measure(q, "shop", "retail", sql.replace("retail.", "other."))
-    assert not collab.checked_measure(q, "shop", "retail", "SELECT COUNT(*) FROM retail.items")
+    assert collab_analysis.checked_measure(q, "shop", "retail", wrapped, plan=plan) == label
+    assert not collab_analysis.checked_measure(q, "other", "retail", wrapped, plan=plan)
+    assert not collab_analysis.checked_measure(q, "shop", "retail", sql, plan=plan)
+    assert not collab_analysis.checked_measure(q, "shop", "retail", wrapped, plan={**plan, "metric": "other"})
+    assert collab_analysis.checked_measure(q, "shop", "retail", wrapped) == label
+    assert not collab_analysis.checked_measure(q, "shop", "retail", wrapped.replace("Returned", "Cancelled"))
+    assert not collab_analysis.checked_measure(q, "shop", "retail", wrapped.replace("SELECT __", "SELECT 2 * __"))
+    assert collab_analysis.checked_measure(q, "shop", "retail", sql.replace(" AS returned_items", "")) == label
+    assert not collab_analysis.checked_measure(q, "shop", "retail", sql.replace("Returned", "Cancelled"))
+    assert not collab_analysis.checked_measure(q, "shop", "retail", sql.replace("retail.", "other."))
+    assert not collab_analysis.checked_measure(q, "shop", "retail", "SELECT COUNT(*) FROM retail.items")
     post = dict(text="I counted 60 returns.", grid={"rows": [[60]]})
     assert "approved" in collab.compose(post, measure=label)["text"]
     assert "approved" not in collab.compose(post)["text"]

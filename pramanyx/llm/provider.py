@@ -1939,7 +1939,7 @@ _RETRY_AFTER_RE = re.compile(
 _RETRY_AFTER_MAX_S = 120.0
 
 
-def _retry_after_header(exc: BaseException) -> Optional[float]:
+def retry_after_header(exc: BaseException) -> Optional[float]:
     """Seconds a refusal's own ``Retry-After`` header asks for (``retry-after-ms`` too), or None. The provider's
     header is its number; until 2026-12-10 only a number in the error's TEXT was read, so a 429 that said when to come
     back in its header was retried on our guess and the deep run died on it (the deep-analysis audit, runs 3 and 4)."""
@@ -1970,7 +1970,7 @@ def _retry_after_header(exc: BaseException) -> Optional[float]:
 def _retry_after_seconds(exc: BaseException) -> Optional[float]:
     """Seconds the provider asked us to wait — its header first, then a number in its words — or None. Capped so a
     pathological value cannot park a request for minutes; the overall deadline still bounds everything."""
-    header = _retry_after_header(exc)
+    header = retry_after_header(exc)
     if header is not None:
         return min(_RETRY_AFTER_MAX_S, max(0.0, header))
     m = _RETRY_AFTER_RE.search(_error_text(exc))

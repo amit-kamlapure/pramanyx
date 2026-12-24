@@ -24,6 +24,7 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 | `workspaces.db` | `pramanyx/workspace/store.py` | the workspaces and the connections in each |
 | `rbac.db` | `pramanyx/rbac/store.py` | who holds which role in which organisation |
 | `identity_links.db` | `pramanyx/identity/store.py` | which platform user an external identity (Slack, the sign-in provider) is |
+| `integration_channels.db` | `pramanyx/integrations/mirror_store.py` | encrypted integration settings and the event hashes used to deduplicate change notices |
 | `org_llm.db` | `pramanyx/llm/org_config.py` | each organisation's own model-provider keys and model picks |
 | `user_prefs.db` | `pramanyx/db/user_prefs.py` | each person's own preferences |
 | `metastore.db` | `pramanyx/metastore/store.py` | catalogs and their grants |

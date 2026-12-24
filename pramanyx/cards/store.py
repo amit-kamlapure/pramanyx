@@ -100,7 +100,7 @@ def _ensure_schema(c: sqlite3.Connection) -> None:
             PRIMARY KEY (scope_key, target_id, user_id)
         )
     """)
-    if run_migrations(c, [Migration(2, "card organization", _bind_legacy_cards)], store="dashboard_cards") < 2:
+    if run_migrations(c, _MIGRATIONS, store="dashboard_cards") < 2:
         raise RuntimeError("Card migration held pending a verified backup")
     c.commit()
 
@@ -118,6 +118,9 @@ def _bind_legacy_cards(c):
             c.execute("UPDATE dashboard_cards SET org_id = ? WHERE connection_id = ? AND org_id = ''",
                       (owner, row[0]))
     c.execute("CREATE INDEX IF NOT EXISTS idx_dashboard_cards_org ON dashboard_cards(org_id, updated_at)")
+
+
+_MIGRATIONS = [Migration(2, "card organization", _bind_legacy_cards)]
 
 
 def _loads(raw: str, fallback):

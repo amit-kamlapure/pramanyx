@@ -181,9 +181,9 @@ class _Inbox(ChannelLog):
 
 
 def _inbox(connection_id, request, response, *, listing=False):
-    from pramanyx.routers.record import _channel_session
+    from pramanyx.routers.record import channel_session
 
-    scope, _, team = _channel_session(connection_id, request, response)
+    scope, _, team = channel_session(connection_id, request, response)
     if scope[2].startswith("local:"):
         if listing:
             return None
@@ -194,9 +194,9 @@ def _inbox(connection_id, request, response, *, listing=False):
 def private_session(connection_id: str, private_id: str, request: Request, response: Response) -> PrivateChannel:
     if private_id.startswith("agent-"):
         from pramanyx.record.collab_agents import AgentChat, directory
-        from pramanyx.routers.record import _channel_session
+        from pramanyx.routers.record import channel_session
 
-        team = _channel_session(connection_id, request, response)[2]
+        team = channel_session(connection_id, request, response)[2]
         for agent in directory(connection_id):
             chat = AgentChat(team, agent)
             if chat.subject == private_id:
@@ -215,9 +215,9 @@ def private_channels(connection_id: str, request: Request, response: Response, w
     result = inbox.index(with_activity) if inbox else {"people": [], "channels": []}
     if agents:
         from pramanyx.record.collab_agents import AgentChat, directory
-        from pramanyx.routers.record import _channel_session
+        from pramanyx.routers.record import channel_session
 
-        team = _channel_session(connection_id, request, response)[2]
+        team = channel_session(connection_id, request, response)[2]
         result["channels"].extend(AgentChat(team, a).summary(with_activity) for a in directory(connection_id))
     return result
 

@@ -1569,7 +1569,7 @@ def _record_session(request: Request, response: Response):
     return tools
 
 
-def _channel_session(connection_id: str, request: Request, response: Response):
+def channel_session(connection_id: str, request: Request, response: Response):
     from pramanyx.db.registry import list_connections
     from pramanyx.evals.benchmark_history import access
     from pramanyx.metastore import scoped_to_workspace
@@ -1585,17 +1585,17 @@ def _channel_session(connection_id: str, request: Request, response: Response):
 
 @router.get("/record/mission-channels", dependencies=[gate_permission(Permission.RESOURCE_READ)])
 def mission_channels(connection_id: str, request: Request, response: Response, with_activity: bool = False):
-    scope, visible, team = _channel_session(connection_id, request, response)
+    scope, visible, team = channel_session(connection_id, request, response)
     return MR.channel_index(connection_id, scope, visible, team=team, with_activity=with_activity)
 
 
 @router.get("/record/team-channels/{connection_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])
 def team_channels(connection_id: str, request: Request, response: Response):
-    return _channel_session(connection_id, request, response)[2].discussion()
+    return channel_session(connection_id, request, response)[2].discussion()
 
 
 def _team_reader(connection_id: str, request: Request, response: Response):
-    return _channel_session(connection_id, request, response)[2]
+    return channel_session(connection_id, request, response)[2]
 
 
 @router.get("/record/team-channels/{connection_id}/files/{post_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])
@@ -1612,7 +1612,7 @@ async def team_updates(cursor: str, team=Depends(_team_reader)):
     gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE),
 ])
 def post_team_channel(connection_id: str, request: Request, response: Response, body: MR.MissionPost):
-    _channel_session(connection_id, request, response)[2].save(body)
+    channel_session(connection_id, request, response)[2].save(body)
     return {"saved": True}
 
 

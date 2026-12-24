@@ -219,7 +219,7 @@ def _respond(binding, system, prompt, output_schema, evaluation, role, started):
         except httpx.HTTPStatusError as exc:
             if attempt or exc.response.status_code not in (502, 503, 504):
                 raise
-            delay = max(1.0, provider._retry_after_header(exc) or 0.0)
+            delay = max(1.0, provider.retry_after_header(exc) or 0.0)
             if time.monotonic() + delay >= started + 15:
                 raise
             time.sleep(delay)

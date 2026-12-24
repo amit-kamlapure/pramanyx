@@ -403,7 +403,7 @@ async def door_chat(request: Request):
     async def send(target: tuple, spent: str = ""):
         """Retry only a refused inference request. Never replay a started stream."""
         nonlocal gate, gate_note, started
-        from pramanyx.llm.provider import _retry_after_header
+        from pramanyx.llm.provider import retry_after_header
         attributes = {"role": role, "backend": backend, "model": model, "caller": caller or "unnamed"}
         if spent:
             attributes["fallback_of"] = role
@@ -428,7 +428,7 @@ async def door_chat(request: Request):
             if answer.status_code not in (502, 503, 504) or attempt >= 2:
                 return client, answer
             refusal = httpx.HTTPStatusError("Provider unavailable", request=answer.request, response=answer)
-            delay = max(_retry_after_header(refusal) or 0, 2 ** attempt + random.uniform(0, 0.5))
+            delay = max(retry_after_header(refusal) or 0, 2 ** attempt + random.uniform(0, 0.5))
             if time.monotonic() + delay >= retry_deadline:
                 return client, answer
             try:
