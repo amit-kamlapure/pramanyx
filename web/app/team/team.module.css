@@ -219,3 +219,10 @@
     gap: 2px;
   }
 }
+.schedule {
+  flex-basis: 100%;
+  border-left: 3px solid var(--b1);
+  padding: 6px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}

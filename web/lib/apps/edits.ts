@@ -21,7 +21,25 @@ export interface AppAddedPart {
   viz: VizConfig;
 }
 
+export interface AppBinding {
+  sheet: string;
+  fields: string[];
+  settings: Record<string, string>;
+  action: string;
+}
+
+export function validBinding(b?: AppBinding): b is AppBinding {
+  return !!b && Object.keys(b).length === 4 && typeof b.sheet === "string" && typeof b.action === "string" && !!(b.sheet || b.action)
+    && (!b.sheet || /^[a-zA-Z0-9_-]{1,64}$/.test(b.sheet)) && (!b.action || /^[a-zA-Z0-9_.:-]{1,80}$/.test(b.action))
+    && Array.isArray(b.fields) && b.fields.length <= 32 && !!b.sheet === !!b.fields.length
+    && b.fields.every(c => typeof c === "string" && /^c[0-9]{1,9}$/.test(c)) && new Set(b.fields).size === b.fields.length
+    && !!b.settings && typeof b.settings === "object" && !Array.isArray(b.settings) && Object.keys(b.settings).length <= 32
+    && Object.entries(b.settings).every(([k,v]) => /^[a-zA-Z0-9_.:-]{1,80}$/.test(k)
+      && !["__proto__", "constructor", "prototype"].includes(k) && b.fields.includes(v));
+}
+
 export interface AppEdits {
+  binding?: AppBinding;
   queries: Record<string, Record<string, unknown>>;
   charts: Record<string, AppPartSetup>;
   settings: Record<string, number | string | boolean>;
@@ -56,6 +74,7 @@ export function editsOf(html: string): AppEdits {
       queries: got.queries && typeof got.queries === "object" ? got.queries : {},
       charts: got.charts && typeof got.charts === "object" ? got.charts : {},
       settings: got.settings && typeof got.settings === "object" ? got.settings : {},
+      ...(validBinding(got.binding) ? { binding: got.binding } : {}),
       added: Array.isArray(got.added) ? got.added : [],
     };
   } catch {
@@ -64,7 +83,7 @@ export function editsOf(html: string): AppEdits {
 }
 
 export const isEmptyEdits = (e: AppEdits) =>
-  !Object.keys(e.queries).length && !Object.keys(e.charts).length && !Object.keys(e.settings).length && !e.added.length;
+  !Object.keys(e.queries).length && !Object.keys(e.charts).length && !Object.keys(e.settings).length && !e.added.length && !e.binding;
 
 export const sameEdits = (a: AppEdits, b: AppEdits) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -72,7 +91,7 @@ export const sameEdits = (a: AppEdits, b: AppEdits) => JSON.stringify(a) === JSO
 export function withEdits(html: string, edits: AppEdits): string {
   const page = (html || "").replace(new RegExp(BLOCK.source, "gi"), "");
   if (isEmptyEdits(edits)) return page;
-  const text = JSON.stringify({ queries: edits.queries, charts: edits.charts, settings: edits.settings, added: edits.added })
+  const text = JSON.stringify({ queries: edits.queries, charts: edits.charts, settings: edits.settings, added: edits.added, binding: edits.binding })
     .replace(/<\//g, "<\\/");
   const block = `<script type="application/json" id="${EDITS_ID}">${text}</script>`;
   const head = /<head\b[^>]*>/i.exec(page);
@@ -85,7 +104,7 @@ export function changesBetween(kept: AppEdits, draft: AppEdits): number {
     [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])).length;
   const added = (list: AppAddedPart[]) => Object.fromEntries(list.map(a => [a.id, a]));
   return differ(kept.queries, draft.queries) + differ(kept.charts, draft.charts) + differ(kept.settings, draft.settings)
-    + differ(added(kept.added), added(draft.added));
+    + differ(added(kept.added), added(draft.added)) + Number(JSON.stringify(kept.binding) !== JSON.stringify(draft.binding));
 }
 
 /** Only what Edit draws by reopening the page: a setting, and a part added, taken off or renamed. A query's arguments

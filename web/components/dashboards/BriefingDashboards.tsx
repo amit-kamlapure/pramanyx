@@ -63,7 +63,6 @@ import { person as personName, type ImageStamp } from "@/components/dashboards/S
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Checkbox } from "@/components/ui/checkbox";
-import { FormDialog } from "@/components/ui/dialog";
 import type { IconName } from "@/components/ui/icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DropdownMenu } from "@radix-ui/themes";
@@ -204,7 +203,7 @@ function BoxSetup({ box, spec, available, onUseCard, connectionId, schema, busy,
   // a piece dragged in from the palette opens on that piece; only a chart of the dashboard's data opens on its data
   // a canvas of queries and no data sets: a chart is a view of one of its queries, placed at once (2026-12-03)
   const ofQueries = box.kind === "chart" && !box.piece && Object.keys(spec.queries ?? {}).length > 0 && !Object.keys(spec.datasets ?? {}).length;
-  const [others, setOthers] = useState(!!box.piece || ofQueries);
+  const [others, setOthers] = useState<boolean | "records">(!!box.piece || ofQueries);
   const [chooseCard, setChooseCard] = useState(false);
   const [search, setSearch] = useState("");
   const placed = new Set(cardsPlaced(spec));
@@ -229,6 +228,7 @@ function BoxSetup({ box, spec, available, onUseCard, connectionId, schema, busy,
           {chooseCard && <div role="region" aria-label="Pinned cards" style={{ marginTop: 10, display: "grid", gap: 4 }}>
             {unused.length > 5 && <input aria-label="Search pinned cards" placeholder="Search cards" type="search"
               value={search} onChange={e => setSearch(e.target.value)} />}
+            <Button size="sm" disabled={busy} onClick={() => onHandOff("card", box.section)}>Create a new card</Button>
             {!matches.length && <span>No matching cards</span>}
             {matches.map(c => <Button key={c.id} disabled={busy} variant="ghost" size="sm"
               style={{ justifyContent: "start", whiteSpace: "normal", height: "auto", textAlign: "left", padding: 8 }}
@@ -241,6 +241,9 @@ function BoxSetup({ box, spec, available, onUseCard, connectionId, schema, busy,
           <ChartFromData key={`${box.section}:${box.x}:${box.y}`} spec={spec} connectionId={connectionId} busy={busy}
             onChange={onPlace} onMade={onChart} onCancel={onCancel} />
           <div style={{ padding: "8px 14px 12px" }}>
+            <Button size="xs" variant="outline" onClick={() => setOthers("records")}>
+              <Icon name="table" size={12} /> Live records
+            </Button>
             <Button size="xs" variant="ghost" data-testid="place-other-pieces" onClick={() => setOthers(true)} style={{ marginTop: 8 }}>
               More options <Icon name="chevr" size={12} />
             </Button>
@@ -256,7 +259,7 @@ function BoxSetup({ box, spec, available, onUseCard, connectionId, schema, busy,
             </div>
           )}
           <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}:${box.piece ?? ""}`} spec={spec} section={box.section} only={box.piece ? "all" : box.kind}
-            start={box.piece ?? (ofQueries ? "QueryView" : undefined)}
+            start={others === "records" ? "AddRow" : box.piece ?? (ofQueries ? "QueryView" : undefined)}
             connectionId={connectionId} schema={schema} onPlace={onPlace} onHandOff={(kind, section) => {
               if (kind === "card" && unused.length) setChooseCard(true);
               else onHandOff(kind, section);
@@ -315,7 +318,7 @@ function ImageComposer({ connectionId, busy, onPlace, onClose }: {
   return (
     <div data-testid="dashboard-image-composer" style={{ background: "var(--bg-2)", borderRadius: "var(--r3)", padding: 14, marginBottom: 16, display: "flex", flexDirection: "column", gap: 8 }}>
       <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-        PNG, JPEG, GIF, WebP or SVG, up to 5 MB, into this connection's dashboard volume. It shows who uploaded it and when,
+        PNG, JPEG, GIF, WebP or SVG, up to 5 MB, into this connection&apos;s dashboard volume. It shows who uploaded it and when,
         and no period or comparison: a static thing says it is static.
       </div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

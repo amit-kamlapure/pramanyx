@@ -22,10 +22,12 @@ from pydantic import BaseModel
 from pramanyx.integrations import broker, store
 from pramanyx.integrations.models import ProviderApp
 from pramanyx.integrations.providers import PROVIDERS, get_provider
+from pramanyx.routers import integration_mirrors
 
 logger = logging.getLogger("pramanyx.integrations")
 
 router = APIRouter(tags=["integrations"])
+router.include_router(integration_mirrors.router)
 
 
 def _user() -> str:

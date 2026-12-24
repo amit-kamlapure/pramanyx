@@ -690,3 +690,13 @@ def test_a_phrase_never_runs_across_a_sentence_and_the_connections_name_is_never
         NS(name="cogs_per_unit", label="COGS per Unit")])
     monkeypatch.setattr("pramanyx.ontology.vocabulary.metric_words", lambda c: {})
     assert R._names_a_metric("COGS", R._metric_names("What was COGS per Unit?", "pg1"))
+
+
+def test_plural_ids_in_a_count_are_not_filter_values():
+    assert "IDs" not in R._entity_candidates("How many orders are in Northwind? Count distinct order IDs.")
+    assert R._entity_candidates("count distinct shopper IDs for Nike") == ["Nike"]
+
+
+def test_check_for_ties_is_a_ranking_instruction():
+    assert R._entity_candidates("Check for ties. List every ship country with the maximum order count.") == []
+    assert R._entity_candidates("sales for ties") == ["ties"]

@@ -327,11 +327,39 @@ class CellsRequest(BaseModel):
     cells: list[dict[str, Any]]
 
 
+def _check_app_changes(sheet, cells: list[dict]) -> None:
+    """Review covers one record. Check the displayed value as well as the atomic version check at commit."""
+    from pramanyx.sheets import projection
+
+    row = cells[0].get("row")
+    if type(row) is not int or len(cells) > 32:
+        raise HTTPException(422, "Choose one record and up to 32 fields.")
+    stored = {c.id for c in sheet.columns if c.role == "stored" and not (
+        c.hidden or c.expression or c.model_writes or c.kind == "link")}
+    current = projection.read_row(sheet, row)
+    if current is None:
+        raise HTTPException(409, "This record no longer exists.")
+    for cell in cells:
+        key = cell.get("column")
+        if (cell.get("row") != row or not isinstance(key, str) or key not in stored
+                or type(cell.get("version")) is not int or "app_before" not in cell
+                or "value" not in cell or isinstance(cell["value"], (list, dict))):
+            raise HTTPException(422, "Review each editable field once with its current value and version.")
+        stored.remove(key)
+        if current.get(key) != cell["app_before"]:
+            raise HTTPException(409, "This record changed since your review. Read it again.")
+
+
 @router.patch("/{sheet_id}/cells")
 def set_cells(sheet_id: str, req: CellsRequest, request: Request) -> dict:
     from pramanyx.sheets import service
     try:
-        return service.set_cells(_sheet(sheet_id, request, EDIT), req.cells, by=_who(request))
+        sheet = _sheet(sheet_id, request, EDIT)
+        # The marker selects stricter validation only. It grants no authority.
+        if any("app_before" in cell for cell in req.cells):
+            _check_app_changes(sheet, req.cells)
+            return service.set_cells(sheet, req.cells, by=_who(request), origin="app", note="Reviewed in Apps")
+        return service.set_cells(sheet, req.cells, by=_who(request))
     except service.Refused as exc:
         raise _refused(exc) from None
 

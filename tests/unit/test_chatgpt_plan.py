@@ -508,3 +508,32 @@ def test_an_organisation_cannot_bind_the_plan():
     from pramanyx.llm import org_config
     with pytest.raises(ValueError, match="cannot bind it as its own"):
         org_config.save_org_config("org-x", {"backend": "chatgpt"})
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_plan_door_recovers_before_output_and_accounts_each_attempt(plan_door, stream):
+    ask, records = plan_door
+    plan = _Plan(httpx.Response(503, text="busy"), _text_answer("Recovered"))
+    result = ask(plan, stream=stream)
+    assert result.status_code == 200 and len(plan.sent) == 2
+    assert plan.sent[0] == plan.sent[1]
+    assert [r["ok"] for r in records] == [False, True]
+
+
+def test_plan_door_does_not_rush_a_long_retry_or_forward_secrets(plan_door):
+    ask, records = plan_door
+    plan = _Plan(httpx.Response(503, text="busy", headers={"retry-after": "90", "set-cookie": "private"}))
+    result = ask(plan, stream=True)
+    assert result.status_code == 503 and result.headers["retry-after"] == "90"
+    assert "set-cookie" not in result.headers and len(plan.sent) == 1
+    assert not records[0]["ok"]
+
+
+def test_plan_door_does_not_replay_or_complete_partial_tool_output(plan_door):
+    ask, records = plan_door
+    plan = _Plan(_sse({"type": "response.output_item.added", "item": {
+        "type": "function_call", "id": "fc_1", "call_id": "call_9", "name": "run_sql", "arguments": ""}}))
+    result = ask(plan, stream=True)
+    assert "run_sql" in result.text and "stream_interrupted" in result.text
+    assert "[DONE]" not in result.text and len(plan.sent) == 1
+    assert not records[0]["ok"]

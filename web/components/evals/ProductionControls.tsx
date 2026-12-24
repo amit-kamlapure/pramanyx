@@ -23,7 +23,7 @@ type Schedule = {
 };
 type Routing = {
   live: string; stamp: string; blocked: string; workspace: string; workspace_id: string; connections: number;
-  manual_only: boolean; local_operator: boolean;
+  release_report?: string; manual_only: boolean; local_operator: boolean;
   options: { version: string; label: string }[]; rollback: boolean;
   events: { id: string; action: string; at: string; version: string; previous: string }[];
 };
@@ -100,10 +100,14 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
   const { deployment: route, schedule, live } = settings;
   const manual = route?.manual_only;
   const [details, setDetails] = useState(false);
-  const available = reports.filter(r => r.run.kind && ["Replay", "Check", "Scheduled"].includes(r.run.kind) && r.run.version === live
+  const released = route?.release_report;
+  const latest = released && reports.find(r => r.run.version === live && r.run.baseline === released &&
+    (r.run.kind === "Check" || r.run.kind === "Scheduled"));
+  const available = reports.filter(r => r.run.kind && (["Replay", "Check", "Scheduled"].includes(r.run.kind)
+    || (r.run.kind === "Candidate" && r.run.id === released && r.run.verified && r.summary.gate?.verdict === "Passed")) && r.run.version === live
     && r.answers.every(a => a.status !== "unscored" && a.question));
   const [selected, setSelected] = useState("");
-  const baseline = available.find(r => r.run.id === selected) ?? available[0];
+  const baseline = available.find(r => r.run.id === (selected || released)) ?? available[0];
   const [floor, setFloor] = useState(100);
   const [allowance, setAllowance] = useState(0);
   const [hours, setHours] = useState(24);
@@ -166,7 +170,7 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
             <strong>Baseline</strong>
             <SelectField aria-label="Check baseline" value={baseline.run.id} disabled={busy} style={{ maxWidth: "100%" }}
               onChange={e => { setSelected(e.target.value); setAllowance(0); review(); }}>
-              {available.map(r => <option key={r.run.id} value={r.run.id}>{describe(reports.indexOf(r))}</option>)}
+              {available.map(r => <option key={r.run.id} value={r.run.id}>{r.run.id === released ? "Approved release · " : ""}{describe(reports.indexOf(r))}</option>)}
             </SelectField>
             {!baseline.run.verified && <Chip tone="amber">Serving version unverified · cannot promote</Chip>}
           </div>
@@ -203,7 +207,7 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
                 onClick={() => launch("/schedule", { ...rules, hours, pause_on_failure: pause, next_tick: nextTick })}>Start schedule</Button>
             </>}
           </div>
-          {route && <div style={grid}>
+          {route && baseline.run.id !== released && <div style={grid}>
             <strong>{manual ? "Manual candidate trial" : "Evaluate a candidate version"}</strong>
             {!baseline.run.verified && <span>Choose a verified baseline or replay a model-assisted question above to enable a trial.</span>}
             <span style={MUTED}>{manual
@@ -230,7 +234,15 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
       </details>}
     {route && <div style={grid}>
       <strong>{manual ? "Manual evaluations" : "Responder deployment"} · {route.workspace}</strong>
-      {trial && gate && <><span>{manual ? "Latest manual trial" : "Latest candidate"} · {version(trial.run.version ?? "")} · {formatDateTime(trial.run.at)} · Baseline {trial.run.baseline?.slice(-6)}</span>
+      {released && <div style={grid}>
+        {latest && latest.summary.gate ? <>
+          <span>Checked against approved release · {formatDateTime(latest.run.at)}</span>
+          <GateResult gate={latest.summary.gate} />
+          {latest.summary.gate.verdict === "Blocked" && route.rollback &&
+            <strong>Review the failed cases before deciding whether to roll back.</strong>}
+        </> : <span style={MUTED}>No recent check against this release in your visible history.</span>}
+      </div>}
+      {trial && trial.run.id !== released && gate && <><span>{manual ? "Latest manual trial" : "Latest candidate"} · {version(trial.run.version ?? "")} · {formatDateTime(trial.run.at)} · Baseline {trial.run.baseline?.slice(-6)}</span>
         <GateResult gate={gate} /></>}
       {route.blocked ? <span style={MUTED}>{route.blocked}</span> : <>
         <span style={MUTED}>Live changes affect new Responder jobs across {countNoun(route.connections, "connection")} in this workspace, including custom agents. Promotion requires a passing candidate and live baseline from the last 24 hours.</span>

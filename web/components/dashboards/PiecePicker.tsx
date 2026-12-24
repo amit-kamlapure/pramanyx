@@ -29,6 +29,7 @@ import { withUniqueKeys } from "@/lib/listKeys";
 import { cachedObjectCatalog, getDeclaredActions, type DeclaredAction } from "@/lib/objects";
 import { getProcesses } from "@/lib/objectTypes";
 import { getMetrics, listDashboards, standingApps } from "@/lib/api";
+import { SheetChoice } from "@/components/apps/BindingSetup";
 import { FIRST_SHOWN, firstQuery } from "@/components/dashboards/CanvasQueries";
 
 /** A piece the page places with its own composer — a card from the store, a note in the person's words, an image they
@@ -36,7 +37,7 @@ import { FIRST_SHOWN, firstQuery } from "@/components/dashboards/CanvasQueries";
 export type HandOff = "card" | "note" | "image" | "finding" | "query" | "question" | "ontology";
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
-type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
+type Placed = "AddRow" | "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
   | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs" | "ScenarioCompare" | "MetricsLedger";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
@@ -68,6 +69,7 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
   ] },
   // Arc CA, one canvas — a page a model wrote, placed as a piece (the user, 2026-12-02: "Yes, one canvas")
   { group: "Apps", pieces: [
+    { kind: "AddRow", label: "Live records", says: "Edit a linked sheet with a review before saving. The sheet controls access." },
     { kind: "CustomApp", label: "Custom app", says: "A page a model wrote and tested, placed here: moved and sized as any module, the canvas's filters reaching its queries." },
   ] },
   { group: "Filter", pieces: [
@@ -142,6 +144,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const [groupable, setGroupable] = useState<{ name: string; label: string }[] | null>(null);
   // the person's custom apps on this connection, standing — each one a piece a canvas may place
   const [apps, setApps] = useState<{ id: string; title: string }[] | null>(null);
+  const [sheet, setSheet] = useState("");
   const [app, setApp] = useState("");
   useEffect(() => {
     let alive = true;
@@ -310,6 +313,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         if (groupable === null) return { why: "Reading the metrics…" };
         return { why: "", props: { query: "", label: "Query", shown: FIRST_SHOWN } };
       }
+      case "AddRow": return sheet ? { why:"", props:{ sheet, h:6 } } : { why:"Choose a sheet to link." };
       case "CustomApp": {
         if (apps === null) return { why: "Reading your apps…" };
         const a = apps.find(x => x.id === app) ?? apps[0];
@@ -382,7 +386,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       // a new section is called by what its first piece reads — "Shipped late", never a chart's whole label — a detail by
       // what it shows ("The chosen order"), a row of buttons by what they do
       const name = e.kind === "ObjectDetail" ? (chosen.length ? `The ${words(String(p.props.follows))}` : "The chosen one")
-        : e.kind === "ActionButtons" ? "Actions" : e.kind === "ProcessBoard" ? words(String(p.props.process)).replace(/^./, c => c.toUpperCase())
+        : e.kind === "AddRow" ? "Live records" : e.kind === "ActionButtons" ? "Actions" : e.kind === "ProcessBoard" ? words(String(p.props.process)).replace(/^./, c => c.toUpperCase())
           : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" || e.kind === "CustomApp" || e.kind === "QueryView" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
       next = target ? nameByPiece(placed.spec, target, name) : placed.spec;
     }
@@ -400,7 +404,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const why = !chosenEntry ? "" : HANDED.includes(chosenEntry.kind) ? (target ? "" : "There is no section to place it in.")
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;
   // what the piece reads is asked only of a piece that reads objects
-  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView",
+  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["AddRow", "GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView",
     // nor what reads the canvas's values or the governed metrics, never an entity (2026-12-03: placing a Metrics ledger asked
     // which entity it read, and offered "Case")
     "ScenarioInputs", "ScenarioCompare", "MetricsLedger"].includes(chosenEntry.kind);
@@ -409,7 +413,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   // it reads, or which app, waits for that choice here.
   const placedOnce = useRef(false);
   const ready = !!chosenEntry && (!!start || only === "filter") && !readsObjects && !HANDED.includes(chosenEntry.kind)
-    && chosenEntry.kind !== "CustomApp" && !why;
+    && chosenEntry.kind !== "CustomApp" && chosenEntry.kind !== "AddRow" && !why;
   useEffect(() => {
     if (!ready || placedOnce.current || !chosenEntry) return;
     placedOnce.current = true;
@@ -436,6 +440,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
           )}
         </div>
       )}
+      {chosenEntry?.kind === "AddRow" && <SheetChoice value={sheet} onPick={setSheet} />}
       {chosenEntry?.kind === "CustomApp" && apps && apps.length > 0 && (
         <SelectField aria-label="Which app" data-testid="piece-picker-app" value={app || apps[0].id} onChange={e => setApp(e.target.value)}>
           {withUniqueKeys(apps, x => x.id).map(([k, x]) => <option key={k} value={x.id}>{x.title}</option>)}

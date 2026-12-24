@@ -46,12 +46,15 @@ class Trial(Check):
     personal_trial: bool = Field(default=False, strict=True)
 
 
-def workload(reader, conn, aid, baseline):
+def workload(reader, conn, aid, baseline, *, monitoring=False):
     report = production.evidence(reader, conn, aid, baseline)
     run = report["run"]
     live = deployment.route(conn)
-    if (run.get("kind") not in ("Replay", "Check", "Scheduled") or run.get("version") != live.version
-            or run.get("live") != live.version or not live.model
+    released = (monitoring and run.get("kind") == "Candidate" and production.has_evidence(report)
+                and (report["summary"].get("gate") or {}).get("verdict") == "Passed"
+                and deployment.active_report(reader, conn) == baseline)
+    measured_live = run.get("kind") in ("Replay", "Check", "Scheduled") and run.get("live") == live.version
+    if (not (released or measured_live) or run.get("version") != live.version or not live.model
             or any(not a.get("fingerprint") or a["status"] == "unscored" for a in report["answers"])):
         raise HTTPException(409, "Replay the live version first. A baseline needs a complete reference for each case.")
     body = production.ReplayIn(agent_id=aid, revision=run["revision"], reviewed=True,
@@ -60,7 +63,8 @@ def workload(reader, conn, aid, baseline):
 
 
 def check(reader, conn, settings, *, active=None):
-    report, body = workload(reader, conn, settings.agent_id, settings.baseline)
+    report, body = workload(reader, conn, settings.agent_id, settings.baseline,
+                            monitoring=not isinstance(settings, Trial))
     kind = "Scheduled" if active else "Check"
     target = None
     if isinstance(settings, Trial):

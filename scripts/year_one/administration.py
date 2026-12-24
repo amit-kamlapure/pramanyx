@@ -31,7 +31,7 @@ def _settings(page, name):
 
 def _profiles(page):
     _settings(page, "Profiles")
-    controls = _role(page, "Manage", "tab").or_(_role(page, "Save my shortcuts"))
+    controls = _role(page, "Manage", "tab").or_(_role(page, "Save my pins"))
     expect(controls.first).to_be_visible(timeout=30000)
     if not _role(page, "Manage", "tab").count():
         raise _Missing("Profile administration requires a profile administrator.")
@@ -48,14 +48,14 @@ def _sales(page):
     expect(row).to_contain_text("7 tools")
     row.press("Enter")
     expect(_role(page, "Profile name", "textbox")).to_have_value("Harbour sales")
-    expect(_role(page, "Landing page", "combobox")).to_have_text("Sales reports")
+    expect(_role(page, "Start page", "combobox")).to_have_text("Apps")
     expect(page.get_by_text("Version 4", exact=True)).to_be_visible()
     _required(page)
 
 
 def _required(page):
     for name in ("Home", "Inbox"):
-        control = _role(page, f"Require {name}", "checkbox")
+        control = _role(page, name, "checkbox")
         expect(control).to_be_checked()
         expect(control).to_be_disabled()
 
@@ -143,7 +143,7 @@ def _organization(page):
 
 def _layouts(page):
     _sales(page)
-    _preview(page, "Apps", "Sales reports")
+    _preview(page, "Apps", "Apps")
     _preview(page, "SQL")
     _duplicate(page)
     expect(_review(page)).to_contain_text("No audience assigned")
@@ -175,7 +175,7 @@ def _layouts(page):
             )
             _preview(page, "Apps", "Apps")
         elif prompt:
-            expect(_role(page, "Landing page", "combobox")).to_have_text("Apps")
+            expect(_role(page, "Start page", "combobox")).to_have_text("Apps")
             _tab(page, "Home")
             expect(_role(page, "Focus metrics", "textbox")).to_have_value(
                 "returns\nrevenue"
@@ -183,7 +183,7 @@ def _layouts(page):
             expect(_role(page, "Needs you", "checkbox")).to_be_disabled()
         else:
             expect(
-                page.get_by_role("checkbox", name=re.compile("^Require "))
+                page.get_by_role("checkbox", checked=True)
             ).to_have_count(2)
         if not prompt:
             _role(page, "Profiles").click()
@@ -194,10 +194,12 @@ def _restricted(page, origin):
     # The shared Analyst may use SQL. Check SQL in Business preview, and real
     # blocked destinations in Analyst without changing anyone's saved profile.
     _profiles(page)
-    page.get_by_role("button", name=re.compile("^Business Flexible")).click()
+    page.get_by_role("button", name=re.compile("^Business Editable pins")).click()
     _preview(page, "Apps", "Apps")
     for term in ("SQL Editor", "query builder", "builder", "saved queries"):
         _preview(page, term)
+    if _role(page, "Spend", "link").count():
+        raise _Missing("Use an assigned Analyst profile to verify restricted destinations.")
     for tab in ("spend", "activity"):
         page.goto(f"{origin}/?tab={tab}", wait_until="domcontentloaded", timeout=30000)
         expect(_role(page, "Needs you", "region")).to_be_visible(timeout=30000)
@@ -320,7 +322,7 @@ def _rollback(page):
         _role(page, f"Roll back to v{version}").click()
         dialog = page.get_by_role("dialog")
         expect(dialog).to_contain_text(_INTERN)
-        expect(dialog).to_contain_text("Personal layouts reset")
+        expect(dialog).to_contain_text("Personal pins reset")
         if version == 3:
             expect(dialog).to_contain_text("Harbour sales → Harbour sales managers")
         else:
@@ -334,9 +336,8 @@ def run(page: Page, week: int, *, signed: bool = False) -> tuple[str, str]:
     """Run from Home. A shared operator cannot establish full multi-user acceptance."""
     origin = urlsplit(page.url)._replace(path="", query="", fragment="").geturl()
     try:
-        expect(_role(page, "Navigation profile", "combobox")).to_have_text(
-            "Analyst", timeout=30000
-        )
+        expect(_role(page, "Settings", "link")).to_be_visible(timeout=30000)
+        expect(_role(page, "Navigation profile", "combobox")).to_have_count(0)
         if week == 1:
             finding = _organization(page)
             if signed:
@@ -364,7 +365,7 @@ def run(page: Page, week: int, *, signed: bool = False) -> tuple[str, str]:
             if signed:
                 return (
                     "pass",
-                    "Training audience deduplicated. Signed recipients in a separate organization verified direct, editor group and fallback assignments over a saved preference.",
+                    "Training audience deduplicated. Signed recipients in a separate organization verified direct, editor group and fallback assignments with fixed navigation.",
                 )
         elif week == 27:
             finding = _promotion(page, origin)

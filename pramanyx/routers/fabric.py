@@ -9,11 +9,11 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from pramanyx.db.admission import reserve
+from pramanyx.db.admission import governed_read, reserve
 from pramanyx.db.connection import result_cache_tenancy
 from pramanyx.db.registry import get_conn_type
 from pramanyx.org.context import current_org_id
-from pramanyx.pipeline import fabric
+from pramanyx.pipeline import fabric, fabric_mirrors, fabric_refresh, runner
 from pramanyx.pipeline.cdc import Held
 from pramanyx.pipeline.incremental import (
     FABRIC_ENGINES,
@@ -56,6 +56,7 @@ def review_session(request: Request, response: Response):
 router = APIRouter(
     prefix="/catalog/fabric",
     tags=["Business Fabric"],
+    lifespan=fabric_refresh.lifespan,
     dependencies=[
         Depends(connection_owner_guard),
         gate_permission(Permission.RESOURCE_READ),
@@ -76,6 +77,8 @@ class Change(BaseModel):
         "approve",
         "reject",
         "refresh",
+        "start_refresh",
+        "stop_refresh",
         "withdraw",
         "assign",
         "unassign",
@@ -98,6 +101,7 @@ class Change(BaseModel):
     version: str = Field("1", max_length=32)
     effective: datetime | None = None
     remap: bool = False
+    mirror_minutes: Literal[5, 15, 60] | None = None
     disproof: str = Field("", max_length=240)
     citation: int = Field(0, ge=0, strict=True)
     conditions: dict[str, str] = Field(default_factory=dict, max_length=8)
@@ -112,9 +116,12 @@ def _check(request, source):
     conn = source["conn_id"]
     if not conn:
         return
-    if pipeline_scope(conn, get_principal(request), fabric=True) != source[
-        "scope"
-    ] or not source_visible(conn, source):
+    scope = pipeline_scope(conn, get_principal(request), fabric=True)
+    if source.get("provider"):
+        if get_conn_type(conn) != source["provider"]:
+            raise HTTPException(403, "Provider changed. Review the connection.")
+        scope = fabric_mirrors.binding(scope, conn, source["provider"], source["table"])
+    if scope != source["scope"] or not source_visible(conn, source):
         raise HTTPException(
             403, "Evidence withheld. Review the source grants and policies."
         )
@@ -164,6 +171,9 @@ def columns(
 ) -> list[str]:
     pipeline_scope(conn_id, get_principal(request), fabric=True)
     with open_source(conn_id) as db:
+        provider = get_conn_type(conn_id)
+        if provider in fabric_mirrors.PROVIDERS:
+            fabric_mirrors.collection(db, conn_id, provider, table)
         return [
             c
             for c in visible_columns(db, conn_id, table)
@@ -178,6 +188,12 @@ def _snapshot(request, events, body):
         conn and body.external_id and body.field, "Select a record and business field."
     )
     scope = pipeline_scope(conn, get_principal(request), fabric=True)
+    provider = get_conn_type(conn)
+    mirror = provider in fabric_mirrors.PROVIDERS
+    if mirror:
+        scope = fabric_mirrors.binding(scope, conn, provider, table)
+        if provider == "frappe":
+            require(key == "name" and column != key, "Choose the Frappe document name and a separate field.")
     origin = source_digest([scope, table, key])
     source = dict(
         origin=origin,
@@ -189,8 +205,15 @@ def _snapshot(request, events, body):
         external_id=body.external_id,
         scope=scope,
     )
+    if mirror:
+        source["provider"] = provider
     _check(request, source)
     with open_source(conn) as db:
+        if mirror:
+            obj = fabric_mirrors.collection(db, conn, provider, table)
+            stamp = fabric_mirrors.checkpoint(db, obj)
+            if not stamp:
+                raise HTTPException(409, "Sync this collection successfully before reading the mirror.")
         cols = visible_columns(db, conn, table)
         types = [cols.get(key), cols.get(column)]
         issue = ""
@@ -219,8 +242,10 @@ def _snapshot(request, events, body):
             else:
                 value = str(matches[0])
                 require(len(value) <= 500, "Choose a short scalar field.")
+        if mirror and stamp != fabric_mirrors.checkpoint(db, obj):
+            raise HTTPException(409, "Mirror changed during the read. Verify again.")
     _check(request, source)
-    return fabric.observation(
+    event = fabric.observation(
         events,
         source,
         body.field,
@@ -231,6 +256,10 @@ def _snapshot(request, events, body):
         body.remap,
         issue,
     )
+    if mirror:
+        # A local re-read cannot extend the provider's freshness window.
+        event["verified"] = stamp.isoformat()
+    return event
 
 
 def _change(request, events, body):
@@ -374,7 +403,69 @@ def _change(request, events, body):
     raise HTTPException(422, "Choose a review operation.")
 
 
-def _view(object_id, events, through=None):
+def background_read(claim, auth, mapping, mirror_minutes):
+    """Rebuild the owner's live authority without storing session headers or credentials."""
+    owner, object_id, token = claim[:3]
+
+    def authorize(principal):
+        request = Request({"type": "http", "headers": [], "state": {"principal": principal}})
+        if review_session(request, Response()) != owner:
+            raise PermissionError
+        return request
+
+    @governed_read
+    def read(conn_id):
+        # Waiting for capacity may have outlived the grant.
+        with runner._acting(auth) as current:
+            request = authorize(current)
+            events = _events(request, owner, object_id)
+            fact = next((e for e in reversed(events) if e.get("token") == token), None)
+            if not fact or fact["kind"] == "Held" or source_digest(fact["source"]) != mapping:
+                raise PermissionError
+            if not fabric_refresh.active(claim):
+                return {}
+            body = Change(op="refresh", revision=len(events), record=token, conn_id=conn_id)
+            source = fact["source"]
+            if source["conn_id"] != conn_id:
+                raise PermissionError
+            if get_conn_type(conn_id) in fabric_mirrors.PROVIDERS:
+                if not source.get("provider") or mirror_minutes not in (5, 15, 60):
+                    raise PermissionError
+
+                def guard():
+                    with runner._acting(auth) as person:
+                        fabric_mirrors.authorize(person, conn_id)
+                        _check(authorize(person), source)
+                        if not fabric_refresh.active(claim):
+                            raise PermissionError
+
+                with fabric_mirrors.refreshed(source, guard) as stamp:
+                    event = _change(request, events, body)
+                    if event.get("verified") != stamp.isoformat():
+                        raise PermissionError
+            else:
+                if mirror_minutes or source.get("provider"):
+                    raise PermissionError
+                event = _change(request, events, body)
+            return dict(events=events, event=event)
+
+    with runner._acting(auth) as principal:
+        authorize(principal)
+        result = read(auth["conn_id"])
+    if "event" not in result:
+        return None
+    with runner._acting(auth) as principal:
+        request = authorize(principal)
+        if mirror_minutes:
+            fabric_mirrors.authorize(principal, auth["conn_id"])
+        if source_digest(result["event"]["source"]) != mapping:
+            raise PermissionError
+        # Recheck the whole review, including permissions on its other evidence.
+        _events(request, owner, object_id)
+    return result["events"], result["event"]
+
+
+def _view(object_id, events, through=None, *, owner=None):
     # Project copies so that preparing a response cannot remove replay guards.
     events = [dict(e, source=dict(e["source"])) if "source" in e else e for e in events]
     visible = events[:through]
@@ -393,6 +484,13 @@ def _view(object_id, events, through=None):
         timeline=events,
         **fabric.project(visible, clock),
     )
+    if owner and through is None:
+        view["background"] = fabric_refresh.status(owner, object_id)
+        view["scheduler_available"] = fabric_refresh.available()
+        for event in events:
+            if event["kind"] == "Refresh started" and event.get("mirror_minutes"):
+                if event["watch"] in view["background"]:
+                    view["background"][event["watch"]]["mirror_minutes"] = event["mirror_minutes"]
     # Connection fingerprints are server-side guards, not part of field lineage.
     for event in events:
         if "source" in event:
@@ -446,7 +544,7 @@ def reviews(request: Request, owner: str = Depends(review_session)) -> dict:
         contract=dict(
             engines=FABRIC_ENGINES,
             read="Record key and one field",
-            listen_seconds=30,
+            listen_seconds=fabric_refresh.INTERVAL,
             map="Reviewed links",
             act=False,
             verify="Read source again",
@@ -463,7 +561,7 @@ def review(
     owner: str = Depends(review_session),
 ) -> dict:
     require(through is None or through >= 1, "Choose a positive revision.")
-    return _view(object_id, _events(request, owner, object_id), through)
+    return _view(object_id, _events(request, owner, object_id), through, owner=owner)
 
 
 async def _admit_read(request: Request, body: Change, owner: str = Depends(review_session)):
@@ -497,11 +595,20 @@ def change(
         events = _events(request, owner, object_id)
         if body.revision != len(events):
             raise HTTPException(409, "This review changed. Refresh before continuing.")
+        if body.op in ("start_refresh", "stop_refresh"):
+            principal = get_principal(request)
+            if body.op == "start_refresh" and principal and principal.profile_groups:
+                # Session-only profile groups cannot be verified by an unattended worker.
+                raise HTTPException(403, "Background refresh cannot verify session-only profile groups.")
+            updated = fabric_refresh.configure(owner, object_id, events, body.record, caller(),
+                                               enable=body.op == "start_refresh", principal=principal,
+                                               mirror_minutes=body.mirror_minutes)
+            return _view(object_id, updated, owner=owner)
         if body.op == "withdraw":
             fabric.append(owner, object_id, events, {"kind": "Withdrawn"}, caller())
             return {"withdrawn": True}
         event = _change(request, events, body)
-    return _view(object_id, fabric.append(owner, object_id, events, event, caller()))
+    return _view(object_id, fabric.append(owner, object_id, events, event, caller()), owner=owner)
 
 
 @router.get("/reviews/{object_id}/relationships")

@@ -18,14 +18,14 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterator
 
 from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrations
 from pramanyx.db.sqlite_util import resolve_db_path
-from pramanyx.db.backend import connect_store
+from pramanyx.db.backend import connect_store, is_postgres
 from pramanyx.db.store_pool import ensure_once
 
 _DB_PATH = resolve_db_path("PRAMANYX_AUDIT_DB", Path("data/audit.db"))
@@ -95,10 +95,21 @@ def _migrate_guard_action(c: sqlite3.Connection) -> None:
               tuple(sorted(RECEIPT_ACTIONS)))
 
 
+# Concurrent first opens can race both WAL setup in connect_store and the
+# migration version check. Release before actual reads and writes.
+_open_lock = threading.Lock()
+
+
 def _connect() -> sqlite3.Connection:
-    c = connect_store(_DB_PATH, check_same_thread=False)
-    c.row_factory = sqlite3.Row
-    return c
+    with nullcontext() if is_postgres() else _open_lock:
+        c = connect_store(_DB_PATH, check_same_thread=False)
+        try:
+            c.row_factory = sqlite3.Row
+            ensure_once(c, _ensure_schema)
+            return c
+        except Exception:
+            c.close()
+            raise
 
 
 def _ensure_schema(c: sqlite3.Connection) -> None:
@@ -212,7 +223,6 @@ def _scanned(connection_id: str, org_id: str | None, names: list[str], clauses: 
         named = _SCANS.pop(key, None) or {}
     c = _connect()
     try:
-        ensure_once(c, _ensure_schema)
         rows = [tuple(r) for r in c.execute(
             f"SELECT ts, id, trace_id, actor FROM audit_log WHERE {' AND '.join(clauses)}", params).fetchall()]
         new = [r[1] for r in rows if r[1] not in named]
@@ -271,7 +281,6 @@ class AuditLogger:
                 trace_id = ""
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             c.execute(
                 """INSERT INTO audit_log
                    (id, ts, connection_id, hypothesis_id, sql_digest, sql_full,
@@ -318,7 +327,6 @@ class AuditLogger:
         pattern = _table_pattern(names)
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             clauses = ["connection_id = ?", "ts >= ?", _RAN]
             params: list[Any] = [connection_id, keys[0] + "-01T00:00:00Z"]
             if org_id is not None:
@@ -421,7 +429,6 @@ class AuditLogger:
         """
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             clauses: list[str] = []
             params: list[Any] = []
             if since is not None:
@@ -473,7 +480,6 @@ class AuditLogger:
         and how often it is blocked. ``None`` = no tenant filter (localhost)."""
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             clauses: list[str] = []
             params_l: list[Any] = []
             if org_id is not None:
@@ -541,7 +547,6 @@ class InternalCounter:
             return
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             c.executemany(
                 """INSERT INTO internal_counts (org_id, connection_id, day, n) VALUES (?,?,?,?)
                    ON CONFLICT(org_id, connection_id, day) DO UPDATE SET n = n + excluded.n""",
@@ -556,7 +561,6 @@ class InternalCounter:
         cls.flush()
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             clauses, params = [], []
             if org_id is not None:
                 clauses.append("org_id = ?")
@@ -609,7 +613,6 @@ class DoorCounter:
             return
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             c.executemany(
                 """INSERT INTO door_counts (org_id, door, day, n, last_at) VALUES (?,?,?,?,?)
                    ON CONFLICT(org_id, door, day) DO UPDATE
@@ -625,7 +628,6 @@ class DoorCounter:
         cls.flush()
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             where, params = ("WHERE org_id = ?", (org_id,)) if org_id is not None else ("", ())
             rows = c.execute(f"SELECT door, SUM(n) AS n, MAX(last_at) AS last_at, MIN(day) AS since "
                              f"FROM door_counts {where} GROUP BY door", params).fetchall()
@@ -705,7 +707,6 @@ class GuardVerdicts:
             from pramanyx.org.context import current_org_id
             c = _connect()
             try:
-                ensure_once(c, _ensure_schema)
                 c.execute(
                     """INSERT INTO guard_verdicts
                        (id, ts, trace_id, org_id, sql_digest, pattern, subject, phase, detail, action)
@@ -733,7 +734,6 @@ class GuardVerdicts:
         with the same contract as :meth:`AuditLogger.recent`: ``None`` means no filter."""
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             clauses: list[str] = []
             params: list[Any] = []
             if org_id is not None:
@@ -764,7 +764,6 @@ class GuardVerdicts:
         MI-4's fourth entry gate counts days from (PENDING item 23: the gate report checked three gates of four)."""
         c = _connect()
         try:
-            ensure_once(c, _ensure_schema)
             where, params = "WHERE phase != 'eval'", []
             if org_id is not None:
                 where += " AND org_id = ?"

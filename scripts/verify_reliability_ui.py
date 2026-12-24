@@ -1,7 +1,7 @@
 """F15–F20 against the disposable local training clone, through the UI only.
 
 Run with .venv/bin/python scripts/verify_reliability_ui.py [output-directory].
-Leaves All tools selected. Restores the training setting if this run enabled it.
+Leaves fixed navigation. Restores the training setting if this run enabled it.
 """
 from __future__ import annotations
 
@@ -49,14 +49,9 @@ def setting(page: Page, base=BASE):
 
 def setup(page: Page, base=BASE):
     page.goto(base + "?tab=catalog", wait_until="domcontentloaded")
-    profile = page.get_by_role("combobox", name="Navigation profile")
-    expect(profile).to_be_visible()
-    if profile.inner_text().strip() != "All tools":
-        profile.click()
-        page.get_by_role("option", name="All tools", exact=True).click()
-    expect(profile).to_have_text("All tools")
+    expect(page.get_by_role("link", name="AI Factory", exact=True)).to_be_visible()
+    expect(page.get_by_role("combobox", name="Navigation profile")).to_have_count(0)
     control = setting(page, base)
-    expect(profile).to_have_text("All tools")
     return control.inner_text().strip()
 
 
@@ -69,8 +64,8 @@ def restore(page: Page, original: str, base=BASE):
         page.get_by_test_id("org-save").get_by_role("button", name="Save", exact=True).click()
         expect(page.get_by_test_id("org-save")).to_contain_text("Saved")
         expect(setting(page, base)).to_have_text(original)
-    expect(page.get_by_role("combobox", name="Navigation profile")).to_have_text("All tools")
-    print("Restored training setting", original, "· All tools selected", flush=True)
+    expect(page.get_by_role("combobox", name="Navigation profile")).to_have_count(0)
+    print("Restored training setting", original, "· fixed navigation", flush=True)
 
 
 def exercise(page: Page, out: Path):
@@ -229,7 +224,7 @@ def exercise(page: Page, out: Path):
         field("Reported score (0–1)").fill(score)
         verify.click()
         see("Evidence verified")
-        expect(page.get_by_role("combobox", name="Navigation profile")).to_have_text("All tools")
+        expect(page.get_by_role("combobox", name="Navigation profile")).to_have_count(0)
 
 
 def main():

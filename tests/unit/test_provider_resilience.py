@@ -707,3 +707,24 @@ def test_a_quota_google_names_per_model_cools_that_model_only():
     assert not P._in_quota_cooldown("gemini")
     P._mark_quota_exhausted("openrouter", "deepseek/deepseek-v4.1-flash", "Insufficient credits")
     assert P._in_quota_cooldown("openrouter") and P._in_quota_cooldown("openrouter", "any/model")
+
+
+def test_wrapped_gateway_refusal_and_retry_deadline(monkeypatch):
+    import httpx
+
+    def fail(code):
+        response = httpx.Response(code, request=httpx.Request("POST", "https://example.invalid"),
+                                  headers={"Retry-After": "60"})
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError("wrapped") from exc
+
+    with pytest.raises(RuntimeError) as permanent:
+        fail(403)
+    assert not P._is_transient(permanent.value)
+    monkeypatch.setenv("PRAMANYX_LLM_DEADLINE_S", "3")
+    stats = {}
+    with pytest.raises(RuntimeError) as transient:
+        P._run_resilient(lambda: fail(503), "https://example.invalid", stats=stats)
+    assert P._is_transient(transient.value) and stats["retries"] == 0

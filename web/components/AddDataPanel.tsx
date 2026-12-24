@@ -921,11 +921,12 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
                 <label style={L}>{f.label}</label>
                 <Input
                   style={S}
+                  aria-label={f.label}
                   type={f.secret ? "password" : "text"}
                   placeholder={f.placeholder}
                   value={values[f.key] ?? ""}
                   onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))}
-                  required={f.key === "dsn"}
+                  required={f.key === "dsn" || (picked.type === "frappe" && f.key !== "objects")}
                 />
               </div>
             ))}

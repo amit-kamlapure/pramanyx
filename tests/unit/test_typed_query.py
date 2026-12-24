@@ -120,3 +120,22 @@ def test_the_definitions_a_question_names_reach_every_request():
     src = inspect.getsource(inv._answer_core)
     assert '_qctx.text("glossary")' in src and "glossary" in inv._ANSWER_CONTEXT
     assert "(_steering, history_section)" in src and "                _steering,\n" in src
+
+
+def test_a_superlative_preserves_joint_leaders_but_an_explicit_limit_stays_exact(conn, warehouse):
+    query = {"object_type": "order", "by": ["payment_method"], "order_by": "orders", "limit": 1,
+             "measures": [{"name": "orders", "agg": "count"}]}
+    def run(question):
+        model = _Model({"query_json": json.dumps(query)})
+        answer = TQ.ask(question, conn, provider=model)
+        assert answer.compiled
+        return _rows(warehouse, answer.sql)
+
+    warehouse.execute("BEGIN TRANSACTION")
+    try:
+        warehouse.execute("DELETE FROM orders")
+        warehouse.execute("INSERT INTO orders (order_id, payment_method) VALUES (1, 'card'), (2, 'cash')")
+        assert run("Which payment method has the most orders?") == [("card", 1), ("cash", 1)]
+        assert run("Which single payment method has the most orders?") == [("card", 1)]
+    finally:
+        warehouse.execute("ROLLBACK")

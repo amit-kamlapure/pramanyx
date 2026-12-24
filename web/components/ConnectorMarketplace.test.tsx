@@ -57,3 +57,31 @@ it("allows explicit revocation of a withheld grant without showing its source", 
   expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ revision: 3 });
   expect(screen.queryByText(/Source access withheld/)).toBeNull();
 });
+
+it("manages the installed field's channels and drops the one-time key on close", async () => {
+  const invoice = { ...manifest, engine: "stripe", package: "stripe-invoices", column: "status" };
+  const item = { name: "Billing", id: "ext-billing", revision: 1, conn_id: "billing", external_id: "in_1",
+    grants: [{ manifest: invoice, revision: 1, received: "2026-12-01T00:00:00Z" }] };
+  const options = { hook_path: "/hooks/integrations/fixture", mcp: false, webhook: false, tool: "read_stripe_invoices_status" };
+  const fetch = vi.fn().mockResolvedValueOnce(response({ ...catalog, installed: [item], admin: true }))
+    .mockResolvedValueOnce(response(options))
+    .mockResolvedValueOnce(response({ ...options, mcp: true, key_once: "test-only" }))
+    .mockResolvedValueOnce(response({ ...options, mcp: true, webhook: true, origin: "https://example.test" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<Theme><ConnectorMarketplace /></Theme>);
+  fireEvent.click(await screen.findByText("MCP and signed webhooks"));
+  fireEvent.click(await screen.findByText("Enable read-only MCP"));
+  expect(await screen.findByDisplayValue("test-only")).toBeTruthy();
+  expect(fetch.mock.calls[2][0]).toBe("/integrations/mirrors/ext-billing");
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ action: "enable_mcp" });
+  fireEvent.change(screen.getByLabelText("Public HTTPS origin"), { target: { value: "https://example.test" } });
+  fireEvent.change(screen.getByLabelText("Endpoint signing secret"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByText("Enable signed webhook"));
+  expect(await screen.findByText("Disable webhook")).toBeTruthy();
+  expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({
+    action: "enable_webhook", origin: "https://example.test", account: "test", secret: "fixture",
+  });
+  expect(screen.queryByDisplayValue("test-only")).toBeNull();
+  fireEvent.click(screen.getByText("Close channels"));
+  expect(screen.queryByText("Disable webhook")).toBeNull();
+});

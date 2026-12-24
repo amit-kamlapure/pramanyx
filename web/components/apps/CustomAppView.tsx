@@ -15,6 +15,10 @@ import { Icon } from "@/components/ui/icon";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { Textarea } from "@/components/ui/textarea";
 import { frameWords } from "@/components/apps/NewCustomApp";
+import { LiveRecords, type StageInput } from "./LiveRecords";
+import type { Limits } from "./PlanningTable";
+import { LiveAction } from "./LiveAction";
+import styles from "./LiveData.module.css";
 import { AppEditPanel } from "@/components/apps/AppEditPanel";
 import type { AppRecords } from "@/components/apps/AppPartChart";
 import { editsOf, reopenKey, withEdits, type AppEdits, type AppSetting } from "@/lib/apps/edits";
@@ -98,9 +102,155 @@ export interface PageLog {
 const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [], records: {}, settings: [] };
 
 /** The frame and its bridge. `onLog` hears every change to what the page has done. */
-export function CustomAppFrame({ connectionId, html, title, onLog, picking = false, picked = "", onPicked, edits = null, watch = [],
+type FrameProps = React.ComponentProps<typeof AppPage>;
+
+export function CustomAppFrame(props: FrameProps) {
+  const binding = useMemo(() => (props.edits ?? editsOf(props.html)).binding, [props.edits, props.html]);
+  if (!binding || props.picking) return <AppPage {...props} />;
+  return <LinkedApp key={JSON.stringify([props.connectionId, props.html, binding])} {...props} binding={binding} />;
+}
+
+function LinkedApp({ binding, ...props }: FrameProps & {binding: NonNullable<AppEdits["binding"]>}) {
+  const mapped = !!Object.keys(binding.settings).length;
+  const workbook = mapped && /<[^>]+\sdata-pramanyx-workbook=["']inputs["']/i.test(props.html);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [limits, setLimits] = useState<Limits>();
+  const place = useCallback((message: Record<string,unknown>) => {
+    if (!slot) return;
+    const { x,y,width,height } = message;
+    if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number"
+        || ![x,y,width,height].every(Number.isFinite)) return;
+    // Only the input surface moves. The review and write controls stay
+    // permanently outside the clipped document, under host control.
+    Object.assign(slot.style, { left:x+"px", top:y+"px", width:Math.min(width,4096)+"px",
+      height:Math.min(height,240)+"px", display:width > 0 && height > 0 ? "flex" : "none" });
+    if (!Array.isArray(message.bounds)) return;
+    const next: Limits = {};
+    for (const entry of message.bounds.slice(0,32)) {
+      if (!Array.isArray(entry)) continue;
+      const [name,min,max,step] = entry;
+      if (typeof name !== "string" || !Object.hasOwn(binding.settings,name)) continue;
+      if ([min,max,step].every(Number.isFinite) && min <= max && step >= 0) next[name] = {min,max,step};
+    }
+    setLimits(prev => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+  }, [slot,binding.settings]);
+  const stage = useRef<StageInput>(null);
+  const suggest = useCallback<StageInput>((name,value,gesture) => stage.current?.(name,value,gesture), []);
+  const [values, setValues] = useState<AppEdits["settings"] | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const html = useMemo(() => {
+    if (!mapped || values === null) return props.html;
+    const base = editsOf(props.html);
+    return withEdits(props.html, {...base, settings:{...base.settings, ...values}});
+  }, [props.html, values, mapped]);
+  return <div className={styles.live}>
+    {binding.sheet && <LiveRecords binding={binding} connectionId={props.connectionId} stageRef={stage} slot={slot} limits={limits} onValues={setValues} onReview={setReviewing} />}
+    {binding.action && <LiveAction connectionId={props.connectionId} id={binding.action} title={props.title} onRun={() => setRevision(r => r+1)} />}
+    <div className={styles.output} inert={reviewing}>
+      {mapped && values === null ? <div role="status">Waiting for linked values…</div> :
+        <LinkedPage {...props} onInput={mapped ? suggest : undefined} key={revision} html={html}
+          onPlace={workbook ? place : undefined} liveValues={workbook ? values : null} fill />}
+      {workbook && values && <div ref={setSlot} className={styles.slot} />}
+    </div>
+  </div>;
+}
+
+// Workbook controls recompute on input, so their document stays mounted
+// through changes. Older pages may read a setting just once at startup.
+function LinkedPage(props: FrameProps) {
+  const [initial] = useState(props.html);
+  return <AppPage {...props} html={props.liveValues ? initial : props.html} />;
+}
+
+// Run inside the sandbox. Existing pages commonly use the setting name as
+// their input id. Use change (on commit) so typing never reloads a focused field.
+const INPUT_BRIDGE = `
+(function () {
+let touched = false;
+const inputName = el => el.getAttribute("data-pramanyx-setting") || el.id || el.name;
+// Generated controls may initialize themselves to a preset after the page
+// has read settings. Reconcile their DOM values on load and after query data.
+let liveValues;
+function sync() {
+  if (touched && !liveValues) return;
+  const source = document.getElementById("pramanyx-edits");
+  if (!source) return;
+  const edits = JSON.parse(source.textContent);
+  if (liveValues) edits.settings = liveValues;
+  const names = edits.binding?.settings;
+  if (!names) return;
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    const name = inputName(el);
+    if (!Object.hasOwn(names, name) || !Object.hasOwn(edits.settings, name) || el.disabled || el.multiple) continue;
+    const value = edits.settings[name];
+    if (el.type === "checkbox" || el.type === "radio") {
+      const checked = el.type === "checkbox" ? value === true : el.value === String(value);
+      if (el.checked === checked) continue;
+      el.checked = checked;
+      if (!checked && el.type === "radio") continue;
+    } else {
+      if (el instanceof HTMLInputElement && !["text","number","date","range"].includes(el.type)) continue;
+      if (el.value === String(value)) continue;
+      el.value = String(value);
+    }
+    el.dispatchEvent(new Event("input", { bubbles:true }));
+    el.dispatchEvent(new Event("change", { bubbles:true }));
+  }
+}
+for (const type of ["pointerdown", "keydown", "input"]) {
+  document.addEventListener(type, event => {
+    if (!event.isTrusted) return;
+    touched = true;
+    if (type !== "input") parent.postMessage({type:"pramanyx:gesture"}, "*");
+  }, true);
+}
+function report() {
+  const space = document.querySelector('[data-pramanyx-workbook="inputs"]');
+  if (!space) return;
+  const {x,y,width,height} = space.getBoundingClientRect();
+  const bounds = Array.from(document.querySelectorAll('input[type=range]'), el =>
+    [inputName(el), Number(el.min || 0), Number(el.max || 100), el.step === "any" ? 0 : Number(el.step || 1)]);
+  parent.postMessage({type:"pramanyx:workbook", x,y,width,height,bounds}, "*");
+}
+window.addEventListener("load", () => {
+  setTimeout(sync, 0);
+  const space = document.querySelector('[data-pramanyx-workbook="inputs"]');
+  if (!space) return;
+  const observer = new ResizeObserver(report);
+  for (let el=space; el; el=el.parentElement) observer.observe(el);
+  window.addEventListener("scroll",report,true);
+  window.addEventListener("resize",report);
+  report();
+});
+window.addEventListener("message", event => {
+  if (event.source !== parent) return;
+  if (event.data?.type === "pramanyx:result") setTimeout(() => {sync(); report();}, 0);
+  if (event.data?.type === "pramanyx:values") {
+    liveValues = event.data.values;
+    sync();
+    report();
+  }
+});
+for (const type of ["change","input"]) document.addEventListener(type, function (event) {
+  const el = event.target;
+  if (type === "input" && (!liveValues || el.type !== "range")) return;
+  if (!event.isTrusted || !(el instanceof HTMLInputElement || el instanceof HTMLSelectElement ||
+      el instanceof HTMLTextAreaElement) || el.disabled || el.multiple || !el.validity.valid) return;
+  if (el instanceof HTMLInputElement && !["text","number","checkbox","date","range","radio"].includes(el.type)) return;
+  const name = inputName(el);
+  if (!name || (el.type === "radio" && !el.checked)) return;
+  const value = el.type === "checkbox" ? String(el.checked) : el.value;
+  if (liveValues && Object.hasOwn(liveValues, name)) liveValues[name] = el.type === "checkbox" ? el.checked : value;
+  parent.postMessage({type:"pramanyx:input", name, value}, "*");
+}, true);
+})();`;
+
+function AppPage({ connectionId, html, title, onLog, onInput, onPlace, liveValues, picking = false, picked = "", onPicked, edits = null, watch = [],
   focus = null, fill = false }: {
-  connectionId: string; html: string; title: string; onLog?: (log: PageLog) => void;
+  connectionId: string; html: string; title: string; onLog?: (log: PageLog) => void; onInput?: StageInput;
+  onPlace?: (message: Record<string,unknown>) => void;
+  liveValues?: AppEdits["settings"] | null;
   /** Edit is open: a hover outlines a part, a click picks it (never pressing it). */
   picking?: boolean; picked?: string; onPicked?: (part: { id: string; label: string }) => void;
   /** Edit's changes by hand, not yet kept: shown in the page as they are made (null: the page as kept). */
@@ -116,6 +266,11 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   const [host, setHost] = useState<AppsHost | null>(null);
   const [failed, setFailed] = useState("");
   const log = useRef<PageLog>(EMPTY_LOG);
+  const gesture = useRef(0);
+  const sendValues = useCallback(() => {
+    if (liveValues) frame.current?.contentWindow?.postMessage({type:"pramanyx:values", values:liveValues}, "*");
+  },[liveValues]);
+  useEffect(sendValues, [sendValues]);
 
   useEffect(() => {
     let live = true;
@@ -135,7 +290,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   if (openedFor !== html) { setOpenedFor(html); setOpened(null); }
   else if (reopenKey(want) !== reopenKey(opened ?? kept)) setOpened(edits);
   const wantRef = useRef(want);
-  wantRef.current = want;
+  useEffect(() => { wantRef.current = want; }, [want]);
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ type: "pramanyx:edit", edits: want }, "*");
   }, [want]);
@@ -163,7 +318,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
     return () => window.removeEventListener("message", onReady);
   }, [watched, html, opened]);
   const pickedRef = useRef(onPicked);
-  pickedRef.current = onPicked;
+  useEffect(() => { pickedRef.current = onPicked; }, [onPicked]);
 
   // Edit's picking, said to the page; and what it picked, heard back
   useEffect(() => {
@@ -197,6 +352,12 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
       if (!frame.current || event.source !== frame.current.contentWindow) return;
       const m = event.data as Record<string, unknown> | null;
       if (!m || typeof m.type !== "string" || !m.type.startsWith("pramanyx:")) return;
+      if (m.type === "pramanyx:gesture") { gesture.current++; return; }
+      if (m.type === "pramanyx:workbook") { onPlace?.(m); return; }
+      if (m.type === "pramanyx:input" && typeof m.name === "string" && typeof m.value === "string") {
+        onInput?.(m.name, m.value, gesture.current);
+        return;
+      }
       if (m.type === "pramanyx:call") {
         const answer = await appCall(connectionId, String(m.op), m.args);
         frame.current?.contentWindow?.postMessage({ type: "pramanyx:result", id: m.id, ...answer }, "*");
@@ -221,7 +382,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [connectionId, html, opened, tell]);
+  }, [connectionId, html, opened, tell, onInput, onPlace]);
 
   // a part Edit drew as a table or a figure, on a page that drew none: the page is opened again with the platform's own
   const [needsWeb, setNeedsWeb] = useState(false);
@@ -236,14 +397,17 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
     window.addEventListener("message", onAsk);
     return () => window.removeEventListener("message", onAsk);
   }, []);
-  const doc = useMemo(() => (host ? framedPage(opened ? withEdits(html, opened) : html, host, needsWeb) : ""),
-    [host, html, opened, needsWeb]);
+  const doc = useMemo(() => {
+    if (!host) return "";
+    const runtime = onInput ? {...host, sdk: host.sdk + "\n;" + INPUT_BRIDGE} : host;
+    return framedPage(opened ? withEdits(html, opened) : html, runtime, needsWeb);
+  }, [host, html, opened, needsWeb, onInput]);
   if (failed) {
     return <div className="aug-fs-sm" data-testid="custom-app-host-failed" style={{ color: "var(--t2)" }}>The app could not be opened: {failed}</div>;
   }
   if (!doc) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Opening the app…</div>;
   return (
-    <iframe ref={frame} title={title} data-testid="custom-app-frame" sandbox="allow-scripts" srcDoc={doc}
+    <iframe ref={frame} onLoad={sendValues} title={title} data-testid="custom-app-frame" sandbox="allow-scripts" srcDoc={doc}
       style={{ border: 0, width: "100%", height: "100%", minHeight: fill ? 0 : 480, background: "var(--bg-0)", display: "block" }} />
   );
 }
@@ -459,10 +623,11 @@ function LineageList({ connectionId, queries }: { connectionId: string; queries:
   useEffect(() => {
     let live = true;
     const calls = JSON.parse(asked) as { name: string; op: string; args: unknown }[];
-    if (!calls.length) { setLineage([]); return; }
+    if (!calls.length) return;
     appLineage(connectionId, calls).then(l => { if (live) setLineage(l); }, e => { if (live) setFailed(String(e?.message || e)); });
     return () => { live = false; };
   }, [connectionId, asked]);
+  if (!queries.length) return <div>The page has made no query yet.</div>;
   if (failed) return <div>{failed}</div>;
   if (!lineage) return <div>Reading where each figure comes from…</div>;
   if (!lineage.length) return <div>The page has made no query yet.</div>;

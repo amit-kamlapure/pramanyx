@@ -1,4 +1,4 @@
-import { catalog, type Profile } from "@/lib/profiles";
+import { catalog, fixedSections, type Profile } from "@/lib/profiles";
 import { NAV_DESTINATIONS } from "@/lib/navDestinations";
 
 const aliases: Record<string, string[]> = {
@@ -85,12 +85,11 @@ export function proposeProfile(prompt: string, base: Profile): Profile {
   if (mode) draft.mode = mode.toLowerCase() as Profile["mode"];
 
   const required = unique(["home", "inbox", ...base.required.filter(id => known.has(id))]);
-  const mentioned: string[] = [], front: string[] = [], last: string[] = [];
+  const mentioned: string[] = [];
   const excluded = new Set<string>();
-  const relations: { id: string; after: boolean; anchor: string }[] = [];
   const words = [...names.keys()].sort((a, b) => b.length - a.length).map(escape).join("|");
   const matches = Array.from(text.toLowerCase().matchAll(new RegExp(`\\b(?:${words})\\b`, "g")));
-  let removing = false, landing = false, only = false, ordering = false, previous = "";
+  let removing = false, only = false;
   let end = 0;
   for (const hit of matches) {
     const gap = text.slice(end, hit.index).toLowerCase();
@@ -99,8 +98,7 @@ export function proposeProfile(prompt: string, base: Profile): Profile {
     const ids = names.get(hit[0])!;
     if (!ids.length) continue;
     if (/[.;\n]/.test(gap)) {
-      removing = ordering = false;
-      previous = "";
+      removing = false;
     }
     const commands = gap.match(/\b(?:hide|remove|exclude|excluding|without|except|no|omit|drop|don['’]t (?:show|include)|do not (?:show|include)|not|leave out|add|include|show|keep|enable|put|move|then|with|start|land|open|only|order|first)\b/g);
     if (commands) removing = /^(?:hide|remove|exclud\w*|without|except|no|omit|drop|don['’]t (?:show|include)|do not (?:show|include)|not|leave out)$/.test(commands.at(-1)!);
@@ -116,20 +114,11 @@ export function proposeProfile(prompt: string, base: Profile): Profile {
     if (/\b(?:start(?:s|ing)? (?:on|at|with|in)|land(?:s|ing)?(?: page)?(?: on| is| to)?|open(?:s)?(?: on| to)?|default(?: page)?(?: to| is)?)\s*:?\s*(?:the )?$/.test(gap)
         || /^\s+(?:as (?:the )?)?(?:landing|default)\b/.test(suffix)) {
       draft.landing = ids[0];
-      landing = true;
     }
-    if (previous && !ordering && /\b(?:then|followed by)\b/.test(gap)) front.push(...mentioned);
-    if (/\b(?:first|order|then|followed by)\b/.test(gap) || /^\s+(?:first|at the top)\b/.test(suffix)) ordering = true;
     for (const id of ids) {
       excluded.delete(id);
       mentioned.push(id);
-      if (/^\s+(?:last|at the bottom)\b/.test(suffix)) last.push(id);
-      else if (ordering) front.push(id);
     }
-    if (previous && /\b(?:before|after)\s+(?:the )?$/.test(gap)) {
-      relations.push({ id: previous, after: gap.includes("after"), anchor: ids[0] });
-    }
-    previous = ids[0];
   }
 
   // A published draft cannot have personal hidden entries. Omit them unless
@@ -139,28 +128,14 @@ export function proposeProfile(prompt: string, base: Profile): Profile {
   }
   const original = base.sections.flatMap(s => s.items);
   const defaults = only ? [] : role ? role.items : original;
-  const lead = front.length ? front : landing ? [draft.landing] : role || only ? required : original;
-  const selected = unique([...lead, ...mentioned, ...required, ...defaults])
-    .filter(id => known.has(id) && (!excluded.has(id) || required.includes(id)));
-  const visible = (id: string) => selected.includes(id);
+  const selected = new Set([...mentioned, ...required, ...defaults]
+    .filter(id => known.has(id) && (!excluded.has(id) || required.includes(id))));
+  const visible = (id: string) => selected.has(id);
   if (!visible(draft.landing)) draft.landing = "home";
-  for (const { id, after, anchor } of relations) {
-    if (id === anchor || !visible(id) || !visible(anchor)) continue;
-    selected.splice(selected.indexOf(id), 1);
-    selected.splice(selected.indexOf(anchor) + Number(after), 0, id);
-  }
-  for (const id of last.filter(visible)) selected.push(...selected.splice(selected.indexOf(id), 1));
-
   draft.required = required;
-  draft.labels = Object.fromEntries(Object.entries(base.labels).filter(([id]) => visible(id)));
+  draft.labels = {};
   draft.hidden = [];
-  draft.sections = [];
-  for (const id of selected) {
-    const label = role || only || front.length || relations.length || last.length || landing
-      ? role?.name ?? "Menu" : base.sections.find(s => s.items.includes(id))?.label ?? "More";
-    if (draft.sections.at(-1)?.label !== label) draft.sections.push({ label, items: [] });
-    draft.sections.at(-1)!.items.push(id);
-  }
+  draft.sections = fixedSections(selected);
   const paths = { canvas: "canvases", dashboard: "dashboards", agent: "agentic-ops" };
   draft.pins = draft.pins.filter(p => visible(paths[p.kind]));
   draft.widgets = unique([...draft.widgets, "needs", ...(role || mentioned.includes("intelligence") ? ["briefing"] : [])])

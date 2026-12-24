@@ -457,6 +457,13 @@ def start() -> None:
             id="production_eval_watch", name="production evaluation watch",
             replace_existing=True, max_instances=1, coalesce=True,
         )
+        from pramanyx.agent.department_schedules import JOB_ID as department_job
+        _scheduler.add_job(
+            "pramanyx.agent.department_schedules:tick",
+            trigger=IntervalTrigger(seconds=TICK_SECONDS),
+            id=department_job, name="department assignments",
+            replace_existing=True, max_instances=1, coalesce=True,
+        )
         _scheduler.start()
         _started = True
         logger.info("Automation heartbeat started (every %ds)", TICK_SECONDS)

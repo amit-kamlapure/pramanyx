@@ -1,18 +1,43 @@
 "use client";
 
 import { useState } from "react";
-import { declareDecision, linkMissionInquiry, listInquiries, missionHistory, missionReviews, runMissionReview, verdictWords, type MissionDetail } from "@/lib/record";
+import { declareDecision, linkMissionInquiry, listInquiries, missionHistory, missionReviews, missionReviewStatus, runMissionReview, verdictWords, type MissionDetail } from "@/lib/record";
+import { FabricDecision } from "@/components/catalog/Fabric";
+import { useExperience } from "@/lib/profiles";
 import { Gate, Section, useLoad } from "@/components/record/kit";
 import { MissionDiscussion } from "./MissionDiscussion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 
+// Load only the viewer's own Catalog review. Never derive an approval target from a
+// shared run label, a pasted link, or a message in the discussion.
+export function ReviewAction({ id, connections, done }: { id: string; connections: string[]; done: (note: string) => void }) {
+  const load = useLoad(() => missionReviewStatus(id), [id]);
+  return <Gate load={load} what="current review">{item => {
+    if (item.id !== id || (connections.length && item.timeline.some(e =>
+      e.source?.conn_id && !connections.includes(e.source.conn_id)))) {
+      return <div role="alert">Review outside this mission.</div>;
+    }
+    return <div className="aug-item">
+      <strong>{item.name} · Private review</strong>
+      {item.approval ? <div>Approved #{item.approval}</div>
+        : item.rejection ? <div>Rejected #{item.rejection}</div>
+        : item.status !== "Review required" ? <div>{item.status}</div>
+        : <FabricDecision key={item.id + "/" + item.evidence} id={id} evidence={String(item.evidence)} done={done} />}
+    </div>;
+  }}</Gate>;
+}
+
 export function MissionHistory({ m, inquiry, decision, changed }: {
   m: MissionDetail; inquiry: (id: string) => void; decision: (id: string) => void; changed: () => void;
 }) {
   const [editing, edit] = useState(false);
   const [review, pick] = useState("");
+  const [inspect, setInspect] = useState("");
+  const [result, setResult] = useState("");
+  const { allows, canWrite, canAnalyze, scope } = useExperience();
+  const canReview = allows("catalog") && allows("inbox") && canWrite && canAnalyze;
   const reviews = useLoad(() => editing ? missionReviews() : Promise.resolve({ items: [], withheld: false }), [editing]);
   const [source, select] = useState("");
   const [chosen, choose] = useState("");
@@ -37,13 +62,29 @@ export function MissionHistory({ m, inquiry, decision, changed }: {
     <Gate load={history} what="mission history">{({ events, limited }) => <>
       {editing && <div style={{ display: "grid", gap: 8 }}>
         <Gate load={reviews} what="Catalog reviews">{data => <>
-          <SelectField aria-label="Catalog review" value={review} onChange={e => pick(e.target.value)}>
+          <SelectField aria-label="Catalog review" value={review} disabled={busy} onChange={e => {
+            pick(e.target.value); setInspect(""); setResult("");
+          }}>
             <option value="">Choose a Business Fabric review</option>
             {data.items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
           </SelectField>
           {data.withheld && <span>Some reviews are withheld.</span>}
-          <div><Button size="xs" disabled={!review || busy}
-            onClick={() => save(() => runMissionReview(m.id, review))}>Run review and link inquiry</Button></div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="xs" disabled={!review || busy} onClick={() => save(async () => {
+              setInspect(""); setResult("");
+              const linked = await runMissionReview(m.id, review);
+              setInspect(linked.run);
+            })}>Run review and link inquiry</Button>
+            {canReview && <Button size="xs" variant="outline" disabled={!review || busy}
+              onClick={() => { setInspect(inspect ? "" : "current"); setResult(""); }}>
+              {inspect ? "Close review" : "Inspect current review"}
+            </Button>}
+          </div>
+          {result && <div role="status">{result}</div>}
+          {canReview && inspect && data.items.some(i => i.id === review) &&
+            <ReviewAction key={[scope, review, inspect].join("/")} id={review} connections={m.scope.connections} done={note => {
+              setResult(note); setInspect(""); history.reload(); changed();
+            }} />}
         </>}</Gate>
         <Gate load={options} what="inquiries">{rows => <>
           <SelectField aria-label="Inquiry to link" value={source} onChange={e => select(e.target.value)}>

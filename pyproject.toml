@@ -63,6 +63,8 @@ dependencies = [
     # we test it first"). Core for the reason resvg-py is: the gate is on by default, and an install without the browser
     # says its pages were NOT tested and refuses to publish them, never passes them (`apps/test.py`).
     "playwright>=1.49",
+    "coincurve>=21,<22",
+    "websockets>=15,<17",
 ]
 
 [project.optional-dependencies]

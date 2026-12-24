@@ -16,6 +16,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from pramanyx.agent.answer_preferences import AnswerPreferences
+from pramanyx.answer import collab
 from pramanyx.agent.chart_vocab import answer_chart_payload
 from pramanyx.canvas.scope import held_to_its_canvas
 from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
@@ -566,7 +567,9 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                     continue
                 _av_seen.add(m.name)
                 lineage.append(("metric_available", f"metric:{m.name}", m.sql))
-            verdicts = check_metric_enforcement(question, " ".join(sqls), cms)
+            # Do not borrow a predicate or measure from another query. The
+            # primary statement is also the SQL persisted on this receipt.
+            verdicts = check_metric_enforcement(question, sqls[0] if sqls else "", cms)
             for v in verdicts:
                 rel = "metric_used" if v["status"] == "used" else "metric_drift"
                 lineage.append((rel, f"metric:{v['metric']}", v["detail"]))
@@ -2827,6 +2830,7 @@ def _answer_core(
             _qctx.text("agent_brief"), _qctx.text("pack"), _qctx.text("instructions"), _qctx.text("person_memory"),
             _qctx.text("synonyms"), _qctx.text("glossary"), _qctx.text("question_frame"), _qctx.text("hub_notes"),
             _qctx.text("briefing"),
+            collab.VOICE if surface == collab.SURFACE else "",
             (f"ASKED FROM — the user summoned this question from the '{_surf}' screen of the product." if _surf else ""))
             if (x or "").strip())
         # the question framed against the DECLARED ontology, as data, for the business-rule check before the statement
@@ -4441,8 +4445,9 @@ def _answer_core(
                     if _is_ts else ""
                 )
                 _system = (
-                    "You are an analytical data interpreter writing for a clean published brief. "
-                    "Given a user question, the SQL that answered it, and its results (all of them, or the first "
+                    ("" if surface == collab.SURFACE else
+                     "You are an analytical data interpreter writing for a clean published brief. ")
+                    + "Given a user question, the SQL that answered it, and its results (all of them, or the first "
                     "rows of a longer result, as the results line says): "
                     "(1) " + _TITLE_CLAUSE + " "
                     "(2) add one useful comparison in at most two short sentences after the headline without "
@@ -4463,6 +4468,8 @@ def _answer_core(
                     "Given a user question and its answer, " + _FOLLOWUP_CLAUSE
                     + " Leave the headline and the narrative empty."
                 )
+            if surface == collab.SURFACE:
+                _system = collab.VOICE + "\n" + _system
             _rows_label = _narrator_rows_label(_sample_rows, max(len(result.rows), result.row_count or 0), _is_ts)
             # The resolution's single caveat leads the narrator too, so the
             # narrative + follow-ups agree with the answer instead of re-deciding.
@@ -5122,6 +5129,8 @@ async def _stream_converse(
             if _surf:
                 _line = (f"ASKED FROM — the user summoned this question from the "
                          f"'{_surf}' screen of the product.")
+                if surface == collab.SURFACE:
+                    _line += "\n" + collab.VOICE
                 _memory = _line + "\n\n" + _memory if _memory else _line
         # The turn's scope, said, because the tools now keep to it: the quick body already
         # answered inside the request's schema, and this body handed its tools the bare
@@ -7197,6 +7206,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     priorities, reader_note = req.answer_preferences.notes(req.question) if req.answer_preferences else ("", "")
 
     if _use_analyst:
+        if req.surface == collab.SURFACE:
+            reader_note += "\n\n" + collab.VOICE
         # CA-3 — the analyst loop serves the deep turn: intake anchors the spec (the
         # origin resolution below is the same one the phase script seeds, so a drill
         # or a follow-up carries its base), the model chooses the slices, the

@@ -1,4 +1,4 @@
-"""Coworker goal runs. Only user-initiated stages can incur model usage."""
+"""Coworker goal runs and explicitly authorized department schedules."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from pramanyx.telemetry import bind_trace
 from pramanyx.kernel.metering import BudgetExceeded
-from pramanyx.agent import goal_team, team_metrics, team_inference
+from pramanyx.agent import department_schedules, goal_team, team_metrics, team_inference
 from pramanyx.db import admission
 from pramanyx.evals import store, benchmark_history
 from pramanyx.rbac import Permission, directory
@@ -61,6 +61,7 @@ def storage():
         audience TEXT NOT NULL, owner TEXT NOT NULL, id TEXT PRIMARY KEY,
         created DOUBLE PRECISION NOT NULL, record TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS cw_roster_scope ON coworker_rosters(audience,created)")
+        department_schedules.schema(db)
         db.commit()
         yield db
         db.commit()
@@ -74,6 +75,10 @@ def digest(value):
 
 def revision(catalog):
     return digest(sorted((x["id"], x["revision"]) for x in catalog))
+
+
+def schedule_stamp(ctx, auth, team_id, sid, hours, plan):
+    return digest([ctx["owner"], ctx["audience"], ctx["revision"], auth, team_id, sid, hours, plan])
 
 
 def roster_revision(ctx):
@@ -105,8 +110,6 @@ def department_audience(org, workspace, principal, connection, team):
 def access(connection_id: str, request: Request, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
     identity = benchmark_history.access(request).scope
-    name = team_metrics.connection_name(connection_id)
-    catalog = team_metrics.catalog(connection_id)
     model = team_inference.model()
     if team_inference.personal(model) and (
         not request.client or not on_this_machine(request.client.host)
@@ -114,13 +117,19 @@ def access(connection_id: str, request: Request, response: Response):
         raise HTTPException(
             403, "Personal inference is available only on this computer."
         )
+    return team_context(identity, connection_id, get_principal(request), model)
+
+
+def team_context(identity, connection_id, principal, model):
+    name = team_metrics.connection_name(connection_id)
+    catalog = team_metrics.catalog(connection_id)
     owner = digest([identity, connection_id])
-    principal = get_principal(request)
     org, workspace, person, policy = identity
     member = directory.person(org, person) if person.startswith("user:") else None
     team = member.team if member and member.active else ""
     audience = department_audience(org, workspace, principal, connection_id, team)
     return dict(
+        scope=identity,
         can_save=principal is None or has_permission(principal, Permission.RESOURCE_WRITE),
         org=org,
         person=person,
@@ -220,6 +229,7 @@ def home(ctx=Depends(access)):
         "recent": recent,
         "teams": teams,
         "department": ctx["team"],
+        "schedule_clock": department_schedules.clock_running() if ctx["team"] else False,
         "can_save": ctx["can_save"],
         "capacity": admission.team_capacity(ctx["connection"]),
     }
@@ -265,8 +275,11 @@ def roster_list(db, ctx, team_id=None):
                         raise HTTPException(409, "Metrics changed. Review this team again.")
                     task["revision"] = current[metric]
             return plan
-        result.append(dict(id=identifier, name=plan["name"], mine=owner == ctx["owner"],
-                           shared=shared, stale=stale))
+        mine = owner == ctx["owner"]
+        item = dict(id=identifier, name=plan["name"], mine=mine, shared=shared, stale=stale)
+        if shared:
+            item["schedule"] = department_schedules.status(db, identifier, mine)
+        result.append(item)
     if team_id:
         raise HTTPException(404, "Team unavailable.")
     return result
@@ -297,6 +310,7 @@ def save_team(rid: str, body: SaveTeam, ctx=Depends(access)):
 @router.post("/teams/{team_id}/remove", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
 def remove_team(team_id: str, ctx=Depends(access)):
     with storage() as db:
+        department_schedules.withdraw(db, team_id, ctx["owner"])
         removed = db.execute("DELETE FROM coworker_rosters WHERE id=? AND owner=?", (team_id, ctx["owner"]))
         if removed.rowcount != 1:
             raise HTTPException(404, "Team unavailable.")
@@ -305,6 +319,10 @@ def remove_team(team_id: str, ctx=Depends(access)):
 
 @router.post("/teams/{team_id}/reuse")
 def reuse_team(team_id: str, ctx=Depends(access)):
+    return fresh_run(team_id, ctx)
+
+
+def fresh_run(team_id, ctx, *, scheduled_for=None):
     require_binding(ctx, ctx["model"])
     with storage() as db:
         team = roster_list(db, ctx, team_id)
@@ -317,9 +335,24 @@ def reuse_team(team_id: str, ctx=Depends(access)):
         )
         if "definitions" in team:
             run["shared_roster"] = team_id
+        if scheduled_for is not None:
+            run["scheduled_for"] = scheduled_for
         db.execute("INSERT INTO coworker_goals VALUES(?,?,?,0,?)",
                    (ctx["owner"], run["id"], run["started"], pack(run)))
         return run
+
+
+@router.post("/{rid}/schedule", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
+def schedule_team(rid: str, body: department_schedules.Schedule, request: Request, ctx=Depends(access)):
+    department_schedules.enable(ctx, rid, body, request)
+    return home(ctx)
+
+
+@router.post("/teams/{team_id}/pause", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
+def pause_team(team_id: str, body: department_schedules.Pause, ctx=Depends(access)):
+    with storage() as db:
+        department_schedules.withdraw(db, team_id, ctx["owner"], body.schedule_id)
+    return home(ctx)
 
 
 class Launch(BaseModel):
@@ -467,6 +500,8 @@ def step(rid, key, ctx, epoch=1):
 
 def _execute_step(rid, key, ctx, epoch, stats, check):
     def running():
+        if guard := ctx.get("schedule_guard"):
+            guard()
         live = detail(rid, ctx)
         return live["state"] == "running" and live.get("epoch") == epoch
 
@@ -493,6 +528,8 @@ def _execute_step(rid, key, ctx, epoch, stats, check):
     try:
         if revision(current_catalog(ctx)) != ctx["revision"]:
             raise ValueError("Approved metrics changed. Plan a new run.")
+        if guard := ctx.get("schedule_guard"):
+            guard()
         if key == "review":
             result, usage = goal_team.review(run)
         elif key == "lead":
@@ -533,6 +570,8 @@ def _execute_step(rid, key, ctx, epoch, stats, check):
     if revision(current_catalog(ctx)) != ctx["revision"]:
         raise HTTPException(409, "The metric definition or access changed.")
     check()
+    if guard := ctx.get("schedule_guard"):
+        guard()
     saved = mutate(ctx, rid, finish)
     trace(saved, key, usage, part(saved, key)["state"] == "done")
     return saved
@@ -558,7 +597,8 @@ def coordinate(ctx, rid, epoch=1, distributed=False):
         except HTTPException as exc:
             # A replica may have won this assignment between lookup and claim.
             if (
-                exc.status_code != 409
+                ctx.get("schedule_guard")
+                or exc.status_code != 409
                 or part(detail(rid, ctx), key)["state"] == "pending"
             ):
                 raise
@@ -666,6 +706,8 @@ def claim(rid, ctx, *, checkpoint=False, distribute=False, prior=None, extra=0):
     def begin(run):
         require_binding(ctx, run["model"])
         if prior is None:
+            if "scheduled_for" in run and not ctx.get("schedule_guard"):
+                raise HTTPException(409, "Review the saved plan to start a separate run.")
             if run["state"] != "planned":
                 raise HTTPException(
                     409, "This plan has already been used. Open it from recent goals."

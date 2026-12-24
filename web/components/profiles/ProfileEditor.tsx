@@ -8,7 +8,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { primarySection, useExperience, type Profile } from "@/lib/profiles";
 import { aliases, searchVisibility } from "@/lib/searchVisibility";
-import { labelFor, Navigation, protectedItem, tools } from "./Navigation";
+import { labelFor, ToolAvailability, tools } from "./Navigation";
 import { destinations, Pins } from "./Pins";
 import { Assignment, HomeFields, widgets } from "./ProfileFields";
 import s from "./ProfileEditor.module.css";
@@ -21,18 +21,12 @@ type Props = {
   usage: Record<string, number>;
   personal?: boolean;
 };
-type Panel = "navigation" | "home" | "pins" | "assignment";
+type Panel = "tools" | "home" | "pins" | "assignment";
 type Kind = Profile["pins"][number]["kind"];
-const modes = [
-  { value: "locked", label: "Locked" },
-  { value: "flexible", label: "Flexible" },
-  { value: "personal", label: "Personal" },
+const pinModes = [
+  { value: "locked", label: "Managed" },
+  { value: "flexible", label: "Editable" },
 ] as const;
-const hints = {
-  locked: "Only admins can change shortcuts.",
-  flexible: "Members can reorder, hide and pin.",
-  personal: "Members can also rename and group tools.",
-};
 
 function Preview({ value: p, kinds, visible, homeFirst }: {
   value: Profile; kinds: Kind[]; visible: Set<string>; homeFirst: boolean;
@@ -41,9 +35,9 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
   const check = searchVisibility({ profile: p, ready: true, allows: id => id === "settings" || visible.has(primarySection(id)) });
   const term = query.trim().toLowerCase();
   const hits = new Set(term && !check.blocked(term) ? [...visible, "settings"].filter(id =>
-    [id, tools.get(id)?.label, p.labels[id], ...(aliases[id] ?? [])].some(text => text?.toLowerCase().includes(term))) : []);
+    [id, tools.get(id)?.label, ...(aliases[id] ?? [])].some(text => text?.toLowerCase().includes(term))) : []);
   const home = <div className={s.field}>
-    <strong className="aug-label">{labelFor(p, "home")}</strong>
+    <strong className="aug-label">{labelFor("home")}</strong>
     {p.onboarding && <div>{p.onboarding}</div>}
     {p.perspective && <span className={s.muted}>{p.perspective}</span>}
     {p.widgets.map(id => {
@@ -53,7 +47,7 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
       return <div key={id}>
         <div className={s.row}>
           <Icon name={id === "recent" ? "history" : id === "needs" ? "inbox" : "brief"} size={14} />
-          {id === "briefing" ? labelFor(p, "intelligence") : widgets[id]}
+          {id === "briefing" ? labelFor("intelligence") : widgets[id]}
         </div>
         {id === "briefing" && <div className={s.muted}>
           {p.focus.join(" · ")}
@@ -69,7 +63,7 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
         <div className={`aug-label ${s.heading}`}>{section.label}</div>
         {ids.map(id => <div key={id} className={`${s.row} ${id === p.landing ? s.active : ""}`}>
           <Icon name={tools.get(id)?.icon as IconName} size={14} />
-          <span className={`${s.cut} ${s.fill}`} title={labelFor(p, id)}>{labelFor(p, id)}</span>
+          <span className={`${s.cut} ${s.fill}`} title={labelFor(id)}>{labelFor(id)}</span>
           {id === p.landing && <span title="Landing page"><Icon name="target" size={13} /></span>}
         </div>)}
       </div>;
@@ -89,12 +83,12 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
 
 export default function ProfileEditor({ value, onChange, groups, workspace, usage, personal = false }: Props) {
   const { ready, allows } = useExperience();
-  const [panel, setPanel] = useState<Panel>("navigation");
+  const [panel, setPanel] = useState<Panel>(personal ? "pins" : "tools");
   if (!ready) return <span role="status">Loading profile…</span>;
-  if (personal && value.mode === "locked") return <span>Your administrator manages this layout.</span>;
+  if (personal && value.mode === "locked") return <span>Your administrator manages these pins.</span>;
 
   const visible = new Set(value.sections.flatMap(section => section.items).filter(id =>
-    tools.has(id) && (protectedItem(value, id) || !value.hidden.includes(id))));
+    tools.has(id)));
   // Dashboard and agent lists use the active workspace header. Never mix their
   // results with a draft assigned to a different workspace.
   const otherWorkspace = !personal && !!value.workspace && value.workspace !== workspace;
@@ -106,7 +100,6 @@ export default function ProfileEditor({ value, onChange, groups, workspace, usag
       next.required = [...new Set(["home", "inbox", ...next.required])];
       next.widgets = [...new Set(["needs", ...next.widgets])];
     }
-    next.hidden = next.hidden.filter(id => !protectedItem(next, id));
     onChange(next);
   }
 
@@ -116,19 +109,19 @@ export default function ProfileEditor({ value, onChange, groups, workspace, usag
         <Input maxLength={160} aria-label="Profile name" value={value.name} placeholder="Profile name"
           onChange={e => update({ name: e.target.value })} />
       </Field>
-      <Field label="Shortcut controls">
-        <Segmented<Profile["mode"]> label="Shortcut controls" size="2" options={modes} value={value.mode}
+      <Field label="Home pins">
+        <Segmented label="Home pins" size="2" options={pinModes} value={value.mode === "locked" ? "locked" : "flexible"}
           onChange={mode => update({ mode })} />
-        <span className={s.muted}>{hints[value.mode]}</span>
+        <span className={s.muted}>{value.mode === "locked" ? "Admins manage pins." : "Members can edit their own pins."}</span>
       </Field>
     </div>}
-    <TabStrip<Panel> label="Profile editor" size="1" value={panel} onChange={setPanel}
-      tabs={personal ? [{ id: "navigation", label: "Navigation" }, { id: "pins", label: "Pins" }] : [
-        { id: "navigation", label: "Navigation" }, { id: "home", label: "Home" },
+    {!personal && <TabStrip<Panel> label="Profile editor" size="1" value={panel} onChange={setPanel}
+      tabs={[
+        { id: "tools", label: "Tools" }, { id: "home", label: "Home" },
         { id: "pins", label: "Pins" }, { id: "assignment", label: "Assignment" },
-      ]} />
+      ]} />}
     <div className={s.layout}>
-      {panel === "navigation" && <Navigation value={value} personal={personal} usage={usage} update={update} />}
+      {panel === "tools" && <ToolAvailability value={value} usage={usage} update={update} />}
       {panel === "home" && !personal && <HomeFields value={value} update={update} />}
       {panel === "pins" && (otherWorkspace
         ? <span className={s.muted}>Save the draft and switch to the assigned workspace to choose pins.</span>

@@ -12,6 +12,7 @@ import { getApiBase } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { CapabilityBundle, type BundleState, type Task } from "./CapabilityBundle";
 import { WORKSPACE_EVENT } from "@/lib/workspace";
+import { IntegrationMirrorChannels } from "./IntegrationMirrorChannels";
 import { useExperience } from "@/lib/profiles";
 
 export type Manifest = {
@@ -37,6 +38,7 @@ async function request<T>(path = "", body?: object): Promise<T> {
 }
 
 const label = (m: Manifest) => m.package + " v" + m.version;
+const isMirror = (m: Manifest) => ["stripe", "hubspot", "frappe"].includes(m.engine);
 const field = "grid gap-1 text-xs text-[var(--t2)]";
 
 export function ConnectorMarketplace() {
@@ -74,11 +76,8 @@ export function ConnectorMarketplace() {
     setError("");
   }, []);
 
-  const reload = useCallback(async (message = "") => {
+  const loadCatalog = useCallback(async (message = "") => {
     const n = ++serial.current;
-    reset();
-    setBusy(true);
-    setCatalog(undefined);
     try {
       const [list, sources] = await Promise.all([request<Catalog>(), getConnections()]);
       if (n !== serial.current) return;
@@ -90,17 +89,30 @@ export function ConnectorMarketplace() {
     } finally {
       if (n === serial.current) setBusy(false);
     }
-  }, [reset]);
+  }, []);
+
+  const reload = useCallback((message = "") => {
+    reset();
+    setBusy(true);
+    setCatalog(undefined);
+    return loadCatalog(message);
+  }, [reset, loadCatalog]);
+
+  const invalidate = useCallback(() => { serial.current++; }, []);
 
   useEffect(() => {
-    void reload();
+    // Skip the initial fetch if the workspace changed or this mount was disposed.
+    const initial = serial.current;
+    queueMicrotask(() => {
+      if (serial.current === initial) void loadCatalog();
+    });
     const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("fabric-access");
     access.current = channel;
     if (channel) channel.onmessage = () => void reload();
     const changed = () => void reload();
     window.addEventListener(WORKSPACE_EVENT, changed);
-    return () => { window.removeEventListener(WORKSPACE_EVENT, changed); access.current = null; channel?.close(); serial.current++; };
-  }, [reload]);
+    return () => { window.removeEventListener(WORKSPACE_EVENT, changed); access.current = null; channel?.close(); invalidate(); };
+  }, [invalidate, loadCatalog, reload]);
 
   async function run(action: (n: number) => Promise<void>) {
     if (busy) return;
@@ -121,6 +133,7 @@ export function ConnectorMarketplace() {
     void run(async n => {
       const result = await request<Preview>("/inspect", { document: text });
       if (n !== serial.current) return;
+      setDocument(text);
       setPreview(result);
       setEditing(false);
     });
@@ -162,6 +175,10 @@ export function ConnectorMarketplace() {
   const sourceName = (id: string) => connections.find(c => c.id === id)?.name || id;
   const m = preview?.manifest;
   const choices = connections.filter(c => c.conn_type === m?.engine);
+  const priorVersion = upgrade?.grants.at(-1)?.manifest.version ?? 0;
+  const projections = m?.engine === "frappe" ? catalog?.releases.filter(
+    r => r.engine === m.engine && r.package === m.package && r.version > priorVersion,
+  ) ?? [] : [];
   const revokeButton = (item: Receipt) => canWrite && (confirm === item.id ? (
     <div style={ROW}>
       Permanently close this entire review, including other fields and history. Encrypted receipts remain.
@@ -217,8 +234,23 @@ export function ConnectorMarketplace() {
             </div>
             <div>
               <p>Read one record from <strong>{m.table}</strong> by {m.key}. Map {m.column} → {m.object_type} · {m.field} after link review.</p>
-              <p style={MUTED}>Verify by reading again. Listen checks every 30 seconds in an open review. Facts expire after 24 hours. No writes or background delivery.</p>
+              <p style={MUTED}>{isMirror(m)
+                ? "Sync this collection in Catalog first. Installation reads the saved mirror. Open Review evidence to schedule background sync. Facts expire 24 hours after sync."
+                : "Verify by reading again. Listen checks every 30 seconds in an open review. Facts expire after 24 hours. No writes or background delivery."}</p>
             </div>
+            {projections.length > 1 && projections.some(r => r.version === m.version && r.column === m.column && r.table === m.table) && (
+              <label className={field}>Frappe field
+                <SelectField aria-label="Frappe field" value={m.column} disabled={busy} onChange={e => {
+                  const release = projections.find(r => r.column === e.target.value);
+                  if (!release) return;
+                  inspect(JSON.stringify(release, null, 2));
+                }}>
+                  {projections.map(r => <option key={r.version} value={r.column}>v{r.version} · {r.field} ({r.column})</option>)}
+                </SelectField>
+                Grant one field at a time. Upgrades can only add later versions.
+                {!upgrade && " Read-only MCP uses the first field you grant."}
+              </label>
+            )}
             {upgrade ? (
               <div>Upgrade {name} · {sourceName(connection)} · {m.key} = {record}. Keep previous grants for {upgrade.grants.map(g => g.manifest.field).join(", ")}.</div>
             ) : (
@@ -231,7 +263,8 @@ export function ConnectorMarketplace() {
                   </SelectField>
                 </label>
                 <label className={field}>Record ID
-                  <Input aria-label="Record ID" maxLength={100} value={record} onChange={e => setRecord(e.target.value)} />
+                  <Input aria-label="Record ID" placeholder={m.engine === "frappe" ? "Exact Frappe document name" : undefined}
+                    maxLength={100} value={record} onChange={e => setRecord(e.target.value)} />
                 </label>
                 <label className={field}>Review name
                   <Input aria-label="Review name" maxLength={90} value={name} onChange={e => setName(e.target.value)} />
@@ -273,6 +306,9 @@ export function ConnectorMarketplace() {
                     <span style={MUTED}>Granted at revision {g.revision} · {formatDateTime(g.received)}</span>
                   </div>
                 ))}
+                {catalog.admin && canWrite && isMirror(current) && (
+                  <IntegrationMirrorChannels id={item.id} provider={current.engine} column={item.grants[0].manifest.column} />
+                )}
                 <div style={ROW}>
                   <Button size="sm" variant="secondary" onClick={() => setEvidence(item.id)}>Review evidence</Button>
                   {item.bundle && <Button size="sm" onClick={() => setTask({ kind: "app", item })}>Open review app</Button>}
@@ -289,7 +325,7 @@ export function ConnectorMarketplace() {
           ))}
         </Card>
       )}
-      {evidence && <ReviewDialog initialId={evidence} close={() => setEvidence("")} />}
+      {evidence && <ReviewDialog initialId={evidence} manageMirror close={() => { setEvidence(""); void reload(); }} />}
     </fieldset>
   );
 }

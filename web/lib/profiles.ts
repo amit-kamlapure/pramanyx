@@ -31,6 +31,20 @@ const aliases = new Map(Object.entries({
 }));
 export const primarySection = (id: string) => aliases.get(id) ?? id;
 export const catalog = NAV_DESTINATIONS.flatMap(d => d.sections).filter(s => !aliases.has(s.id));
+// A profile supplies tool membership only. Always rebuild groups from the product
+// catalog, including for older servers, imported drafts and previously saved layouts.
+export function fixedSections(ids: Iterable<string>): Profile["sections"] {
+  const tools = new Set(ids);
+  return NAV_DESTINATIONS.map(group => ({
+    label: group.id === "home" ? "" : group.label,
+    items: group.sections.map(s => s.id).filter(id => !aliases.has(id) && tools.has(id)),
+  })).filter(group => group.items.length);
+}
+
+export function fixedNavigation(profile: Profile): Profile {
+  return { ...profile, sections: fixedSections(profile.sections.flatMap(s => s.items)), labels: {}, hidden: [] };
+}
+
 export function makeProfile(): Profile {
   return {id:"", name:"New profile", mode:"flexible", landing:"home", sections:[{label:"", items:["home","inbox"]}],
     labels:{}, required:["home","inbox"], hidden:[], widgets:["needs","recent","pins"], pins:[],
@@ -44,18 +58,16 @@ export const templates: Profile[] = [
   ["operator","AI operations",business+" workers ai-factory evals declared-actions memory semantic builder"],
   ["admin","Administration",business+" workers intel-hub ai-factory evals spend security"],
   ["all","All tools",catalog.map(s=>s.id).join(" ")],
-].map(([id,name,keys])=>({...makeProfile(),id,name,sections:NAV_DESTINATIONS.map(d=>({
-  label:d.id==="home"?"":d.label,items:d.sections.map(s=>s.id).filter(k=>keys.split(" ").includes(k)),
-})).filter(s=>s.items.length)}));
+].map(([id,name,keys])=>({...makeProfile(),id,name,sections:fixedSections(keys.split(" "))}));
 
 type Access = {actor:string; org:string; workspace:string; selected:boolean; signedIn:boolean;
   canDeclareDomains?:boolean; canAnalyze:boolean; canWrite:boolean; canConnect:boolean;
   profile:Profile; base:Profile; choices:{id:string;name:string}[]; canManage:boolean};
 type Experience = Access & {ready:boolean; managed:boolean; scope:string; error:string; refresh:()=>void;
-  allows:(id:string)=>boolean; choose:(key:string)=>Promise<void>};
+  allows:(id:string)=>boolean};
 const empty: Experience = { actor:"", org:"", workspace:"", selected:false, signedIn:false, profile:makeProfile(),
   canAnalyze:false,canWrite:false,canConnect:false,base:makeProfile(), choices:[],canManage:false,ready:false,managed:true,scope:"",error:"",refresh:()=>{},
-  allows:()=>false,choose:async()=>{} };
+  allows:()=>false };
 export const ExperienceContext = createContext<Experience>(empty);
 export const useExperience = () => useContext(ExperienceContext);
 
@@ -87,23 +99,11 @@ export function useResolvedExperience(workspace:string, enabled=true):Experience
     if(!enabled) return;
     const token=++seq.current;
     try{
-      const read=()=>call<Access>("me?workspace="+encodeURIComponent(workspace));
-      let data=await read();
+      const response = await call<Access>("me?workspace="+encodeURIComponent(workspace));
       if(token!==seq.current)return;
-      if(workspace && data.workspace!==workspace) throw new Error("Profile workspace changed. Reload to continue.");
-      if(!data.selected){
-        // Import the former local preference once, only when still assigned by the server.
-        const key="pramanyx.navigation."+JSON.stringify([data.workspace,data.signedIn?data.org:null,data.actor]);
-        let id:string|null=null;
-        try {id=localStorage.getItem(key)??localStorage.getItem("pramanyx.navigation."+JSON.stringify([data.workspace,data.org,data.actor]));}catch{}
-        if(id && data.choices.some(c=>c.id===id)){
-          await call("preferences",{workspace,action:"choose",key:id});
-          const next=await read();
-          if(next.workspace!==data.workspace || next.actor!==data.actor || next.org!==data.org)
-            throw new Error("Profile changed. Reload to continue.");
-          data=next;
-        }
-      }
+      if(workspace && response.workspace!==workspace) throw new Error("Profile workspace changed. Reload to continue.");
+      const base = fixedNavigation(response.base);
+      const data = { ...response, base, profile: { ...base, pins: response.profile.pins } };
       if(token===seq.current)setSnapshot(old=>old?.key===workspace && JSON.stringify(old.data)===JSON.stringify(data)
         ?old:{key:workspace,data});
     }catch(e){
@@ -134,22 +134,16 @@ export function useResolvedExperience(workspace:string, enabled=true):Experience
     try{localStorage.setItem(broadcast,String(Date.now()));}catch{}
     void load();
   },[load]);
-  const choose=useCallback(async(key:string)=>{
-    await call("preferences",{workspace,action:"choose",key});
-    refresh();
-  },[workspace,refresh]);
   return useMemo(()=>{
     const data=enabled && snapshot?.key===workspace?snapshot.data:undefined;
     if(!data)return {...empty,workspace,error:snapshot?.key===workspace?snapshot.error||"":"",refresh};
-    const hidden=new Set(data.profile.hidden.map(primarySection));
-    const assigned=new Set(data.profile.sections.flatMap(s=>s.items));
-    const visible=new Set(catalog.map(t=>t.id).filter(id=>assigned.has(id) && !hidden.has(id)));
+    const visible=new Set(data.profile.sections.flatMap(s=>s.items));
     visible.add("settings");
     const allows=(id:string)=>visible.has(primarySection(id)) &&
       ((id!=="chat" && id!=="coworker") || data.canAnalyze===true);
     return {...data,scope:JSON.stringify([data.org,data.actor,data.workspace]),ready:true,managed:true,
-      allows,error:"",refresh,choose};
-  },[snapshot,workspace,enabled,choose,refresh]);
+      allows,error:"",refresh};
+  },[snapshot,workspace,enabled,refresh]);
 }
 
 export function useProfileVisit(experience:Experience,route:string){

@@ -203,35 +203,140 @@ def _targets(question: str, metric) -> bool:
     return bool(words) and all(w in q for w in words)
 
 
-def _filters_dropped(metric, normal_sql: str) -> list[str]:
-    """The filters ``metric`` always applies that the statement does not hold. A filter is held when it is there as
-    written, as a parser writes it (``NOT status IN (…)`` for ``status NOT IN (…)``), or — a statement may say a
-    stricter thing in other words — when every column and every value it names is there. Only a metric written as
-    parts declares filters; a statement's own are part of its one formula."""
-    out: list[str] = []
-    for f in (getattr(metric, "filters", None) or []):
-        text = str(f or "").strip()
-        if not text:
-            continue
-        if bare_signature(_norm(text)) in normal_sql:
-            continue
-        try:
-            import sqlglot
-            if bare_signature(_norm(sqlglot.parse_one(text).sql())) in normal_sql:
-                continue
-        except Exception:  # noqa: BLE001 — the words below still decide
-            pass
-        literals = [x.lower() for x in re.findall(r"'([^']*)'", text)]
-        columns = [c.lower().split(".")[-1] for c in re.findall(r"[A-Za-z_][\w.]*", re.sub(r"'[^']*'", " ", text))
-                   if c.lower() not in _SQL_WORDS]
-        if (literals or columns) and all(f"'{x}'" in normal_sql for x in literals) and all(c in normal_sql for c in columns):
-            continue
-        out.append(text)
-    return out
+def _definition_mismatch(metric, sql: str) -> str:
+    """Check mandatory predicates on the path supplying the measure.
 
+    A literal in a comment, an unrelated SELECT or a weaker OR is not evidence.
+    Compare parsed conjuncts without folding string values or dropping schemas.
+    """
+    import sqlglot
+    from sqlglot import exp
+    from sqlglot.errors import SqlglotError
 
-_SQL_WORDS = frozenset("""and or not in is null like between true false as case when then else end coalesce lower upper
-date timestamp current_date interval cast""".split())
+    definition = (metric.sql or "").strip()
+    required = [str(f) for f in getattr(metric, "filters", []) or [] if str(f).strip()]
+    tables = getattr(metric, "tables", None) or []
+    statement = bool(re.match(r"(?i)^(select|with)\b", definition))
+    if not statement and not required and not tables:
+        return ""
+
+    def source(q):
+        clause = q.args.get("from_") or q.args.get("from")
+        return clause.this if clause else None
+
+    def normalized(node):
+        node = node.unnest().copy()
+        for col in node.find_all(exp.Column):
+            col.set("table", None)
+        for ident in node.find_all(exp.Identifier):
+            if not ident.quoted or ident.name.islower():
+                ident.set("this", ident.name.lower())
+                ident.set("quoted", False)
+        return node
+
+    def predicates(node):
+        node = node.unnest()
+        if isinstance(node, exp.And):
+            yield from predicates(node.this)
+            yield from predicates(node.expression)
+        else:
+            yield normalized(node)
+
+    def projection(expr):
+        actual = expr.unalias().unnest()
+        if isinstance(actual, exp.Round):
+            actual = actual.this
+        sig = as_governed(_norm(actual.sql()))
+        return formula in (sig, _conditional_sums(sig))
+
+    reason = "could not verify the metric’s source and filters"
+    formula = formula_signature(metric)
+    try:
+        trees = sqlglot.parse(sql, read="mysql" if "`" in sql else None)
+        if len(trees) != 1 or not isinstance(trees[0], exp.Select):
+            return reason
+        q = trees[0]
+        table = source(q)
+        if isinstance(table, exp.Subquery):
+            inner = table.this
+            if (not isinstance(inner, exp.Select) or len(q.expressions) != 1
+                    or any(v for k, v in q.args.items() if k not in {"expressions", "from", "from_"})):
+                return reason
+            ref = q.expressions[0].unalias()
+            if not isinstance(ref, exp.Star) and not (
+                    isinstance(ref, exp.Column) and len(inner.expressions) == 1
+                    and ref.name == inner.expressions[0].alias):
+                return reason
+            q, table = inner, source(inner)
+        # Period comparisons aggregate a filtered base, then project segments.
+        # Follow only the CTEs actually read, never an arbitrary matching WHERE.
+        ctes = {c.alias_or_name: c.this for c in q.ctes}
+        if ctes:
+            if (not isinstance(table, exp.Table) or table.db or q.args.get("joins")
+                    or not any(isinstance(e, exp.Star) for e in q.expressions)):
+                return reason
+            q = ctes.pop(table.name, None)
+            if not isinstance(q, exp.Select) or q.ctes:
+                return reason
+            table = source(q)
+        if not isinstance(table, exp.Table) or q.find(exp.Subquery) or not any(map(projection, q.expressions)):
+            return reason
+        base = None
+        if ctes:
+            if table.db or q.args.get("joins") or not q.args.get("group"):
+                return reason
+            base = ctes.pop(table.name, None)
+            if not isinstance(base, exp.Select) or base.ctes or ctes or base.find(exp.Subquery):
+                return reason
+            # Only columns of the measure must pass through unchanged. A
+            # period flag such as is_q2 may itself be computed in the base.
+            measure = sqlglot.parse_one(getattr(metric, "measure", "") or formula)
+            src = source(base)
+            if not isinstance(src, exp.Table) or src.name in {c.alias_or_name for c in trees[0].ctes}:
+                return reason
+            for col in measure.find_all(exp.Column):
+                if not any(isinstance(e, exp.Column) and e.name == col.name
+                           and (not e.table or e.table == src.alias_or_name) for e in base.expressions):
+                    return reason
+            q, table = base, source(base)
+        if not isinstance(table, exp.Table):
+            return reason
+        if q.args.get("joins") and not (getattr(metric, "time_kind", "") == "cohort"
+                                        or base is not None):
+            return reason
+        filters = [sqlglot.parse_one(f) for f in required]
+        if statement:
+            expected = sqlglot.parse_one(definition, read="mysql" if "`" in definition else None)
+            if (not isinstance(expected, exp.Select) or len(expected.expressions) != 1
+                    or not isinstance(source(expected), exp.Table)
+                    or any(v for k, v in expected.args.items() if k not in {"expressions", "from", "from_", "where"})):
+                return "" if expected == q and not required else reason
+            declared = source(expected).copy()
+            declared.set("alias", None)
+            actual = table.copy()
+            actual.set("alias", None)
+            if normalized(declared) != normalized(actual):
+                return reason
+            # Structured measures supply their own filters. A statement-only
+            # definition carries its filter in the SQL itself.
+            if expected.args.get("where") and (not getattr(metric, "measure", "") or projection(expected.expressions[0])):
+                filters.append(expected.args["where"].this)
+        elif tables:
+            actual = table.copy()
+            actual.set("alias", None)
+            if not any(normalized(exp.to_table(t)) == normalized(actual) for t in tables):
+                return reason
+        held = set()
+        if where := q.args.get("where"):
+            for condition in where.this.flatten() if isinstance(where.this, exp.And) else [where.this]:
+                if all(not col.table or col.table == table.alias_or_name for col in condition.find_all(exp.Column)):
+                    held.update(predicates(condition))
+        for f in filters:
+            if any(term not in held for term in predicates(f)):
+                return "did not keep the metric's filter: " + f.sql()[:300]
+        return ""
+    except (SqlglotError, ValueError, TypeError):
+        return reason
 
 
 def targeted_names(question: str, metrics: list) -> set[str]:
@@ -345,13 +450,13 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
         if formula and (formula in s or formula in _conditional_sums(s)):
             # the formula alone is not the definition: a figure divided by a hundred, or one that dropped a filter the
             # metric always applies, is not the metric's figure and is never recorded as "used"
-            dropped = _filters_dropped(m, s)
+            mismatch = _definition_mismatch(m, sql)
             if rescaled(sql or ""):
                 out.append({"metric": m.name, "status": "drift", "formula": m.sql,
                             "detail": "rescaled the governed figure (divides it by a constant) — not the metric as defined"})
-            elif dropped:
+            elif mismatch:
                 out.append({"metric": m.name, "status": "drift", "formula": m.sql,
-                            "detail": "did not keep the metric's filter: " + "; ".join(dropped)[:300]})
+                            "detail": mismatch})
             else:
                 out.append({"metric": m.name, "status": "used",
                             "formula": m.sql, "detail": "answer used the governed formula"})

@@ -4,7 +4,8 @@
  * Add a row to the sheet a dashboard's cards read. It goes through the sheet's own door, so what the reader may do is the sheet's
  * sharing, and a row is a change that can be undone from the sheet. Nothing is a copy: every card reads it straight away.
  */
-import { useEffect, useState } from "react";
+import { LiveRecords } from "@/components/apps/LiveRecords";
+import { useEffect, useMemo, useState } from "react";
 
 import { useQueryNarrowing } from "@/components/dashboards/QueryFilters";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,9 @@ import { addRow, readSheet, type Sheet, type SheetColumn } from "@/lib/sheets";
 
 const typed = (c: SheetColumn) => (c.kind === "date" ? "date" : c.kind === "number" || c.kind === "money" ? "number" : "text");
 
-export function AddRowPiece({ sheetId }: { sheetId: string }) {
+export function AddRowPiece({ sheetId, connectionId, expanded = false }: { sheetId: string; connectionId?: string; expanded?: boolean }) {
+  const [records, setRecords] = useState(expanded);
+  const binding = useMemo(() => ({sheet:sheetId, fields:[], settings:{}, action:""}), [sheetId]);
   const { changed } = useQueryNarrowing();
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
@@ -43,10 +46,12 @@ export function AddRowPiece({ sheetId }: { sheetId: string }) {
     }
   };
   return (
-    <div data-testid="add-row">
+    <div data-testid="add-row" style={{overflow:"auto",maxHeight:"100%"}}>
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <Button size="xs" variant="ghost" aria-expanded={records} onClick={() => setRecords(v => !v)}>{records ? "Hide records" : "Live records"}</Button>
         <Button size="xs" variant="ghost" aria-expanded={open} data-testid="add-row-open" onClick={() => setOpen(o => !o)}>{open ? "Close" : "+ Add a row"}</Button>
       </div>
+      {records && <LiveRecords key={sheetId} binding={binding} connectionId={connectionId} />}
       {open && (
         <div style={{ marginTop: 8, background: "var(--bg-2)", border: "1px solid var(--card-edge)", borderRadius: "var(--r3)", padding: "12px 16px" }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>

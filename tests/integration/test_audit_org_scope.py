@@ -109,11 +109,13 @@ def test_governance_feed_audit_sink_is_scoped(client, monkeypatch, two_org_rows)
     """`/audit/feed` reads the SAME audit rows (detail = the whole row, sql_full
     included). A guard whose sibling route is unguarded is not a guard."""
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
+    from pramanyx.rbac.store import assign_role
+    assign_role("auditscope_a", "audit-owner", "owner")
     r = client.get("/audit/feed", params={"category": "data_access", "limit": 500},
-                   headers={"X-Pramanyx-Org": "auditscope_a"})
-    if r.status_code == 403:
-        pytest.skip("RBAC denied the admin-gated feed for this principal")
+                   headers={"X-Pramanyx-Org": "auditscope_a", "X-Pramanyx-User": "audit-owner"})
+    assert r.status_code == 200
     blob = str(r.json())
+    assert "secret_a" in blob
     assert "secret_b" not in blob, "the feed must not carry another org's SQL"
 
 
@@ -145,11 +147,15 @@ def test_governance_feed_ledger_sink_is_scoped(client, monkeypatch):
     """The feed's third sink — the one this branch first left open — now scopes too."""
     from pramanyx.kernel.ledger import Ledger
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
+    with using_org("ledgerfeed_a"):
+        Ledger.default().emit("govern.tag", {"tag": "a-visible-tag"}, conn_id="ledgerfeed-conn-a")
     with using_org("ledgerfeed_b"):
         Ledger.default().emit("govern.tag", {"tag": "b-only-secret-tag"},
                               conn_id="ledgerfeed-conn-b")
+    from pramanyx.rbac.store import assign_role
+    assign_role("ledgerfeed_a", "audit-owner", "owner")
     r = client.get("/audit/feed", params={"category": "governance_change", "limit": 500},
-                   headers={"X-Pramanyx-Org": "ledgerfeed_a"})
-    if r.status_code == 403:
-        pytest.skip("RBAC denied the admin-gated feed for this principal")
+                   headers={"X-Pramanyx-Org": "ledgerfeed_a", "X-Pramanyx-User": "audit-owner"})
+    assert r.status_code == 200
+    assert "a-visible-tag" in str(r.json())
     assert "b-only-secret-tag" not in str(r.json())

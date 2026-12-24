@@ -19,9 +19,12 @@ from pramanyx.db.admission import reserve
 from pramanyx.licensing import Capability, gate
 from pramanyx.rbac import Permission
 from pramanyx.rbac.deps import gate_permission
+from pramanyx.record import buzz
 from pramanyx.record import claims as C
 from pramanyx.record import decisions as D
 from pramanyx.record import mission_review as MR
+from pramanyx.record import collab_agents as CA
+from pramanyx.record import private_channels as PC
 from pramanyx.record import trials as T
 from pramanyx.record.what_if import WhatIf as WhatIfBody
 from pramanyx.security.authz import connection_owner_guard, get_principal
@@ -1552,17 +1555,70 @@ def get_record_mission(mission_id: str) -> dict:
     return view
 
 
-def _history_mission(mission_id: str, request: Request, response: Response):
+def _record_session(request: Request, response: Response):
     from pramanyx.rbac.agent_gate import is_agent_request
     from pramanyx.security.service_principals import headers_present
     response.headers["Cache-Control"] = "private, no-store"
     if is_agent_request(request) or headers_present(request):
         raise HTTPException(403, "Use a personal Record session.")
-    from pramanyx.record import mission as M
     from pramanyx.routers.profiles import allowed_tools
     from pramanyx.workspace.context import current_workspace_id
-    if "record" not in allowed_tools(request, current_workspace_id()):
+    tools = allowed_tools(request, current_workspace_id())
+    if "record" not in tools:
         raise HTTPException(403, "Record unavailable in this profile.")
+    return tools
+
+
+def _channel_session(connection_id: str, request: Request, response: Response):
+    from pramanyx.db.registry import list_connections
+    from pramanyx.evals.benchmark_history import access
+    from pramanyx.metastore import scoped_to_workspace
+
+    if "conversations" not in _record_session(request, response):
+        raise HTTPException(403, "Coworker unavailable in this profile.")
+    scope = access(request).scope
+    visible = _gate()
+    if not any(c["id"] == connection_id for c in scoped_to_workspace(list_connections(), key="id")):
+        raise HTTPException(404, "Connection unavailable.")
+    return scope, visible, MR.TeamChannels(connection_id, scope, visible)
+
+
+@router.get("/record/mission-channels", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+def mission_channels(connection_id: str, request: Request, response: Response, with_activity: bool = False):
+    scope, visible, team = _channel_session(connection_id, request, response)
+    return MR.channel_index(connection_id, scope, visible, team=team, with_activity=with_activity)
+
+
+@router.get("/record/team-channels/{connection_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+def team_channels(connection_id: str, request: Request, response: Response):
+    return _channel_session(connection_id, request, response)[2].discussion()
+
+
+def _team_reader(connection_id: str, request: Request, response: Response):
+    return _channel_session(connection_id, request, response)[2]
+
+
+@router.get("/record/team-channels/{connection_id}/files/{post_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+def team_attachment(post_id: str, channel=Depends(_team_reader)):
+    return channel.attachment(post_id)
+
+
+@router.get("/record/team-channels/{connection_id}/changes", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+async def team_updates(cursor: str, team=Depends(_team_reader)):
+    return await buzz.watch(team.scope, cursor)
+
+
+@router.post("/record/team-channels/{connection_id}", dependencies=[
+    gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE),
+])
+def post_team_channel(connection_id: str, request: Request, response: Response, body: MR.MissionPost):
+    _channel_session(connection_id, request, response)[2].save(body)
+    return {"saved": True}
+
+
+def _history_mission(mission_id: str, request: Request, response: Response):
+    from pramanyx.record import mission as M
+    _record_session(request, response)
     m = M.get_mission(mission_id)
     current = M.latest(m.key) if m else None
     if not current or not all(_visible(c) for c in m.scope.connections + current.scope.connections):
@@ -1575,10 +1631,10 @@ def mission_history(request: Request, response: Response, m=Depends(_history_mis
     from pramanyx.kernel.ledger import Ledger
     from pramanyx.org.context import current_org_id
     from pramanyx.rbac.resolver import has_permission
-    from pramanyx.record.mission import history
+    from pramanyx.record import mission as M
     from pramanyx.routers import fabric
     from pramanyx.secretvault import decrypt_secret, is_encrypted
-    trace = history(m, _gate())
+    trace = M.history(m, _gate())
     for event in trace["events"]:
         if event["kind"] != "run" or not event["id"].startswith("review-"):
             continue
@@ -1604,6 +1660,19 @@ def mission_history(request: Request, response: Response, m=Depends(_history_mis
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "Review status unavailable for the current reader", counter="record.review_unavailable")
             continue
+        if m.scope.connections and any(e.get("source", {}).get("conn_id") not in (None, "", *m.scope.connections)
+                                       for e in review["timeline"]):
+            continue
+        # Only a verified, personal review linked to this mission can offer a decision.
+        if (review["status"] == "Review required" and not review.get("approval") and not review.get("rejection")
+                and has_permission(get_principal(request), Permission.RESOURCE_WRITE)):
+            from pramanyx.routers.profiles import allowed_tools
+            from pramanyx.workspace.context import current_workspace_id
+            links = Ledger.default().lineage_of_many([art["id"]], relations=["mission"])
+            if ("inbox" in allowed_tools(request, current_workspace_id())
+                    and any((linked := M.get_mission(ref)) and linked.key == m.key for _, _, ref, _ in links)):
+                event["review"] = source["object"]
+                event["label"] = review["name"]
         event["status"] = (f"{review['name']} · revision {source['revision']} · {source['status']} "
                            f"→ now {review['status']} (revision {review['revision']})")
     return trace
@@ -1756,8 +1825,18 @@ def _mission_discussion(request: Request, m=Depends(_history_mission)):
 
 
 @router.get("/record/missions/{mission_id}/discussion")
-def mission_discussion(review=Depends(_mission_discussion)):
-    return review.view()
+def mission_discussion(review=Depends(_mission_discussion), compact: bool = False):
+    return review.discussion() if compact else review.view()
+
+
+@router.get("/record/missions/{mission_id}/discussion/files/{post_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+def mission_attachment(post_id: str, channel=Depends(_mission_discussion)):
+    return channel.attachment(post_id)
+
+
+@router.get("/record/missions/{mission_id}/discussion/changes", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+async def mission_updates(cursor: str, review=Depends(_mission_discussion)):
+    return await buzz.watch(review.scope, cursor)
 
 
 @router.post("/record/missions/{mission_id}/discussion", dependencies=[gate_permission(Permission.RESOURCE_WRITE)])
@@ -1787,3 +1866,16 @@ def update_mission_trials(body: T.Forecast | T.Register | T.Advance, trials=Depe
                           _ticket=Depends(reserve)):
     trials.save(body)
     return trials.view()
+
+
+@router.get("/record/private-channels/{connection_id}/{private_id}/files/{post_id}",
+            dependencies=[gate_permission(Permission.RESOURCE_READ)])
+def private_attachment(post_id: str, channel=Depends(PC.private_session)):
+    return channel.attachment(post_id)
+
+
+router.include_router(PC.router)
+router.post("/record/collab/{connection_id}/ask", dependencies=[
+    gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE),
+    gate_permission(Permission.ANALYSIS_RUN),
+])(CA.ask)

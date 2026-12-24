@@ -14,16 +14,22 @@ TOOLS = {"agentic-ops", "dashboards"}
 
 
 @pytest.fixture
-def call(monkeypatch, tmp_path):
+def call(monkeypatch, tmp_path, request):
+    from pramanyx import custom_agents
+    from pramanyx.agent import team_inference
+
+    monkeypatch.setattr(custom_agents, "list_agents", lambda: [])
+    monkeypatch.setattr(team_inference, "model", lambda: "")
     monkeypatch.delenv("PRAMANYX_DB_URL", raising=False)
     monkeypatch.setenv("PRAMANYX_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(queue, "time", SimpleNamespace(time=lambda: 100))
     binding = dict(id="a" * 64, metric="returned_items", schema="orders", label="Returned items")
     monkeypatch.setattr(workload, "require_plan", lambda *args: SimpleNamespace(explain=lambda: binding))
-    spec = dict(plan=binding["id"], request_id=tmp_path.name, samples=2, retries=1, seconds=45)
+    samples = getattr(request, "param", ["60", "80"])
+    spec = dict(plan=binding["id"], request_id=tmp_path.name, samples=len(samples), retries=1, seconds=45)
     identifier = queue.submit(workload.owner(AUTH), AUTH, spec)
     claim = queue.claim("first")
-    for i, value in enumerate(["60", "80"]):
+    for i, value in enumerate(samples):
         assert queue.reserve_read(claim, i, 0)
         assert queue.checkpoint(claim, i, value)
 
@@ -182,5 +188,190 @@ def test_improvement_is_tested_without_replacing_the_active_rule(call, monkeypat
     assert state["active"] == 1 and candidate["based_on"] == 1
     with pytest.raises(HTTPException, match="unchanged"):
         call("improve", **{**change, "version": 2})
-    assert call("activate", version=2)["active"] == 2
+    checkpoint = call("start")["runs"][-1]
+    for action in ("activate", "rollback", "promote"):
+        with pytest.raises(HTTPException):
+            call(action, version=2)
+    result = call("evaluate", version=2, expected=[False, False])
+    report = result["versions"][1]["evaluation"]
+    assert report["passed"] and report["previous"] == 0 and report["correct"] == 2
+    assert report["by"] == "alice" and report["active"] == result["active"] == 1
+    assert report["source"] == result["source"]
+    assert len(sent) == 2  # only the two proposals
+    with pytest.raises(HTTPException):
+        call("promote", version=2, token="wrong")
+    with pytest.raises(HTTPException):
+        call("promote", version=2, token=report["id"], auth={**AUTH, "person": "mallory"})
+    result = call("promote", version=2, token=report["id"])
+    assert result["active"] == 2
+    assert result["events"][-1]["approved"] == report["id"]
+    assert result["events"][-1]["by"] == "alice"
+    assert call("restore", token=call("authorize")["token"])["runs"][0] == dict(checkpoint, flagged=True)
     assert call("rollback", version=1)["active"] == 1
+    assert call("rollback", version=2)["active"] == 2
+
+
+def test_evaluation_replays_every_prefix_and_rejection_is_final(call):
+    from pydantic import ValidationError
+
+    call("generate", goal="Flag any above 70")
+    call("test", version=1)
+    call("activate", version=1)
+    with pytest.raises(HTTPException, match="unchanged"):
+        call("improve", version=1, goal="Flag any above 70.0")
+    call("improve", version=1, goal="Flag average below 70")
+    with pytest.raises(HTTPException):
+        call("evaluate", version=2, expected=[False])
+    with pytest.raises(ValidationError):
+        call("evaluate", version=2, expected=[0, 0])
+    result = call("evaluate", version=2, expected=[False, False])
+    report = result["versions"][1]["evaluation"]
+    assert report["cases"] == [
+        dict(expected=False, prior=False, candidate=True, active=False),
+        dict(expected=False, prior=True, candidate=False, active=True),
+    ]
+    assert not report["passed"] and report["reason"]
+    with pytest.raises(HTTPException):
+        call("promote", version=2, token=report["id"])
+    assert call("reject", version=2)["active"] == 1
+    for action in ("reject", "evaluate", "activate", "promote", "rollback", "improve", "test"):
+        with pytest.raises(HTTPException):
+            call(action, version=2, goal="Flag any above 20", token=report["id"])
+    assert call()["versions"][1]["rejected"]
+    call("improve", version=1, goal="Flag any above 71")
+    tied = call("evaluate", version=3, expected=[False, True])
+    assert "No improvement" in tied["versions"][2]["evaluation"]["reason"]
+
+
+def test_retest_and_active_switch_invalidate_pending_evidence(call):
+    for n, limit in enumerate((50, 70), 1):
+        call("generate", goal=f"Flag any above {limit}")
+        call("test", version=n)
+    call("activate", version=1)
+    call("improve", version=1, goal="Flag latest above 90")
+    for action, version in [("test", 3), ("test", 1), ("activate", 2), ("rollback", 1)]:
+        state = call("evaluate", version=3, expected=[False, False])
+        report = state["versions"][2]["evaluation"]
+        assert report["passed"] and report["active"] == state["active"]
+        updated = call(action, version=version)
+        assert "evaluation" not in updated["versions"][2]
+        assert updated["events"][-2]["evaluation"] == report
+        with pytest.raises(HTTPException):
+            call("promote", version=3, token=report["id"])
+    state = call("evaluate", version=3, expected=[False, False])
+    with pytest.raises(HTTPException):
+        call("promote", version=3, token=report["id"])
+    fresh = state["versions"][2]["evaluation"]["id"]
+    assert call("promote", version=3, token=fresh)["active"] == 3
+
+
+def test_approval_does_not_cover_changed_evidence_or_another_candidate(call):
+    call("generate", goal="Flag any above 50")
+    call("test", version=1)
+    call("activate", version=1)
+    for version, threshold in [(2, 90), (3, 95)]:
+        call("improve", version=1, goal=f"Flag any above {threshold}")
+        state = call("evaluate", version=version, expected=[False, False])
+    token = state["versions"][1]["evaluation"]["id"]
+    with pytest.raises(HTTPException, match="exact passing evaluation"):
+        call("promote", version=3, token=token)
+    with pytest.raises(HTTPException, match="Revision changed"):
+        call("promote", version=2, token=token, revision=state["revision"] - 1)
+
+    # Even if a rule were replaced without advancing the event count, the reviewed
+    # comparison could not approve the new definition under the old revision number.
+    identifier = queue.dashboard(workload.owner(AUTH), AUTH)["jobs"][0]["id"]
+    with queue._transaction() as (db, _):
+        job = queue._find(db, identifier)
+        job["studio"]["versions"][1]["limit"] = "91"
+        queue._save(db, job)
+    with pytest.raises(HTTPException, match="exact passing evaluation"):
+        call("promote", version=2, token=token)
+    assert call()["active"] == 1
+
+
+def test_proposal_pins_agent_identity_and_rechecks_release_before_promotion(call, monkeypatch):
+    from pramanyx import custom_agents
+    from pramanyx.agent import team_inference
+    from pramanyx.custom_agents.models import UserAgent
+
+    author = UserAgent(id="reviewer", name="Review", instructions="Check orders", owner="org",
+                       workspace_id="sales", connection_id="thelook")
+    other = author.model_copy(update={"id": "other"})
+    roster = [author, other]
+    gate = dict(required=True, ready=True, reason="Release withheld.")
+    monkeypatch.setattr(custom_agents, "list_agents", lambda: roster)
+    monkeypatch.setattr(custom_agents.store, "release_status", lambda _: gate)
+    monkeypatch.setattr(team_inference, "model", lambda: "test/model")
+    requests = []
+
+    def propose(system, payload, schema, model):
+        requests.append(payload)
+        limit = "90" if "prior_rule" in payload else "50"
+        return schema(method="maximum", direction="above", limit=limit), {"model": "served"}
+
+    monkeypatch.setattr(team_inference, "ask", propose)
+    params = dict(author=author.id, agent_revision=author.config_rev, model="test/model")
+    call("generate", goal="Flag any above 50", **params)
+    call("test", version=1)
+    call("activate", version=1)
+    for substitute in (other.id, "coworker", ""):
+        with pytest.raises(HTTPException, match="original workflow author"):
+            call("improve", version=1, goal="Flag any above 90", **{**params, "author": substitute})
+    proposal = call("improve", version=1, goal="Flag any above 90", **params)["versions"][1]
+    assert proposal["agent"] == author.id and proposal["agent_revision"] == author.config_rev
+    assert proposal["model"] == "served" and proposal["requested_model"] == "test/model"
+    state = call("evaluate", version=2, expected=[False, False])
+    approval = dict(version=2, token=state["versions"][1]["evaluation"]["id"])
+    roster[0] = author.model_copy(update={"instructions": "Different policy"})
+    with pytest.raises(HTTPException, match="Agent unavailable"):
+        call("promote", **approval)
+    roster[0] = author
+    gate["ready"] = False
+    with pytest.raises(HTTPException, match="Release withheld"):
+        call("promote", **approval)
+    gate["ready"] = True
+    monkeypatch.setattr(team_inference, "model", lambda: "changed")
+    with pytest.raises(HTTPException, match="Model changed"):
+        call("promote", **approval)
+    assert call()["active"] == 1 and len(requests) == 2
+    monkeypatch.setattr(team_inference, "model", lambda: "test/model")
+    assert call("promote", **approval)["active"] == 2
+
+
+@pytest.mark.parametrize("call", [["60", "80", "65"]], indirect=True)
+@pytest.mark.parametrize("holdout", [True, False])
+def test_optimizer_never_uses_final_verdict_to_choose_or_relabel(call, holdout):
+    call("generate", goal="Flag every above 65")
+    call("test", version=1)
+    call("activate", version=1)
+    labels = [False, True, holdout]
+    result = call("optimize", version=1, expected=labels)
+    candidate = result["versions"][1]
+    report = result["events"][-1]["evaluation"]
+    assert result["active"] == 1 and candidate["method"] == "last"
+    assert report == candidate["evaluation"] and report["passed"] is not holdout
+    with pytest.raises(HTTPException):
+        call("optimize", version=1, expected=labels)
+    if holdout:
+        with pytest.raises(HTTPException):
+            call("promote", version=2, token=report["id"])
+        call("test", version=2)
+        with pytest.raises(HTTPException):
+            call("evaluate", version=2, expected=[False, True, False])
+    else:
+        assert call("promote", version=2, token=report["id"])["active"] == 2
+
+
+def test_matching_active_rule_is_not_a_promotable_improvement(call):
+    for threshold in (50, 100):
+        rule = call("generate", goal=f"Flag any above {threshold}")
+        number = len(rule["versions"])
+        call("test", version=number)
+        call("activate", version=number)
+    call("improve", version=1, goal="Flag latest above 90")
+    result = call("evaluate", version=3, expected=[False, False])
+    report = result["versions"][2]["evaluation"]
+    assert not report["passed"] and "active" in report["reason"]
+    with pytest.raises(HTTPException):
+        call("promote", version=3, token=report["id"])

@@ -235,6 +235,21 @@ def routing_stamp(reader, conn):
     return _state(reader, conn)[-1]
 
 
+def _active_report(live, prior):
+    """Only the evidence used in the current promotion can anchor post-release checks."""
+    events, audit = prior.get("events"), prior.get("audit")
+    if (not events or not audit or not prior.get("restore") or prior.get("active") != live.version
+            or events[-1]["action"] != "Promoted" or events[-1]["version"] != live.version
+            or events[-1]["id"] != audit[-1]["id"] or live.backend in provider.SIGN_IN_BACKENDS):
+        return ""
+    return audit[-1].get("report", "")
+
+
+def active_report(reader, conn):
+    live, _, _, prior, _ = _state(reader, conn)
+    return _active_report(live, prior)
+
+
 def describe(reader, conn, *, local=False):
     ws = reader.scope[1]
     live, _, _, prior, stamp = _state(reader, conn)
@@ -247,6 +262,8 @@ def describe(reader, conn, *, local=False):
     return dict(stamp=stamp, live=live.version, blocked=blocked, workspace_id=ws,
                 workspace=workspace.name, connections=len(workspace.connection_ids),
                 rollback=can_undo, events=log[-6:][::-1],
+                release_report=(_active_report(live, prior) if prior.get("audit")
+                                and prior["audit"][-1]["actor"] == reader.scope[2] else ""),
                 manual_only=manual, local_operator=local,
                 options=[dict(version=v, label=label) for v, (label, _) in options.items()])
 

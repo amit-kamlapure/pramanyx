@@ -26,6 +26,7 @@ def session(monkeypatch):
         lambda *a: {"CustomerID": "text", "Country": "text", "City": "text"},
     )
     monkeypatch.setattr(market, "get_conn_type", lambda conn: "sqlite")
+    monkeypatch.setattr(reviews, "get_conn_type", lambda conn: "sqlite")
 
     def read(db, conn, sql, limit, params):
         assert conn == "north" and limit == 2 and params == {"record_id": "ALFKI"}

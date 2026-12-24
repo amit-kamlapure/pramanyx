@@ -327,7 +327,7 @@ export function BriefingsToggle({ connId }: { connId: string }) {
   );
 }
 
-const SYNCABLE = ["stripe", "hubspot", "salesforce", "s3"];
+const SYNCABLE = ["stripe", "hubspot", "frappe", "salesforce", "s3"];
 const KNOWLEDGE = ["confluence", "notion"];
 const FILE_UPLOAD = ["local_upload"];
 
@@ -339,6 +339,7 @@ export function hasConnectorActions(connType: string): boolean {
 export function ConnectorActions({ connId, connType }: { connId: string; connType: string }) {
   const [status, setStatus] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [statusVersion, setStatusVersion] = useState(0);
   const [files, setFiles] = useState<Array<{ filename: string; table_name: string; size_bytes: number }>>([]);
   const [uploading, setUploading] = useState(false);
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
@@ -348,20 +349,30 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
   const isFileUpload = FILE_UPLOAD.includes(connType);
 
   useEffect(() => {
+    let active = true;
     if (isSyncable || isKnowledge) {
       const endpoint = isKnowledge
         ? `${getApiBase()}/connections/${connId}/knowledge-sync/status`
         : `${getApiBase()}/connections/${connId}/sync-status`;
-      fetch(endpoint).then(r => r.json())
-        .then(d => setStatus(d.last_sync ? `Last sync: ${formatTimestamp(d.last_sync)}` : "Never synced"))
-        .catch(() => setStatus(null));
+      fetch(endpoint).then(r => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      }).then(d => {
+        if (!active) return;
+        if (d.failed_objects?.length) {
+          setStatus(`Sync failed for ${d.failed_objects.join(", ")}. Check read access and retry.`);
+        } else {
+          setStatus(d.last_sync ? `Last sync: ${formatTimestamp(d.last_sync)}` : "Never synced");
+        }
+      }).catch(() => { if (active) setStatus("Sync status unavailable"); });
     }
     if (isFileUpload) {
       fetch(`${getApiBase()}/connections/${connId}/files`).then(r => r.json())
         .then(d => setFiles(d.files ?? []))
         .catch(() => {});
     }
-  }, [connId, connType, isSyncable, isKnowledge, isFileUpload]);
+    return () => { active = false; };
+  }, [connId, connType, isSyncable, isKnowledge, isFileUpload, statusVersion]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -369,8 +380,10 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
       ? `${getApiBase()}/connections/${connId}/knowledge-sync`
       : `${getApiBase()}/connections/${connId}/sync`;
     try {
-      await fetch(endpoint, { method: "POST" });
-      setStatus("Sync triggered — running in background…");
+      const response = await fetch(endpoint, { method: "POST" });
+      if (response.status === 409) setStatus("A sync is already running.");
+      else if (!response.ok) setStatus(`Could not start sync (HTTP ${response.status}).`);
+      else setStatus("Sync started in the background.");
     } catch {
       setStatus("Sync failed");
     }
@@ -415,7 +428,9 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
           <Button variant="secondary" size="xs" onClick={handleSync} disabled={syncing}>
             {syncing ? "Syncing…" : isKnowledge ? "Sync knowledge" : "Sync now"}
           </Button>
-          {status && <span className="aug-fs-xs" style={MUTED}>{status}</span>}
+          {isSyncable && <Button variant="ghost" size="xs" disabled={syncing}
+            onClick={() => setStatusVersion(v => v + 1)}>Refresh status</Button>}
+          {status && <span role="status" className="aug-fs-xs" style={MUTED}>{status}</span>}
         </div>
       )}
       {isFileUpload && (

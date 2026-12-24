@@ -1,7 +1,6 @@
 """Versioned navigation policies. Profiles can narrow presentation, never grant privileges."""
 from __future__ import annotations
 
-import unicodedata
 import uuid
 from typing import Annotated, Literal
 
@@ -28,27 +27,14 @@ BUSINESS = set("home intelligence now inbox discover ontology catalog documents 
 PIN = {"canvas": "canvases", "dashboard": "dashboards", "agent": "agentic-ops"}
 
 
-def _normalized(text: str) -> str:
-    return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
-
-
-# Reserve canonical navigation labels even for destinations omitted from this layout.
-_RESERVED = {_normalized(key): key for key in TOOLS | {"settings"}}
-_RESERVED.update({_normalized(name): key for key, names in {
-    "intelligence": ["Briefing", "Scorecard"], "intel-hub": ["Business profile"],
-    "conversations": ["Answer history", "Agent runs", "Coworker", "Ask", "Chat"],
-    "canvases": ["Data Canvas", "Canvas"], "dashboards": ["Apps", "Dashboard"],
-    "builder": ["SQL Editor", "SQL", "Query builder", "Saved queries"],
-    "schedules": ["Schedules & alerts", "Monitors", "Delivery"],
-    "semantic": ["Semantic Layer", "Metrics"], "declared-actions": ["Actions"],
-    "record": ["Decision log", "Evidence"], "agentic-ops": ["Agent Ops", "Agents", "Automations"],
-    "security": ["Security & Audit"],
-}.items() for name in names})
-
-
 class Section(BaseModel):
     label: str = Field(max_length=80)
     items: list[Name] = Field(max_length=50)
+
+
+def fixed_sections(items):
+    return [Section(label=label, items=selected) for label, group in SECTIONS.items()
+            if (selected := [t for t in group.split() if t in items])]
 
 
 class Pin(BaseModel):
@@ -87,56 +73,46 @@ class Profile(BaseModel):
     def visible(self):
         return self.items() - set(self.hidden)
 
-    def validate_layout(self, personal=False):
+    def validate_layout(self):
         keys = self.items()
         if not keys <= TOOLS or sum(len(s.items) for s in self.sections) != len(keys):
             raise HTTPException(422, "Each tool must be known and appear only once.")
         self.required = list(dict.fromkeys(["home", "inbox", *self.required]))
         if not set(self.required + [self.landing]) <= self.visible():
             raise HTTPException(422, "Include Home, Inbox, the start page and all required tools.")
-        if not set(self.hidden) <= keys or (self.hidden and not personal):
-            raise HTTPException(422, "Hidden shortcuts must belong to your profile.")
+        if self.hidden:
+            raise HTTPException(422, "Individual tools cannot be hidden.")
         if any(PIN[pin.kind] not in keys for pin in self.pins):
             raise HTTPException(422, "Include the tool for each pinned item or remove its pin.")
-        self.labels = {k: v for k, v in self.labels.items() if k in keys}
-        normalized = {_normalized(v) for v in self.labels.values()}
-        if ("" in normalized or len(normalized) != len(self.labels)
-                or any(_RESERVED.get(_normalized(v), k) != k for k, v in self.labels.items())):
-            raise HTTPException(422, "Use distinct shortcut labels that do not name another tool.")
+        self.sections = fixed_sections(keys)
+        self.labels = {}
         self.widgets = list(dict.fromkeys(["needs", *self.widgets]))
 
     def for_reader(self, allowed):
         p = self.model_copy(deep=True)
         p.users, p.groups = [], []
-        for section in p.sections:
-            section.items = [k for k in section.items if k in allowed]
-        p.sections = [s for s in p.sections if s.items]
-        p.required = [k for k in p.required if k in allowed]
-        p.labels = {k: v for k, v in p.labels.items() if k in allowed}
-        p.pins = [pin for pin in p.pins if PIN[pin.kind] in allowed]
-        if p.landing not in allowed:
+        assigned = self.items() & allowed
+        p.sections = fixed_sections(assigned)
+        p.hidden, p.labels = [], {}
+        p.required = [k for k in p.required if k in assigned]
+        p.pins = [pin for pin in p.pins if PIN[pin.kind] in assigned]
+        if p.landing not in assigned:
             p.landing = "home"
         return p
 
-    def customized(self, changes):
-        if self.mode == "locked" or not changes or changes.revision != self.revision:
+    def with_personal_pins(self, changes):
+        # Legacy preferences contain an entire layout. Only pins are personal now.
+        if (self.mode == "locked" or changes.id != self.id or changes.revision != self.revision
+                or changes.items() != self.items()):
             return self
-        if changes.items() != self.items():
-            raise HTTPException(422, "Only shortcuts assigned to this profile may be customized.")
         p = self.model_copy(deep=True)
-        p.hidden, p.sections, p.pins = changes.hidden, changes.sections, changes.pins
-        if self.mode == "personal":
-            p.labels = changes.labels
-        elif [(s.label, set(s.items)) for s in p.sections] != [(s.label, set(s.items)) for s in self.sections]:
-            raise HTTPException(422, "Flexible profiles keep the assigned sections.")
-        p.validate_layout(personal=True)
+        p.pins = changes.pins
+        p.validate_layout()
         return p
 
 
 def template(key, name, items):
-    return Profile(id=key, name=name, required=["home", "inbox"],
-                   sections=[Section(label=label, items=selected) for label, group in SECTIONS.items()
-                             if (selected := [t for t in group.split() if t in items])])
+    return Profile(id=key, name=name, required=["home", "inbox"], sections=fixed_sections(items))
 
 
 TEMPLATES = {p.id: p for p in [

@@ -46,24 +46,23 @@ def _eligible(records, user, memberships, workspace, principal, perms):
         if rank:
             candidates.append((-rank, -p.priority, -int(bool(p.workspace)), p.id))
     if candidates:
-        # Only offer actual assignments. A broad fallback must not undo a narrow assignment.
-        best = min(candidates)
-        if best[0] >= -2:
-            # A lower-priority default is not an alternative assignment.
-            return [best[3]]
-        # A remembered group choice must not override a direct assignment.
-        # Keep alternatives only within the winning assignment tier and priority.
-        return [row[3] for row in sorted(candidates) if row[:3] == best[:3]]
-    initial = "analyst" if not principal else ("admin" if Permission.ADMIN_MANAGE_ORG in perms
-              else "analyst" if Permission.RESOURCE_WRITE in perms else "business")
-    permitted = list(TEMPLATES) if Permission.ADMIN_MANAGE_ORG in perms else (
-        ["business", "analyst", "operator"] if Permission.RESOURCE_WRITE in perms else ["business"])
-    return [key for key in dict.fromkeys([initial, *permitted]) if records[key]["published"]
-            and not records[key]["published"].workspace and not records[key]["published"].users
-            and not records[key]["published"].groups]
+        # Assignment, priority, workspace specificity, then stable profile ID.
+        return min(candidates)[3]
+    if Permission.ADMIN_MANAGE_ORG in perms:
+        starters = ("all", "admin", "analyst", "business")
+    elif not principal or Permission.RESOURCE_WRITE in perms:
+        starters = ("analyst", "business")
+    else:
+        starters = ("business",)
+    for key in starters:
+        profile = records[key]["published"]
+        if (profile and not records[key]["retired"] and not profile.workspace
+                and not profile.users and not profile.groups):
+            return key
+    return None
 
 
-def _resolve(request, workspace, db, choose=""):
+def _resolve(request, workspace, db):
     org, user, principal = _identity(request)
     records = load_profiles(db, org)
     perms = permissions_for(principal)
@@ -71,34 +70,28 @@ def _resolve(request, workspace, db, choose=""):
     if principal and principal.profile_groups:
         # Verified group identifiers match local function groups only, never role names.
         memberships.update(g.id for g in groups.list_groups(org) if g.id in principal.profile_groups)
-    ids = _eligible(records, user, memberships, workspace, principal, perms)
-    if not ids:
+    key = _eligible(records, user, memberships, workspace, principal, perms)
+    if key is None:
+        key = "safe"
         # Even a misconfigured tenant retains Home, Inbox and Settings for recovery.
-        ids = ["safe"]
         from pramanyx.rbac.profiles import template
-        records["safe"] = {"published": template("safe", "Home", {"home", "inbox"})}
-    pref = {r["pid"]: r["config"] for r in db.execute(
-        "SELECT pid,config FROM navigation_preferences WHERE org=? AND workspace=? AND actor=?",
-        (org, workspace, user)).fetchall()}
-    if choose and choose not in ids:
-        raise HTTPException(403, "This profile is not assigned to you.")
-    key = choose or (pref.get("") if pref.get("") in ids else ids[0])
+        records[key] = {"published": template(key, "Home", {"home", "inbox"})}
     allowed = TOOLS if Permission.ADMIN_MANAGE_ORG in perms else TOOLS - ADMIN
     if Permission.RESOURCE_READ not in perms:
         allowed = {"home", "inbox"}
     base = records[key]["published"].for_reader(allowed)
-    profile = base
-    if key in pref:
-        personal = Profile.model_validate_json(pref[key])
-        if personal.items() == base.items():
-            profile = base.customized(personal)
-    return dict(base=base, profile=profile, choices=[{"id": k, "name": records[k]["published"].name} for k in ids],
+    # Ignore the old profile picker (pid='') and read only the assigned profile's pins.
+    row = db.execute(
+        "SELECT config FROM navigation_preferences WHERE org=? AND workspace=? AND actor=? AND pid=?",
+        (org, workspace, user, key)).fetchone()
+    profile = base.with_personal_pins(Profile.model_validate_json(row["config"])) if row else base
+    return dict(base=base, profile=profile, choices=[{"id": key, "name": base.name}],
                 canManage=Permission.ADMIN_MANAGE_PROFILES in perms,
                 canDeclareDomains=Permission.ADMIN_MANAGE_ORG in perms,
                 canAnalyze=Permission.ANALYSIS_RUN in perms,
                 canWrite=Permission.RESOURCE_WRITE in perms,
                 canConnect=Permission.CONNECTION_CREATE in perms,
-                actor=user, org=org, workspace=workspace, selected=bool(pref.get("")), signedIn=bool(principal))
+                actor=user, org=org, workspace=workspace, selected=True, signedIn=bool(principal))
 
 
 def allowed_tools(request: Request, workspace: str = "") -> set[str]:
@@ -132,7 +125,7 @@ def preferences(body: Preference, request: Request):
     org, user, _ = _identity(request)
     workspace = _workspace(body.workspace)
     with closing(database()) as db:
-        state = _resolve(request, workspace, db, body.key if body.action == "choose" else "")
+        state = _resolve(request, workspace, db)
         base = state["base"]
         if body.action == "visit":
             if body.key != base.id or body.tool not in state["profile"].visible():
@@ -140,15 +133,21 @@ def preferences(body: Preference, request: Request):
             db.execute("""INSERT INTO navigation_usage(org,workspace,pid,tool,visits) VALUES(?,?,?,?,1)
                         ON CONFLICT(org,workspace,pid,tool) DO UPDATE SET visits=navigation_usage.visits+1""",
                        (org, workspace, base.id, body.tool))
+        elif body.action == "choose":
+            # Older clients may acknowledge the active profile but cannot switch it.
+            if body.key != base.id:
+                raise HTTPException(403, "Navigation is assigned automatically.")
         else:
-            key, config = "", base.id
-            if body.action != "choose":
-                if base.mode == "locked" or not body.value or body.value.id != base.id:
-                    raise HTTPException(403, "Profile unavailable for customization.")
-                if base.revision != body.value.revision:
-                    raise HTTPException(409, "Your profile changed. Reload before saving.")
-                key = base.id
-                config = (base if body.action == "reset" else base.customized(body.value)).model_dump_json()
+            if base.mode == "locked" or not body.value or body.value.id != base.id:
+                raise HTTPException(403, "Profile unavailable for pin changes.")
+            if base.revision != body.value.revision:
+                raise HTTPException(409, "Your profile changed. Reload before saving.")
+            if body.action == "customize" and (
+                body.value.sections != base.sections or body.value.hidden or body.value.labels
+            ):
+                raise HTTPException(422, "Only Home pins can be customized.")
+            key = base.id
+            config = (base if body.action == "reset" else base.with_personal_pins(body.value)).model_dump_json()
             db.execute("""INSERT INTO navigation_preferences(org,workspace,actor,pid,config) VALUES(?,?,?,?,?)
                         ON CONFLICT(org,workspace,actor,pid) DO UPDATE SET config=excluded.config""",
                        (org, workspace, user, key, config))
@@ -232,7 +231,7 @@ def manage(body: Manage, request: Request):
                 if not (value.groups or value.users or value.is_default or value.id in TEMPLATES):
                     warnings.append("No audience assigned.")
                 if previous:
-                    warnings.append("Personal layouts reset when this version goes live.")
+                    warnings.append("Personal pins reset when this version goes live.")
                 impact = dict(count=len(affected), added=sorted(value.items() - old),
                               removed=sorted(old - value.items()), warnings=warnings)
             else:

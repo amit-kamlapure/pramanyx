@@ -1628,17 +1628,16 @@ function DashboardScenarioCompare({ element }: ComponentRenderProps<{
   const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
   const { args } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked, n => wire.values?.[n]?.kind) : { args: null };
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
-  const inputs: ScenarioInput[] = (p.inputs ?? []).map(n => {
+  const inputs = useMemo<ScenarioInput[]>(() => (p.inputs ?? []).map(n => {
     const v = wire.values?.[n];
     const slider = v?.from?.by === "reader" ? (v.from as { slider?: { unit?: "percent" | "number" } | null }).slider : null;
     return { name: n, label: v?.label ?? n, unit: slider?.unit ?? "number" };
-  });
+  }), [p.inputs, wire.values]);
   const table = useMemo(() => {
     if (!answer || !vp) return null;
     const t = scenarioTable(answer, vp.shown, scenarios, p.compare, inputs, n => heldNow(valueOf(n)), currentDataCurrency()?.code ?? "");
     return { ...answer, columns: t.columns, rows: t.rows, units: t.units, said: [], unfollowed: [], byColumn: null };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again when what it reads changes
-  }, [answer, vp, scenarios, p.compare, JSON.stringify(inputs), valueOf]);
+  }, [answer, vp, scenarios, p.compare, inputs, valueOf]);
   const shown: QueryShown = { as: "table", summed: false, x: "", bucket: "", series: [], split: "", top: 5, segments: "stacked",
     running: false, labels: false, columns: [], sort: "", descending: false, label: "" };
   return (
@@ -1706,11 +1705,12 @@ function DashboardMetricsLedger({ element }: ComponentRenderProps<{
   );
 }
 
-function DashboardAddRow({ element }: ComponentRenderProps<{ sheet: string; size?: Size | null }>) {
+function DashboardAddRow({ element }: ComponentRenderProps<{ sheet: string; size?: Size | null; h?: number }>) {
+  const { connectionId } = useDashboard();
   return (
     <Cell type="AddRow" props={element.props as Record<string, unknown>} size={element.props.size ?? "full"} testid="dashboard-add-row"
       extra={{ style: { gridColumn: "1 / -1" } }}>
-      {() => <AddRowPiece sheetId={element.props.sheet} />}
+      {() => <AddRowPiece key={element.props.sheet} sheetId={element.props.sheet} connectionId={connectionId} expanded={(element.props.h ?? 0) >= 6} />}
     </Cell>
   );
 }

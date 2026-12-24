@@ -8,7 +8,7 @@
  * jsdom measures every element as 0×0, so the row virtualizer would mount nothing; it is stubbed to hand back every row.
  * What is asserted is what the grid renders, selects and hands up — never geometry.
  */
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-virtual", () => ({
@@ -81,7 +81,8 @@ const cellOf = (row: number, column: string) =>
 const selectedCells = () => [...document.querySelectorAll('[role="gridcell"][aria-selected="true"]')]
   .map(el => `${el.getAttribute("data-row")}:${el.getAttribute("data-column")}`);
 const rowHead = (n: number) => screen.getByRole("rowheader", { name: `Row ${n}` });
-const flush = () => new Promise(r => setTimeout(r, 0));
+// Flush the clipboard promise and its React status update before checking either.
+const flush = () => act(async () => { await Promise.resolve(); });
 
 describe("a Number column's format", () => {
   it("offers the seven in its one menu, each with its example as the menu shows it, the current one ticked", () => {

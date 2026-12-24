@@ -19,12 +19,26 @@ from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
 from pramanyx.util.time import now_iso_z
 
 
+class RevisionConflict(HTTPException):
+    def __init__(self):
+        super().__init__(409, "Review changed. Refresh before continuing.")
+
+
 @contextmanager
 def journal():
     with runner.store() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS fabric_events (
             owner TEXT NOT NULL, object_id TEXT NOT NULL, revision INTEGER NOT NULL,
             event TEXT NOT NULL, PRIMARY KEY(owner, object_id, revision))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS fabric_refresh (
+            owner TEXT NOT NULL, object_id TEXT NOT NULL, token TEXT NOT NULL,
+            generation INTEGER NOT NULL, config TEXT NOT NULL, due DOUBLE PRECISION,
+            tries INTEGER NOT NULL DEFAULT 0, checked TEXT, succeeded TEXT,
+            repeats INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(owner, object_id, token))""")
+        db.execute("CREATE INDEX IF NOT EXISTS fabric_due ON fabric_refresh(due)")
+        db.execute("""CREATE TABLE IF NOT EXISTS fabric_mirror_checks (
+            scope TEXT PRIMARY KEY, stamp TEXT NOT NULL)""")
         db.commit()
         yield db
 
@@ -52,17 +66,31 @@ def history(owner, object_id):
 
 
 def append(owner, object_id, events, event, actor):
+    with journal() as db:
+        return insert(db, owner, object_id, events, event, actor)
+
+
+def insert(db, owner, object_id, events, event, actor):
+    """Commit the receipt and any change to its background grant together."""
     revision = len(events) + 1
     event = dict(event, revision=revision, received=now_iso_z(), actor=actor)
     react(events, event)
-    with journal() as db:
-        cursor = db.execute(
-            """INSERT INTO fabric_events(owner,object_id,revision,event)
-            VALUES(?,?,?,?) ON CONFLICT(owner,object_id,revision) DO NOTHING""",
-            (owner, object_id, revision, encrypt_secret(json.dumps(event))),
-        )
-        if cursor.rowcount != 1:
-            raise HTTPException(409, "Review changed. Refresh before continuing.")
+    if event["kind"] == "Withdrawn":
+        db.execute("""UPDATE fabric_refresh SET due=NULL, config=''
+                      WHERE owner=? AND object_id=?""", (owner, object_id))
+    elif event["kind"] == "Held" or event.get("remapped"):
+        # The grant is for one reviewed mapping. Never follow a remap silently.
+        db.execute("""UPDATE fabric_refresh SET due=NULL, config='', error=?
+                      WHERE owner=? AND object_id=? AND token=? AND due IS NOT NULL""",
+                   ("Mapping held or changed. Check the field before restarting.",
+                    owner, object_id, event["token"]))
+    cursor = db.execute(
+        """INSERT INTO fabric_events(owner,object_id,revision,event)
+        VALUES(?,?,?,?) ON CONFLICT(owner,object_id,revision) DO NOTHING""",
+        (owner, object_id, revision, encrypt_secret(json.dumps(event))),
+    )
+    if cursor.rowcount != 1:
+        raise RevisionConflict()
     return [*events, event]
 
 
@@ -142,6 +170,8 @@ def project(events, clock=None):
     agents, objections = {}, []
     for event in events:
         kind = event["kind"]
+        if kind in ("Refresh started", "Refresh stopped"):
+            continue
         if kind == "Assigned":
             agents[event["field"]] = event
             continue
@@ -169,7 +199,7 @@ def project(events, clock=None):
                 ):
                     approval = rejection = None
                     revision = event["revision"]
-                facts[event["token"]] = dict(previous, verified=event["received"])
+                facts[event["token"]] = dict(previous, verified=event.get("verified", event["received"]))
             continue
         if kind == "Approved":
             approval = event["revision"]

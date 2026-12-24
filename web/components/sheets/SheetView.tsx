@@ -26,6 +26,7 @@ import { SheetRecordPanel } from "@/components/sheets/SheetRecord";
 import { SheetOntologyButton } from "@/components/sheets/SheetOntology";
 import { SharePop } from "@/components/sheets/SheetSharing";
 import { useCloseOutside } from "@/components/sheets/useCloseOutside";
+import { watchSheet } from "@/lib/sheetEvents";
 import { useRowBlocks } from "@/components/sheets/useRowBlocks";
 import { withColumnFilter } from "@/lib/sheetFilters";
 import { Button } from "@/components/ui/button";
@@ -198,6 +199,7 @@ export function SheetView({ sheetId, onBack, onOpen, asReference = false }: {
   const rowsQuery: RowsQuery | null = useMemo(() => (sheet && query && flat
     ? { filter: query.filter, sort: query.sort, search: query.search } : null), [sheet, query, flat]);
   const rows = useRowBlocks(sheetId, rowsQuery, tick);
+  useEffect(() => watchSheet(sheetId, () => setTick(t => t + 1)), [sheetId]);
 
   /** After any change: the definition and the rows again, and what undo would take back. */
   const changed = useCallback(async (words?: string, offer: "undo" | "redo" = "undo") => {

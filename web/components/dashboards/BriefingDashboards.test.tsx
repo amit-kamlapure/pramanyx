@@ -217,6 +217,9 @@ describe("a person's dashboards", () => {
     await openBuilder();
     expect(screen.queryByTestId("composer-stub")).toBeNull();
     await chartDoor("card");
+    const pinned = await screen.findByRole("region", { name: "Pinned cards" });
+    expect(within(pinned).getByText(/Pinned for everyone/)).toBeInTheDocument();
+    fireEvent.click(within(pinned).getByRole("button", { name: "Create a new card" }));
     await waitFor(() => expect(composer.onCreated).not.toBeNull());
     api.getDashboard.mockResolvedValue({ ...READ, cards: [...READ.cards, card("fresh0001", "Just pinned", false)] });
     composer.onCreated!();
@@ -583,7 +586,7 @@ describe("the dashboards home, where Dashboards opens (the user, 2026-11-18)", (
     api.listDashboards.mockResolvedValue({ ...LIST, cockpits: [] });
     show();
     await waitFor(() => expect(homeRows()).toEqual(["Metrics"]));
-    expect(screen.getByText(/You have no dashboards yet.*the set of cards you keep watching for one area/)).toBeInTheDocument();
+    expect(screen.getByText(/You have no dashboards yet.*Start with pinned cards or create a private dashboard for a business area/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New dashboard|Start “My dashboard”/ })).toBeInTheDocument();
   });
 });
@@ -1041,7 +1044,7 @@ describe("an App publishes one version (Arc ED, ED-4)", () => {
 
   it("says when its pieces were read, with a door to read them again; published, opens the version its readers read and back (2026-12-03)", async () => {
     api.getDashboard.mockResolvedValue(withNewest({ ...version(3), spec: SPEC, published_to: [sales], state: "draft", published_version: 2 }));
-    api.getSharedDashboard.mockResolvedValue({ ...READ, published_by: "user:local", published_to: [sales] });
+    api.getSharedDashboard.mockResolvedValue({ ...READ, cockpit: { ...READ.cockpit, version: 2 }, published_by: "user:local", published_to: [sales] });
     const { PageChromeProvider, PageHeader } = await import("@/components/shell/PageChrome");
     render(
       <PageChromeProvider pageKey="dashboards">

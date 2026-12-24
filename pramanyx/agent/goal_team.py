@@ -6,7 +6,7 @@ import math
 import re
 from decimal import Decimal
 from typing import Literal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, create_model
 
 from . import team_metrics, team_inference
 
@@ -61,6 +61,20 @@ No time periods, grouping, forecasting, causes, joins, exports, writes or other 
 Never silently drop part of a question."""
 
 
+def reading_schema(catalog, stage):
+    """Constrain generation to this request's approved IDs. Still validate each decision."""
+    ids = tuple(dict.fromkeys(m["id"] for m in catalog))
+    # Keep large catalogs within structured output limits. Do not silently truncate.
+    if not ids or len(ids) > 200 or sum(map(len, ids)) > 7000:
+        return stage
+    allowed = ids if stage is Plan else ids + ("",)
+    reading = create_model("Reading", __base__=Reading, metric_id=(Literal[allowed], ...))
+    if stage is not Plan:
+        return create_model(stage.__name__, __base__=stage, reading=(reading, ...))
+    assignment = create_model("Assignment", __base__=Assignment, reading=(reading, ...))
+    return create_model("Plan", __base__=Plan, tasks=(list[assignment], ...))
+
+
 def propose(goal, catalog, model, limit):
     result, usage = team_inference.ask(
         BOUNDARY
@@ -71,11 +85,13 @@ Use reconcile when checking whether two complementary groups add up to a total. 
 tasks as total, first group, complementary group, all using the same additive metric. Use
 compare for two readings of one metric or independent for different metrics. Give each
 a different short descriptive role and a concise standalone brief with the exact metric and
-restriction. Never include data values other than requested cutoffs. If impossible or
+restriction. Assign only the single reading to each analyst. Keep comparisons, matching
+and reconciliation out of individual briefs and roles. The reviewer handles those centrally.
+Never include data values other than requested cutoffs. If impossible or
 unclear use clarify with no tasks and one specific question that names the missing input or
 limitation. Do not create extra metrics or work to reach two tasks.""",
         {"max_tasks": limit, "goal": goal, "catalog": public_catalog(catalog)},
-        Plan,
+        reading_schema(catalog, Plan),
         model,
     )
     if result.mode == "clarify":
@@ -139,19 +155,22 @@ def public_catalog(catalog):
 
 
 def measure(run, task, catalog, still_running):
-    # Each specialist independently derives the tool arguments from its brief.
+    # Each analyst independently derives the tool arguments from its brief.
     # Only a request matching the reviewed plan can reach the warehouse.
     answer, usage = team_inference.ask(
         BOUNDARY
         + READ
         + """
 You are the named specialist. Translate only your own assignment into a single reading.
+When the brief mentions checking agreement with another reading, the team reviewer
+owns that comparison. Return your own reading only. A request to compare the result
+afterwards is not a filter. Never infer or omit a restriction on your own reading.
 Do not answer another specialist's question. If ambiguous set verdict clarify, explain
 your concern briefly and leave the reading empty (value zero). Otherwise use read.""",
         dict(
             role=task["role"], assignment=task["brief"], catalog=public_catalog(catalog)
         ),
-        Specialist,
+        reading_schema(catalog, Specialist),
         run["model"],
     )
     if answer.verdict != "read" or answer.reading.model_dump() != task["reading"]:

@@ -12,7 +12,9 @@ import type { CatalogTree } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
+const mirrorNames = { hubspot: "HubSpot", stripe: "Stripe", frappe: "Frappe" };
 type Source = {
+  provider?: keyof typeof mirrorNames;
   record: string;
   table: string;
   key?: string;
@@ -38,6 +40,9 @@ type Wake = {
   reason: string;
 };
 type Receipt = {
+  mirror_minutes?: number;
+  verified?: string;
+  automatic?: boolean;
   wakes?: Wake[];
   disproof?: string;
   citation?: number;
@@ -72,7 +77,19 @@ type Contract = {
   valid_hours: number;
 };
 type Index = { items: Item[]; withheld: boolean; contract?: Contract };
+type BackgroundStatus = {
+  mirror_minutes?: number;
+  enabled: boolean;
+  due: number | null;
+  attempts: number;
+  checked: string | null;
+  succeeded: string | null;
+  repeats: number;
+  error: string;
+};
 type Review = Item & {
+  background?: Record<string, BackgroundStatus>;
+  scheduler_available?: boolean;
   agents: Record<string, { name: string; expected: string; revision: number }>;
   dissent: Objection[];
   revision: number;
@@ -177,6 +194,9 @@ function Mapping({
   const [error, setError] = useState("");
   const [remap, setRemap] = useState(false);
   const { conn_id, table } = values;
+  const engine = catalogs.find((c) => c.conn_id === conn_id)?.conn_type ?? "";
+  const mirror = Object.hasOwn(mirrorNames, engine);
+  const frappe = engine === "frappe";
   const tables =
     catalogs
       .find((c) => c.conn_id === conn_id)
@@ -222,7 +242,10 @@ function Mapping({
           : [
               contract.read,
               contract.map,
-              "Listen every " + contract.listen_seconds + "s while open",
+              mirror
+                ? "Reads the local mirror. Background sync updates the entire selected collection."
+                : "Listen every " + contract.listen_seconds + "s while open",
+              "Background refresh is optional for each connected field",
               contract.verify + " within " + contract.valid_hours + "h",
               !contract.act && "No write access",
             ]
@@ -239,12 +262,13 @@ function Mapping({
               options={[["", "Choose source"], ...catalogs.map((c) => [c.conn_id, c.name] as [string, string])]}
             />
             <Pick {...bind("table", "Table")} options={[["", "Choose table"], ...choices(tables)]} />
-            <Pick {...bind("key", "Record key")} options={[["", "Choose key"], ...choices(cols)]} />
+            {frappe ? <span>Record key · name</span> :
+              <Pick {...bind("key", "Record key")} options={[["", "Choose key"], ...choices(cols)]} />}
           </>
         )}
-        <Text {...bind("external_id", "Record ID")} />
+        <Text {...bind("external_id", "Record ID", frappe ? "Exact Frappe document name" : undefined)} />
         {!reported && (
-          <Pick {...bind("column", "Source field")} options={[["", "Choose field"], ...choices(cols)]} />
+          <Pick {...bind("column", "Source field")} options={[["", "Choose field"], ...choices(cols.filter(c => !frappe || c !== "name"))]} />
         )}
         <Text {...bind("field", "Business field", "e.g. Payment status")} />
         {reported && (
@@ -257,16 +281,17 @@ function Mapping({
         )}
       </div>
       {error && <div role="alert">{error}</div>}
+      {frappe && cols.length > 0 && !cols.includes("name") && <div role="alert">The document name is unavailable. Check sync and access.</div>}
       <div className={row}>
         <Button
           onClick={() =>
-            send(reported ? "report" : "observe", { ...values, effective: values.effective || null, remap })
+            send(reported ? "report" : "observe", { ...values, ...(frappe && { key: "name" }), effective: values.effective || null, remap })
           }
           disabled={
             !!error ||
             !values.field ||
             !values.external_id ||
-            !(reported ? values.value && values.name && values.event_id : values.key && values.column)
+            !(reported ? values.value && values.name && values.event_id : (frappe ? cols.includes("name") : values.key) && values.column)
           }
         >
           {reported ? "Record event" : "Grant read and verify"}
@@ -311,18 +336,72 @@ function Rules({ item, send }: { item: Review; send: Send }) {
   );
 }
 
+function BackgroundRefresh({
+  status, online, held, seconds, toggle, source, canConnect,
+}: {
+  status?: BackgroundStatus;
+  online: boolean;
+  held: boolean;
+  seconds: number;
+  source: Source;
+  canConnect: boolean;
+  toggle: (enable: boolean, minutes?: number) => void;
+}) {
+  const active = !!status?.enabled;
+  const [minutes, setMinutes] = useState("15");
+  const mirror = source.provider && mirrorNames[source.provider];
+  return (
+    <div className={row + " w-full justify-between"}>
+      <div className={muted} role="status">
+        {active ? "Background refresh on" : "Background refresh off"}
+        {mirror ? (
+          <div>
+            Syncs all records in the shared {mirror} {source.table.split(".").at(-1)} mirror
+            {active && " every " + status?.mirror_minutes + " minutes"}, even with this tab closed.
+            {!canConnect && !active && " Requires connection management permission."}
+          </div>
+        ) : " · Every " + seconds + "s, even after closing this tab"}
+        {!online && (active ? " · Scheduler offline, resumes when online" : " · Scheduler offline")}
+        {status?.checked && " · Last check " + formatDateTime(status.checked)}
+        {status?.succeeded && " · Last verified " + formatDateTime(status.succeeded)}
+        {!!status?.repeats && " · Unchanged checks " + status.repeats}
+        {status?.error && (
+          <div>
+            {status.error} {status.attempts > 0 && "Attempt " + status.attempts + ". "}
+            Last accepted value retained.
+          </div>
+        )}
+        {online && active && status?.due && " · Next due " + formatDateTime(new Date(status.due * 1000).toISOString())}
+      </div>
+      {mirror && !active && canConnect && (
+        <Pick name="Provider sync interval" value={minutes} set={setMinutes}
+          options={[["5", "5 minutes"], ["15", "15 minutes"], ["60", "60 minutes"]]} />
+      )}
+      <Button
+        variant="secondary"
+        disabled={!active && (!online || held || (!!mirror && !canConnect))}
+        onClick={() => toggle(!active, mirror && !active ? Number(minutes) : undefined)}
+      >
+        {active ? "Stop background refresh" : mirror ? "Start " + mirror + " sync" : "Start background refresh"}
+      </Button>
+    </div>
+  );
+}
+
 export function Fabric({
   tree,
   close,
   inspect = false,
+  manageMirror = false,
   initialId = "",
 }: {
   tree: CatalogTree | null;
   close: () => void;
   inspect?: boolean;
+  manageMirror?: boolean;
   initialId?: string;
 }) {
-  const { canWrite } = useExperience();
+  const { canWrite, canConnect } = useExperience();
   const readOnly = inspect || !canWrite;
   const inShell = useInShell();
   usePageChrome(inspect ? {} : { title: "Business Fabric" });
@@ -409,7 +488,10 @@ export function Fabric({
     };
   }, [fetchReview, initialId]);
   async function send(op: string, args: Record<string, unknown> = {}) {
-    if (busy || past || readOnly) return;
+    const mirrorAction = manageMirror && canWrite && item?.id === initialId &&
+      ["refresh", "start_refresh", "stop_refresh"].includes(op) &&
+      item.facts.some(f => f.token === args.record && f.source?.provider);
+    if (busy || past || (readOnly && !mirrorAction)) return;
     setBusy(true);
     setError("");
     try {
@@ -459,13 +541,35 @@ export function Fabric({
     if (token === listen && !busy && !readOnly && !past)
       void send("refresh", { record: token, conn_id: connection });
   });
+  const listeningConnection = item?.background?.[listen]?.enabled
+    ? undefined
+    : item?.facts.find((e) => e.token === listen)?.source?.conn_id;
   useEffect(() => {
-    if (!listen || busy || readOnly || !item || past || !index.contract) return;
-    const conn_id = item.facts.find((e) => e.token === listen)?.source?.conn_id;
-    if (!conn_id) return;
-    const timer = setTimeout(() => verify(listen, conn_id), index.contract.listen_seconds * 1000);
+    if (!listen || busy || readOnly || !listeningConnection || past || !index.contract) return;
+    const timer = setTimeout(() => verify(listen, listeningConnection), index.contract.listen_seconds * 1000);
     return () => clearTimeout(timer);
-  }, [listen, busy, readOnly, item, past, index.contract]);
+  }, [listen, busy, readOnly, listeningConnection, past, index.contract]);
+  // Only fetch saved receipts here. The scheduler owns the source read.
+  useEffect(() => {
+    if (busy || past || mode || !item || !Object.values(item.background ?? {}).some((s) => s.enabled)) return;
+    let current = true;
+    const n = serial.current;
+    const timer = setTimeout(async () => {
+      try {
+        const updated = await request<Review>("/reviews/" + item.id);
+        if (current && n === serial.current) setItem(updated);
+      } catch (e) {
+        if (!current || n !== serial.current) return;
+        setItem(undefined);
+        setIndex({ items: [], withheld: true });
+        setError((e as Error).message);
+      }
+    }, 10000);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [busy, item, mode, past]);
   const toggle = (next: string) => {
     reset();
     setMode(next === mode ? "" : next);
@@ -650,7 +754,7 @@ export function Fabric({
               {mode === "dissent" && <Challenge item={item} send={send} />}
               {mode === "withdraw" && (
                 <section className={row}>
-                  Permanently close this review and its history. Encrypted receipts are retained.
+                  Stop background refresh and permanently close this review and its history. Encrypted receipts are retained.
                   <Button variant="secondary" onClick={reset}>
                     Cancel
                   </Button>
@@ -795,24 +899,38 @@ export function Fabric({
                             {e.field} · {e.value}{" "}
                             <span className={muted}>
                               {e.source?.conn_id ? "from " + e.source.measure + " · " : ""}#{e.revision}
+                              {e.verified && e.source?.provider && " · Mirror synced " + formatDateTime(e.verified)}
                             </span>
                           </span>
-                          {!readOnly && !past && e.source?.conn_id && (
+                          {(!readOnly || (manageMirror && canWrite && item.id === initialId && e.source?.provider)) && !past && e.source?.conn_id && (
                             <>
                               <Button
                                 variant="link"
                                 onClick={() => send("refresh", { record: e.token, conn_id: e.source?.conn_id })}
                               >
-                                Verify again
+                                {e.source.provider ? "Read saved mirror" : "Verify again"}
                               </Button>
-                              <Button
-                                variant="secondary"
-                                onClick={() => setListen(listen === e.token ? "" : e.token)}
-                              >
-                                {listen === e.token
-                                  ? "Stop listening · " + index.contract?.listen_seconds + "s"
-                                  : "Listen"}
-                              </Button>
+                              {!e.source.provider && !item.background?.[e.token]?.enabled && (
+                                <Button
+                                  variant="secondary"
+                                  onClick={() => setListen(listen === e.token ? "" : e.token)}
+                                >
+                                  {listen === e.token
+                                    ? "Stop listening · " + index.contract?.listen_seconds + "s"
+                                    : "Listen"}
+                                </Button>
+                              )}
+                              <BackgroundRefresh
+                                source={e.source}
+                                canConnect={canConnect}
+                                status={item.background?.[e.token]}
+                                online={!!item.scheduler_available}
+                                held={item.held.some((h) => h.token === e.token)}
+                                seconds={index.contract?.listen_seconds ?? 30}
+                                toggle={(enable, mirror_minutes) =>
+                                  send(enable ? "start_refresh" : "stop_refresh", { record: e.token, mirror_minutes })
+                                }
+                              />
                             </>
                           )}
                         </div>
@@ -846,6 +964,9 @@ export function Fabric({
                         {e.field && e.source ? " · " + e.field + " " + e.value : ""} {e.issue || e.reason}
                       </div>
                       <div className={muted}>
+                        {e.mirror_minutes && "Provider sync every " + e.mirror_minutes + " minutes · "}
+                        {e.verified && "Mirror synced " + formatDateTime(e.verified) + " · "}
+                        {e.automatic && "Background refresh · "}
                         {e.event_id && e.event_id + " · "}
                         {e.schema && e.schema + " · "}
                         {e.effective && "Effective " + formatDateTime(e.effective) + " · "}Received{" "}
@@ -862,7 +983,7 @@ export function Fabric({
   );
 }
 
-export function ReviewDialog({ close, initialId }: { close: () => void; initialId?: string }) {
+export function ReviewDialog({ close, initialId, manageMirror }: { close: () => void; initialId?: string; manageMirror?: boolean }) {
   return (
     <Dialog
       open
@@ -874,7 +995,7 @@ export function ReviewDialog({ close, initialId }: { close: () => void; initialI
         <DialogTitle>Review evidence</DialogTitle>
         <DialogDescription>These private records are separate from the answer’s sources. They stay out of the conversation.</DialogDescription>
         <div style={{ maxHeight: "70vh", overflow: "auto" }}>
-          <Fabric inspect initialId={initialId} tree={null} close={close} />
+          <Fabric inspect manageMirror={manageMirror} initialId={initialId} tree={null} close={close} />
         </div>
       </DialogContent>
     </Dialog>

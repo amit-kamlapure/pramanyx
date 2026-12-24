@@ -2542,7 +2542,7 @@ class _Compiler:
             return False
         return True
 
-    def build(self) -> CompiledObjectQuery:
+    def build(self, *, include_first_ties: bool = False) -> CompiledObjectQuery:
         q = self.q
         anchor = self.entity(q.object_type)
         scope = _Scope(entity=anchor, alias="t0")
@@ -2660,10 +2660,24 @@ class _Compiler:
         if grouped:
             sql += " GROUP BY " + ", ".join(str(i + 1) for i in range(grouped))
         order = self.order(names, grouped)
+        # Rank the aggregate alone. The ordinary secondary keys are for stable display
+        # and would otherwise turn joint leaders into a single alphabetical winner.
+        leader = next((m for m in measure_names if m.casefold() == q.order_by.strip().casefold()), None)
+        ranked = include_first_ties and q.limit == 1 and grouped and leader and not self.far
+        if ranked:
+            direction = "DESC" if q.descending else "ASC"
+            projection = ", ".join(quote_ident(n) for n in names)
+            rank = "_result_rank"
+            while rank in {n.lower() for n in names}:
+                rank += "_"
+            sql = (f"SELECT {projection} FROM (SELECT grouped_rows.*, "
+                   f"RANK() OVER (ORDER BY {quote_ident(leader)} {direction} NULLS LAST) AS {rank} "
+                   f"FROM ({sql}) AS grouped_rows) AS ranked_rows WHERE {rank} = 1")
+            self.plan.append("include joint leaders")
         if order:
             sql += f" ORDER BY {order}"
         if q.limit is not None:
-            sql += f" LIMIT {int(q.limit)}"
+            sql += f" LIMIT {_MAX_LIMIT if ranked else int(q.limit)}"
         cross = self.split_far(sql) if self.far else None
         return CompiledObjectQuery(sql=self.render(sql) if cross is None else self.display_far(sql), dialect=self.dialect,
                                    object_type=anchor.api_name,
@@ -2738,7 +2752,8 @@ class _Compiler:
 
 def compile_object_query(query: ObjectQuery | dict, graph: Optional[OntologyGraph], *, dialect: str = "duckdb",
                          fiscal_start_month: Optional[int] = None,
-                         overlay: Optional[list] = None, metrics: Optional[list] = None) -> CompiledObjectQuery:
+                         overlay: Optional[list] = None, metrics: Optional[list] = None,
+                         include_first_ties: bool = False) -> CompiledObjectQuery:
     """Compile an object query over the served graph, or raise `ObjectQueryRefused` with why. ``overlay``
     is the connection's accepted property edits (ON-4): a property they set reads like a column. ``metrics`` are the
     connection's approved metrics keyed to an entity (Arc OC-3, `keyed_metrics_for`): a measure may name one."""
@@ -2753,7 +2768,7 @@ def compile_object_query(query: ObjectQuery | dict, graph: Optional[OntologyGrap
     if query.limit is not None and not 1 <= query.limit <= _MAX_LIMIT:
         raise ObjectQueryRefused(f"limit must be between 1 and {_MAX_LIMIT}")
     fiscal = fiscal_start_month if fiscal_start_month is not None else _org_fiscal_start()
-    return _Compiler(graph, query, (dialect or "duckdb").lower(), fiscal, overlay, metrics).build()
+    return _Compiler(graph, query, (dialect or "duckdb").lower(), fiscal, overlay, metrics).build(include_first_ties=include_first_ties)
 
 
 def compile_object_listing(listing: ObjectListing | dict, graph: Optional[OntologyGraph], *, dialect: str = "duckdb",

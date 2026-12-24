@@ -6571,6 +6571,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/coworker/teams/{connection_id}/teams/{team_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause Team */
+        post: operations["pause_team_coworker_teams__connection_id__teams__team_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/coworker/teams/{connection_id}/teams/{team_id}/remove": {
         parameters: {
             query?: never;
@@ -6671,6 +6688,23 @@ export interface paths {
         put?: never;
         /** Save Team */
         post: operations["save_team_coworker_teams__connection_id___rid__save_team_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/coworker/teams/{connection_id}/{rid}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule Team */
+        post: operations["schedule_team_coworker_teams__connection_id___rid__schedule_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11105,6 +11139,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hooks/integrations/{channel}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Receive */
+        post: operations["receive_hooks_integrations__channel__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hooks/{automation_id}": {
         parameters: {
             query?: never;
@@ -11552,6 +11603,41 @@ export interface paths {
         get: operations["search_my_drive_integrations_drive_files_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integrations/mirrors/{installation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_integrations_mirrors__installation__get"];
+        /** Configure */
+        put: operations["configure_integrations_mirrors__installation__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integrations/mirrors/{installation}/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mcp */
+        post: operations["mcp_integrations_mirrors__installation__mcp_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -20671,6 +20757,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/record/collab/{connection_id}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask */
+        post: operations["ask_record_collab__connection_id__ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/record/corrections": {
         parameters: {
             query?: never;
@@ -21438,6 +21541,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/record/mission-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mission Channels */
+        get: operations["mission_channels_record_mission_channels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/record/missions": {
         parameters: {
             query?: never;
@@ -21538,6 +21658,40 @@ export interface paths {
         put?: never;
         /** Update Mission Discussion */
         post: operations["update_mission_discussion_record_missions__mission_id__discussion_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/missions/{mission_id}/discussion/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mission Updates */
+        get: operations["mission_updates_record_missions__mission_id__discussion_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/missions/{mission_id}/discussion/files/{post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mission Attachment */
+        get: operations["mission_attachment_record_missions__mission_id__discussion_files__post_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -21724,6 +21878,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/record/private-channels/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Private Channels */
+        get: operations["private_channels_record_private_channels__connection_id__get"];
+        put?: never;
+        /** Start Private Channel */
+        post: operations["start_private_channel_record_private_channels__connection_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/private-channels/{connection_id}/{private_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Private Discussion */
+        get: operations["private_discussion_record_private_channels__connection_id___private_id__get"];
+        put?: never;
+        /** Post Private Channel */
+        post: operations["post_private_channel_record_private_channels__connection_id___private_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/private-channels/{connection_id}/{private_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Private Updates */
+        get: operations["private_updates_record_private_channels__connection_id___private_id__changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/private-channels/{connection_id}/{private_id}/files/{post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Private Attachment */
+        get: operations["private_attachment_record_private_channels__connection_id___private_id__files__post_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/record/set-aside": {
         parameters: {
             query?: never;
@@ -21764,6 +21988,58 @@ export interface paths {
          * @description Bring a set-aside item back before its day.
          */
         post: operations["restore_record_item_record_set_aside_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/team-channels/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Team Channels */
+        get: operations["team_channels_record_team_channels__connection_id__get"];
+        put?: never;
+        /** Post Team Channel */
+        post: operations["post_team_channel_record_team_channels__connection_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/team-channels/{connection_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Team Updates */
+        get: operations["team_updates_record_team_channels__connection_id__changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/team-channels/{connection_id}/files/{post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Team Attachment */
+        get: operations["team_attachment_record_team_channels__connection_id__files__post_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -28595,6 +28871,9 @@ export interface components {
         };
         /** MissionPost */
         MissionPost: {
+            /** Active */
+            active?: boolean | null;
+            attachment?: components["schemas"]["SharedFile"] | null;
             /** Audience */
             audience: string;
             /**
@@ -28603,11 +28882,24 @@ export interface components {
              */
             channel: string;
             /**
-             * Kind
-             * @constant
+             * Conversation
+             * @default
              */
-            kind: "message";
-            /** Text */
+            conversation: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "message" | "channel" | "handoff" | "reaction" | "pin";
+            /**
+             * Reply To
+             * @default
+             */
+            reply_to: string;
+            /**
+             * Text
+             * @default
+             */
             text: string;
         };
         /** MissionRequest */
@@ -29657,6 +29949,11 @@ export interface components {
              * Format: password
              */
             password: string;
+        };
+        /** Pause */
+        Pause: {
+            /** Schedule Id */
+            schedule_id: string;
         };
         /** PauseRequest */
         PauseRequest: {
@@ -30902,6 +31199,34 @@ export interface components {
              */
             usage_count: number;
         };
+        /** Question */
+        Question: {
+            /** Audience */
+            audience: string;
+            /**
+             * Channel
+             * @default General
+             */
+            channel: string;
+            /**
+             * Destination
+             * @enum {string}
+             */
+            destination: "team" | "mission" | "private";
+            /**
+             * Reply To
+             * @default
+             */
+            reply_to: string;
+            /** Request Id */
+            request_id: string;
+            /** Subject */
+            subject: string;
+            /** Target */
+            target: string;
+            /** Text */
+            text: string;
+        };
         /**
          * QuestionKeepRequest
          * @description A question kept on a dashboard (PENDING 54): its words, how often it is asked, and the Data Canvas answer it
@@ -31400,46 +31725,6 @@ export interface components {
             /** Varied */
             varied?: string[];
         };
-        /** Schedule */
-        Schedule: {
-            /**
-             * Agent Id
-             * @default
-             */
-            agent_id: string;
-            /**
-             * Allowance
-             * @default 0
-             */
-            allowance: number;
-            /** Baseline */
-            baseline: string;
-            /**
-             * Floor
-             * @default 100
-             */
-            floor: number;
-            /**
-             * Hours
-             * @enum {integer}
-             */
-            hours: 1 | 24 | 168;
-            /**
-             * Next Tick
-             * @default false
-             */
-            next_tick: boolean;
-            /**
-             * Pause On Failure
-             * @default true
-             */
-            pause_on_failure: boolean;
-            /**
-             * Reviewed
-             * @constant
-             */
-            reviewed: true;
-        };
         /** SchedulePreview */
         SchedulePreview: {
             /** Instants */
@@ -31587,6 +31872,13 @@ export interface components {
             action: "shadow";
             /** Threshold */
             threshold: number;
+        };
+        /** SharedFile */
+        SharedFile: {
+            /** Data */
+            data: string;
+            /** Name */
+            name: string;
         };
         /** SharingRequest */
         SharingRequest: {
@@ -31835,6 +32127,16 @@ export interface components {
             by: string;
             /** Why */
             why: string;
+        };
+        /** StartConversation */
+        StartConversation: {
+            /** Members */
+            members: string[];
+            /**
+             * Title
+             * @default
+             */
+            title: string;
         };
         /** StatementIn */
         StatementIn: {
@@ -34868,6 +35170,19 @@ export interface components {
             /** Synonym */
             synonym: string;
         };
+        /** Schedule */
+        pramanyx__agent__department_schedules__Schedule: {
+            /**
+             * Hours
+             * @enum {integer}
+             */
+            hours: 1 | 24 | 168;
+            /**
+             * Reviewed
+             * @constant
+             */
+            reviewed: true;
+        };
         /** Change */
         pramanyx__cloud__releases__Change: {
             /**
@@ -34890,7 +35205,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "generate" | "improve" | "test" | "activate" | "rollback" | "start" | "authorize" | "expire" | "restore" | "review_app" | "release_app" | "rollback_app";
+            action: "generate" | "improve" | "optimize" | "evaluate" | "promote" | "reject" | "test" | "activate" | "rollback" | "start" | "authorize" | "expire" | "restore" | "review_app" | "release_app" | "rollback_app";
             /**
              * Agent Revision
              * @default
@@ -34901,6 +35216,8 @@ export interface components {
              * @default
              */
             author: string;
+            /** Expected */
+            expected?: boolean[];
             /**
              * Goal
              * @default
@@ -35004,6 +35321,46 @@ export interface components {
             min_segment: number;
             /** Purpose */
             purpose: string;
+        };
+        /** Schedule */
+        pramanyx__evals__continuous__Schedule: {
+            /**
+             * Agent Id
+             * @default
+             */
+            agent_id: string;
+            /**
+             * Allowance
+             * @default 0
+             */
+            allowance: number;
+            /** Baseline */
+            baseline: string;
+            /**
+             * Floor
+             * @default 100
+             */
+            floor: number;
+            /**
+             * Hours
+             * @enum {integer}
+             */
+            hours: 1 | 24 | 168;
+            /**
+             * Next Tick
+             * @default false
+             */
+            next_tick: boolean;
+            /**
+             * Pause On Failure
+             * @default true
+             */
+            pause_on_failure: boolean;
+            /**
+             * Reviewed
+             * @constant
+             */
+            reviewed: true;
         };
         /** Trial */
         pramanyx__evals__continuous__Trial: {
@@ -35274,6 +35631,8 @@ export interface components {
              * @default
              */
             key: string;
+            /** Mirror Minutes */
+            mirror_minutes?: (5 | 15 | 60) | null;
             /**
              * Name
              * @default
@@ -35288,7 +35647,7 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "create" | "observe" | "report" | "link" | "authority" | "rule" | "approve" | "reject" | "refresh" | "withdraw" | "assign" | "unassign" | "dissent";
+            op: "create" | "observe" | "report" | "link" | "authority" | "rule" | "approve" | "reject" | "refresh" | "start_refresh" | "stop_refresh" | "withdraw" | "assign" | "unassign" | "dissent";
             /**
              * Reason
              * @default
@@ -47330,6 +47689,42 @@ export interface operations {
             };
         };
     };
+    pause_team_coworker_teams__connection_id__teams__team_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Pause"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_team_coworker_teams__connection_id__teams__team_id__remove_post: {
         parameters: {
             query?: never;
@@ -47509,6 +47904,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SaveTeam"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    schedule_team_coworker_teams__connection_id___rid__schedule_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["pramanyx__agent__department_schedules__Schedule"];
             };
         };
         responses: {
@@ -51445,7 +51876,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Schedule"];
+                "application/json": components["schemas"]["pramanyx__evals__continuous__Schedule"];
             };
         };
         responses: {
@@ -55089,6 +55520,37 @@ export interface operations {
             };
         };
     };
+    receive_hooks_integrations__channel__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     call_webhook_hooks__automation_id__post: {
         parameters: {
             query?: never;
@@ -55707,6 +56169,99 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_integrations_mirrors__installation__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                installation: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_integrations_mirrors__installation__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                installation: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mcp_integrations_mirrors__installation__mcp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                installation: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -71531,6 +72086,41 @@ export interface operations {
             };
         };
     };
+    ask_record_collab__connection_id__ask_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Question"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     record_corrections_record_corrections_get: {
         parameters: {
             query?: {
@@ -72986,6 +73576,38 @@ export interface operations {
             };
         };
     };
+    mission_channels_record_mission_channels_get: {
+        parameters: {
+            query: {
+                connection_id: string;
+                with_activity?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_record_missions_record_missions_get: {
         parameters: {
             query?: {
@@ -73160,7 +73782,9 @@ export interface operations {
     };
     mission_discussion_record_missions__mission_id__discussion_get: {
         parameters: {
-            query?: never;
+            query?: {
+                compact?: boolean;
+            };
             header?: never;
             path: {
                 mission_id: string;
@@ -73203,6 +73827,71 @@ export interface operations {
                 "application/json": components["schemas"]["MissionPost"] | components["schemas"]["MissionStatus"] | components["schemas"]["DecisionLimits"] | components["schemas"]["DecisionUsage"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mission_updates_record_missions__mission_id__discussion_changes_get: {
+        parameters: {
+            query: {
+                cursor: string;
+            };
+            header?: never;
+            path: {
+                mission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mission_attachment_record_missions__mission_id__discussion_files__post_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                post_id: string;
+                mission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -73593,6 +74282,210 @@ export interface operations {
             };
         };
     };
+    private_channels_record_private_channels__connection_id__get: {
+        parameters: {
+            query?: {
+                with_activity?: boolean;
+                agents?: boolean;
+            };
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_private_channel_record_private_channels__connection_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartConversation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    private_discussion_record_private_channels__connection_id___private_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                private_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_private_channel_record_private_channels__connection_id___private_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                private_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MissionPost"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    private_updates_record_private_channels__connection_id___private_id__changes_get: {
+        parameters: {
+            query: {
+                cursor: string;
+            };
+            header?: never;
+            path: {
+                connection_id: string;
+                private_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    private_attachment_record_private_channels__connection_id___private_id__files__post_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                post_id: string;
+                connection_id: string;
+                private_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_record_set_aside_record_set_aside_get: {
         parameters: {
             query?: never;
@@ -73672,6 +74565,137 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    team_channels_record_team_channels__connection_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_team_channel_record_team_channels__connection_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MissionPost"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    team_updates_record_team_channels__connection_id__changes_get: {
+        parameters: {
+            query: {
+                cursor: string;
+            };
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    team_attachment_record_team_channels__connection_id__files__post_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                post_id: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
