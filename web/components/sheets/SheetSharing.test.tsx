@@ -45,7 +45,7 @@ describe("SharePop", () => {
     const onChanged = vi.fn();
     render(<SharePop name="Olist orders" sheetId="s1" me="user:ana" onDone={vi.fn()} onChanged={onChanged} />);
     fireEvent.click(await screen.findByRole("radio", { name: "Only people chosen" }));
-    expect(screen.getByText(/You made it, and can always read and edit it/)).toBeInTheDocument();
+    expect(screen.getByText(/You can always read and edit it as the owner/)).toBeInTheDocument();
     const add = screen.getByRole("combobox", { name: "Add a person or a group" });
     fireEvent.change(add, { target: { value: "cy" } });
     fireEvent.click(screen.getByRole("radio", { name: "Edit" }));
@@ -69,7 +69,7 @@ describe("SharePop", () => {
     const add = await screen.findByRole("combobox", { name: "Add a person or a group" });
     fireEvent.change(add, { target: { value: "ana" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("You made it, and can always read and edit it.");
+    expect(screen.getByRole("alert")).toHaveTextContent("You can always read and edit it as the owner.");
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();     // nothing changed
   });
 
@@ -79,7 +79,7 @@ describe("SharePop", () => {
       shared_with: [{ kind: "person", id: "bo", level: "view", name: "bo" }, { kind: "group", id: "finance", level: "edit", name: "Finance" }],
     });
     render(<SharePop name="Olist orders" sheetId="s1" me="user:bo" onDone={vi.fn()} />);
-    expect(await screen.findByText(/You can read it\. Only ana, who made it, can change who it is shared with\./)).toBeInTheDocument();
+    expect(await screen.findByText(/You can read it\. Only ana, the owner, can change who it is shared with\./)).toBeInTheDocument();
     expect(screen.getByText("can edit")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Add a person or a group" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Only people chosen" })).not.toBeInTheDocument();

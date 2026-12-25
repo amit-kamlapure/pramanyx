@@ -1,0 +1,14 @@
+.paper { container-type: inline-size; color: var(--t1); overflow-wrap: anywhere; margin-bottom: 18px; font-variant-numeric: tabular-nums; }
+.mast { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; border-bottom: 2px solid var(--divide); padding-bottom: 10px; }
+.mast strong { font-size: var(--aug-fs-h2); }
+.mast span:last-child { margin-left: auto; color: var(--t2); }
+.paper p { margin: 8px 0; color: var(--t2); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 24px; margin: 22px 0; }
+.columns h2 { font-weight: 600; margin: 10px 0; line-height: 1.2; text-wrap: balance; }
+.graph { margin: 22px 0 14px; color: var(--t2); }
+.graph svg { max-width: 100%; height: auto; }
+.graph figcaption { margin-top: 8px; }
+.paper .story { display: flex; font-size: var(--aug-fs-chrome); white-space: normal; width: 100%; height: auto; text-align: left; gap: 8px; padding: 12px 4px; border-bottom: 1px solid var(--divide); color: var(--t2); line-height: 1.65; font-weight: 400; }
+.story strong { color: var(--t1); }
+.story span:last-child { white-space: nowrap; color: var(--blue4); }
+.paper summary { color: var(--t2); cursor: pointer; }

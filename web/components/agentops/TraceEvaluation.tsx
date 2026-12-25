@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -225,7 +226,7 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
       {error && <div role="alert" style={{ ...row, color: "var(--red4)" }}>{error}
         <Button size="xs" variant="ghost" onClick={() => { setDraft(undefined); setRefresh(n => n + 1); }}>Refresh</Button>
       </div>}
-      {!view && !error && <span>Loading baselines…</span>}
+      {!view && !error && <Loading inline what="baselines" />}
       {notice && <p role="status" style={{ color: "var(--grn4)" }}>{notice}</p>}
       {view && source && <>
         {draft ? (

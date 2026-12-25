@@ -26,6 +26,7 @@ import { useExperience } from "@/lib/profiles";
 import { getConnections } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { requestTab } from "@/lib/navigate";
+import { OpenInQueryProvider, useOpenInQuery } from "@/lib/openInQuery";
 import { useNarrowScreen } from "@/lib/useNarrowScreen";
 
 const ChatPanel = dynamic(() => import("@/components/ChatPanel").then(m => ({ default: m.ChatPanel })), {
@@ -156,6 +157,7 @@ export function AskPanelHost({ connectionId: shell, canvas = null, hidden = fals
 }) {
   const { scope } = useExperience();
   const pageConnection = useAskConnection(shell);
+  const openQuery = useOpenInQuery();
   const connectionId = canvas ? shell : pageConnection;
   const { open, tabs, active } = useAskPanel();
   const narrow = useNarrowScreen();
@@ -164,6 +166,9 @@ export function AskPanelHost({ connectionId: shell, canvas = null, hidden = fals
   // answer being written is never cut off by hiding the panel or turning to another tab. Never at load: drawn behind a
   // closed panel, each remembered tab read its whole conversation, its people, suggestions, agents and connections and
   // drew its charts on every page the person opened (2026-11-23: three tabs were half of a cold load's 120 reads).
+  const localWork = useRef(new Set<string>());
+  const [expanded, setExpanded] = useState(false);
+  if (expanded && (!open || hidden || !tabs.length)) setExpanded(false);
   const [drawn, setDrawn] = useState<readonly string[]>([]);
   // a conversation nothing has been asked in yet is about the page's connection, and its canvas
   const canvasId = canvas?.id ?? null, canvasName = canvas?.name ?? "";
@@ -185,19 +190,27 @@ export function AskPanelHost({ connectionId: shell, canvas = null, hidden = fals
   const shown = open && !hidden;
   const front = tabs.find(t => t.key === active) ?? tabs[tabs.length - 1];
   if (shown && !drawn.includes(front.key)) setDrawn([...drawn, front.key]);
+  const overlay = narrow || expanded;
+  const expandLabel = expanded ? "Restore Ask panel" : "Open at full size";
   const fullPage = () => {
+    // A second chat client would try to resume the same live turn and
+    // render a phantom interruption. Resize the owning client in place.
+    if (expanded || localWork.current.has(front.key)) {
+      setExpanded(!expanded);
+      return;
+    }
     hideAskPanel();
     requestTab("chat", { conn: front.connectionId, ...(front.session ? { chat: front.session } : {}) });
   };
 
   return (
     <aside aria-label="Ask" data-testid="ask-panel" hidden={!shown}
-      style={{ display: shown ? "flex" : "none", flexDirection: "column", minHeight: 0, position: narrow ? "fixed" : "relative",
+      style={{ display: shown ? "flex" : "none", flexDirection: "column", minHeight: 0, position: overlay ? "fixed" : "relative",
         // Cover both the fixed top bar (70) and navigation (60) at phone/tablet widths.
-        ...(narrow ? { inset: 0, zIndex: 71 } : { width, flexShrink: 0 }),
+        ...(overlay ? { inset: 0, zIndex: 71 } : { width, flexShrink: 0 }),
         // the page | Ask split: the one rule kept, in --divide; its tab strip parts by space (2026-11-20, borders are the exception)
         background: "var(--bg-3)", borderLeft: "1px solid var(--divide)" }}>
-      {!narrow && (
+      {!overlay && (
         <div className="aug-inspector-grip" role="separator" aria-orientation="vertical" aria-label="Resize Ask"
           aria-valuemin={PANEL_MIN_W} aria-valuemax={PANEL_MAX_W} aria-valuenow={width} tabIndex={0} onPointerDown={startDrag}
           onKeyDown={e => {
@@ -206,8 +219,8 @@ export function AskPanelHost({ connectionId: shell, canvas = null, hidden = fals
           }} />
       )}
       <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, padding: "6px 8px 4px", minWidth: 0 }}>
-        <Button variant="ghost" size="icon-xs" aria-label="Open at full size" title="Open at full size" data-testid="ask-panel-full" onClick={fullPage}>
-          <Icon name="expand" size={14} />
+        <Button variant="ghost" size="icon-xs" aria-label={expandLabel} title={expandLabel} data-testid="ask-panel-full" onClick={fullPage}>
+          <Icon name={expanded ? "restore" : "expand"} size={14} />
         </Button>
         <div role="tablist" aria-label="Conversations" style={{ flex: 1, minWidth: 0, display: "flex", gap: 2, overflowX: "auto", scrollbarWidth: "none" }}>
           {tabs.map(t => {
@@ -250,6 +263,11 @@ export function AskPanelHost({ connectionId: shell, canvas = null, hidden = fals
           </Button>
         </div>
       )}
+      {/* The editor must be visible after a handoff. A docked conversation can stay beside it. */}
+      <OpenInQueryProvider value={overlay && openQuery ? request => {
+        openQuery(request);
+        hideAskPanel();
+      } : openQuery}>
       {tabs.map(t => (
         <div key={t.key} role="tabpanel" aria-label={tabName(t)} hidden={t.key !== front.key}
           style={{ flex: 1, minHeight: 0, display: t.key === front.key ? "flex" : "none", flexDirection: "column" }}>
@@ -257,10 +275,15 @@ export function AskPanelHost({ connectionId: shell, canvas = null, hidden = fals
             <ChatPanel connectionId={t.connectionId} canvasId={t.canvasId} beside harness restoreSessionId={t.session}
               differentPageSource={!!t.session && t.connectionId !== connectionId}
               takesQueued={shown && t.key === front.key}
+              onLocalWork={pending => {
+                if (pending) localWork.current.add(t.key);
+                else localWork.current.delete(t.key);
+              }}
               onSession={(session, title) => noteAskSession(t.key, session, title)} onNew={() => newAskTab(t.connectionId)} />
           )}
         </div>
       ))}
+      </OpenInQueryProvider>
     </aside>
   );
 }

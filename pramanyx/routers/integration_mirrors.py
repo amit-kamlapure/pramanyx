@@ -52,7 +52,7 @@ def _binding(request, owner, installation):
 
 
 def _status(channel, data):
-    result = dict(hook_path=_HOOK + channel, webhook=bool(data["secret"]), mcp=bool(data["key_hash"]),
+    result = dict(revision=data.get("generation", ""), hook_path=_HOOK + channel, webhook=bool(data["secret"]), mcp=bool(data["key_hash"]),
                   account=data["account"], origin=data["origin"], latest=store.latest(channel),
                   tool="read_" + data["engine"] + "_" + data["table"].split(".")[1] + "_" + data["column"])
     if data["engine"] == "frappe":
@@ -70,8 +70,17 @@ def status(installation: str, request: Request, owner: str = Depends(reviews.rev
 def _configure(request, owner, installation, body):
     channel, data, _ = _binding(request, owner, installation)
     previous = data.copy() if "generation" in data else None
+    # Check the snapshot the administrator actually reviewed, then CAS again on save.
+    if isinstance(body, dict) and "revision" in body:
+        body = body.copy()
+        if body.pop("revision") != data.get("generation", ""):
+            raise HTTPException(409, "Channel settings changed. Reload before retrying.")
     token = None
-    if body == {"action": "enable_mcp"}:
+    if body == {"action": "enable_mcp"} and data["key_hash"]:
+        raise HTTPException(409, "MCP is already enabled. Reload to rotate its key.")
+    if body == {"action": "rotate_mcp"} and (not data["key_hash"] or not previous):
+        raise HTTPException(409, "Enable MCP first.")
+    if body == {"action": "enable_mcp"} or body == {"action": "rotate_mcp"}:
         token = secrets.token_urlsafe(32)
         data["key_hash"] = hashlib.sha256(token.encode()).hexdigest()
     elif body == {"action": "disable_mcp"}:
@@ -97,7 +106,7 @@ def _configure(request, owner, installation, body):
     else:
         raise HTTPException(422, "Unknown settings.")
     data.pop("generation", None)
-    store.save(channel, data, previous)
+    data["generation"] = store.save(channel, data, previous)
     result = _status(channel, data)
     if token:
         result["key_once"] = token
@@ -105,7 +114,8 @@ def _configure(request, owner, installation, body):
 
 
 @router.put(_PATH, dependencies=_ACCESS)
-async def configure(installation: str, request: Request, owner: str = Depends(reviews.review_session)):
+async def configure(installation: str, request: Request, response: Response, owner: str = Depends(reviews.review_session)):
+    response.headers["Cache-Control"] = "no-store"
     # Manual parsing keeps secret values out of FastAPI validation errors.
     body = hooks.parse(await hooks.bounded_json(request, 2048))
     return await run_in_threadpool(_configure, request, owner, installation, body)

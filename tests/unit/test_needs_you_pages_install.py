@@ -122,12 +122,14 @@ def test_health_reads_only_the_scorecard_the_page_made_never_the_warehouse(monke
     monkeypatch.setattr(I, "_targeted", lambda cid: cid in ("c1", "c2"))
     monkeypatch.setattr(M, "get_health_scorecard", lambda cid: pytest.fail("the list ran the scorecard"))
     monkeypatch.setattr(M, "SCORED", {})
-    with pytest.raises(I.NotReadYet):
-        I._health(_scope(), set(CONNS))
+    pending = I._health(_scope(), set(CONNS))
+    assert [(r["connection_id"], r["title"]) for r in pending] == [
+        ("c1", "Check metric health"), ("c2", "Check metric health")]
     M.SCORED[(I._org(), "c1")] = ("2026-12-09T10:00:00Z", [_metric("aov", "red")])
     rows = I._health(_scope(), set(CONNS))
-    assert [r["title"] for r in rows] == ["Aov is off target"]
-    assert "scored at 2026-12-09 10:00 UTC" in rows[0]["line"]
+    assert [(r["connection_id"], r["title"]) for r in rows] == [
+        ("c2", "Check metric health"), ("c1", "Aov is off target")]
+    assert "scored at 2026-12-09 10:00 UTC" in rows[1]["line"]
 
 
 def _usage(*rows):
@@ -444,3 +446,12 @@ def test_the_rows_land_in_the_list_with_their_page_and_words(monkeypatch):
     P._KEPT.forget()
     rows, failed = P.page_rows(_scope(curator=False))
     assert rows == [] and failed == []
+
+
+def test_missing_scorecard_points_to_health_without_query(monkeypatch):
+    monkeypatch.setattr(I, "_targeted", lambda cid: cid == "c1")
+    monkeypatch.setattr("pramanyx.routers.metrics.SCORED", {})
+    rows = I._health(_scope(), set(CONNS))
+    assert len(rows) == 1
+    assert rows[0]["connection_id"] == "c1" and rows[0]["resolve"]["tab"] == "health"
+    assert "Open Health" in rows[0]["line"]

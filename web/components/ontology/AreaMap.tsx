@@ -43,9 +43,9 @@ import { AREA_CHANGED_EVENT, readAtlas, readDiscoverArea, usageLine, type Discov
 import { countNoun, formatCount } from "@/lib/format";
 import { getActiveWorkspace, WORKSPACE_EVENT } from "@/lib/workspace";
 
-const DomainCreator = dynamic(() => import("./DomainCreator").then(m => m.DomainCreator), {ssr:false, loading: () => <span role="status">Loading…</span>});
-const DomainAssets = dynamic(() => import("./DomainAssets").then(m => m.DomainAssets), {ssr:false, loading: () => <span role="status">Loading…</span>});
-const PanelPage = dynamic(() => import("../pages/PanelPage").then(m => m.PanelPage), {ssr:false, loading: () => <span role="status">Loading…</span>});
+const DomainCreator = dynamic(() => import("./DomainCreator").then(m => m.DomainCreator), {ssr:false, loading: () => <Loading inline />});
+const DomainAssets = dynamic(() => import("./DomainAssets").then(m => m.DomainAssets), {ssr:false, loading: () => <Loading inline />});
+const PanelPage = dynamic(() => import("../pages/PanelPage").then(m => m.PanelPage), {ssr:false, loading: () => <Loading inline />});
 type Creation = "domain" | "page" | "agent" | "metric" | "asset";
 const SUGGESTED = "suggested:";
 /** The left panel's width: as it was (about 360px) until dragged, never so narrow a row's name cannot read. */

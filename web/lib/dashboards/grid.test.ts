@@ -45,8 +45,8 @@ describe("the grid's measure", () => {
   });
 
   it("is said by the vocabulary, at version 24 — the grid came in at 5, the wiring at 6, the structure at 7, variables at 8, sets read whole at 9, yes-no, lists, sums and queries at 10, a Question at 11, a breakdown at 12, free placement at 14, the period as a piece at 15, a placed card's own look at 16, column looks and kept colours at 17, datasets at 21, a metric breakdown at 22, a custom app as a piece at 23, named queries at 24", () => {
-    expect(DASHBOARD_VOCABULARY_VERSION).toBe(24);
-    expect(vocabulary()).toMatchObject({ version: 24, grid: { columns: 12, grade: 40 } });
+    expect(DASHBOARD_VOCABULARY_VERSION).toBe(26);
+    expect(vocabulary()).toMatchObject({ version: 26, grid: { columns: 12, grade: 40 } });
   });
 });
 

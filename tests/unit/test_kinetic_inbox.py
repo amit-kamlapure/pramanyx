@@ -57,6 +57,23 @@ def graph_of(monkeypatch):
 
 # ── staging + idempotency ──────────────────────────────────────────────────────
 
+def test_app_request_reopens_for_requester_only_and_coalesces_retries():
+    def submit(actor="alex", workspace="team", order="8821"):
+        return inbox.stage_proposal(_proposal(source="cockpit", proposer=actor,
+            detail={"app_id": "orders", "workspace": workspace}, params={"order_id": order}))
+
+    first = submit()
+    assert submit().id == first.id
+    assert submit("sam").id != first.id
+    assert submit(workspace="other").id != first.id
+    origin = ("alex", "team", "orders", "refund")
+    assert [p.id for p in inbox.list_proposals("conn-a", origin=origin)] == [first.id]
+    assert inbox.list_proposals("conn-b", origin=origin) == []
+    assert submit(order="5").id != first.id
+    assert inbox.reject_proposal(first.id, actor="reviewer")
+    assert submit().id != first.id
+
+
 def test_stage_and_fetch():
     p = inbox.stage_proposal(_proposal(reasoning="over the return window"))
     got = inbox.get_proposal(p.id)

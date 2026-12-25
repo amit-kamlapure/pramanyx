@@ -59,6 +59,9 @@ describe("the connection in scope", () => {
     // A transient empty connection (the shell fails closed while a workspace resolves) does not blank the panel.
     rerender(<Theme><SemanticLayerPanel connectionId="" connections={[both[1]]} /></Theme>);
     expect(screen.getByTestId("metrics-stub")).toHaveTextContent("c2");
+    rerender(<Theme><SemanticLayerPanel connectionId="" connections={[]} /></Theme>);
+    expect(screen.queryByTestId("metrics-stub")).toBeNull();
+    expect(screen.getByText(/No connections yet/)).toBeVisible();
   });
 });
 

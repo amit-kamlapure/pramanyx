@@ -619,6 +619,16 @@ def test_a_unit_a_column_carries_in_its_name_is_not_declared_absent():
     assert r.feasibility != "not_answerable"
 
 
+def test_spelled_currency_requires_a_corresponding_measure_unit():
+    question = "Show GMV in euros by platform"
+    db = _FakeDB(hits={})
+    other = R.resolve(question, schema=_UNIT.replace("gmv_eur", "gmv_usd"), db=db)
+    assert "euros" in [w.lower() for w in other.not_found]
+    matched = R.resolve(question, schema=_UNIT, db=db)
+    assert matched.not_found == []
+    assert matched.feasibility != "not_answerable"
+
+
 def test_a_word_in_no_column_name_and_no_row_still_abstains():
     db = _FakeDB(hits={})
     r = R.resolve("What is total GMV for Zalando by platform?", schema=_UNIT, db=db)

@@ -14,19 +14,27 @@
  * Opening never spends (§6 item 58): the page READS the edition last written for the range and the reader, and
  * writes one only when a person presses the button.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useEditionDay } from "./useEditionDay";
+import { dailyFigures } from "./dailyFigures";
+import { Pinned, useHomePins } from "@/components/home/ProfileWidgets";
+import { FollowThrough } from "./FollowThrough";
+import { EditionApp } from "./EditionApp";
+import type { BriefRecipe } from "@/components/dashboards/EditionReport";
+import { FormDialog } from "@/components/ui/dialog";
+import { DailyFront } from "./DailyFront";
 import { focusRank } from "@/components/brief/focus";
 import { useExperience } from "@/lib/profiles";
 import { BriefingGuidePanel } from "@/components/brief/BriefingGuidePanel";
 import { BriefingOffNotice } from "@/components/brief/BriefingOff";
-import { AccountTally, BusinessLine, Info, RecordLedgers, SectionHead, Storylines } from "@/components/brief/BriefAccount";
+import { Info, RecordLedgers, StoryDecision } from "@/components/brief/BriefAccount";
 import { BriefFrontView, useBriefFront } from "@/components/brief/BriefFront";
 import { DecideDialog } from "@/components/brief/DecideDialog";
 import { ScorecardLink } from "@/components/brief/BriefTargets";
 import { BriefSchedule } from "@/components/brief/BriefSchedule";
 import { RangeControl, type RangeChoice } from "@/components/brief/BriefRange";
-import { EditionBlocks } from "@/components/brief/blocks/EditionBlocks";
+import { ReportModules } from "@/components/dashboards/ReportModules";
 import { EditionEvidence } from "@/components/brief/blocks/EditionEvidence";
 import { Button } from "@/components/ui/button";
 import { ChromeActions, ChromeFacts, ChromeStatus, ChromeToolbar, useInShell, usePageChrome } from "@/components/shell/PageChrome";
@@ -35,7 +43,7 @@ import { toast } from "@/components/ui/toast";
 import {
   draftBriefingGuide, drillBriefingEdition, getGroups, giveBriefingDecision, putMyPreference, readBriefingEdition,
   readBriefingGuide, setMetricOwner, writeBriefingEdition,
-  type AccessGroup, type BriefingEdition as Edition, type BriefingGuideResponse, type BriefingRange, type EditionBlock,
+  type AccessGroup, type BriefingEdition as Edition, type BriefingGuideResponse, type EditionBlock,
   type EditionStoryline,
 } from "@/lib/api";
 import { openAskPanelOn } from "@/lib/askPanel";
@@ -45,7 +53,7 @@ import { countNoun, formatTimestamp, utcDayWords } from "@/lib/format";
 import { onBriefScheduleAsked, wantsBriefSchedule } from "@/lib/schedules";
 import { ORGANISATION, drillLabel, fromServerReader, partWords, readerOptions, toServerReader, writeLabel, type DrillStep } from "@/lib/briefingEdition";
 
-const PRESETS = ["last_week", "last_month", "last_year"] as const;
+const PRESETS = ["yesterday", "last_week", "last_month", "last_year"] as const;
 // the one rule kept: the edition | side panel split, two panes worked side by side, in --divide (2026-11-20, borders
 // are the exception); the panel's head and the withheld note part by space
 const RULE = "1px solid var(--divide)";
@@ -64,16 +72,22 @@ interface EditionProps {
 }
 
 export function BriefingEdition(props: EditionProps) {
-  const { ready, allows, scope } = useExperience();
+  const { ready, allows, scope, profile } = useExperience();
+  const profileKey = profile?.briefing_group ?? "";
   if (!ready || !allows("intelligence") || (props.canvasId && !allows("canvases"))) return null;
-  return <ReaderEdition key={scope} {...props} />;
+  return <ReaderEdition key={[scope, props.connectionId, props.schema, props.canvasId, profileKey].join("|")} {...props} />;
 }
 
 function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnalysis }: EditionProps) {
-  const { profile, allows } = useExperience();
+  const { profile, actor, reporting, allows, workspace } = useExperience();
+  const pins = useHomePins(!canvasId && !!profile.pins?.length);
+  const linked = pins.shown.filter(p => p.conn === connectionId || (!p.conn && p.kind === "agent"));
   const canAsk = allows("chat");
   const canSchedule = !canvasId && allows("schedules");
-  const [range, setRange] = useState<BriefingRange>({ preset: "last_week" });
+  const [range, setRange] = useState<BriefRecipe["range"]>({ preset: canvasId ? "last_week" : "yesterday" });
+  const daily = !canvasId && range.preset === "yesterday";
+  const [refresh, setRefresh] = useState(0);
+  const day = useEditionDay(!canvasId);
   /** The reader asked for: undefined = the person's own, which the server resolves. */
   const [asked, setAsked] = useState<string | undefined>(undefined);
   /** The reader on screen — the one asked for, or the one the server said it read for. */
@@ -100,24 +114,22 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
   // Schedules & alerts' Edit opens the Briefing with its Schedule shown (audit R9)
   const [schedule, setSchedule] = useState(wantsBriefSchedule);
   useEffect(() => onBriefScheduleAsked(setSchedule), []);
-  // The running account (2026-11-12): the storyline open, the stage picked on the business line, which of the line's
-  // two views is drawn, the storyline a decision is being taken on, and the one whose owner is being written.
-  const [openStory, setOpenStory] = useState<string | null>(null);
-  const [stage, setStage] = useState("");
-  const [lineView, setLineView] = useState<"stages" | "table">("stages");
+  const [openStory, setOpenStory] = useState("");
   const [deciding, setDeciding] = useState<EditionStoryline | null>(null);
   const [owning, setOwning] = useState("");
-  /** The control blocks' choices, held here because one edition is drawn in several places (`EditionBlocks.shared`). */
+  /** The control blocks' choices, held here because one edition is drawn in several places (`ReportModules.shared`). */
   const [controls, setControls] = useState<Record<string, string>>({});
   // The front's reads — the measured table and the desk — made once and drawn where the page puts each part.
-  const front = useBriefFront(connectionId, range, schema, workspaceId, !!canvasId || !!edition?.off);
+  const front = useBriefFront(connectionId, range, schema, workspaceId, !!canvasId || !!edition?.off, refresh + day);
   // On the Briefing page (not a canvas) the shell draws the masthead's rows; the title says whether an edition is written.
   const shellRows = useInShell() && !canvasId;
   usePageChrome(shellRows ? {
     title: profile.labels.intelligence || "The Briefing",
     status: edition?.off ? { label: "Turned off" }
-      : edition?.built ? { label: "Edition written", tone: "success", title: edition.generated_at ? `Written ${formatTimestamp(edition.generated_at, "short")}` : undefined }
-      : edition ? { label: "Not written yet" } : undefined,
+      : busy === "write" ? { label: "Writing…", tone: "info" }
+      : edition?.drawn_by_code ? { label: "Figures only", tone: "warning", title: edition.drawn_by_code }
+      : edition?.built ? { label: edition.remit ? "Model driven" : "Edition written", tone: "success", title: edition.generated_at ? `Written ${formatTimestamp(edition.generated_at, "short")}` : undefined }
+      : daily ? undefined : edition ? { label: "Not written yet" } : undefined,
   } : {});
 
   useEffect(() => {
@@ -136,8 +148,12 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setEdition(null);
     setError("");
     setPicked("");
+    setOpenStory("");
+    setHidden(new Set());
+    setControls({});
     readBriefingEdition(connectionId, range, asked === undefined ? undefined : toServerReader(asked), schema, workspaceId, canvasId)
       .then(e => {
         if (!alive) return;
@@ -151,37 +167,47 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
       .catch(e => { if (alive) setError(e instanceof Error ? e.message : String(e)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [connectionId, schema, workspaceId, canvasId, range, asked]);
+  }, [connectionId, schema, workspaceId, canvasId, range, asked, refresh, day]);
 
   // A deep analysis the edition started finishes in the background: while one runs, the page reads the edition again
   // every 30 seconds (a read — nothing is written or spent) and draws its verdict when it lands.
   const running = useMemo(() => Object.values(edition?.sources ?? {}).some(s => s.kind === "analysis" && s.status === "running"),
     [edition]);
   useEffect(() => {
-    if (!running) return;
+    if (!running || busy === "write") return;
+    let active = true;
     const t = setInterval(() => {
       readBriefingEdition(connectionId, range, toServerReader(reader ?? ORGANISATION), schema, workspaceId, canvasId)
-        .then(e => { if (e.built) setEdition(e); }).catch(() => { /* the next read tries again */ });
+        .then(e => { if (active && e.built) setEdition(e); }).catch(() => { /* the next read tries again */ });
     }, 30_000);
-    return () => clearInterval(t);
-  }, [running, connectionId, range, reader, schema, workspaceId, canvasId]);
+    return () => { active = false; clearInterval(t); };
+  }, [busy, running, connectionId, range, reader, schema, workspaceId, canvasId]);
 
   const chooseReader = (v: string) => {
     setReader(v);
     setAsked(v);
-    putMyPreference("briefing_reader", toServerReader(v)).catch(() => toast.error("Your reader could not be kept; it holds for this visit"));
+    if (!profile.briefing_group) putMyPreference("briefing_reader", toServerReader(v)).catch(() => toast.error("Your reader could not be kept; it holds for this visit"));
   };
 
   const write = async () => {
     setBusy("write");
-    try { setEdition(await writeBriefingEdition(connectionId, range, toServerReader(reader ?? ORGANISATION), schema, workspaceId, canvasId)); }
+    try {
+      setEdition(await writeBriefingEdition(connectionId, range, toServerReader(reader ?? ORGANISATION), schema, workspaceId, canvasId));
+      setHidden(new Set());
+      setControls({});
+      setPicked("");
+      setOpenStory("");
+    }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(""); }
   };
 
   const draft = async () => {
     setBusy("draft");
-    try { setGuide(await draftBriefingGuide(connectionId, schema)); }
+    try {
+      setGuide(await draftBriefingGuide(connectionId, schema));
+      if (daily) setRefresh(n => n + 1);
+    }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(""); }
   };
@@ -190,6 +216,10 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
 
   // A drill that lands after the range or the reader moved on files under the writing it was asked of, never this one.
   const writing = edition?.generated_at ?? "";
+  const page = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [writing, range, reader]);
   const onDrill = useCallback(async (card: string, block: EditionBlock, column: string, segment?: unknown) => {
     if (!block.source) return;
     setDrilling(`${block.id}:${column}`);
@@ -242,20 +272,31 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
   }, [connectionId, schema, reread]);
 
   const period = edition?.period;
-  const periodWord = period?.period ?? "week";
+  const periodWord = period?.period ?? (daily ? "day" : "week");
   const custom = range.preset === "custom";
   const readerName = readerOptions(groups).find(o => o.value === (reader ?? ORGANISATION))?.label ?? "The organisation";
   const teams = useMemo(() => groups.filter(g => g.kind === "function").map(g => ({ id: g.id, name: g.name }))
     .sort((a, b) => a.name.localeCompare(b.name)), [groups]);
+  const roleGuide = guide?.guide?.readers?.find(r => r.group_id === toServerReader(reader ?? ORGANISATION));
+  const watched = edition?.remit?.checks ?? roleGuide?.check_ids ?? [];
+  const watchNames = watched.map(id => period?.measured?.find(f => f.id === id)?.label ??
+    guide?.guide?.checks?.find(c => c.id === id)?.label).filter((name): name is string => !!name);
   const hasGuide = !!guide?.available;
+  const latestGuideVersion = guide?.version?.version;
+  const guideChanged = edition?.built && edition.guide?.version != null && latestGuideVersion != null
+    && edition.guide.version !== latestGuideVersion;
   // What the edition did not read, each with why. A row with no reason is one of the guide's own notes for reading the
   // data (LuxExperience's ten, 2026-11-04: "Join on the full id"): the guide panel lists those, and a reader needs neither.
-  const notRead = (edition?.not_read ?? []).filter(n => n.reason);
+  // Failed proposals belong to the versioned guide. Keep gaps in actual measurements here.
+  const dropped = guideChanged ? [] : guide?.guide?.dropped ?? [];
+  const notRead = (edition?.not_read ?? []).filter(n => n.reason &&
+    !dropped.some(d=>d.label===n.label && d.reason===n.reason));
   const ownCanvas = edition?.canvas?.own ? edition.canvas : null;
   const blocks = useMemo(() => (edition?.blocks ?? []).filter(b => !hidden.has(b.id)), [edition, hidden]);
   const drilled = trails[writing] ?? NO_TRAILS;
   // The team the page is read as ("" for the organisation): its own storylines come first and are marked.
   const readerTeam = (reader ?? ORGANISATION) === ORGANISATION ? "" : readerName;
+  const showRole = !edition?.off && !!readerTeam && !loading;
   // An edition read from a server that says nothing of storylines is drawn as it always was: its blocks, in order.
   const account = !!edition?.built && !!edition.storylines;
   const figures = useMemo(() => period?.measured ?? [], [period]);
@@ -270,7 +311,7 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
     return ordered.sort((a, b) => priority(a) - priority(b));
   }, [edition, readerTeam, figures, profile.focus, rank]);
   const leadMetric = useMemo(() => {
-    const guideLead = guide?.guide?.checks?.[0]?.metric;
+    const guideLead = guide?.guide?.checks?.find(c => c.id === roleGuide?.check_ids[0])?.metric || guide?.guide?.checks?.[0]?.metric;
     const measured = front.measures?.data?.period?.measured ?? [];
     let best = profile.focus.length;
     let lead = guideLead;
@@ -280,14 +321,16 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
       if (priority < best) { best = priority; lead = m.metric; }
     }
     return lead;
-  }, [guide, front.measures, profile.focus, rank]);
-  const held = useMemo(() => new Set(stories.flatMap(s => s.blocks)), [stories]);
-  const shownStory = openStory ?? stories[0]?.id ?? "";
-  const pickStage = (id: string) => {
-    setStage(id);
-    const there = id ? stories.find(s => s.stage === id) : undefined;
-    if (there) setOpenStory(there.id);
-  };
+  }, [guide, roleGuide, front.measures, profile.focus, rank]);
+  const frontRead = daily && !loading && !edition?.off ? front.measures?.data : null;
+  const rows = frontRead && !edition?.built ? dailyFigures(frontRead, leadMetric)
+    .sort((a,b) => (watched.includes(a.id) ? watched.indexOf(a.id) : watched.length)
+      - (watched.includes(b.id) ? watched.indexOf(b.id) : watched.length)) : [];
+  const guideOnly = daily && !edition?.built && hasGuide;
+  const dailyIssue = daily && rows.length > 0;
+  const activeStory = stories.find(s=>s.id===openStory);
+  const reportScope = useMemo(()=>({connection:connectionId, workspace:workspaceId || workspace, schema, canvas:canvasId,
+    reader:toServerReader(reader ?? ORGANISATION), range}), [connectionId,workspaceId,workspace,schema,canvasId,reader,range]);
   const sources = useMemo(() => ({ ...(edition?.sources ?? {}),
     ...Object.fromEntries(Object.values(drilled).flat().map(s => [s.source.id, s.source])) }), [edition, drilled]);
   const used = useMemo(() => {
@@ -328,13 +371,8 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
     else if (subject) askInPanel(subject, `/agent ${q}`);   // a deep analysis, in the one conversation beside the page
   }, [onDeepAnalysis, subject]);
 
-  const draw = (list: EditionBlock[], sideBySide = false) => !edition ? null : !sideBySide ? drawn(list) : (
-    <div data-testid="edition-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(440px, 1fr))", columnGap: 16, alignItems: "stretch" }}>
-      {drawn(list)}
-    </div>
-  );
-  const drawn = (list: EditionBlock[]) => !edition ? null : (
-    <EditionBlocks blocks={list} sources={sources} figures={period?.measured ?? []} drillColumns={edition.drill_columns}
+  const drawn = (list: EditionBlock[], actions?: React.ReactNode) => !edition ? null : (
+    <ReportModules actions={actions} sourceOrder={used.map(s => s.id)} period={periodWord} blocks={list} sources={sources} figures={period?.measured ?? []} drillColumns={edition.drill_columns}
       currency={edition.currency_code ?? ""} connectionId={connectionId} schema={schema}
       onCite={onCite} onDrill={(card, b, c, sg) => void onDrill(card, b, c, sg)} onDrillBack={onDrillBack}
       onDecide={onDecide} drilling={drilling} trails={drilled}
@@ -342,11 +380,12 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
       onAsk={canAsk && period ? onAsk : undefined} asking={about?.id ?? ""}
       shared={{ controls, setControl: (id, v) => setControls(c => ({ ...c, [id]: v })), all: blocks }} />
   );
+
   const rangeControl = (
-    <RangeControl value={range as RangeChoice} presets={[...PRESETS]}
-      onChange={c => { if (c.preset !== "standing") setRange(c as BriefingRange); }} />
+    <RangeControl value={range as RangeChoice} presets={[...PRESETS]} disabled={!!busy}
+      onChange={c => { if (c.preset !== "standing") setRange(c as BriefRecipe["range"]); }} />
   );
-  const readingAs = <Segmented label="Reading as" value={reader ?? ORGANISATION} onChange={chooseReader} options={readerOptions(groups)} />;
+  const readingAs = <Segmented label="Reading as" value={reader ?? ORGANISATION} disabled={!!busy} onChange={chooseReader} options={readerOptions(groups)} />;
   // The shell owns the primary action. Standalone editions show it beside the explanation.
   const writeDoor = edition?.off || loading ? null : !hasGuide && guide ? (
     <Button size="sm" data-testid="title-draft-guide" disabled={!!busy} onClick={() => void draft()}
@@ -363,7 +402,7 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
     <>
       {!canvasId && edition?.off && <ScorecardLink connectionId={connectionId} />}
       {canSchedule && <Button size="sm" variant="ghost" onClick={() => setSchedule(!schedule)}>{schedule ? "Close schedule" : "Schedule"}</Button>}
-      {!side && <Button size="sm" variant="ghost" onClick={() => setSide("sources")}>Sources &amp; guide</Button>}
+      {!side && <Button size="sm" variant="ghost" onClick={() => setSide(guideOnly ? "guide" : "sources")}>Sources &amp; guide</Button>}
       {shellRows && writeDoor}
     </>
   );
@@ -373,7 +412,7 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
     // scroll on their own, the panel staying beside whatever block is in view.
     <div data-testid="briefing-edition" style={{ display: "grid", gridTemplateColumns: side ? "minmax(0,1fr) 380px" : "minmax(0,1fr)",
                                                   height: "100%", minHeight: 0 }}>
-      <article style={{ padding: "16px 22px 48px", minWidth: 0, height: "100%", overflowY: "auto" }}>
+      <article ref={page} style={{ padding: "16px 22px 48px", minWidth: 0, height: "100%", overflowY: "auto" }}>
         <div style={{ width: "100%" }}>
           {/* The masthead. On the Briefing page it FOLDS into the shell's rows (2026-11-10, ROADMAP §6 item 64): the
               period beside the title, the range and the reader in the toolbar row, Schedule and Sources & guide with the
@@ -406,20 +445,9 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
               </div>
             </>
           )}
-          {canSchedule && schedule && <BriefSchedule connId={connectionId} />}
-          {!edition?.off && (profile.perspective || profile.focus.length > 0) && (
-            <div className="aug-fs-sm" style={{ color: "var(--t2)", marginBottom: 8, overflowWrap: "anywhere" }}>
-              <strong>{profile.perspective || "Your focus"}</strong>
-              {profile.focus.length > 0 && ` · ${profile.focus.join(" · ")}`}
-            </div>
-          )}
-          {edition?.built && period && (
-            <p className="aug-fs-xs" data-testid="edition-dateline" style={{ color: "var(--t3)", margin: "0 0 4px" }}>
-              Written for <b style={{ color: "var(--t2)", fontWeight: 500 }}>{readerName}</b>, against {period.compared_with}.
-              {edition.guide?.state === "draft" ? " Based on an unpublished guide." : ""}{" "}
-              <Info>{`What changed in ${period.covers}. Every underlined number opens where it came from.`}</Info>
-            </p>
-          )}
+          {canSchedule && schedule && <BriefSchedule key={editionKey} connId={connectionId} daily={daily} schema={schema}
+            group={toServerReader(reader ?? ORGANISATION)} team={readerName}
+            cadence={periodWord === "month" || periodWord === "year" || periodWord === "day" ? periodWord : "week"} />}
           {edition?.built && period && edition.lag_now !== undefined && edition.lag_now !== period.lag_days && (
             <p className="aug-fs-xs" data-testid="edition-lag-moved" style={{ color: "var(--amb4)", margin: "0 0 4px" }}>
               Data lag changed from {countNoun(period.lag_days, "day")} to {countNoun(edition.lag_now, "day")} since writing.
@@ -440,22 +468,30 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
             </p>
           )}
 
-          {/* The front: the lead figure, then the evidence ranked — then the written edition, as it was. Not in a canvas: the
-              desk and the measured table are the connection's, and a canvas's edition reads only its own tables. */}
-          {!canvasId && !edition?.off && (
+          {!edition?.built && frontRead?.daily_error && <p role="status">{frontRead.daily_error}</p>}
+          {frontRead && rows.length > 0 && (
+            <DailyFront read={frontRead} rows={rows} key={frontRead.period.start} openGuide={hasGuide ? () => setSide("guide") : undefined} />
+          )}
+          {frontRead?.daily && !rows.length && !edition?.built && frontRead.daily.missing.map(m =>
+            <p key={m.id}>{m.label} unavailable · {m.reason}</p>)}
+          {!canvasId && !edition?.built && !edition?.off && (!daily || front.measures) && (
             <BriefFrontView reads={front} connectionId={connectionId} leadMetric={leadMetric}
-              parts={account ? ["alert", "targets"] : undefined} />
+              parts={dailyIssue ? ["alert", "targets"] : undefined} />
           )}
-          {!canvasId && edition?.built && !edition.off && !account && (
-            <h2 className="aug-fs-ui" data-testid="edition-heading" style={{ margin: "22px 0 4px", color: "var(--t1)", fontWeight: 600 }}>
-              The edition
-            </h2>
-          )}
+          {dailyIssue && !edition?.built && !edition?.off &&
+            <details className="aug-fs-sm"><summary style={{cursor: "pointer"}}>
+              {frontRead?.daily ? "Related findings and decisions" : "Metric details, findings and decisions"}
+            </summary>
+              <BriefFrontView reads={front} connectionId={connectionId} leadMetric={leadMetric}
+                parts={frontRead?.daily ? ["desk"] : ["lead", "ranked", "desk"]} />
+            </details>}
           {error && <p className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{error}</p>}
           {edition?.off ? <BriefingOffNotice off={edition.off} connectionId={connectionId} />
           : loading ? <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "22px 0" }}>Reading the edition…</p>
           : !edition && error ? null
-          : !hasGuide && guide ? (
+          : daily && !edition?.built && (rows.length > 0 || front.measures === null) ? (
+            !front.measures ? <p>Reading the latest figures…</p> : !shellRows && writeDoor
+          ) : !hasGuide && guide ? (
             <section data-testid="edition-no-guide" style={{ padding: "16px 0" }}>
               <h2 className="aug-fs-ui" style={{ margin: "0 0 4px", color: "var(--t1)" }}>No Briefing guide yet</h2>
               <p className="aug-fs-sm" style={{ margin: "0 0 8px", color: "var(--t2)" }}>
@@ -492,56 +528,13 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
             <>
               {edition.drawn_by_code && (
                 <p className="aug-fs-sm" data-testid="edition-by-code" style={{ color: "var(--amb4)", margin: "8px 0" }}>
-                  This edition was drawn by code from what was measured: {edition.drawn_by_code}.
+                  The analysis didn’t finish. Showing measured figures only. <Info>{edition.drawn_by_code}</Info>
                 </p>
               )}
-              {!account ? draw(blocks) : (
-                <>
-                  {/* the opening: the edition's own lead, then what the storylines below amount to */}
-                  {draw(blocks.filter(b => b.type === "lead"))}
-                  <AccountTally stories={stories} unread={edition.account_unread} />
-
-                  <SectionHead title="The business"
-                    info={lineView === "stages"
-                      ? "Every measured figure, on the part of the business it reads on. The band is its usual range and the mark is this range: filled when the platform calls the move, a ring when it reads outside but is not called or is still provisional. Green is the better way, amber the worse. Pick a part to open its storyline."
-                      : "Measured figures by size of change, with reasons for missing values."}
-                    right={!canvasId && (
-                      <Segmented label="The business as" value={lineView} onChange={v => setLineView(v as "stages" | "table")}
-                        options={[{ value: "stages", label: "By part" }, { value: "table", label: "Measured table" }]} />
-                    )} />
-                  {lineView === "stages" || canvasId
-                    ? <BusinessLine stages={edition.stages ?? []} figures={figures} chosen={stage} onChoose={pickStage} />
-                    : <BriefFrontView reads={front} connectionId={connectionId} leadMetric={leadMetric}
-                        parts={["short", "lead", "ranked"]} />}
-
-                  <SectionHead title="Storylines"
-                    info="One per part of the business where a figure left its usual range, and one per decision of the Record this edition cites. Each says who owns it, what it is worth, the decision on it and when it is checked — or which is missing."
-                    right={stage ? <Button size="xs" variant="outline" onClick={() => setStage("")}>Every part</Button> : undefined} />
-                  <Storylines stories={stories} figures={figures} period={periodWord} readerName={readerTeam} teams={teams}
-                    open={shownStory} onOpen={setOpenStory} stage={stage} onCite={onCite} busy={owning}
-                    renderBlocks={ids => draw(blocks.filter(b => ids.includes(b.id)), true)}
-                    onOwner={(st, o) => void onOwner(st, o)} onDecide={setDeciding} />
-
-                  {blocks.some(b => b.type !== "lead" && !held.has(b.id)) && (
-                    <>
-                      <SectionHead title="Also in this edition" info="What the edition wrote that belongs to no storyline." />
-                      {draw(blocks.filter(b => b.type !== "lead" && !held.has(b.id)), true)}
-                    </>
-                  )}
-
-                  <SectionHead title="The record" />
-                  <RecordLedgers figures={figures} edition={edition} desk={canvasId ? undefined : front.desk} connectionId={connectionId} notRead={notRead} />
-                </>
-              )}
-              {!account && (!!edition.withheld?.length || !!edition.left_out?.length || notRead.length > 0) && (
-                <section data-testid="edition-withheld" className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 24 }}>
-                  {edition.withheld?.map((w, i) => (
-                    <div key={`w-${i}`}>Held back{w.sentence ? `: “${w.sentence}”` : " a block"} — {w.why}</div>
-                  ))}
-                  {edition.left_out?.map((l, i) => <div key={`l-${i}`}>Left out: {l}</div>)}
-                  {notRead.map((n, i) => <div key={`n-${i}`}>Not read: {n.label} — {n.reason}</div>)}
-                </section>
-              )}
+              <EditionApp edition={edition} scope={reportScope} blocks={blocks} draw={drawn} stories={stories}
+                followThrough={!canvasId && allows("record") && <FollowThrough key={connectionId} connection={connectionId} actor={actor} team={readerTeam}
+                reports={reporting?.reports} watch={[...profile.focus, ...watchNames]} revision={edition} />}
+                onStory={setOpenStory} openRange={busy ? undefined : (start,end) => setRange({preset:"custom", start, end})} />
               {canAsk && period && (
                 <div data-testid="edition-ask" style={{ marginTop: 22 }}>
                   <Button size="sm" variant="secondary" onClick={() => openAskPanelOn(connectionId)}
@@ -551,12 +544,12 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
                 </div>
               )}
               <div className="aug-fs-xs" style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 18, color: "var(--t3)" }}>
-                <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void write()}
+                {!shellRows && <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void write()}
                   title="Measure again, look again and write again">
                   {busy === "write" ? "Looking into it and writing…" : "Write it again"}
-                </Button>
+                </Button>}
                 <span data-testid="edition-written">
-                  written {when(edition.generated_at)}{" "}
+                  {edition.drawn_by_code ? "Measured" : "Written"} {when(edition.generated_at)}{" "}
                   <Info>{`${edition.model_steps ?? 0} model steps · ${edition.queries ?? 0} queries of its own${edition.known ? ` · read ${countNoun(edition.known.analyses, "deep analysis", "deep analyses")}, ${countNoun(edition.known.findings, "finding")}, ${countNoun(edition.known.decisions, "decision")} and ${countNoun(edition.known.discussions ?? 0, "discussion")}` : ""}${edition.known?.started ? " · started a deep analysis" : ""} · guide v${edition.guide?.version ?? "?"}`}</Info>
                 </span>
               </div>
@@ -564,6 +557,12 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
           )}
         </div>
       </article>
+      {activeStory && <FormDialog title="Ownership and decision" open onOpenChange={v=>{if(!v) setOpenStory("")}} width={900}>
+        <StoryDecision key={activeStory.id} story={activeStory} figures={figures} period={periodWord} readerName={readerTeam} teams={teams}
+          onCite={id=>{setOpenStory("");onCite(id)}} busy={owning}
+          onOwner={(st,o)=>void onOwner(st,o)}
+          onDecide={st=>{setOpenStory("");setDeciding(st)}} />
+      </FormDialog>}
       <DecideDialog story={deciding} figure={figures.find(f => f.id === deciding?.anchor)} connectionId={connectionId} schema={schema}
         start={period?.start} end={period?.end} readerName={readerTeam} onClose={() => setDeciding(null)}
         onDone={() => { setDeciding(null); toast.success("Booked in the Record"); void reread(); }} />
@@ -571,16 +570,48 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
         <aside aria-label="Sources and guide" style={{ borderLeft: RULE, background: "var(--bg-1)", height: "100%", minHeight: 0,
                                                        display: "flex", flexDirection: "column" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px 6px" }}>
-            <Segmented label="Side panel" value={side} onChange={v => setSide(v as "sources" | "guide")}
-              options={[{ value: "sources", label: "Sources" }, ...(hasGuide ? [{ value: "guide", label: "Guide" }] : [])]} />
+            {!guideOnly && <Segmented label="Side panel" value={side} onChange={v => setSide(v as "sources" | "guide")}
+              options={[{ value: "sources", label: "Sources" }, ...(hasGuide ? [{ value: "guide", label: "Guide" }] : [])]} />}
             <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => setSide("")}>Hide</Button>
           </div>
-          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: side === "sources" ? "14px 16px 30px" : 0 }}>
-            {side === "guide" && guide ? (
-              <BriefingGuidePanel connectionId={connectionId} schema={schema} guide={guide} onChange={setGuide}
-                readerId={toServerReader(reader ?? ORGANISATION)} onHide={() => setSide("sources")} />
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: !guideOnly && side === "sources" ? "14px 16px 30px" : 0 }}>
+            {(side === "guide" || guideOnly || !hasGuide) && (showRole || guideChanged || profile.perspective || profile.focus.length>0) && (
+              <div style={{ padding: "12px 16px", borderBottom: RULE, overflowWrap: "anywhere" }}>
+                {(profile.perspective || profile.focus.length > 0) && <p>{profile.perspective || "Your focus"} · {profile.focus.join(" · ")}</p>}
+                {showRole && <details className="aug-fs-sm" style={{color:"var(--t2)", marginBottom:12}}>
+                  <summary>{readerTeam} · {watchNames.join(" · ") || "Shared business checks"}</summary>
+                  <p>{edition?.remit?.watches || roleGuide?.watches || "Set priorities in the Briefing guide."}</p>
+                  {reporting && <p>{[reporting.title, reporting.manager && "Reports to " + reporting.manager,
+                    reporting.reports.length ? reporting.reports.length + " direct reports" : ""].filter(Boolean).join(" · ")}</p>}
+                  {!!linked.length && <Pinned {...pins} shown={linked} total={linked.length} />}
+                  <p>Major exceptions appear for every team. Switching readers keeps your existing access.</p>
+                </details>}
+                {guideChanged && <p role="status" className="aug-fs-sm">The guide has changed. Write the edition again to apply the latest priorities.</p>}
+              </div>
+            )}
+            {(side === "guide" || guideOnly) && guide ? (
+              <BriefingGuidePanel teams={teams} connectionId={connectionId} schema={schema} guide={guide} onChange={next => { setGuide(next); if (daily) setRefresh(n => n + 1); }}
+                readerId={toServerReader(reader ?? ORGANISATION)} />
             ) : (
+              <>
               <EditionEvidence source={picked ? sources[picked] ?? null : null} used={used} onPick={setPicked} onClose={() => setPicked("")} />
+              {!picked && edition?.built && <>
+                {edition.continuity && !edition.continuity.issues?.length &&
+                  <p className="aug-fs-sm">{edition.continuity.unavailable ? "Earlier reporting was unavailable." :
+                    "No earlier reports informed this edition. Figures were measured directly for the selected period."}</p>}
+                {account && <RecordLedgers figures={figures} edition={edition} desk={canvasId ? undefined : front.desk} connectionId={connectionId} notRead={notRead} />}
+              {!account && (!!edition.withheld?.length || !!edition.left_out?.length || notRead.length > 0) && (
+                <section data-testid="edition-withheld" className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 24 }}>
+                  {edition.withheld?.map((w, i) => (
+                    <div key={`w-${i}`}>Held back{w.sentence ? `: “${w.sentence}”` : " a block"} — {w.why}</div>
+                  ))}
+                  {edition.left_out?.map((l, i) => <div key={`l-${i}`}>Left out: {l}</div>)}
+                  {notRead.map((n, i) => <div key={`n-${i}`}>Not read: {n.label} — {n.reason}</div>)}
+                </section>
+              )}
+                {!canvasId && <ScorecardLink connectionId={connectionId} />}
+              </>}
+              </>
             )}
           </div>
         </aside>

@@ -114,6 +114,10 @@ function proofSentence(s: string): string {
 
 // ── Blank form state ──────────────────────────────────────────────────────────
 
+import { request as readRule } from "./workers/workerClient";
+import type { RuleResult } from "./workers/WorkflowStudio";
+import { getApiBase as ruleBase } from "@/lib/config";
+
 function blankForm(connId: string): Partial<MonitorDef> & { conn_id: string; name: string } {
   return {
     conn_id: connId,
@@ -255,7 +259,15 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
 
   // ── Form helpers ─────────────────────────────────────────────────────────────
 
+  const requestVersion = React.useRef(0);
+  const [checkingRule, setCheckingRule] = React.useState(false);
+  function forgetRule() {
+    requestVersion.current++;
+    setCheckingRule(false);
+    setRule(undefined);
+  }
   function openCreate() {
+    forgetRule();
     setEditTarget(null);
     setForm(blankForm(connId ?? ""));
     setCronPreset("0 * * * *");
@@ -266,6 +278,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   }
 
   function openEdit(m: MonitorDef) {
+    forgetRule();
     setEditTarget(m);
     setForm({ ...m });
     const preset = CRON_PRESETS.find(p => p.cron === m.check_cron && p.label !== "Custom");
@@ -277,6 +290,31 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   }
 
   // Inventory links can arrive before the workspace list or while this panel is mounted.
+  const [rule, setRule] = useState<{url:string; data:RuleResult; connection:string}>();
+  useFromAddress(["ruleJob","ruleRevision","rulePlan","ruleConnection"], ({ruleJob,ruleRevision,rulePlan,ruleConnection}) => {
+    const url = ruleBase() + "/cloud-workers/" + encodeURIComponent(ruleConnection) + "/jobs/" + encodeURIComponent(ruleJob) + "/studio";
+    const version = ++requestVersion.current;
+    setCheckingRule(true);
+    setRule(undefined);
+    setEditTarget(null);
+    setForm(blankForm(ruleConnection));
+    setMetricSource("catalog");
+    setFormOpen(true);
+    setError("Checking the approved rule…");
+    void readRule<RuleResult>(url).then(data => {
+      if (version !== requestVersion.current) return;
+      const v = data.versions.find(item => item.number === data.active);
+      if (!v?.test || v.method !== "last" || !["above","below"].includes(v.direction) ||
+          !Number.isFinite(Number(v.limit)) || data.revision !== Number(ruleRevision) || data.plan !== rulePlan)
+        throw new Error("The rule changed. Review the completed check again.");
+      setRule({url,data,connection:ruleConnection});
+      setCheckingRule(false);
+      setForm({...blankForm(ruleConnection), name:data.label + " · rule v" + v.number, metric_name:data.metric,
+        schema_name:data.schema, threshold_direction:v.direction === "above" ? "above" : "below",
+        warning_threshold:Number(v.limit)});
+      setError(null);
+    }).catch(e => { if (version === requestVersion.current) setError(String(e)); });
+  });
   const [requestedMonitor, setRequestedMonitor] = useState("");
   useFromAddress(["newMonitor"], () => { setRequestedMonitor(""); openCreate(); });
   useFromAddress(["monitor"], ({ monitor }) => setRequestedMonitor(monitor));
@@ -290,6 +328,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
 
   /** A failed save's error belongs to the form: put away with it, it is not left on the page. */
   function closeForm() {
+    forgetRule();
     setFormOpen(false);
     setError(null);
   }
@@ -299,6 +338,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   }
 
   async function save() {
+    if (checkingRule) return;
     if (!form.name.trim()) { setError("Name is required"); return; }
     if (!form.conn_id)     { setError("Connection ID is required"); return; }
     setSaving(true);
@@ -307,9 +347,19 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
       if (editTarget) {
         await updateMonitor(editTarget.id, form);
       } else {
+        if (rule) {
+          const next = await readRule<RuleResult>(rule.url);
+          const v = next.versions.find(item => item.number === next.active);
+          if (!v?.test || v.method !== "last" || form.conn_id !== rule.connection || next.plan !== rule.data.plan || next.revision !== rule.data.revision ||
+              form.metric_name !== next.metric || form.schema_name !== next.schema || form.custom_sql || form.dimension_column ||
+              form.alert_on !== "threshold_cross" || form.threshold_direction !== v.direction ||
+              form.warning_threshold !== Number(v.limit) || form.critical_threshold != null)
+            throw new Error("Rule or metric changed. Review the saved rule again or create a separate monitor.");
+        }
         await createMonitor(form as MonitorDef & { conn_id: string; name: string });
       }
       await load();
+      setRule(undefined);
       setFormOpen(false);
       setView("list");
     } catch (e: unknown) {
@@ -434,6 +484,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
 
       <FormDialog open={formOpen} onOpenChange={o => { if (!o) closeForm(); }}
         title={editTarget ? "Edit monitor" : "New monitor"} testId="monitor-form-dialog" width={640}>
+        {rule && <p>Latest reading · {rule.data.schema} · {rule.data.metric} · rule v{rule.data.active}. Choose the timing and destination. Future checks use the current approved definition.</p>}
         <MonitorForm
           form={form}
           setField={setField}
@@ -444,7 +495,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
           isCustomCron={isCustomCron}
           onCronPreset={handleCronPreset}
           onCustomCronChange={v => { setField("check_cron", v); setCronPreset(v); }}
-          saving={saving}
+          saving={saving || checkingRule}
           error={error}
           isEdit={!!editTarget}
           onSave={save}

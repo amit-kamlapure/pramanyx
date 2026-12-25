@@ -329,6 +329,8 @@ def measure_edition(conn_id: str, spec, guide: BriefingGuide, *, published: bool
         if fig is None:
             unmeasured.append({"id": check.id, "label": check.label, "reason": why})
         else:
+            if check.metric in metrics_by_name:
+                fig.update(ranges.held_to(metrics_by_name[check.metric], fig.get("current")))
             figures.append(fig)
     not_read = ([{"label": c.text, "reason": "", "tables": c.tables} for c in guide.care]
                 + [{"label": u["label"], "reason": u["reason"], "tables": []} for u in unmeasured]
@@ -405,7 +407,32 @@ def held_sentences(text: str, allowed: list[float]) -> list[tuple[str, str]]:
     from pramanyx.agent.claim_type import sentence_claims
 
     out = []
-    claims = {s: (kind, verb) for s, kind, verb in sentence_claims(text or "") if kind in ("causal", "predictive")}
+    # A job title in "assign channel leads to review" isn't a causal verb.
+    # Recheck the whole sentence so a second, genuine claim still has to pass.
+    claims = {}
+    for phrase, kind, verb in sentence_claims(text or ""):
+        if kind not in ("causal", "predictive"):
+            continue
+        if verb.casefold() in ("leads to", "lead to", "lower basket"):
+            # Allow a short team qualifier ("ask the web and app channel leads to check").
+            # Only rewrite the job title, keeping every other word for the second pass.
+            normal = re.sub(r"(?i)\b(assign|ask|invite) (?:the )?(channel|team|sales|service|returns|finance|regional|operations) leads? to ",
+                            r"\1 \2 managers to ", phrase)
+            normal = re.sub(
+                r"(?i)(\b(?:assign|ask|invite)\s+(?:[\w&-]+\s+){0,6}"
+                r"(?:channel|team|sales|service|returns|finance|regional|operations)\s+)"
+                r"leads?(?=\s+to\s+(?:review|check|verify|validate|investigate|monitor|audit|compare|confirm|report|assess)\b)",
+                r"\1managers", normal,
+            )
+            # "from lower basket size" is a comparison. "Promotions lower
+            # basket size" still needs causal evidence.
+            normal = re.sub(r"(?i)\b(from|to|with|a|the|describes|reflects) lower basket (size|value)\b", r"\1 smaller basket \2", normal)
+            if normal != phrase:
+                remaining = [(k, v) for _, k, v in sentence_claims(normal) if k in ("causal", "predictive")]
+                if not remaining:
+                    continue
+                kind, verb = remaining[0]
+        claims[phrase] = kind, verb
     for sentence in _SENTENCE_RE.split(text or ""):
         s = sentence.strip()
         if not s:
@@ -456,4 +483,4 @@ def resolve_reader(guide: BriefingGuide, reader_id: str) -> Reader:
             return found
         name = next((g["name"] for g in function_groups() if g["id"] == reader_id), reader_id)
         return Reader(group_id=reader_id, name=name, watches="")
-    return ORGANISATION
+    return guide.reader("") or ORGANISATION

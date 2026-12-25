@@ -176,3 +176,20 @@ def test_flag_off_cache_is_shared_byte_identical(monkeypatch, mem_cache):
     matcache.put_cache("c1", sql, _result(sql, [["shared"]]), tenancy=ta)
     hit = matcache.get_cached("c1", sql, tenancy=tb)
     assert hit is not None and hit.rows == [["shared"]]
+
+
+def test_same_connection_internal_reads_never_cross_orgs(mem_cache):
+    from pramanyx.org.context import using_org
+
+    sql = "SELECT id FROM orders"
+    with using_org("west"):
+        matcache.put_cache("same", sql, _result(sql, [["west"]]))
+        assert matcache.get_cached("same", sql).rows == [["west"]]
+    with using_org("east"):
+        assert matcache.get_cached("same", sql) is None
+
+
+def test_ops_snapshot_is_not_replayed(mem_cache):
+    sql = "SELECT task FROM task_history"
+    matcache.put_cache("pramanyx_ops", sql, _result(sql, [["stale"]]))
+    assert matcache.get_cached("pramanyx_ops", sql) is None

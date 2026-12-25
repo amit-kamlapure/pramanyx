@@ -210,6 +210,15 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
     finally { if (mounted.current) setBusy(false); }
   }
 
+  function rememberPipeline(id: string) {
+    if (!mounted.current) return;
+    const link = new URL(window.location.href);
+    if (link.pathname.replace(/\/$/, "") !== "/pipelines") return;
+    if (id) link.searchParams.set("pipeline", id);
+    else link.searchParams.delete("pipeline");
+    window.history.replaceState(null, "", link);
+  }
+
   async function open(id: string, refresh = false) {
     if (!refresh) setDraft(undefined);
     if (id) {
@@ -227,6 +236,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
       setSources(options);
       setPreview(undefined);
     }
+    rememberPipeline(id);
   }
 
   const loadPipelines = useEffectEvent(() => {
@@ -234,7 +244,12 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
       const saved = await request<Pipeline[]>(url);
       if (!mounted.current) return;
       setList(saved);
-      await open(saved[0]?.id ?? "");
+      const requested = new URLSearchParams(window.location.search).get("pipeline");
+      if (requested && !saved.some(p => p.id === requested)) {
+        setError("This pipeline is no longer available. Choose a pipeline to review.");
+        return;
+      }
+      await open(requested || saved[0]?.id || "");
     });
   });
 
@@ -365,6 +380,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
       const created = await request<Pipeline & { automation: Automation }>(url, body);
       setList([created, ...list]);
       show({ ...created, history: [] });
+      rememberPipeline(created.id);
     })} />}
     {current && auto && <>
       <section className="grid gap-4" aria-label="Progress">
@@ -375,6 +391,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
               {current.format && (current.format === "delta" ? " · Trino · Delta Lake" : " · Trino · Apache Iceberg")}
               {native && " · " + current.capture + " · Totals cover keys observed in the retained feed only."}</p>
           </div>
+          <a href={"/?" + new URLSearchParams({tab:"schedules",from:"pipelines",conn,id:current.id})}>Review refresh schedule</a>
           <strong role="status">{retrying ? "Retry scheduled" : current.status}</strong>
         </div>
         <Progress aria-label="Rows committed" value={current.target === null ? null : current.processed} max={current.target || 1} />

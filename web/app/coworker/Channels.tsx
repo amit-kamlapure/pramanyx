@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ResizableSplit } from "@/components/ResizableSplit";
 import { Badge } from "@/components/ui/badge";
@@ -25,9 +26,16 @@ function Approvals({ channel }: { channel: MissionChannel }) {
   const history = useLoad(() => missionHistory(channel.mission), [channel.mission]);
   const [selected, select] = useState("");
   const [result, setResult] = useState("");
+  // Refresh while browsing. Keep a decision pinned to its reviewed revision.
+  useChannelRefresh(history.reload, !!selected || history.loading || !!history.error, 15000);
   return <Gate load={history} what="linked reviews">{({ events, limited }) => {
     const reviews = new Map(events.flatMap(e => e.kind === "run" && e.review ? [[e.review, e.label] as const] : []));
     return <>
+      <div className="flex items-center gap-2">
+        <strong>Linked reviews · {reviews.size}</strong>
+        <Button size="xs" variant="outline" disabled={history.loading}
+          onClick={() => { select(""); setResult(""); history.reload(); }}>Refresh approvals</Button>
+      </div>
       {result && <p role="status">{result}</p>}
       {limited && <p>Some history is withheld or outside the scan limit.</p>}
       {!reviews.size && !result && <p>No linked reviews available for your approval.</p>}
@@ -123,10 +131,12 @@ function ChannelIndex({ conn, filters, filter, reopen, docked }: {
   const busy = shared.loading || chats.loading;
   const failed = shared.error || chats.error;
   // Reconcile both lists together, but never poll a rejected source.
+  const { error: sharedError, reload: reloadShared } = shared;
+  const { error: chatsError, reload: reloadChats } = chats;
   const reconcile = useCallback(() => {
-    if (!shared.error) shared.reload();
-    if (!chats.error) chats.reload();
-  }, [shared.error, shared.reload, chats.error, chats.reload]);
+    if (!sharedError) reloadShared();
+    if (!chatsError) reloadChats();
+  }, [sharedError, reloadShared, chatsError, reloadChats]);
   useChannelRefresh(reconcile, busy || !!selected || creating || !!messageTrigger || !!(shared.error && chats.error), 15000);
   useReadPositions();
 
@@ -260,7 +270,7 @@ function ChannelIndex({ conn, filters, filter, reopen, docked }: {
     <div className={styles.tools}>
       {toggleList}
       <h2 className={styles.title}>All channels</h2>
-      {!filters.privateOnly && <a className={styles.meta} href="/?tab=missions">Open missions</a>}
+      {!filters.privateOnly && <Link className={styles.meta} prefetch={false} href="/?tab=missions">Open missions</Link>}
       <span className="flex-1" />
       <Button variant="ghost" size="icon" aria-label="Refresh channels" disabled={busy}
         onClick={refresh}><Icon name="refresh" /></Button>

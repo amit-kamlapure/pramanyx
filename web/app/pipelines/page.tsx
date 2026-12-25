@@ -1,4 +1,5 @@
 "use client";
+import { useRouteConnection } from "@/components/shell/routeConnection";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -7,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { type Connection, getConnections } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
-import { installWorkspaceHeader, setActiveWorkspace } from "@/lib/workspace";
 import { SourceHandoff } from "./SourceHandoff";
 import { IncrementalPipeline } from "./IncrementalPipeline";
 import { LakehouseSql } from "./LakehouseSql";
@@ -23,12 +23,10 @@ export default function PipelinesPage() {
   const [ingest, setIngest] = useState(false);
   const source = connections.find(c => c.id === chosen);
   const engine = source?.conn_type;
+  useRouteConnection(chosen);
   useEffect(() => {
     let live = true;
-    installWorkspaceHeader();
     const params = new URLSearchParams(window.location.search);
-    const ws = params.get("workspace_id") || localStorage.getItem("pramanyx_last_workspace");
-    setActiveWorkspace(ws);
     getConnections().then((all) => {
       if (!live) return;
       const supported = all.filter(c => ["duckdb", "postgres", "mssql", "trino", "local_upload"].includes(c.conn_type));
@@ -41,7 +39,7 @@ export default function PipelinesPage() {
         : supported.find(c => params.get("view") === "sql" && c.conn_type === "trino")?.id ?? supported.find(c => c.conn_type !== "local_upload")?.id ?? supported[0]?.id ?? "");
       setMessage(supported.length ? "" : "Upload a file in Catalog or connect a supported database.");
     }).catch(() => { if (live) setMessage("Connections unavailable. Reload to retry."); });
-    return () => { live = false; setActiveWorkspace(null); };
+    return () => { live = false; };
   }, []);
 
   function switchView(next: boolean) {
@@ -52,11 +50,11 @@ export default function PipelinesPage() {
     window.history.replaceState(null, "", url);
   }
 
-  return <main className="aug-fs-sm" style={{ height: "100dvh", overflow: "auto", background: "var(--bg-0)" }}>
-    <div className="grid gap-6 mx-auto" style={{ maxWidth: 1024, padding: "36px 5%" }}>
+  return <main className="aug-fs-sm" style={{ height: "var(--route-height, 100dvh)", overflow: "auto", background: "var(--bg-0)" }}>
+    <div className="grid gap-5" style={{ gridTemplateColumns: "minmax(0, 1fr)", padding: "18px 20px" }}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">{engine === "trino" && !ingest ? "Lakehouse SQL" : "Incremental pipelines"}</h1>
-        <Button variant="ghost" disabled={!chosen} onClick={() => router.push("/automations?conn=" + encodeURIComponent(chosen))}>Schedules and automations</Button>
+        <h1 className="text-xl font-semibold">{engine === "trino" && !ingest ? "Lakehouse SQL" : "Incremental pipelines"}</h1>
+        <Button variant="ghost" disabled={!chosen} onClick={() => router.push("/?tab=schedules&from=pipelines&conn=" + encodeURIComponent(chosen))}>All schedules</Button>
       </div>
       <p style={{ color: "var(--t2)" }}>{engine === "trino" && !ingest
         ? "Query one Iceberg or Delta Lake table in read-only mode."
@@ -70,6 +68,7 @@ export default function PipelinesPage() {
             choose(id);
             const link = new URL(window.location.href);
             link.searchParams.set("conn", id);
+            link.searchParams.delete("pipeline");
             window.history.replaceState(null, "", link);
           }}>
             {!chosen && <option value="" disabled>Choose a connection</option>}

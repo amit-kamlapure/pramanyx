@@ -27,6 +27,7 @@ type Report = { stopped: boolean; repair: string; changes: { cohort: string | nu
   failed: boolean; signals: string[] }[] };
 type Task = Summary & { head: string; replayed: boolean; models: Model[]; report: Report | null;
   prediction?: { route: string; cost: number; result: number };
+  checks?: { version: number; grant: number; source: string; through: string; stopped: boolean; cases: number }[];
   sources: { grant: number; revoked: boolean; source: string; role: string; through: string;
     held: { immature: number; unreviewed: number }; cases: { id: string; entity: string; cohort: string; predict: string;
       label_at: string; value: number; expected: number }[] }[];
@@ -109,6 +110,15 @@ export function Portfolio({ org, request }: { org: string; request: Request }) {
         act({ action: mode, ...(mode !== "training" && { revision: mode === "evaluate" ? pending?.revision : task?.revision }), ...fields })} />}
     {task && !mode && <>
       {task.report && <DriftAnalysis report={task.report} />}
+      {!!task.checks?.length && <Card label="Monitoring history">
+        <Table><Columns names={["Version", "Source", "Through", "Cases", "Result"]} />
+          <TableBody>{task.checks.slice().reverse().map(c => <TableRow key={c.grant}>
+            <TableCell>v{c.version}</TableCell><TableCell>{c.source}</TableCell>
+            <TableCell>{c.through}</TableCell><TableCell>{c.cases}</TableCell>
+            <TableCell><Chip tone={c.stopped ? "amber" : "up"}>{c.stopped ? "Returned to reference" : "Within limits"}</Chip></TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </Card>}
       {!!task.cost && <Prediction task={task} act={act} busy={busy} />}
       <Card label="Specialization" right={<Chip>{task.replayed ? "Training revision replayed" : "New training revision"}</Chip>}>
         {!task.cost ? <Callout tone="amber">Reference revoked. All predictions and training stopped.</Callout> :

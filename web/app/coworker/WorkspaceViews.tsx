@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { getDatasets, getLearnedSkills, type QueryTemplate } from "@/lib/api";
@@ -40,7 +41,7 @@ function Skills({conn, schema}: {conn: string; schema?: string}) {
   return <div className={styles.content}>
     <Input aria-label="Search skills" placeholder="Search skills" value={query} onChange={e => search(e.target.value)} />
     <div className={styles.cards}>
-      {failed ? <p role="alert">Couldn’t load skills.</p> : !matches ? <p role="status">Loading skills…</p> :
+      {failed ? <p role="alert">Couldn’t load skills.</p> : !matches ? <Loading what="skills" /> :
         matches.length ? matches.map(skill => <article className={styles.card} key={skill.id}>
           <strong>{skill.display_name}</strong><p>{skill.description}</p><p>{skill.source_table}</p>
         </article>) : <p>{query ? "No matching skills." : "No learned skills yet. Save a deep analysis as a skill to reuse its method."}</p>}
@@ -60,7 +61,7 @@ function SkillsByDataset({conn, connections}: Props) {
     return () => { live = false; };
   }, [conn]);
   if (failed) return <p className={styles.content} role="alert">Couldn’t load datasets.</p>;
-  if (!names) return <p className={styles.content} role="status">Loading datasets…</p>;
+  if (!names) return <Loading className={styles.content} what="datasets" />;
   if (!names.length) return <p className={styles.content}>No active dataset for this connection.</p>;
   const label = connections.find(c => c.id === conn)?.name.toLowerCase();
   const schema = selected || names.find(n => n.toLowerCase() === label) || names[0];

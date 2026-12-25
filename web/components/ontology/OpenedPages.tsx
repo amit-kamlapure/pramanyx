@@ -12,6 +12,7 @@
  * Inside the app a page opens in the shell's one side panel (`shell/Inspector`); outside it — a test, a Data Canvas —
  * the Areas keep a panel of their own, drawn the same way.
  */
+import { Loading } from "@/components/ui/states";
 import dynamic from "next/dynamic";
 import { useState, type ReactNode } from "react";
 
@@ -184,7 +185,7 @@ function EntityPage({ o }: { o: Extract<Opened, { what: "entity" }> }) {
   );
 }
 
-const PanelPage = dynamic(() => import("../pages/PanelPage").then(m => m.PanelPage), {ssr:false, loading: () => <span role="status">Loading…</span>});
+const PanelPage = dynamic(() => import("../pages/PanelPage").then(m => m.PanelPage), {ssr:false, loading: () => <Loading inline />});
 const listed = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
 
 /** Any other thing an Area holds — a metric, a table, a dashboard, a Data Canvas, a document — as a page: what it is,

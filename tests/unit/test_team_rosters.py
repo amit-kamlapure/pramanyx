@@ -127,3 +127,22 @@ def test_department_scope_requires_equivalent_access(monkeypatch):
     member.user_id = "alice"
     assert audience() != bob
     assert not teams.department_audience("shop", "office", None, "orders", "sales")
+
+
+@pytest.mark.parametrize(("total", "passed"), [(78912, True), (78913, False)])
+def test_review_knows_a_sum_was_checked_without_receiving_figures(monkeypatch, total, passed):
+    from pramanyx.agent import goal_team
+
+    def accept(system, prompt, schema, model):
+        assert prompt["numeric_equality_checked"] and prompt["checks_passed"] is passed
+        assert prompt["arithmetic_check"] == "total_equals_sum_of_groups"
+        assert not any(str(n) in str(prompt) for n in (total, 41000, 37912))
+        return schema(verdict="accept", issue=""), {}
+
+    monkeypatch.setattr(goal_team.team_inference, "ask", accept)
+    run = dict(mode="reconcile", goal="Reconcile revenue", model="fixture", tasks=[
+        dict(role=role, label="Revenue", reading={}, evidence=dict(plan_id=role, unit="USD", value=value))
+        for role, value in [("all", total), ("above", 41000), ("rest", 37912)]
+    ])
+    result, _ = goal_team.review(run)
+    assert result["state"] == ("done" if passed else "held")

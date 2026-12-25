@@ -135,7 +135,7 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
                    sql: "SELECT status, COUNT(*) FROM orders GROUP BY 1", columns: ["status", "n"], rows: [["shipped", 40], ["returned", 2]],
                    row_count: 2, narrative: { narrative: "Shipped leads with **40**.", anomalies: ["Returns are low."] },
                    warning: { issues: ["Counts items, not orders."], kind: "" }, investigation_id: "t1", has_receipt: false };
-  const { sections, view, html } = await draw("mcp__pramanyx__ask", result, ["1 source"]);
+  const { sections, view, html, card: rendered } = await draw("mcp__pramanyx__ask", result, ["1 source"]);
   assert.ok(view, "drawn by the app's answer view");
   for (const s of ["Most orders are shipped", "Counts items, not orders.", "Shipped leads with 40.", "2 rows",
                    "What stands out•Returns are low.", "⚠ October is partial."]) {
@@ -155,7 +155,19 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
   // its rows are the app's result table, in the answer and under its source: head controls that only the hovered head
   // shows, the app's grid — never a table of the card's own
   assert.ok((html.match(/data-testid="head-controls"/g) ?? []).length >= 4, "the app's table, its head controls on each head");
-  assert.ok(/class="[^"]*ant-table/.test(html), "the app's table");
+  const tables = [...rendered.querySelectorAll('table[data-module="Table"]')];
+  assert.equal(tables.length, 2, "both the answer and the source use the shared Table module");
+  for (const table of tables) {
+    const heads = table.querySelectorAll('th[data-testid="grid-col-head"]');
+    assert.equal(heads.length, 2);
+    for (const head of heads) {
+      assert.ok(head.classList.contains("group/head"));
+      assert.ok(head.querySelector('[data-testid="grid-col-sort"]'));
+      const controls = head.querySelector('[data-testid="head-controls"]');
+      assert.ok(controls.classList.contains("group-hover/head:inline-flex"));
+      assert.ok(controls.classList.contains("group-focus-within/head:inline-flex"));
+    }
+  }
   // and the same result from a platform before the envelope is drawn as it was
   const { sections: before, card } = await draw("mcp__pramanyx__ask", { ...result, envelope: undefined });
   assert.ok(!card.hasAttribute("data-pramanyx-envelope"));

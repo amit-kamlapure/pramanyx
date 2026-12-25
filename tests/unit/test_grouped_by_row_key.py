@@ -13,6 +13,21 @@ _RECEIPT = ("SELECT order_id, status, ROUND(SUM(gmv_eur), 2) AS total_gmv_eur FR
             "GROUP BY order_id, status ORDER BY total_gmv_eur DESC")
 
 
+def test_repeating_the_breakdown_and_including_statuses_does_not_request_order_rows():
+    question = ("For orders placed on 24 December 2026, show total GMV in euros by channel "
+                "and the largest order per channel, including every order status. Return a table only.")
+    sql = ("SELECT t.order_id, t.channel, t.status, SUM(t.gmv_eur), "
+           "MAX(MAX(t.gmv_eur)) OVER (PARTITION BY t.channel) FROM orders t "
+           "GROUP BY t.order_id, t.channel, t.status ORDER BY 4 DESC")
+    hint = check(question, sql)
+    assert hint and "Group by t.channel only" in hint
+    assert shape(question, ["order_id", "channel", "status", "total", "largest"],
+                 [["a", "web", "shipped", 5, 5], ["b", "web", "cancelled", 2, 5]])
+    assert not check(question, "SELECT channel, SUM(gmv_eur), MAX(gmv_eur) FROM orders GROUP BY channel")
+    assert not check("Total GMV by channel for each order, including every status", sql)
+    assert not check("Total GMV by channel and largest order per customer", sql)
+
+
 def test_the_receipt_is_caught_and_the_repair_says_what_to_group_by():
     said = check("What is total GMV by order status?", _RECEIPT)
     assert said and "also groups by order_id" in said and "Group by status only" in said

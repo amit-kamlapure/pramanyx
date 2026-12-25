@@ -32,6 +32,13 @@ export function RemoveSheetConfirm({ sheet, uploads, onKeep, onRemoved }: {
     setBusy(true);
     setFailed("");
     try {
+      const current = await readDependents(sheet.id);
+      if (JSON.stringify(current) !== JSON.stringify(reads)) {
+        setReads(current);
+        setBusy(false);
+        setFailed("Links changed. Review the updated list before removing this sheet.");
+        return;
+      }
       await removeSheet(sheet.id);
       onRemoved();
     } catch (e) {
@@ -60,7 +67,7 @@ export function RemoveSheetConfirm({ sheet, uploads, onKeep, onRemoved }: {
       ) : !reads ? (
         <span style={MUTED}>Reading what reads it…</span>
       ) : lines.length === 0 ? (
-        <span style={MUTED}>No other sheet and no dashboard card reads it.</span>
+        <span style={MUTED}>No linked sheets, Apps or dashboard cards found.</span>
       ) : (
         <>
           <span style={{ fontWeight: 600 }}>What reads it</span>

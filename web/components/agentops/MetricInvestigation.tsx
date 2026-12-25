@@ -94,7 +94,7 @@ export function MetricInvestigation({ connection, agent }: { connection: string;
     async function read(role: string, samples: number, change = false) {
       const board = await check();
       if (team && permission !== target.id) throw Error("Read refused · metric outside your delegation.");
-      if (!board.online) throw Error("Start local workers in Workers.");
+      if (!board.online) throw Error("Ask an administrator to check Background processing in Settings.");
       // Reserve before dispatch. Unknown outcomes count until the next month.
       await navigator.locks.request(key, () => {
         const saved = ledger(key);
@@ -123,7 +123,7 @@ export function MetricInvestigation({ connection, agent }: { connection: string;
         setFindings([...results]);
         return;
       }
-      throw Error("Read timed out. Check Workers before submitting again.");
+      throw Error("Read timed out. Check Schedules & alerts → Metric checks before submitting again.");
     }
     try {
       if (team) {

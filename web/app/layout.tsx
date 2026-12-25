@@ -1,3 +1,4 @@
+import { StandaloneGuard } from "@/components/profiles/StandaloneGuard";
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { Toaster } from "@/components/ui/toast";
@@ -94,7 +95,7 @@ export default function RootLayout({
           <Providers>
             {/* The page is one layer: a Radix dialog, menu or tooltip is portalled into <body>
                 after it and so sits above it, whatever z-index the rail or the topbar carry. */}
-            <div className="aug-root">{children}</div>
+            <div className="aug-root"><StandaloneGuard>{children}</StandaloneGuard></div>
             <Toaster />
             <ConfirmHost />
           </Providers>

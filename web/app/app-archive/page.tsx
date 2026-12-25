@@ -1,10 +1,10 @@
 "use client";
+import { useRouteConnection } from "@/components/shell/routeConnection";
 
 import { useEffect, useState } from "react";
 import { getConnections, getDashboard, listDashboards, type Connection, type DashboardList, type PersonDashboard } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
-import { installWorkspaceHeader, setActiveWorkspace } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
@@ -77,23 +77,23 @@ function Register({ connection }: { connection: string }) {
 export default function AppArchive() {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [connection, choose] = useState("");
+  useRouteConnection(connection);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let live = true;
-    installWorkspaceHeader();
-    setActiveWorkspace(localStorage.getItem("pramanyx_last_workspace"));
     getConnections().then(rows => {
       if (!live) return;
       setConnections(rows);
-      choose(rows[0]?.id ?? "");
+      const asked = new URLSearchParams(window.location.search).get("conn");
+      choose(rows.find(row => row.id === asked)?.id ?? rows[0]?.id ?? "");
       if (!rows.length) setProblem("No accessible connections.");
     }).catch(e => { if (live) setProblem(e.message); });
-    return () => { live = false; setActiveWorkspace(null); };
+    return () => { live = false; };
   }, []);
-  return <main style={{ height: "100dvh", overflow: "auto", background: "var(--bg-0)" }}>
+  return <main style={{ height: "var(--route-height, 100dvh)", overflow: "auto", background: "var(--bg-0)" }}>
     <div className="mx-auto max-w-3xl p-8 grid gap-4 text-sm">
       <a href="/?tab=dashboards" className="underline">Back to Apps</a>
-      <h1 className="text-2xl font-semibold">App archive</h1>
+      <h1 className="text-xl font-semibold">App archive</h1>
       <p>Review your apps and their publication history. Archived records show version details without running the app.</p>
       {problem && <p role="alert">{problem}</p>}
       {connection && <>

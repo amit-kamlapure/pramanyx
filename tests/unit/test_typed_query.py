@@ -69,6 +69,36 @@ def test_the_catalog_is_what_the_question_names_and_nothing_else(conn):
     assert TQ.catalog_for("How is the weather?", conn) == ("", [], TQ.catalog_for("How is the weather?", conn)[2])
 
 
+def test_canvas_limits_candidates_and_links_without_changing_the_cached_catalog(conn, warehouse):
+    from pramanyx.db.doors import Held, held_to
+
+    question = "Count orders by customer payment method"
+    _, _, original = TQ.catalog_for(question, conn)
+    assert "Customer" in original.entities
+    with held_to(Held("Trading", ("ecommerce.orders",), "ecommerce")):
+        text, chosen, scoped = TQ.catalog_for(question, conn)
+        assert [e.id for e in chosen] == ["Order"]
+        assert "payment_method" in text and "links:" not in text
+        assert set(scoped.entities) == {"Order"} and not scoped.relationships
+        query = {"object_type": "order", "by": ["payment_method"], "measures": [{"agg": "count"}]}
+        got = TQ.ask(question, conn, provider=_Model({"query_json": json.dumps(query)}))
+        assert got.tables == ["orders"] and got.compiled
+        assert _rows(warehouse, got.sql) == _rows(warehouse, (
+            "SELECT payment_method, count(*) FROM orders GROUP BY payment_method"))
+    with held_to(Held("Other", ("other.orders",), "ecommerce")):
+        assert TQ.catalog_for(question, conn)[:2] == ("", [])
+    assert "Customer" in TQ.catalog_for(question, conn)[2].entities and original.relationships
+
+
+def test_named_grouping_cannot_be_replaced_with_another_category(conn):
+    query = {"object_type": "order", "by": ["status"], "measures": [{"agg": "count"}]}
+    model = _Model({"query_json": json.dumps(query)},
+                   {"query_json": json.dumps({**query, "by": ["payment_method"]})})
+    got = TQ.ask("Show one row per payment method, with the order count.", conn, provider=model)
+    assert got.compiled and got.attempts == 2 and got.query["by"] == ["payment_method"]
+    assert "requested property payment_method" in model.asked[1][1]
+
+
 def test_a_typed_query_is_compiled_and_run_by_the_platform(conn, warehouse):
     query = {"object_type": "order", "filters": [{"path": "payment_method", "op": "=", "value": "crypto"}],
              "measures": [{"name": "cancelled_share", "agg": "count", "where": [{"path": "status", "value": "cancelled"}],

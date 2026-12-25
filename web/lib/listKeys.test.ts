@@ -55,7 +55,7 @@ const BARE_KIND_KEY = new RegExp(`key=\\{[A-Za-z_$][\\w$]*\\.(?:${NOT_AN_IDENTIT
  *  2026-10-13: Health was redone to CLARITY, and its metric rows are keyed with `withUniqueKeys`. 54 → 53 the same day:
  *  Profile was redone, and its governed metrics are keyed with `withUniqueKeys`. 52 → 51 on 2026-11-10: the rail's
  *  three labelled groups (keyed `section.label`) gave way to the seven destinations, keyed by their ids. */
-const BASELINE = 51;
+const BASELINE = 50;
 
 function bareKindKeys(text: string): string[] {
   return text.match(BARE_KIND_KEY) ?? [];

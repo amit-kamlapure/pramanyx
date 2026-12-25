@@ -127,7 +127,8 @@ export function rangeBarsSpec(figure: EditionFigure, colors: { current: string; 
   const lo = Math.min(...values), hi = Math.max(...values);
   // the bars stand on a floor a little under the lowest, as they always have: a week of 645 against 600 must show
   const floor = lo - (hi - lo) * 0.35, top = hi + ((hi - lo) * 0.08 || 1);
-  const rows = pts.map((p, i) => ({ when: dayMonth(p.start), order: i, value: p.value, floor, last: i === pts.length - 1 }));
+  const multipleYears = new Set(pts.map(p=>p.start.slice(0,4))).size > 1;
+  const rows = pts.map((p, i) => ({ when: dayMonth(p.start) + (multipleYears ? " " + p.start.slice(0,4) : ""), order: i, value: p.value, floor, last: i === pts.length - 1 }));
   const x = { field: "when", type: "ordinal", sort: { field: "order" }, title: null, axis: { labelAngle: 0, labelOverlap: true } };
   const scale = { domain: [floor, top], zero: false, nice: false };
   const ticks = u ? { values: [u.low, u.high], labelExpr: `datum.value === ${u.low} ? ${JSON.stringify(u.low_text ?? "")} : ${JSON.stringify(u.high_text ?? "")}` }
@@ -135,10 +136,10 @@ export function rangeBarsSpec(figure: EditionFigure, colors: { current: string; 
   return {
     data: { values: rows },
     layer: [
-      ...(u ? [{ data: { values: [{ low: u.low, high: u.high, words: "usual range" }] },
-                 layer: [{ mark: { type: "rect", color: "#888888", opacity: 0.16 }, encoding: { y: { field: "low", type: "quantitative", scale }, y2: { field: "high" } } },
-                         { mark: { type: "text", align: "right", baseline: "top", dx: -4, dy: 3, x: { expr: "width" } },
-                           encoding: { y: { field: "high", type: "quantitative", scale }, text: { field: "words" } } }] }] : []),
+      ...(u ? [{ data: { values: [{ low: u.low, high: u.high, words: [u.low_text,u.high_text].join("–") }] },
+                 mark: { type: "rect", color: "#888888", opacity: 0.16 },
+                 encoding: { y: { field: "low", type: "quantitative", scale }, y2: { field: "high" },
+                   tooltip: {field:"words",type:"nominal",title:"Usual range"} } }] : []),
       { mark: { type: "bar", cornerRadiusEnd: 2 },
         encoding: { x, y: { field: "value", type: "quantitative", scale, title: null, axis: ticks }, y2: { field: "floor" },
                     color: { condition: { test: "datum.last", value: colors.current }, value: colors.rest },

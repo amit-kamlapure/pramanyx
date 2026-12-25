@@ -5,7 +5,8 @@
  * for is proposed and changes nothing until applied, with the other way one click away; a file becomes a proposal for a new
  * sheet; an answer's rows can be seen in the grid. The chat transport is a double: no network.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

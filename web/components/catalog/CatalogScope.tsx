@@ -48,6 +48,12 @@ import { bare, schemaOf } from "@/lib/tableName";
 import { askConfirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toast";
 
+import dynamic from "next/dynamic";
+import { useExperience } from "@/lib/profiles";
+
+const SourceContext = dynamic(() => import("@/components/ProfileLayer").then(m => m.ProfileLayer), {ssr:false});
+const SourceActions = dynamic(() => import("@/components/DeclaredActionsPanel").then(m => m.DeclaredActionsPanel), {ssr:false});
+
 type Tab = "overview" | "tables" | "docs" | "settings" | "diagram" | "profile" | "volumes" | "permissions";
 
 const TAB_WORD: Record<Tab, string> = {
@@ -80,6 +86,9 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
   onOpenDocuments?: () => void;
 }) {
   const connId = entry.conn_id;
+  const {allows} = useExperience();
+  const [context, setContext] = useState(false);
+  const [actions, setActions] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const inShell = useInShell();
   const [metrics, setMetrics] = useState<Metric[] | null | undefined>(undefined);
@@ -177,13 +186,25 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
         : (
           <Page testId={`catalog-scope-${tab}`}>
             {unavailable && (tab === "overview" || tab === "tables") && (
-              entry.read === "reading" ? <Empty>Loading tables…</Empty> :
+              entry.read === "reading" ? <Loading what="tables" /> :
                 <Card label="Tables unavailable">
                   {real && conn && onTest
                     ? <Button size="xs" variant="outline" onClick={() => setTab("settings")}>Check connection</Button>
                     : <Empty>Refresh the catalog to try again.</Empty>}
                 </Card>
             )}
+            {tab === "overview" && !unavailable && allows("schedules") &&
+              <a href={"/?" + new URLSearchParams({tab:"schedules",from:"catalog",conn:connId})}>Review refresh schedules for this source</a>}
+            {tab === "overview" && !unavailable && allows("intel-hub") &&
+              <details onToggle={e => setContext(e.currentTarget.open)} style={{paddingBlock:10}}>
+                <summary style={{cursor:"pointer"}}>Review currency, calendar and business context</summary>
+                {context && <SourceContext connectionId={connId} schema={schema?.name} />}
+              </details>}
+            {tab === "overview" && !unavailable && allows("declared-actions") &&
+              <details onToggle={e => setActions(e.currentTarget.open)} style={{paddingBlock:10}}>
+                <summary style={{cursor:"pointer"}}>What can change here and who approves it?</summary>
+                {actions && <SourceActions connectionId={connId} />}
+              </details>}
             {tab === "overview" && !unavailable && (
               <Overview summary={summary} metricsRead={metrics} multi={multi}
                 needs={[

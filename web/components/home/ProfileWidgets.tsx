@@ -2,6 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import { measureRange, readBriefingEdition } from "@/lib/api";
+import { utcDayWords } from "@/lib/format";
+import { useEditionDay } from "@/components/brief/useEditionDay";
+import { dailyFigures, headline } from "@/components/brief/dailyFigures";
 import { inPlace } from "@/components/discover/parts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -111,31 +115,62 @@ export function Pinned({ shown, available, total }: ReturnType<typeof useHomePin
   );
 }
 
-export function ProfileBriefing({ connectionId, onDraft }: {
-  connectionId: string; onDraft: (q: string) => void;
+// A single link on Home, scoped to the signed-in reader. Leave the whole edition in Briefing.
+function DailyHeadline({ connectionId, schema, workspace }: { connectionId: string; schema: string; workspace: string }) {
+  const [summary, setSummary] = useState("");
+  useEffect(() => {
+    let live = true;
+    const day = { preset: "yesterday" } as const;
+    async function load() {
+      const edition = await readBriefingEdition(connectionId, day, undefined, schema, workspace);
+      if (!live || edition.off) return;
+      if (edition.built) {
+        setSummary(`Edition ready · ${utcDayWords(edition.period.start)}`);
+        return;
+      }
+      const read = await measureRange(connectionId, day, schema, workspace, true);
+      if (!live) return;
+      const lead = dailyFigures(read)[0];
+      if (!lead) return;
+      const label = read.daily && !read.daily.published ? "Draft guide · " : "";
+      setSummary(label + utcDayWords(read.period.start) + " · " + headline(lead) +
+        (lead.status !== "final" ? " (preliminary)" : "") +
+        (read.daily?.business ? " · " + read.daily.business : ""));
+    }
+    load().catch(() => { /* The link still opens the full status in Briefing. */ });
+    return () => { live = false; };
+  }, [connectionId, schema, workspace]);
+  return summary ? <span className="aug-fs-chrome" style={{flex: "1 1 300px"}}>{summary}</span> : null;
+}
+
+export function ProfileBriefing({ connectionId, schema, onDraft }: {
+  schema?: string; connectionId: string; onDraft: (q: string) => void;
 }) {
   const experience = useExperience();
   const { profile, ready, allows } = experience;
-  if (!ready || !profile.widgets.includes("briefing") || !allows("intelligence")) return null;
+  const day = useEditionDay(ready && !!connectionId && allows("intelligence"));
+  if (!ready || !allows("intelligence")) return null;
+  const configured = profile.widgets.includes("briefing");
   const access = searchVisibility(experience);
   const topics = [...new Set(profile.subscriptions.map(t => t.trim()).filter(Boolean))];
-  const openBriefing = () => openInApp("/?tab=intelligence");
+  const openBriefing = () => openInApp("/?tab=intelligence&layer=briefing" + (connectionId ? "&conn=" + encodeURIComponent(connectionId) : ""));
   return (
     <section aria-label="Briefing" className={styles.briefing}>
       <div style={row}>
         <Button size="xs" variant="secondary" onClick={openBriefing}>
-          <Icon name="brief" size={13} />{profile.labels.intelligence || "Briefing"}
+          <Icon name="brief" size={13} />{profile.labels.intelligence || "Daily briefing"}
         </Button>
-        {profile.focus.length > 0 && <span className="aug-fs-sm" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
+        {connectionId && schema && <DailyHeadline key={JSON.stringify([experience.scope, connectionId, schema, day])} connectionId={connectionId} schema={schema} workspace={experience.workspace} />}
+        {configured && profile.focus.length > 0 && <span className="aug-fs-sm" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
           {profile.focus.join(" · ")}
         </span>}
-        {connectionId && allows("schedules") && (
+        {configured && connectionId && allows("schedules") && (
           <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => { openBriefScheduleNext(); openBriefing(); }}>
             Schedule Briefing
           </Button>
         )}
       </div>
-      {topics.length > 0 && <div style={row}>
+      {configured && topics.length > 0 && <div style={row}>
         <span className="aug-label">Suggested topics</span>
         {topics.map(topic => {
           const question = `What changed in ${topic} this week?`;

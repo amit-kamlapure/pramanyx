@@ -312,7 +312,12 @@ def test_proposal_pins_agent_identity_and_rechecks_release_before_promotion(call
 
     monkeypatch.setattr(team_inference, "ask", propose)
     params = dict(author=author.id, agent_revision=author.config_rev, model="test/model")
-    call("generate", goal="Flag any above 50", **params)
+    for invalid in ("50.01", "50,200", "1,50", "50x"):
+        with pytest.raises(HTTPException, match="explicit numeric threshold"):
+            call("generate", goal=f"Flag any above {invalid}.", **params)
+    assert len(requests) == 4
+    requests.clear()
+    call("generate", goal="Flag any above 50. Use all samples.", **params)
     call("test", version=1)
     call("activate", version=1)
     for substitute in (other.id, "coworker", ""):
@@ -337,6 +342,10 @@ def test_proposal_pins_agent_identity_and_rechecks_release_before_promotion(call
     assert call()["active"] == 1 and len(requests) == 2
     monkeypatch.setattr(team_inference, "model", lambda: "test/model")
     assert call("promote", **approval)["active"] == 2
+    gate["ready"] = False
+    with pytest.raises(HTTPException, match="Release withheld"):
+        call("rollback", version=1)
+    assert call()["active"] == 2
 
 
 @pytest.mark.parametrize("call", [["60", "80", "65"]], indirect=True)
@@ -350,13 +359,17 @@ def test_optimizer_never_uses_final_verdict_to_choose_or_relabel(call, holdout):
     candidate = result["versions"][1]
     report = result["events"][-1]["evaluation"]
     assert result["active"] == 1 and candidate["method"] == "last"
+    assert candidate["training_scores"] == {"last": 2, "minimum": 1, "maximum": 2, "mean": 2}
     assert report == candidate["evaluation"] and report["passed"] is not holdout
     with pytest.raises(HTTPException):
         call("optimize", version=1, expected=labels)
     if holdout:
         with pytest.raises(HTTPException):
             call("promote", version=2, token=report["id"])
-        call("test", version=2)
+        with pytest.raises(HTTPException, match="final check"):
+            call("test", version=2)
+        with pytest.raises(HTTPException, match="baseline"):
+            call("improve", version=2, goal="Flag latest above 100")
         with pytest.raises(HTTPException):
             call("evaluate", version=2, expected=[False, True, False])
     else:

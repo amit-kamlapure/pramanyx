@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { DeepAnalysisPage } from "@/components/pages/DeepAnalysisPage";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
@@ -12,9 +13,9 @@ import { lineage, PAGES_CHANGED, readPages, removePage, savePage, type Library, 
 import { useSearchVisibility } from "@/lib/searchVisibility";
 import styles from "./Pages.module.css";
 
-const Files = dynamic(() => import("@/components/documents/DocumentsPage").then(m => m.DocumentsPage), {ssr:false, loading: () => <span role="status">Loading…</span>});
-const Editor = dynamic(() => import("./PageEditor").then(m => m.PageEditor), {ssr:false, loading: () => <span role="status">Loading…</span>});
-const Reader = dynamic(() => import("./PageEditor").then(m => m.PageReader), {ssr:false, loading: () => <span role="status">Loading…</span>});
+const Files = dynamic(() => import("@/components/documents/DocumentsPage").then(m => m.DocumentsPage), {ssr:false, loading: () => <Loading inline />});
+const Editor = dynamic(() => import("./PageEditor").then(m => m.PageEditor), {ssr:false, loading: () => <Loading inline />});
+const Reader = dynamic(() => import("./PageEditor").then(m => m.PageReader), {ssr:false, loading: () => <Loading inline />});
 
 export function useLibrary(connection: string) {
   const [library, set] = useState<Library>();
@@ -105,7 +106,7 @@ function Tree({connection, id, select, mode, setMode}: {
   const [failure, fail] = useState("");
   const index = useMemo(() => new Map(library?.pages.map(p => [p.id, p])), [library]);
   if (error) return <p role="alert">{error} <Button onClick={retry}>Try again</Button></p>;
-  if (!library) return <p role="status" className={styles.empty}>Loading pages…</p>;
+  if (!library) return <Loading className={styles.empty} what="pages" />;
   const {pages, me, can_write} = library;
   const selected = index.get(id);
   const folder = selected?.kind === "folder";

@@ -117,6 +117,15 @@ describe("quick-path parity (the reducer's ask-mode fields)", () => {
     expect(t.route).not.toHaveProperty("subject");       // a turn with no subject says none
   });
 
+  it("keeps a completed team plan separate from the answer receipt", async () => {
+    const id = "ace0".repeat(8);
+    const t = projectTurn("Check both", await messageFrom([
+      { event:"done", data:{has_receipt:false, inv_id:"answer", team_run:id} },
+    ]));
+    expect(t.teamRun).toBe(id);
+    expect(t.receiptId).toBeFalsy();
+  });
+
   it("projects the subject a turn was about, as the server read it (Arc FA-2)", async () => {
     const said = "About 10 of the 12 orders chosen · 2 of the 12 are withheld from you";
     const t = projectTurn("what do these share?", await messageFrom([

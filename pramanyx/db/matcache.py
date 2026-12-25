@@ -66,10 +66,9 @@ DEFAULT_TTL: float = 3_600.0   # 1 hour
 
 
 def _never_cached(conn_id: str) -> bool:
-    """Whether a connection's results are never kept or served here — a live one, the Sheets connection (see the module
-    docstring)."""
-    from pramanyx.db.registry import is_live
-    return is_live(conn_id)
+    """Sheets and request-specific operational snapshots must always read fresh."""
+    from pramanyx.db.registry import PRAMANYX_OPS_ID, is_live
+    return conn_id == PRAMANYX_OPS_ID or is_live(conn_id)
 
 # Module-level connection — opened lazily once, reused — and SERIALISED: a DuckDB connection object
 # is not safe to use from two threads at once, and this one is used from every worker thread the API
@@ -127,7 +126,11 @@ def _result_key(conn_id: str, sql: str, tenancy: str | None, variant: str | None
     from pramanyx.db.connection import result_replay_allowed
     if not result_replay_allowed(conn_id, sql, tenancy):
         return None
-    return _cache_key(conn_id, sql, tenancy, variant="protected-v1:" + (variant or ""))
+    # Internal reads may lack a row policy token. Partition these too, and
+    # never serve a pre-isolation entry under the new key.
+    from pramanyx.org.context import current_org_id
+    scope = repr((current_org_id(), tenancy, variant))
+    return _cache_key(conn_id, sql, variant="protected-v2:" + scope)
 
 
 # ── Public API ────────────────────────────────────────────────────────────────

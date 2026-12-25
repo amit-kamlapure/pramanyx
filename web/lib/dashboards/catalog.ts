@@ -30,6 +30,7 @@
  * The server reads this vocabulary through the validator bundle (`pramanyx/dashboards/validate.py`)
  * rather than holding a second copy.
  */
+import { reportConfig } from "@/lib/reportElement";
 import { DATE_PRESETS } from "@/lib/dashboards/datePresets";
 import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
@@ -64,7 +65,7 @@ import { z } from "zod";
  *  Apply, hold to one page, match words exactly and feed a value; a card's fixed filters and the filters it ignores (2026-11-19).
  *  21: the datasets a dashboard's charts are built on (`datasets` on the spec), and the one a placed card is built on
  *  (`dataset`); whether the filters panel is put away as a reader first sees it (`filters_shut` on the root; 2026-11-19). */
-export const DASHBOARD_VOCABULARY_VERSION = 24;
+export const DASHBOARD_VOCABULARY_VERSION = 26;
 /** v21 — a dataset's name, as the spec holds it and a placed card names it. */
 export const DATASET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** v19 — how a global filter is chosen from (the user, 2026-11-18). */
@@ -148,6 +149,7 @@ export const LIMITS = {
   Question: { w: [4, 12], h: [6, 30] },
   ScenarioInputs: { w: [4, 12], h: [3, 10] },
   ScenarioCompare: { w: [4, 12], h: [3, 20] },
+  ReportView: { w: [3, 12], h: [3, 40] },
   MetricsLedger: { w: [6, 12], h: [6, 40] },
   AddRow: { w: [3, 12], h: [2, 10] },
   Period: { w: [3, 12], h: [2, 3] },
@@ -850,6 +852,11 @@ export const dashboardCatalog = defineCatalog(schema, {
       }),
       description: "The governed metrics measured for a period, a row each: the figure, its trend, against the period before and a year earlier, what is expected next and what it means; a metric opens in its own row.",
     },
+    ReportView: {
+      props: z.object({ label: z.string().min(1).max(MAX_LABEL),
+        report: reportConfig.optional(), size, w, h, x, y }).strict(),
+      description: "A story, set of key figures, chart or table. Data is read with the viewer’s permissions.",
+    },
   },
   actions: {},
 });
@@ -859,12 +866,12 @@ export const dashboardCatalog = defineCatalog(schema, {
 export type PieceName = "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButton" | "ObjectFilters" | "ObjectFigure"
   | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
   | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "ScenarioCompare" | "AddRow" | "Period" | "GlobalFilters"
-  | "GlobalFilter" | "MetricsLedger";
+  | "GlobalFilter" | "MetricsLedger" | "ReportView";
 export const PIECE_NAMES: readonly PieceName[] = [
   "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
   "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
   "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
-  "ScenarioCompare", "MetricsLedger",
+  "ScenarioCompare", "MetricsLedger", "ReportView",
 ];
 /** Arc AP-4 — what the picker adds — its pieces and the drawer — each placed by hand and held to the structure's flag on
  *  the server. */
@@ -889,7 +896,7 @@ export const COMPONENT_NAMES: readonly ComponentName[] = [...WRITTEN, ...PIECE_N
 export const PLACED: readonly ComponentName[] = [
   "Card", "Note", "Image", "ProcessBoard", "ObjectTable", "ObjectDetail", "ObjectFigure", "ObjectChart", "ObjectBreakdown",
   "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "ScenarioCompare",
-  "AddRow", "Period", "CustomApp", "QueryView", "MetricsLedger",
+  "AddRow", "Period", "CustomApp", "QueryView", "MetricsLedger", "ReportView",
 ];
 /** The two that are a person's own: a model arranges them and never makes one. */
 export const STATIC: readonly ComponentName[] = ["Note", "Image"];
@@ -928,7 +935,7 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   GlobalFilter: [],
   ScenarioInputs: [],
   ScenarioCompare: [],
-  MetricsLedger: [],
+  MetricsLedger: [], ReportView: [],
   AddRow: [],
   Period: [],
   // the pieces a section holds, stacked one under another beside the page

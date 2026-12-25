@@ -11,6 +11,7 @@
  * Each choice is handed back as the next spec (`lib/dashboards/edit.ts`), checked by the rules before it is kept, and the
  * piece reads again with what it now says. These are a person's choices, by hand; a model never sets a piece up.
  */
+import { ReportSetup } from "@/components/elements/Doors";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -1412,9 +1413,11 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
       {needsFields && el.type === "ObjectBreakdown" && fieldsBody(f => <BreakdownSetup p={p} ef={f} set={set} />)}
       {el.type === "MetricBreakdown" && <MetricBreakdownSetup p={p} connectionId={connectionId} schema={schema} set={set} />}
       {el.type === "CustomApp" && <CustomAppSetup p={p} connectionId={connectionId} set={set} />}
-      {el.type === "QueryView" && <QueryViewSetup p={p} spec={spec} connectionId={connectionId} set={set} />}
+      {el.type === "QueryView" && <QueryViewSetup schema={schema} p={p} spec={spec} connectionId={connectionId} set={set} />}
       {el.type === "ScenarioInputs" && <ScenarioInputsSetup p={p} set={patch => set(patch as Props, "how many scenarios a reader saves")} />}
       {el.type === "ScenarioCompare" && <ScenarioCompareSetup p={p} spec={spec} set={patch => set(patch as Props, "what the scenarios are compared on")} />}
+      {el.type === "ReportView" && <ReportSetup key={k} connectionId={connectionId} schema={schema}
+        label={String(p.label ?? "Report")} report={p.report} set={set} />}
       {el.type === "MetricsLedger" && <MetricsLedgerSetup p={p} spec={spec} connectionId={connectionId} set={(patch, note) => set(patch as Props, note)} />}
       {needsFields && el.type === "ObjectFilters" && fieldsBody(f => <FiltersSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectList" && fieldsBody(f => <ListSetup p={p} ef={f} set={set} />)}

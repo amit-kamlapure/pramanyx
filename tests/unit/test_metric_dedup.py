@@ -198,3 +198,16 @@ def test_dedupe_keeps_last_and_preserves_first_seen_order():
 def test_dedupe_noop_when_unique():
     items = [_Stub("a", "1"), _Stub("b", "2")]
     assert _dedupe_by_name(items) == items
+
+
+def test_named_dataset_supersedes_equivalent_legacy_definition_only():
+    from pramanyx.semantic.metrics import _prefer_named_dataset
+
+    old = dict(connection="a", name="items", sql="SELECT COUNT(*) FROM retail.items",
+               tables=["retail.items"], status="approved")
+    named = dict(old, schema_name="retail", target_value=50)
+    others = [dict(old, connection="b"), dict(old, status="draft"), dict(old, time_grain="day"),
+              dict(old, approved_by="another reviewer"),
+              dict(old, filters=["returned"]), dict(old, sql="SELECT COUNT(price) FROM retail.items")]
+    assert _prefer_named_dataset([named, *others, old]) == [named, *others]
+    assert _prefer_named_dataset([old, named]) == [named]

@@ -102,7 +102,7 @@ export interface PageLog {
 const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [], records: {}, settings: [] };
 
 /** The frame and its bridge. `onLog` hears every change to what the page has done. */
-type FrameProps = React.ComponentProps<typeof AppPage>;
+type FrameProps = React.ComponentProps<typeof AppPage> & {appId?: string};
 
 export function CustomAppFrame(props: FrameProps) {
   const binding = useMemo(() => (props.edits ?? editsOf(props.html)).binding, [props.edits, props.html]);
@@ -146,7 +146,7 @@ function LinkedApp({ binding, ...props }: FrameProps & {binding: NonNullable<App
   }, [props.html, values, mapped]);
   return <div className={styles.live}>
     {binding.sheet && <LiveRecords binding={binding} connectionId={props.connectionId} stageRef={stage} slot={slot} limits={limits} onValues={setValues} onReview={setReviewing} />}
-    {binding.action && <LiveAction connectionId={props.connectionId} id={binding.action} title={props.title} onRun={() => setRevision(r => r+1)} />}
+    {binding.action && <LiveAction key={JSON.stringify([props.appId,props.connectionId,binding.action])} appId={props.appId} connectionId={props.connectionId} id={binding.action} title={props.title} onRun={() => setRevision(r => r+1)} />}
     <div className={styles.output} inert={reviewing}>
       {mapped && values === null ? <div role="status">Waiting for linked values…</div> :
         <LinkedPage {...props} onInput={mapped ? suggest : undefined} key={revision} html={html}
@@ -476,7 +476,7 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
           </div>
         )}
         <div style={{ flex: 1, minHeight: 0 }}>
-          <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog}
+          <CustomAppFrame appId={appId} connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog}
             picking={editing} picked={editPick?.id ?? ""} onPicked={setEditPick} edits={editing ? draft : null} watch={editing ? watch : []} />
         </div>
       </div>

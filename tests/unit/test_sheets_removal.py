@@ -83,7 +83,31 @@ def _combined(env):
 def test_a_sheet_nothing_reads_says_so(env, client):
     sheet = _make(env, "Customers", CUSTOMERS)
     assert client.get(f"/sheets/{sheet.id}/dependents").json() == {"sheets": [], "dashboards": [], "cards": [],
-                                                                     "entities": []}
+                                                                     "entities": [], "apps": []}
+
+
+def test_other_connection_app_published_fields_are_protected_even_with_unlinked_draft(env, client, monkeypatch):
+    from pramanyx.apps import edits
+    from pramanyx.dashboards import versions, home
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.sheets.dependents import bound_apps
+
+    sheet = _make(env, "Customers", CUSTOMERS)
+    column = sheet.columns[0].id
+    html = edits.with_edits("<head></head>", {"binding": dict(sheet=sheet.id, fields=[column],
+                                                             settings={"growth": column}, action="")})
+    latest = dict(natural_key="other-app", conn_id="other", payload={"published_to": ["me"]})
+    monkeypatch.setattr(Ledger, "artifacts_of_kind", lambda *args, **kwargs: [latest])
+    monkeypatch.setattr(versions, "is_mine", lambda row: True)
+    monkeypatch.setattr(versions, "publication_of", lambda payload: "draft")
+    monkeypatch.setattr(versions, "published", lambda key: {"app": {"title": "Plan", "html": html}})
+    monkeypatch.setattr(home, "owner_of", lambda key, conn: "me")
+    assert bound_apps(sheet, "me") == [{"title": "Plan", "edition": "published"}]
+    assert bound_apps(sheet, "peer") == [{"withheld": True}]
+    assert not bound_apps(sheet, "peer", "other")
+    path = f"/sheets/{sheet.id}/columns/{column}"
+    assert client.patch(path, json={"hidden": True}).status_code == 409
+    assert client.delete(path).status_code == 409
 
 
 def test_the_sheets_reading_it_are_named_with_the_columns_that_go_empty(env, client):

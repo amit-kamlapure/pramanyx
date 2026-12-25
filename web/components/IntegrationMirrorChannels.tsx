@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { askConfirm } from "@/components/ui/confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
@@ -9,7 +10,7 @@ import { getApiBase } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
 type Settings = {
-  hook_path: string; webhook: boolean; mcp: boolean; tool: string;
+  revision: string; hook_path: string; webhook: boolean; mcp: boolean; tool: string;
   origin: string; account: string; key_once?: string;
   doctype?: string; channel?: string;
   latest?: { kind: string; received: string; count: number };
@@ -36,8 +37,13 @@ export function IntegrationMirrorChannels({ id, provider, column }: {
     setSecret("");
     try {
       const response = await fetch(url, action ? {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, revision: settings?.revision }),
       } : { cache: "no-store" });
+      if (response.status === 409) {
+        setSettings(undefined);
+        setError("Channel settings changed. Reload status and review the current settings.");
+        return;
+      }
       if (!response.ok) throw new Error();
       const next: Settings = await response.json();
       setSettings(next);
@@ -72,6 +78,11 @@ export function IntegrationMirrorChannels({ id, provider, column }: {
         <Button size="sm" onClick={() => request(settings.mcp ? "disable_mcp" : "enable_mcp")}>
           {settings.mcp ? "Disable MCP" : "Enable read-only MCP"}
         </Button>
+        {settings.mcp && <Button size="sm" variant="secondary" onClick={async () => {
+          if (await askConfirm({ title: "Rotate the MCP key?", confirm: "Rotate key",
+            body: "The current key stops working immediately. Update connected clients with the new key shown once here." }))
+            void request("rotate_mcp");
+        }}>Rotate MCP key</Button>}
       </div>
       <strong>Signed change notices · {settings.webhook ? "Enabled" : "Off"}</strong>
       <p style={MUTED}>Notices record changes. Use Sync now or enable background refresh in Business Fabric to update the mirror.</p>

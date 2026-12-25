@@ -13,7 +13,7 @@ vi.mock("@/lib/schema-context", () => ({ useRichSchema: () => shared }));
 
 const CONNECTIONS = [{ id: "c1", name: "Shop", conn_type: "duckdb" }] as Connection[];
 const words = () => screen.getByLabelText("What should this canvas do?");
-beforeEach(() => { Object.values(api).forEach(f => f.mockReset()); });
+beforeEach(() => { Object.values(api).forEach(f => f.mockReset()); api.getCatalogTree.mockResolvedValue({ sections: [] }); });
 async function opened() {
   const onCreated = vi.fn();
   render(<CanvasCreator connections={CONNECTIONS} onCreated={onCreated} onCancel={vi.fn()} />);

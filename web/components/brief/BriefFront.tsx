@@ -30,6 +30,7 @@ import {
 } from "@/lib/api";
 import { ownFigures, periodShort } from "@/lib/dashboards/figures";
 import { countNoun, formatCount, formatMetricValue, formatVariance, utcDayWords } from "@/lib/format";
+import { SqlResultTable } from "@/components/AugTable";
 import { withUniqueKeys } from "@/lib/listKeys";
 
 const STATUS: Record<BriefingRangeMeasure["status"], { label: string; tone?: "amber" }> = {
@@ -43,7 +44,7 @@ const KIND: Record<string, string> = {
 const TH: React.CSSProperties = { textAlign: "left", fontWeight: 500, color: "var(--t3)", padding: "4px 12px 6px 0",
   borderBottom: "1px solid var(--b1)", whiteSpace: "nowrap" };
 const TD: React.CSSProperties = { padding: "7px 12px 7px 0", borderBottom: "1px solid var(--b0)", verticalAlign: "top", color: "var(--t2)" };
-const NUM: React.CSSProperties = { textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+
 const HEAD: React.CSSProperties = { display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", margin: "0 0 8px" };
 
 /** One part of the front, framed as the mockup frames its widgets: a head (its name, what it is, its badges at the
@@ -109,17 +110,17 @@ export interface FrontReads {
 
 /** The front's two reads — the range's measured table and the desk — made once per range. ``off`` makes neither
  *  (a canvas, or a Briefing that is turned off). */
-export function useBriefFront(connectionId: string, range: BriefingRange, schema?: string, workspaceId?: string, off = false): FrontReads {
+export function useBriefFront(connectionId: string, range: BriefingRange, schema?: string, workspaceId?: string, off = false, refresh = 0): FrontReads {
   const [measures, setMeasures] = useState<(FrontReads["measures"] & { scope: string }) | null>(null);
   const [desk, setDesk] = useState<(FrontReads["desk"] & { scope: string }) | null>(null);
-  const scope = JSON.stringify([connectionId, schema, workspaceId, range]);
+  const scope = JSON.stringify([connectionId, schema, workspaceId, range, refresh]);
 
   useEffect(() => {
     if (off || !connectionId) return;
     let alive = true;
     setMeasures(null);
     setDesk(null);
-    measureRange(connectionId, range, schema, workspaceId)
+    measureRange(connectionId, range, schema, workspaceId, range.preset === "yesterday")
       .then(d => { if (alive) setMeasures({ scope, data: d }); })
       .catch(e => { if (alive) setMeasures({ scope, data: null, error: e instanceof Error ? e.message : "could not be read" }); });
     getBriefingDesk(connectionId, range, schema, workspaceId)
@@ -193,7 +194,7 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
   return (
     <div data-testid={parts === EVERY_PART ? "brief-front" : `brief-front-${parts.join("-")}`}>
       {has("alert") && <ChromeStatus>
-        {desk?.data && <span>Desk read {utcDayWords(desk.data.as_of, true)} · no model call</span>}
+        {desk?.data && <span>Desk read {utcDayWords(desk.data.as_of, true)}</span>}
         {block && block.lag_days > 1 && <span>Data read {countNoun(block.lag_days, "day")} behind</span>}
       </ChromeStatus>}
       {/* The range's honesty first, as the mockup opens: recent days still being redrawn are said before any figure. */}
@@ -269,36 +270,21 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
         <Part testid="brief-ranked" title={ranked.length ? "Metric changes" : "Not measured"}
           kind={ranked.length ? "Largest change first" : block.covers}
           badges={!lead || !has("lead") ? freshness : undefined}>
-          <table className="aug-fs-sm" style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                <th style={TH}>Metric</th>
-                <th style={{ ...TH, textAlign: "right" }} title={block.covers}>{now}</th>
-                <th style={{ ...TH, textAlign: "right" }} title={block.compared_with}>{before}</th>
-                <th style={{ ...TH, textAlign: "right" }}>Change</th>
-                <th style={TH}>State</th>
-              </tr>
-            </thead>
-            <tbody>
-              {withUniqueKeys(ranked, m => m.metric || m.name).map(([k, m]) => (
-                <tr key={k} data-testid="brief-ranked-row">
-                  <td style={{ ...TD, color: "var(--t1)" }}>{m.name}</td>
-                  <td style={{ ...TD, ...NUM, color: "var(--t1)" }}>{m.current != null ? shown(m, "current") : "—"}</td>
-                  <td style={{ ...TD, ...NUM }}>{m.previous != null ? shown(m, "previous") : "—"}</td>
-                  <td style={{ ...TD, ...NUM, color: m.rel == null ? "var(--t3)" : "var(--t1)" }}>
-                    {m.rel != null ? formatVariance(m.rel) : "not compared"}
-                  </td>
-                  <td style={TD}><Chip tone={STATUS[m.status]?.tone}>{STATUS[m.status]?.label ?? m.status}</Chip></td>
-                </tr>
-              ))}
-              {withUniqueKeys(missing, u => u.metric || u.name).map(([k, u]) => (
-                <tr key={`u-${k}`} data-testid="brief-unmeasured-row">
-                  <td style={{ ...TD, color: "var(--t1)" }}>{u.name}</td>
-                  <td colSpan={4} style={{ ...TD, color: "var(--t3)" }}>not measured — {u.reason}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {ranked.length > 0 && <SqlResultTable name="Metric changes" totals={false} header={c=>c}
+            columns={["Metric",now,before,"Change","State"]}
+            rows={ranked.map(m=>[m.name,m.current,m.previous,m.rel,STATUS[m.status]?.label ?? m.status])}
+            renderCell={(v,j,i)=>{
+              const m=ranked[i];
+              if (j===1 || j===2) return <span title={j===1 ? block.covers : block.compared_with}>
+                {v == null ? "—" : shown(m,j===1 ? "current" : "previous")}
+              </span>;
+              if (j===3) return m.rel == null ? "not compared" : formatVariance(m.rel);
+              if (j===4) return <Chip tone={STATUS[m.status]?.tone}>{String(v)}</Chip>;
+              return String(v);
+            }} />}
+          {withUniqueKeys(missing, u=>u.metric || u.name).map(([k,u])=>
+            <p key={k} className="aug-fs-sm" data-testid="brief-unmeasured-row">{u.name} · not measured — {u.reason}</p>
+          )}
         </Part>
       )}
 

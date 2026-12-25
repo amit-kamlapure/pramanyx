@@ -24,7 +24,7 @@ const choices = [2, 3, 4, 5, 6, 7, 8];
 const muted = { color: "var(--t2)" };
 const duration = (ms?: number) => ms === undefined ? "—" : formatCount(Math.round(ms)) + " ms";
 
-function localApi(url: string) {
+export function localApi(url: string) {
   const api = new URL(url, window.location.origin);
   return ["localhost", "127.0.0.1", "[::1]"].includes(api.hostname) && ["http:", "https:"].includes(api.protocol);
 }

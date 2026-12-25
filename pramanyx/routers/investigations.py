@@ -2595,8 +2595,8 @@ def _answer_core(
         # override doesn't constrain anything — filter explicitly, mirroring the
         # Deep Analysis path's build_canvas_schema_context.
         if canvas_scope_tables and not canvas_scope_full:
-            from pramanyx.tools.schema import get_schema_for_tables, parse_schema_tables
-            schema = _es.schema_context or get_schema_for_tables(schema, canvas_scope_tables)
+            from pramanyx.tools.schema import canvas_table_context, parse_schema_tables
+            schema = _es.schema_context or canvas_table_context(schema, canvas_scope_tables)
             if not parse_schema_tables(schema):
                 message = "The selected tables are unavailable. Refresh the canvas or check its sources."
                 emit("error", {"message": message, "error": message, "retryable": False})
@@ -3130,6 +3130,13 @@ def _answer_core(
                 _correction_request(_corr),
                 ("AVAILABLE TABLES:\n" + _correction_context) if _correction_context else "",
                 f"QUESTION: {question}") if x)
+        if _sql_system and canvas_scope_tables and not canvas_scope_full:
+            _sql_system += (
+                "\nUse only the selected Data Canvas tables. Group by the exact column requested when present. "
+                "Never substitute another category or join an external dimension, even if suggested by an "
+                "example. Decline if the required data is absent."
+            )
+            _sql_request = "Selected Data Canvas tables: " + ", ".join(canvas_scope_tables) + "\n\n" + _sql_request
         import queue as _hq_mod
         import threading as _hthreading
         import time as _htime
@@ -8790,6 +8797,9 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
         parts.append({"type": "data-error", "data": {
             "message": f"This answer was interrupted — {UNCERTAIN_RESULT}.",
         }})
+    elif t.get("team_run"):
+        # This is an opaque pointer. The team reader authorizes access on open.
+        parts.append({"type": "data-done", "data": {"team_run": t["team_run"], "has_receipt": False}})
     elif t.get("sql"):
         # The turn id IS the receipt key; the receipt surface 404-noops gracefully
         # if this turn predates receipts.

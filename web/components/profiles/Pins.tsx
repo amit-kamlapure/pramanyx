@@ -1,3 +1,4 @@
+import { Loading } from "@/components/ui/states";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,7 @@ function Results({ kind, workspace, conn = "", pins, add }: PickerProps & { conn
       .catch(() => { if (live) setItems(null); });
     return () => { live = false; };
   }, [kind, workspace, conn]);
-  if (items === undefined) return <span role="status">Loading…</span>;
+  if (items === undefined) return <Loading inline />;
   if (items === null) return <span role="alert">Couldn’t load resources. Reopen Pins to retry.</span>;
   const shown = items.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
   return <div className={s.field}>
@@ -71,7 +72,7 @@ function DashboardPicker(props: PickerProps) {
     connections(workspace).then(rows => { if (live) setAll(rows); }).catch(() => { if (live) setAll(null); });
     return () => { live = false; };
   }, [workspace]);
-  if (all === undefined) return <span role="status">Loading connections…</span>;
+  if (all === undefined) return <Loading inline what="connections" />;
   if (!all) return <span role="alert">Couldn’t load connections. Reopen Pins to retry.</span>;
   if (!all.length) return <span className={s.muted}>No connections available.</span>;
   const conn = selected || all[0].id;

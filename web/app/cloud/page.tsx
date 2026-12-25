@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import { AuthControl } from "@/components/AuthControl";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 import { installWorkspaceHeader } from "@/lib/workspace";
@@ -222,11 +221,9 @@ export default function Cloud() {
   return (
     <main className={s.shell}>
       <nav>
-        <a href="/?tab=home">Pramanyx</a>
         <a href="/coworker">Coworker</a>
         <a href="/pipelines">Pipelines</a>
         <a href="/?tab=evals">Evaluations</a>
-        <AuthControl />
       </nav>
       <div className={s.wrap}>
         <div className={s.row}>

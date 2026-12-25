@@ -3260,6 +3260,7 @@ export type QuerySegments = "stacked" | "side_by_side" | "shares";
 
 /** How a card of a person's own query is shown (`pramanyx/dashboards/queries.py` `Shown`). */
 export interface QueryShown {
+  report?: import("./dashboards/queryReport").ReportMapping;
   as: QueryShownAs;
   /** True: the platform sums the query's rows; false: it is drawn as the query returns it. */
   summed: boolean;
@@ -4121,7 +4122,7 @@ export function standingApps(list: DashboardList): { id: string; title: string }
 
 /** One of the asker's dashboards as it stands, read for a range when one is chosen. */
 export async function getDashboard(connectionId: string, dashboardId: string, range?: BriefingRange | null): Promise<PersonDashboard> {
-  const res = await fetch(dashboardUrl(`/dashboards/${encodeURIComponent(dashboardId)}`, connectionId, rangeParams(range)));
+  const res = await fetch(dashboardUrl(`/dashboards/${encodeURIComponent(dashboardId)}`, connectionId, rangeParams(range)), {signal:AbortSignal.timeout(30000)});
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(fastApiError(err, "Failed to read the dashboard"));
@@ -8289,7 +8290,7 @@ export interface StagedProposal {
   proposer: string;
   source: string;
   status: "pending" | "accepted" | "rejected" | "executed" | "failed"
-        | "approval_required" | "uncertain" | "superseded";
+        | "approval_required" | "uncertain" | "superseded" | "expired";
   status_message: string;
   outcome: Record<string, unknown>;
   created_at: string;
@@ -8351,6 +8352,16 @@ export async function acceptProposal(id: string, actor: string, mintGrant = fals
 /** ONE staged proposal by id — the approval card's read (SP-9). Chat learns the id from
  *  the turn that staged it; Attention from the needs-human strip. null on 404: a purged
  *  or unknown proposal renders as "gone", never as a crash. */
+export async function getAppRequest(connection_id: string, app_id: string, action_id: string): Promise<StagedProposal | null> {
+  const query = new URLSearchParams({connection_id, app_id, action_id});
+  const res = await fetch(inboxUrl("?" + query), {cache:"no-store"});
+  if (!res.ok) throw new Error("Could not check previous requests");
+  const row = (await res.json()).proposals[0] as StagedProposal | undefined;
+  if (row && (row.connection_id !== connection_id || row.action_id !== action_id || row.detail?.app_id !== app_id))
+    throw new Error("Request does not belong to this App");
+  return row ?? null;
+}
+
 export async function getProposalById(id: string): Promise<StagedProposal | null> {
   const res = await fetch(inboxUrl(`/${encodeURIComponent(id)}`));
   if (res.status === 404) return null;
@@ -8438,6 +8449,7 @@ export async function sendFindingToTrigger(
 // ── Scheduled Brief subscriptions ───────────────────────────────────────────────
 
 export interface BriefSubscription {
+  reader?: string;
   id: string;
   conn_id: string;
   name: string;
@@ -8479,7 +8491,7 @@ export async function getBriefSubscriptions(connId?: string): Promise<BriefSubsc
 export async function createBriefSubscription(
   body: { conn_id: string; name: string; trigger_id: string; period?: BriefSubscription["period"]; send_cron?: string; enabled?: boolean;
     content?: "alert_summary" | "briefing" | "dashboard"; dashboard?: string; dashboard_owner?: string; file_format?: "pdf" | "png"; email_to?: string;
-    bot_id?: string; channel?: string },
+    bot_id?: string; channel?: string; schema_name?: string; briefing_group?: string },
 ): Promise<BriefSubscription> {
   const res = await fetch(`${getApiBase()}/briefing/subscriptions`, {
     method: "POST",
@@ -9168,6 +9180,8 @@ export interface EditionCell {
 
 /** One measured check: the range, the range before, a year earlier and the usual range. */
 export interface EditionFigure {
+  owner?: string;
+  held_to?: {value: number; status: string; direction?: string};
   id: string;
   label: string;
   metric: string | null;
@@ -9246,6 +9260,11 @@ export interface EditionSource {
 }
 
 export interface BriefingEdition {
+  remit?: { checks: string[]; watches: string };
+  continuity?: { unavailable?: boolean; covered_days: number; days: number; available: number; issues: {
+    preset?: string; period: string; start: string; last_day: string; previous: boolean; headline: string; proposal: string;
+    exceptions: string[]; generated_at?: string;
+  }[] };
   built: boolean;
   scope_key: string;
   period: Omit<BriefingRangeBlock, "measured"> & { measured?: EditionFigure[] };
@@ -9510,7 +9529,15 @@ export async function addBriefingReader(
 /** The range's approved metrics, measured — the Dashboard's default view. No narrative is written
  *  and no model is called; a Briefing built for the same window inside its cache age hands back
  *  its own figures (`from_briefing`), so the two pages cannot disagree about one. */
+export type DailyFigure = Pick<EditionFigure, "id" | "label" | "unit" | "current" | "previous" |
+  "current_text" | "previous_text" | "rel" | "status" | "equal_age" | "why" | "series">;
+
 export interface RangeMeasuresResponse {
+  daily?: {
+    version: number; published: boolean; business: string; notes: string[];
+    figures: DailyFigure[]; missing: { id: string; label: string; reason: string }[];
+  };
+  daily_error?: string;
   period: BriefingRangeBlock;
   from_briefing: boolean;
   measured_at: string | null;
@@ -9582,9 +9609,11 @@ export async function readEditionCovers(connectionId: string, schema?: string, w
 }
 
 export async function measureRange(
-  connectionId: string, range: BriefingRange, schema?: string, workspaceId?: string,
+  connectionId: string, range: BriefingRange, schema?: string, workspaceId?: string, dailyFront = false,
 ): Promise<RangeMeasuresResponse> {
-  const url = `${getApiBase()}/exploration/${encodeURIComponent(connectionId)}/briefing/measures?${rangeQuery(range, schema, workspaceId)}`;
+  const q = new URLSearchParams(rangeQuery(range, schema, workspaceId));
+  if (dailyFront) q.set("daily_front", "true");
+  const url = `${getApiBase()}/exploration/${encodeURIComponent(connectionId)}/briefing/measures?${q}`;
   const res = await fetch(url, { method: "POST" });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -11774,6 +11803,7 @@ export async function listAgentGoldens(agentId: string): Promise<AgentGolden[]> 
 
 export async function createAgentGolden(agentId: string, body: {
   question: string; reference_sql: string;
+  correction?: {verdict_id:number; connection_id:string; revision:string};
 }): Promise<AgentGolden> {
   const res = await fetch(`${getApiBase()}/agents/custom/${encodeURIComponent(agentId)}/goldens`, {
     method: "POST", headers: { "Content-Type": "application/json" },

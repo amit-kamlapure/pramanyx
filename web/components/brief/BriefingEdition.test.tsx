@@ -7,7 +7,11 @@
  * the rows of every other value in the blocks that listen to it, a drill writes one level deeper under its block, a
  * block of a type the page does not know is said, and "Not now" puts a decision away.
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { checkDashboardSpec } from "@/lib/dashboards/rules";
+import { editionSpec } from "./EditionApp";
+import { briefChoices } from "@/components/elements/sources";
+import { render } from "./renderBriefing";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BriefingEdition as Edition, BriefingGuideResponse, EditionSource } from "@/lib/api";
@@ -36,7 +40,7 @@ vi.mock("@/components/charts/vega/VegaChart", () => ({
 
 import { BriefingEdition } from "./BriefingEdition";
 import { PageChromeProvider, PageHeader } from "@/components/shell/PageChrome";
-import { subjectBody, subjectWords, usePageSubject, type AskSubject } from "@/lib/askSubject";
+import { subjectBody, subjectWords, usePageSubject } from "@/lib/askSubject";
 
 const PERIOD = { period: "week", key: "range:last_week:2026-10-19..2026-10-25", preset: "last_week", label: "Weekly",
   start: "2026-10-19", end: "2026-10-26", last_day: "2026-10-25", previous_start: "2026-10-12", previous_end: "2026-10-19",
@@ -100,6 +104,114 @@ beforeEach(() => {
 });
 
 describe("BriefingEdition", () => {
+  it.each([
+    ["day", "yesterday", "Daily"],
+    ["week", "last_week", "Weekly"],
+    ["month", "last_month", "Monthly"],
+    ["year", "last_year", "Yearly"],
+  ] as const)("composes %s from Apps reports with one shared read", async (period,preset,title) => {
+    const edition = {...WRITTEN, period:{...WRITTEN.period, period, preset},
+      continuity:{covered_days:1,days:7,available:1,issues:[
+        {start:"2026-10-18",last_day:"2026-10-18",previous:true,headline:"A previous report.",proposal:"",period:"day",exceptions:[]}
+      ]}};
+    const scope = {connection:"dcc63d83",workspace:"workspace",schema:"luxexperience",reader:"leadership",range:{preset}};
+    const spec = editionSpec(edition,scope);
+    expect(checkDashboardSpec(spec).issues).toEqual([]);
+    const choices = briefChoices(edition,scope).map(c=>c.recipe);
+    const reports = Object.values(spec.elements).filter(e=>e.type==="ReportView");
+    for(const report of reports) expect(choices).toContainEqual(report.props.report);
+    expect(JSON.stringify(spec)).not.toContain("Look into app conversion");
+    api.readBriefingEdition.mockResolvedValue(edition);
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    const app = within(await screen.findByRole("region",{name:title+" briefing"}));
+    expect(app.getAllByTestId("dashboard-report-view")).toHaveLength(reports.length);
+    expect(await app.findByText("A previous report.")).toBeTruthy();
+    expect(app.getByText("A previous report.").closest('[data-testid="dashboard-report-view"]')).toBeTruthy();
+    for(const block of app.getAllByTestId("edition-block")){
+      expect(!!block.closest('[data-testid="dashboard-report-view"]')).toBe(block.dataset.type!=="decision");
+    }
+    expect(api.readBriefingEdition).toHaveBeenCalledTimes(1);
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
+  it("keeps the measured fallback in Apps even without a lead, history or targets", async () => {
+    api.readBriefingEdition.mockResolvedValue({...WRITTEN, drawn_by_code:"No narrative",
+      blocks:[{id:"sales",type:"figure",source:"sales"}],continuity:{days:7,covered_days:0,available:0,issues:[]}});
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    const app = within(await screen.findByTestId("dashboard"));
+    expect(app.getByTestId("edition-block").closest('[data-testid="dashboard-report-view"]')).toBeTruthy();
+    expect(app.queryByText("Earlier reporting")).toBeNull();
+    expect(app.queryByLabelText("Performance against targets")).toBeNull();
+  });
+
+  it("shortens repeated source captions while retaining figures stated only in a citation", async () => {
+    api.readBriefingEdition.mockResolvedValue({...WRITTEN, blocks:[{id:"lead",type:"lead",
+      text:"Sales fell to €500, down 20% from last week {€500 in sales, down 20%|sales}. Returning customers accounted for {€320 in sales|by_top}."}]});
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    const lead = within(await screen.findByTestId("edition-lead"));
+    expect(lead.getByRole("button",{name:"Source 1, Sales"}).title).toBe("€500 in sales, down 20%");
+    expect(lead.getByText("€320 in sales")).toBeTruthy();
+  });
+
+  it("keeps the reader remit and guide notice in the guide and personal pins out of the edition", async () => {
+    api.readBriefingEdition.mockResolvedValue({ ...WRITTEN, remit: { checks: [], watches: "Review daily order volume" } });
+    api.readBriefingGuide.mockResolvedValue({ ...GUIDE, version: { ...GUIDE.version, version: 6 } });
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    await screen.findByTestId("edition-lead");
+    expect(screen.queryByRole("button", { name: "Elements" })).toBeNull();
+    expect(screen.queryByText("Review daily order volume")).toBeNull();
+    expect(screen.queryByText(/The guide has changed/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sources & guide" }));
+    const panel = within(screen.getByRole("complementary", { name: "Sources and guide" }));
+    fireEvent.click(panel.getByRole("radio", { name: "Guide" }));
+    expect(panel.getByText("Review daily order volume")).toBeTruthy();
+    expect(panel.getByText(/The guide has changed/)).toBeTruthy();
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
+  it("keeps the written daily lead and actions together with evidence available on demand", async () => {
+    const period = { ...PERIOD, preset: "yesterday", period: "day", start: "2026-10-28",
+      previous_start: "2026-10-21", lag_days: 1, measured: [] };
+    api.readBriefingEdition.mockResolvedValue({ ...WRITTEN, period, storylines: [], stages: [],
+      not_read: [{ label: "Booked GMV includes all order statuses.", reason: "", tables: ["orders"] }],
+      blocks: WRITTEN.blocks?.filter(b => ["lead", "decision", "bridge"].includes(b.type)).map(b =>
+        b.type === "bridge" ? { ...b, text: "The change was concentrated among returning customers.", sub: "Orders include returns." } : b) });
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    const daily = within(await screen.findByRole("region", { name: "Daily briefing" }));
+    expect(daily.queryByText(/Booked GMV includes all order statuses/)).toBeNull();
+    expect(daily.getByTestId("edition-lead").textContent).toContain("Sales were");
+    const reporting = daily.getByText("Behind the numbers");
+    expect(daily.getByText("Today’s priorities")).toAppearBefore(reporting);
+    expect(daily.getByText("The change was concentrated among returning customers.")).toBeTruthy();
+    expect(daily.getByText("Orders include returns.")).toBeTruthy();
+    expect(daily.queryByText("Storylines, targets and source checks")).toBeNull();
+    expect(daily.getByTestId("edition-lead").closest('[data-testid="dashboard-report-view"]')).toBeTruthy();
+    expect(daily.getByRole("button",{name:"Not now"}).closest('[data-testid="dashboard-report-view"]')).toBeNull();
+    fireEvent.click(daily.getByRole("button", { name: "Not now" }));
+    expect(daily.queryByText("Today’s priorities")).toBeNull();
+    expect(daily.getByText("Behind the numbers")).toBe(reporting);
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
+  it("opens on a daily lead without a write and switches figures in place", async () => {
+    const period = { ...PERIOD, preset: "yesterday", period: "day", start: "2026-10-28",
+      previous_start: "2026-10-21", lag_days: 1, measured: [], unmeasured: [] };
+    const sales = { id: "sales", label: "Sales", unit: "EUR", current: 120, previous: 100,
+      rel: 0.2, status: "final", series: [] };
+    const volume = { ...sales, id: "volume", label: "Volume", unit: "count", status: "provisional" };
+    api.measureRange.mockResolvedValue({ period, daily: { published: false, version: 3, notes: [],
+      figures: [sales, volume], missing: [], business: "Sample business" } });
+    api.readBriefingEdition.mockResolvedValue({ built: false, scope_key: "c", period, reader: "" });
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    expect(await screen.findByText("Sales up 20.0% to €120.00")).toBeTruthy();
+    expect(api.measureRange).toHaveBeenCalledWith("dcc63d83", { preset: "yesterday" }, "luxexperience", undefined, true);
+    expect(screen.getByText("Draft guide · v3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Focus on Volume" }));
+    expect(screen.getByRole("heading", {name: "Volume · 120"})).toBeTruthy();
+    expect(screen.getByText("Preliminary figures may change.")).toBeTruthy();
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
   it("reads on opening and never writes", async () => {
     api.readBriefingEdition.mockResolvedValue({ built: false, scope_key: "c", period: PERIOD, reader: "leadership" });
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
@@ -114,24 +226,38 @@ describe("BriefingEdition", () => {
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
     fireEvent.click(await screen.findByRole("button", { name: "Write this week's edition · uses the model" }));
     await screen.findByTestId("edition-lead");
-    expect(api.writeBriefingEdition).toHaveBeenCalledWith("dcc63d83", { preset: "last_week" }, "leadership", "luxexperience", undefined, undefined);
+    expect(api.writeBriefingEdition).toHaveBeenCalledWith("dcc63d83", { preset: "yesterday" }, "leadership", "luxexperience", undefined, undefined);
   });
 
-  it("draws the blocks it was given, in their order, and says the one it cannot draw", async () => {
+  it("keeps the priorities above the reporting blocks in their original order, and says the one it cannot draw", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
     await screen.findByTestId("edition-lead");
     const types = screen.getAllByTestId("edition-block").map(b => b.getAttribute("data-type"));
-    expect(types).toEqual(["lead", "bridge", "control", "compare", "table", "map", "sankey", "decision"]);
+    expect(types).toEqual(["lead", "decision", "bridge", "control", "compare", "table", "map", "sankey"]);
     expect(screen.getByTestId("edition-bridge")).toBeTruthy();
     expect(screen.getByText(/which this page cannot draw/)).toBeTruthy();
-    const odd = screen.getAllByTestId("edition-block")[6];
+    const odd = screen.getAllByTestId("edition-block")[7];
     expect(within(odd).getByRole("heading").textContent).toBe("Sales");        // untitled: its source's own label
+    fireEvent.click(screen.getByRole("button",{name:"Sources & guide"}));
     expect(screen.getByTestId("edition-withheld").textContent).toContain("Promotions lifted sales.");
     // the bridge is a chart too since 2026-11-12: the map is the one whose spec looks countries up
     const spec = screen.getAllByTestId("vega").map(v => JSON.parse(v.getAttribute("data-spec") ?? "{}")).find(sp => sp.transform);
     expect(spec.transform[0].lookup).toBe("properties.name");                   // countries looked up by name
     expect(spec.transform[0].from.data.values.map((v: { place: string }) => v.place)).toEqual(["Japan", "United States"]);
+  });
+
+  it("numbers trailing source titles in evidence order while keeping cited words and values", async () => {
+    api.readBriefingEdition.mockResolvedValue({ ...WRITTEN, blocks: [
+      { id: "lead", type: "lead", text: "{Sales|sales} reached {€167.0k|sales}. {Sales|sales} {Top clients|by_top}" },
+    ] });
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    const lead = within(await screen.findByTestId("edition-lead"));
+    expect(lead.getByText("Sales")).toBeTruthy();
+    expect(lead.getByText("€167.0k")).toBeTruthy();
+    expect(lead.getByText("[2]")).toBeTruthy();
+    fireEvent.click(lead.getByRole("button", { name: "Source 1, Sales" }));
+    expect(await screen.findByTestId("edition-evidence")).toHaveTextContent("SELECT SUM(gmv_eur) FROM orders");
   });
 
   it("opens a cited number's source beside the page", async () => {
@@ -165,7 +291,7 @@ describe("BriefingEdition", () => {
     source: S({ id: "drill_channel_src", label: "Sales by channel", kind: "drill", columns: DRILL_COLUMNS,
                 rows: [["web", 20000, 18000, 2000, 0.11, 12, true]], facts: { check: "sales", by: "channel", within: { is_top: true, platform: "Mytheresa" } } }) };
   const THREE_COLUMNS = { ...WRITTEN, drill_columns: { sales: ["platform", "is_top", "channel"] } };
-  const card = () => screen.getAllByTestId("edition-block")[1];
+  const card = () => screen.getAllByTestId("edition-block")[2];
 
   it("draws a drill in the card it came from, and adds no card", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
@@ -179,7 +305,7 @@ describe("BriefingEdition", () => {
     expect(screen.getAllByTestId("edition-block").length).toBe(cards);
     expect(card().getAttribute("data-type")).toBe("compare");
     expect(card().textContent).not.toContain("Where the week's sales came from");
-    expect(api.drillBriefingEdition).toHaveBeenCalledWith("dcc63d83", { preset: "last_week" }, "leadership",
+    expect(api.drillBriefingEdition).toHaveBeenCalledWith("dcc63d83", { preset: "yesterday" }, "leadership",
       { source_id: "by_top", column: "platform", segment: true }, "luxexperience", undefined, undefined);
   });
 
@@ -194,7 +320,7 @@ describe("BriefingEdition", () => {
     await within(card()).findByText("Sales by platform, within is top True, against usual");
     fireEvent.click(within(card()).getByRole("button", { name: "By channel, within Mytheresa" }));
     await within(card()).findByText(/Sales by channel, within is top True/);
-    expect(api.drillBriefingEdition).toHaveBeenLastCalledWith("dcc63d83", { preset: "last_week" }, "leadership",
+    expect(api.drillBriefingEdition).toHaveBeenLastCalledWith("dcc63d83", { preset: "yesterday" }, "leadership",
       { source_id: "drill_platform_src", column: "channel", segment: "Mytheresa" }, "luxexperience", undefined, undefined);
 
     const trail = within(card()).getByTestId("edition-drill-trail");
@@ -261,6 +387,8 @@ describe("BriefingEdition", () => {
       { label: "Refund rate", reason: "its query failed", tables: [] },
       { label: "Sales and Units against their usual range", reason: "each is still provisional", tables: [] }] });
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    await screen.findByTestId("edition-lead");
+    fireEvent.click(screen.getByRole("button",{name:"Sources & guide"}));
     const said = await screen.findByTestId("edition-withheld");
     expect(said.textContent).toContain("Not read: Refund rate — its query failed");
     expect(said.textContent).toContain("Not read: Sales and Units against their usual range — each is still provisional");
@@ -303,7 +431,7 @@ describe("BriefingEdition", () => {
     fireEvent.click(within(picker).getByRole("button", { name: "Finance" }));
     const said = await screen.findByTestId("edition-given");
     expect(said.textContent).toContain("Given to Finance by amit · not sent — Finance has no channel bound");
-    expect(api.giveBriefingDecision).toHaveBeenCalledWith("dcc63d83", { preset: "last_week" }, "leadership",
+    expect(api.giveBriefingDecision).toHaveBeenCalledWith("dcc63d83", { preset: "yesterday" }, "leadership",
       { block_id: "dec", group_id: "finance" }, "luxexperience", undefined, undefined);
   });
 
@@ -450,11 +578,8 @@ describe("asking about the edition, in the one Ask panel", () => {
   const EDITION_KEY = `${PERIOD.key}@leadership`;
   const blockOf = (type: string) => screen.getAllByTestId("edition-block").find(b => b.getAttribute("data-type") === type)!;
   const askFrom = (type: string) => fireEvent.click(within(blockOf(type)).getByRole("button", { name: /^Ask(ing)? about this$/ }));
-  let seen: AskSubject | null = null;
-  const latestPage = () => seen;
   function OnPage() {
     const s = usePageSubject();
-    seen = s;
     return <div data-testid="on-page" data-body={s ? JSON.stringify(subjectBody(s)) : ""}>{s ? subjectWords(s) : ""}</div>;
   }
   const onPage = () => screen.getByTestId("on-page");
@@ -478,7 +603,7 @@ describe("asking about the edition, in the one Ask panel", () => {
     await screen.findByTestId("edition-lead");
     const offered = screen.getAllByTestId("edition-block").filter(b => within(b).queryByRole("button", { name: "Ask about this" }))
       .map(b => b.getAttribute("data-type"));
-    expect(offered).toEqual(["lead", "bridge", "compare", "table", "map", "decision"]);   // a control chooses; a type the page cannot draw says so
+    expect(offered).toEqual(["lead", "decision", "bridge", "compare", "table", "map"]);   // a control chooses; a type the page cannot draw says so
     for (const b of screen.getAllByRole("button", { name: "Ask about this" })) {
       expect(b.tagName).toBe("BUTTON");
       expect(b).toHaveClass("rt-variant-outline");                                      // a button before the pointer reaches it
@@ -509,7 +634,8 @@ describe("asking about the edition, in the one Ask panel", () => {
     askFrom("table");
     expect(onPage()).toHaveTextContent("Asking about “The largest orders”");
     // the panel's × on a part calls what the subject says taking it off means
-    act(() => { (latestPage() as { drop?: () => void } | null)?.drop?.(); });
+    const subject = renderHook(usePageSubject);
+    act(() => { (subject.result.current as { drop?: () => void } | null)?.drop?.(); });
     expect(onPage()).toHaveTextContent("Asking about this Briefing");
     expect(within(blockOf("table")).getByRole("button", { name: "Ask about this" })).toHaveAttribute("aria-pressed", "false");
   });

@@ -11,10 +11,12 @@ import { alertText } from "@/lib/monitorSummary";
 import { OUTCOME_WORD, shortError, type DeliveryLog } from "@/lib/notificationLog";
 import { getApiBase } from "@/lib/config";
 
-export type ScheduleKind = "monitor" | "automation" | "briefing" | "app_subscription" | "delivery_trigger";
+export type ScheduleKind = "monitor" | "automation" | "briefing" | "app_subscription" | "delivery_trigger" | "operation";
 
 export interface ScheduledThing {
   kind: ScheduleKind;
+  category?: string;
+  enabled?: boolean;
   kind_words: string;
   id: string;
   name: string;

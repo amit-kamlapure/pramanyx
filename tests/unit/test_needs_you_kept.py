@@ -59,3 +59,15 @@ def test_an_unreadable_journal_keeps_nothing(built, monkeypatch):
     monkeypatch.setattr(R, "_newest_event", lambda: -1)
     R._needs_you(_scope()); R._needs_you(_scope())
     assert len(calls) == 2
+
+
+def test_cached_maintenance_keeps_history_for_readers_without_granting_chat():
+    from pramanyx.routers.needs_you import _visible_maintenance
+    rows = [{"page": "recents", "read": False}, {"page": "graph", "read": True}]
+    data = {"lanes": [{"id": "look_after", "rows": rows, "unread": 1, "count": 2}],
+            "badge": 1, "waiting": 2}
+    visible = _visible_maintenance(data, {"conversations"})
+    assert visible["lanes"][0]["rows"] == [rows[0]]
+    assert visible["waiting"] == visible["badge"] == 1
+    assert _visible_maintenance(data, {"ontology"})["badge"] == 0
+    assert len(data["lanes"][0]["rows"]) == 2

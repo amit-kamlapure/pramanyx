@@ -1188,7 +1188,7 @@ export function RelatedReviews({
     // Match here. Do not send conversation content to the catalog or any evidence to the model.
     request<Index>("")
       .then((list) => {
-        if (active) setItems(list.items);
+        if (active) setItems(Array.isArray(list.items) ? list.items : []);
       })
       .catch(() => {
         if (active) setItems([]);

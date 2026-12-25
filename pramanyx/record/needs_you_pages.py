@@ -38,6 +38,10 @@ LANE = "look_after"
 LANE_TITLE = "To look after"
 
 
+class NotReadYet(RuntimeError):
+    """The first reading is pending. Name the source without logging a failure."""
+
+
 def _parse(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -193,6 +197,11 @@ def _load_sources() -> None:
 _KEPT = KeptReading("needs-you.pages", 60, include_visits=False)
 
 
+def invalidate_page_rows() -> None:
+    """A page has fresh results that the next Inbox read should reflect."""
+    _KEPT.forget()
+
+
 def page_rows(scope) -> tuple[list[dict], list[str]]:
     """Every page source's rows for the connections in view, and the sources that could not be read."""
     from pramanyx.discover.items import reading_key
@@ -205,6 +214,9 @@ def page_rows(scope) -> tuple[list[dict], list[str]]:
         for s in PAGE_SOURCES:
             try:
                 got = s.read(scope, allowed) or []
+            except NotReadYet:
+                failed.append(s.source)
+                continue
             except Exception:
                 logger.warning("needs-you: %s could not be read", s.source, exc_info=True)
                 failed.append(s.source)

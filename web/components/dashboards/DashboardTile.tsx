@@ -54,7 +54,7 @@ import { SPAN, type Size } from "@/lib/dashboards/catalog";
 import { cardValue } from "@/lib/dashboards/hostStatus";
 import type { CardStatus } from "@/lib/dashboards/hostState";
 import { fmtDate, formatCount, formatDateAs, formatMetricValue, type DateFormat } from "@/lib/format";
-import { NumberedPager } from "@/components/dashboards/NumberedPager";
+import { SqlResultTable } from "@/components/AugTable";
 import { usePlacementLook, useValueColors } from "@/components/dashboards/placementLook";
 import type { NumberLook } from "@/lib/dashboards/numberLook";
 import { cellLook, columnRanges } from "@/lib/dashboards/columnLook";
@@ -581,43 +581,13 @@ export function QueryRows({ shaped: given, height, dateFormat, signals = null }:
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the rows and the looks are what it reads
     [shaped.rows, looks]);
   const per = Math.max(3, Math.floor((height - ROWS_HEAD_PX - ROWS_PAGER_PX) / ROWS_ROW_PX));
-  const pages = Math.max(1, Math.ceil(shaped.rows.length / per));
-  const [page, setPage] = useState(1);
-  // a new run starts on its first page
-  useEffect(() => { setPage(1); }, [shaped.rows]);
-  const at = Math.min(page, pages);
-  const from = (at - 1) * per;
-  const shown = shaped.rows.slice(from, from + per);
-  const right = (j: number) => NUMERIC_TYPE.test(shaped.columns[j]?.type ?? "");
-  return (
-    <>
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-        <table className="aug-fs-sm" style={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
-          <thead><tr>{shaped.columns.map((c, j) => (
-            <th key={`${c.name}-${j}`} style={{ textAlign: right(j) ? "right" : "left", color: "var(--t3)", fontWeight: 500, padding: "4px 6px", borderBottom: "1px solid var(--b1)", whiteSpace: "nowrap" }}>{c.name}</th>
-          ))}</tr></thead>
-          <tbody>{shown.map((r, i) => (
-            <tr key={from + i}>{r.map((v, j) => (
-              <td key={j} style={{ padding: "4px 6px", borderBottom: "1px solid var(--b1)", whiteSpace: "nowrap", textAlign: right(j) ? "right" : "left",
-                ...cellLook(v, looks?.[names[j]], ranges[names[j]]) }}>
-                {signed.tones[shaped.columns[j]?.name] && v !== null && v !== "" ? (
-                  <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[shaped.columns[j].name][String(v)] ?? "neutral"]}>{String(v)}</Badge>
-                ) : (dateFormat && /DATE|TIME/i.test(shaped.columns[j]?.type ?? "") ? formatDateAs(v, dateFormat) : null)
-                  ?? cellText(v, shaped.columns[j]?.type, undefined, "", "", names[j])}
-              </td>
-            ))}</tr>
-          ))}</tbody>
-        </table>
-      </div>
-      {pages > 1 && (
-        <div data-testid="query-tile-pages" className="aug-fs-xs"
-          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 6, color: "var(--t3)", fontVariantNumeric: "tabular-nums" }}>
-          <span>{formatCount(from + 1)}–{formatCount(from + shown.length)} of {shaped.more ? `the first ${formatCount(shaped.rows.length)}` : formatCount(shaped.rows.length)}</span>
-          <NumberedPager testid="query-tile-pager" page={at} pages={pages} onPage={setPage} />
-        </div>
-      )}
-    </>
-  );
+  return <SqlResultTable columns={names} rows={shaped.rows} maxHeight={Math.max(100, height - ROWS_PAGER_PX - 36)}
+    tile={{ more: !!shaped.more }} pageSize={per} header={c => c}
+    cellStyle={(v,j) => cellLook(v, looks?.[names[j]], ranges[names[j]]) ?? {}}
+    renderCell={(v, j) => signed.tones[names[j]] && v != null && v !== ""
+      ? <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[names[j]][String(v)] ?? "neutral"]}>{String(v)}</Badge>
+      : (dateFormat && /DATE|TIME/i.test(shaped.columns[j]?.type ?? "") ? formatDateAs(v, dateFormat) : null)
+        ?? cellText(v, shaped.columns[j]?.type, undefined, "", "", names[j])} />;
 }
 
 /** Arc AP-7 — a card of a person's own query, as they set it up: its figure, its table or its chart, and what the run

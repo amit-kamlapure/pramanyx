@@ -43,7 +43,7 @@ export default function DocumentRoute({ params, searchParams }: {
     return () => { live = false; };
   }, [id, attempt]);
   return (
-    <main data-testid="document-page" style={{ display: "flex", flexDirection: "column", gap: 10, padding: 16, minHeight: "100vh",
+    <main data-testid="document-page" style={{ display: "flex", flexDirection: "column", gap: 10, padding: 16, minHeight: "var(--route-height, 100vh)",
       background: "var(--bg-1)" }}>
       <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>{name}</div>
       <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>The text every answer, agent and canvas reads from this document.</div>

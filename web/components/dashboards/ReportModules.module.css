@@ -1,0 +1,44 @@
+.module {
+  container-type: inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.module h3 { text-wrap: balance; }
+.figure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 22px;
+  align-items: center;
+}
+.figure > * { min-width: 0; }
+@container (max-width: 540px) {
+  .figure { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+.table { overflow: auto; max-height: 420px; }
+.table th { position: sticky; top: 0; background: var(--bg-2); }
+.table tr:hover { background: var(--bg-1); }
+.table td, .table th { overflow-wrap: normal; }
+.ticker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 114px), 1fr));
+  gap: 16px 12px;
+  margin: 16px 0 10px;
+  padding: 16px 0;
+  border-block: 1px solid var(--divide);
+  font-variant-numeric: tabular-nums;
+}
+.ticker > div { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; gap: 4px; }
+.ticker dt, .ticker dd:last-child { color: var(--t2); font-size: var(--aug-fs-sm); }
+.ticker dd { margin: 0; font-weight: 600; font-size: var(--aug-fs-h2); overflow-wrap: anywhere; }
+.ticker dd[data-tone="gain"] { color: var(--grn4); }
+.ticker dd[data-tone="loss"] { color: var(--red4); }
+.module .reference {
+  display: inline-flex;
+  vertical-align: baseline;
+  height: auto;
+  padding: 0 3px;
+  font-size: var(--aug-fs-sm);
+  color: var(--blue4);
+  font-variant-numeric: tabular-nums;
+}

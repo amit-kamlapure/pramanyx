@@ -238,7 +238,7 @@ function BoxSetup({ box, spec, available, onUseCard, connectionId, schema, busy,
       )}
       {chooseCard && unused.length > 0 ? null : box.kind === "chart" && !others ? (
         <>
-          <ChartFromData key={`${box.section}:${box.x}:${box.y}`} spec={spec} connectionId={connectionId} busy={busy}
+          <ChartFromData section={box.section} key={`${box.section}:${box.x}:${box.y}`} spec={spec} connectionId={connectionId} busy={busy}
             onChange={onPlace} onMade={onChart} onCancel={onCancel} />
           <div style={{ padding: "8px 14px 12px" }}>
             <Button size="xs" variant="outline" onClick={() => setOthers("records")}>
@@ -1116,7 +1116,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const adoptNote = useRef("");
   // Arc AP-1 — a change in the builder, or a resize, drawn at once (`draft`) and kept as one version per burst (`burst`)
   const [draft, setDraft] = useState<DashboardSpec | null>(null);
-  const current = (draft ?? data?.cockpit.spec ?? null) as DashboardSpec | null;
+  const openId = data?.cockpit_id ?? "";
+  const kept = data?.cockpit;
+  const current = (draft ?? kept?.spec ?? null) as DashboardSpec | null;
   const compacted = useMemo(() => current && editing ? removeEmptyRows(current) : null, [current, editing]);
   // v15 — a dashboard that holds its period as a piece opens on the period that piece says
   const opensOn = periodOpensOn(current);
@@ -1129,8 +1131,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
   // the dashboard open now, by its id and its title
-  const openId = data?.cockpit_id ?? "";
-  const heldTitle = appTitle(data?.cockpit, openId);
+  const heldTitle = appTitle(kept, openId);
   // the Ask panel asks about the dashboard open here, for the period on screen
   useOnPage(data && chosen && chosen !== METRICS_DASHBOARD && !chosen.startsWith("shared:") && !editing
     ? dashboardSubject(connectionId, `${connectionId}:${openId}`, heldTitle, data.range.status === "standing" ? null : data.range)
@@ -1270,7 +1271,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
 
   const refreshOne = useCallback(async (id: string) => {
     try {
-      const run = await runCard(id, range, { compare: true, focus: focusOfCard(data?.cockpit.spec, fx.focus, id) });
+      const run = await runCard(id, range, { compare: true, focus: focusOfCard(kept?.spec, fx.focus, id) });
       setCards(cs => cs.map(c => (c.card.id === id ? { ...c, run, failed: false } : c)));
     } catch {
       setCards(cs => cs.map(c => (c.card.id === id ? { ...c, failed: true } : c)));
@@ -1283,12 +1284,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // spec — a burst still waiting is folded into it, not kept after it — and kept after any keep already on its way, so
   // a resize landing late never takes back a note just placed (Arc AP-1).
   const edit = useCallback((change: (s: DashboardSpec) => DashboardSpec, note: string, said: string) => {
-    if (!data?.cockpit.spec) return;
+    if (!kept?.spec) return;
     const b = burst.current;
-    const base = (b.spec && b.dashboardId === data.cockpit_id ? b.spec : data.cockpit.spec) as DashboardSpec;
+    const base = (b.spec && b.dashboardId === openId ? b.spec : kept.spec) as DashboardSpec;
     if (b.timer) { clearTimeout(b.timer); b.timer = null; }
     if (b.spec) { b.spec = null; setDraft(null); setPending(false); }
-    b.chain = b.chain.then(() => write(() => keepDashboard(connectionId, data.cockpit_id, boxed(base, change(base)), note), () => said).then(() => undefined));
+    b.chain = b.chain.then(() => write(() => keepDashboard(connectionId, openId, boxed(base, change(base)), note), () => said).then(() => undefined));
   }, [connectionId, data, write, boxed]);
 
   // Arc AP-1 — a resize is drawn at once and kept as ONE version per burst of steps, a moment after the last. The cards
@@ -1318,12 +1319,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     });
   }, [connectionId]);
   const keepSoon = useCallback((change: (s: DashboardSpec) => DashboardSpec, note: string) => {
-    if (!data?.cockpit.spec) return;
+    if (!kept?.spec) return;
     const b = burst.current;
-    const same = b.spec && b.dashboardId === data.cockpit_id;
-    const prev = (same ? b.spec : data.cockpit.spec) as DashboardSpec;
+    const same = b.spec && b.dashboardId === openId;
+    const prev = (same ? b.spec : kept.spec) as DashboardSpec;
     const next = boxed(prev, change(prev));
-    b.spec = next; b.dashboardId = data.cockpit_id; b.note = note;
+    b.spec = next; b.dashboardId = openId; b.note = note;
     setDraft(next); setPending(true);
     if (b.timer) clearTimeout(b.timer);
     b.timer = setTimeout(sendBurst, KEEP_AFTER_MS);
@@ -1434,10 +1435,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // The shell's title row (2026-11-10, ROADMAP §6 item 64; the dashboard mockup): the open dashboard is the title, and
   // its state the chip — Editing while it is built, Published or a draft its readers do not see yet, Shared with you.
   const inShell = useInShell();
-  const keptNow = data?.cockpit;
-  const appNow = appWords(keptNow ?? { version: 0, published_to: [] });
+  const appNow = appWords(kept ?? { version: 0, published_to: [] });
   // the dashboard read is the one chosen (not the one before it, still on screen while the next is read)
-  const ownOpen = !!keptNow && data?.cockpit_id === chosen;
+  const ownOpen = !!kept && openId === chosen;
   const sharedNow = chosen.startsWith("shared:") ? shared.find(x => `shared:${x.owner}/${x.cockpit_id}` === chosen) : undefined;
   // The builder is a work surface (the user, 2026-11-10: "no header banners, no breadcrumbs"): while a dashboard is
   // built the shell draws no breadcrumb or title row — the builder's own bar says what is open, Editing, and its doors.
@@ -1456,14 +1456,13 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     ...(chosen ? { trail: [openTitle ?? chosen] } : {}),
     status: editing ? { label: "Editing", tone: "info" }
       : sharedNow ? { label: `Shared by ${person(sharedNow.published_by || sharedNow.owner)}` }
-      : ownOpen && keptNow?.published_to?.length && appNow.draft
+      : ownOpen && kept?.published_to?.length && appNow.draft
         ? { label: `Draft · readers see version ${appNow.readersSee}`, tone: "warning", title: appNow.title }
         : undefined,
   });
 
   // a favourite, as the Apps list keeps it (`useAppStars`)
   const { stars: starredApps, toggleStar } = useAppStars(connectionId);
-  const kept = data?.cockpit;
   const appName = appTitle(kept, chosen);
   const starred = !!chosen && starredApps.includes(chosen);
   // a favourite, as in the Apps list — the reference's star beside the name, on a canvas and on a written page alike
@@ -1532,7 +1531,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
             </span>
             {v.current ? <span style={{ color: "var(--t3)" }}>current</span> : v.retired ? null : (
               <Button variant="ghost" size="xs" disabled={busy}
-                onClick={() => void write(() => restoreDashboard(connectionId, data.cockpit_id, v.version),
+                onClick={() => void write(() => restoreDashboard(connectionId, openId, v.version),
                   k => (k.status === "unchanged" ? "That is the version you are on." : `Back to version ${v.version}, kept as version ${k.version}.`))}>
                 Go back to this
               </Button>
@@ -1581,7 +1580,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           onPlaced={() => { adopt.current = true; reload(); }} onClose={() => setPicking(false)} />
       )}
       {publishing && (
-        <PublishPanel connectionId={connectionId} dashboardId={data.cockpit_id} busy={busy}
+        <PublishPanel connectionId={connectionId} dashboardId={openId} busy={busy}
           publishedTo={(kept.published_to ?? []) as DashboardAudience[]} draft={app.draft} readersSee={app.readersSee}
           onDone={write} onClose={() => setPublishing(false)} />
       )}
@@ -1595,7 +1594,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       Retire this app? It leaves your apps for good and cannot be brought back; its history stays in the record.
       <Button size="xs" disabled={busy} onClick={() => {
         setRetiring(false); setEditing(false); previewAsGroup("");
-        void write(() => retireDashboard(connectionId, data.cockpit_id), () => "App retired. Its history stays.");
+        void write(() => retireDashboard(connectionId, openId), () => "App retired. Its history stays.");
       }}>Retire it</Button>
       <Button size="xs" variant="ghost" onClick={() => setRetiring(false)}>Keep it</Button>
     </span>
@@ -1825,12 +1824,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
               {retireConfirm}
               {composers}
               {asking && (
-                <AskChange connectionId={connectionId} dashboardId={data.cockpit_id} schema={schema} held={lines}
+                <AskChange connectionId={connectionId} dashboardId={openId} schema={schema} held={lines}
                   onKept={() => { setPublishing(false); setAsking(false); reload(); }} />
               )}
               {data.ontology && (
                 <PinStrip pin={data.ontology} spec={current} busy={busy}
-                  onRepin={() => void write(() => keepDashboard(connectionId, data.cockpit_id, kept.spec, `re-pinned to ${data.ontology?.current}`, true),
+                  onRepin={() => void write(() => keepDashboard(connectionId, openId, kept.spec, `re-pinned to ${data.ontology?.current}`, true),
                     k => (k.status === "unchanged" ? "Already pinned there." : `Re-pinned, as version ${k.version}.`))} />
               )}
             </>
@@ -2110,7 +2109,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {composers}
           {data.ontology && (
             <PinStrip pin={data.ontology} spec={kept.spec} busy={busy}
-              onRepin={() => void write(() => keepDashboard(connectionId, data.cockpit_id, kept.spec,
+              onRepin={() => void write(() => keepDashboard(connectionId, openId, kept.spec,
                 `re-pinned to ${data.ontology?.current}`, true),
               k => (k.status === "unchanged" ? "Already pinned there." : `Re-pinned, as version ${k.version}.`))} />
           )}

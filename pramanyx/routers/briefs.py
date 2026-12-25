@@ -52,6 +52,7 @@ class _SubscriptionBody(BaseModel):
     bot_id:     str = ""
     channel:    str = ""
     schema_name: str = ""
+    briefing_group: str = ""
     supersedes: str = ""
     period:     str = "week"        # "week" | "day" | "month" | "year"
     send_cron:  str = ""            # optional explicit cron; derived from period if blank
@@ -195,13 +196,18 @@ def create_briefing_subscription(body: _SubscriptionBody, request: Request):
     _validate_period(body.period, body.content)
     _validate_destination(body)
     owner, reader = _dashboard_reader(body, request) if body.content == "dashboard" else ("", "")
+    if body.briefing_group:
+        from pramanyx.briefing.guide import function_groups
+        if body.content != "briefing" or body.briefing_group not in {g["id"] for g in function_groups()}:
+            raise HTTPException(422, "Select an existing Briefing team.")
     sub = BriefSubscription(
         conn_id=body.conn_id, name=body.name, trigger_id=body.trigger_id,
         period=body.period, send_cron=body.send_cron, enabled=body.enabled,
         content=body.content, bot_id=body.bot_id, channel=body.channel.strip(),
         schema_name=body.schema_name, supersedes=body.supersedes,
         **({"dashboard": body.dashboard, "dashboard_owner": owner, "file_format": body.file_format,
-            "email_to": body.email_to.strip(), "reader": f"user:{reader}"} if body.content == "dashboard" else {}),
+            "email_to": body.email_to.strip(), "reader": f"user:{reader}"} if body.content == "dashboard" else
+           {"reader": f"group:{body.briefing_group}"} if body.briefing_group else {}),
     )
     saved = save_subscription(sub)
     # No scheduler sync: the automation heartbeat reads the subscription store live

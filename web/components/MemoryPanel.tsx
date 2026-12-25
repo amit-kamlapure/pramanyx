@@ -131,7 +131,11 @@ function ConfirmAsk({ ask, onClose }: { ask: Ask | null; onClose: () => void }) 
 const SUBHEAD: React.CSSProperties = { margin: "12px 0 0", color: "var(--t2)", fontWeight: 600 };
 
 /** Yours — what the person reading told the platform, and taking each back. Reads `/me/feedback`. */
-function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: () => void }) {
+import { CorrectionReview } from "./CorrectionReview";
+import { useExperience } from "@/lib/profiles";
+
+export function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: () => void }) {
+  const access = useExperience();
   const [mine, setMine] = useState<MyFeedback | null>(null);
   const [err, setErr] = useState("");
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -283,6 +287,8 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
                     on “{c.headline || "an answer"}” · {where(c.connection_id)} · {dayWords(c.at)}
                     {c.note || c.corrected_sql ? " · applied to later answers to that question" : " · a bare 👎 changes no later answer"}
                   </div>
+                  {c.corrected_sql && c.connection_id && access.canWrite && (access.allows("agentic-ops") || access.allows("evals")) &&
+                    <CorrectionReview key={access.scope + c.id} correction={c} />}
                 </Line>
               ))}
               {accepted.length > 0 && <h3 className="aug-fs-sm" style={SUBHEAD}>Answers you said were right</h3>}
@@ -359,7 +365,8 @@ const SQL_BOX: React.CSSProperties = {
   borderRadius: "var(--r2)", padding: 8, overflowWrap: "anywhere",
 };
 
-export function MemoryPanel({ connId }: {
+export function MemoryPanel({ connId, queriesOnly }: {
+  queriesOnly?: boolean;
   /** The connection the page stands on: its one learned list leads the page (A3b). */
   connId?: string;
 } = {}) {
@@ -500,12 +507,14 @@ export function MemoryPanel({ connId }: {
 
   return (
     <Page testId="memory-page">
+      {!queriesOnly && <>
       {connId ? (
         <section aria-label="The one learned list" data-testid="memory-learned" style={{ ...CARD, padding: "12px 16px" }}>
           <LearnedPanel connId={connId} />
         </section>
       ) : <Empty>Choose a connection in the bar above: its learned list leads this page.</Empty>}
 
+      </>}
       {/* What waits here is in the one Needs you list too (audit R9): a section in the page's words, drawn only when a
           trusted query waits — loading and a failed read are said under "Queries it trusts", which reads the same rows */}
       <ToActOn title="Trusted queries to approve" testId="memory-needs">
@@ -553,10 +562,13 @@ export function MemoryPanel({ connId }: {
           })}
       </ToActOn>
 
+      {!queriesOnly && <>
       <YoursSection conns={conns} onChanged={() => { void fetchReadings(); void fetchSummary(); }} />
+      </>}
       <ConfirmAsk ask={ask} onClose={() => setAsk(null)} />
 
       <article aria-label="What the loop has learned" style={{ ...CARD, padding: "16px 20px" }}>
+      {!queriesOnly && <>
         <Section title="Readings it remembers" testId="memory-readings" meta={readingsMeta}>
           {readings === null && !readingsErr ? <Loading what="the remembered readings" />
             : readingsErr ? <ReadFailed what="the remembered readings" error={readingsErr} onRetry={loadReadings} />
@@ -602,6 +614,7 @@ export function MemoryPanel({ connId }: {
             )}
         </Section>
 
+      </>}
         <Section title="Queries it trusts" testId="memory-trusted"
           style={{ ...RULE, marginTop: 16, paddingTop: 14 }}
           meta={trusted ? `${formatCount(approved)} approved · only approved ones reach a prompt` : ""}
@@ -647,6 +660,7 @@ export function MemoryPanel({ connId }: {
             ))}
         </Section>
 
+      {!queriesOnly && <>
         <div style={{ ...RULE, marginTop: 16, paddingTop: 14, display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 24 }}>
           <Section title="What reviewers said" testId="memory-verdicts"
@@ -698,6 +712,7 @@ export function MemoryPanel({ connId }: {
             </p>
           </Section>
         </div>
+      </>}
       </article>
     </Page>
   );

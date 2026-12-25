@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-URL = "http://127.0.0.1:3000/?tab=workers"
+URL = "http://127.0.0.1:3000/?tab=schedules&layer=checks"
 LOCAL = "Two local worker threads started · Schedulers off"
 UNPRICED = "No read price configured."
 METRICS = {
@@ -31,6 +31,27 @@ def choose(page, name, value):
         field.click()
         page.get_by_role("option", name=value, exact=True).click()
     expect(field).to_have_text(value)
+
+
+def ensure_processing(page, connection, *, disposable=False):
+    """Use the deployment admin panel to inspect capacity or start the local test pair."""
+    choose(page, "Connection", connection)
+    button(page, "Background processing").click()
+    expect(page.get_by_role("region", name="Background processing panel")).to_be_visible()
+    expect(page.locator("body")).to_contain_text("Local SQLite queue")
+    start = button(page, "Start local workers")
+    if start.is_visible():
+        expect(page.locator("body")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
+        expect(page.locator("body")).to_contain_text("Development only · Start two workers")
+        start.click()
+    if disposable:
+        expect(page.locator("body")).to_contain_text(LOCAL)
+        expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
+    else:
+        expect(page.get_by_text(re.compile(r"^[1-9]\d* workers? online$"))).to_be_visible(timeout=30000)
+    page.go_back()
+    expect(page.get_by_role("combobox", name="Connection", exact=True)).to_have_text(connection)
+    expect(page.get_by_role("button", name="Queue job", exact=True)).to_be_visible()
 
 
 def reject_late_resume(page, stopped, out, connection):
@@ -73,7 +94,7 @@ def exercise(page, out, connection):
     if retry.is_visible():
         retry.click()
     expect(source).to_be_visible(timeout=30000)
-    choose(page, "Connection", connection)
+    ensure_processing(page, connection, disposable=True)
     form = page.get_by_role("region", name="New job")
     board = page.get_by_role("region", name="My jobs")
     details = page.get_by_role("region", name="Job details")
@@ -92,13 +113,6 @@ def exercise(page, out, connection):
     budget = re.search(r"(\d+) / (\d+) organisation reads reserved", page.locator("body").inner_text())
     if not budget or int(budget[2]) - int(budget[1]) < 16:
         raise RuntimeError("The connection needs 16 available hourly reservations to run this test.")
-    start = button(page, "Start local workers")
-    if start.is_visible():
-        expect(page.locator("body")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
-        expect(page.locator("body")).to_contain_text("Development only · Start two workers")
-        start.click()
-    expect(page.locator("body")).to_contain_text(LOCAL)
-    expect(page.locator("body")).to_contain_text("2 workers online · Local SQLite queue", timeout=30000)
     print(connection, metric.inner_text(), LOCAL, flush=True)
 
     def shot(label):
@@ -115,7 +129,6 @@ def exercise(page, out, connection):
             expect(form).to_contain_text("A dollar limit blocks all reads here.")
         expect(form).to_contain_text(UNPRICED)
         expect(metric).to_have_text(approved)
-        expect(page.locator("body")).to_contain_text(LOCAL)
         button(form, "Queue job").click()
         if previous:
             expect(selected).not_to_have_text(previous)

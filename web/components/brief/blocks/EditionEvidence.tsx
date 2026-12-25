@@ -8,7 +8,7 @@
  * about the edition are asked in the one Ask panel beside the page (2026-11-30), not here.
  */
 
-import { TableActions, rawCells } from "@/components/TableActions";
+import { SqlResultTable } from "@/components/AugTable";
 import { Button } from "@/components/ui/button";
 import type { EditionSource } from "@/lib/api";
 import { fmtValue } from "@/lib/briefingEdition";
@@ -49,7 +49,7 @@ export function EditionEvidence({ source, used, onPick, onClose }: {
       </div>
     );
   }
-  const rows = source.rows.slice(0, 50);
+
   return (
     <div data-testid="edition-evidence">
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
@@ -70,22 +70,8 @@ export function EditionEvidence({ source, used, onPick, onClose }: {
       {source.sql && <pre className="aug-fs-xs" style={{ whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)", margin: "6px 0",
                                                          padding: 8, background: "var(--code-bg)", borderRadius: "var(--r2)", color: "var(--t2)" }}>{source.sql}</pre>}
       {source.columns.length > 0 && (
-        <>
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <TableActions name={source.label} read={() => ({ columns: source.columns, rows: rawCells(source.rows) })} />
-          </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="aug-fs-xs" style={{ borderCollapse: "collapse", width: "100%" }}>
-              <thead><tr>{source.columns.map(c => <th key={c} style={{ textAlign: "left", color: "var(--t3)", fontWeight: 500, padding: "4px 6px", borderBottom: RULE }}>{c}</th>)}</tr></thead>
-              <tbody>{rows.map((r, ri) => (
-                <tr key={`${ri}-${String(r[0])}`}>{r.map((v, j) => (
-                  <td key={source.columns[j] ?? j} style={{ padding: "4px 6px", borderBottom: RULE, textAlign: typeof v === "number" ? "right" : "left" }}>
-                    {typeof v === "number" ? fmtValue(v, source.unit) : v === null ? "—" : String(v)}</td>))}</tr>))}</tbody>
-            </table>
-          </div>
-          {source.rows.length > rows.length && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-            {source.rows.length - rows.length} more rows — Copy or CSV takes them all</div>}
-        </>
+        <SqlResultTable columns={source.columns} rows={source.rows} name={source.label} pageSize={50}
+          header={c => c} renderCell={v => typeof v === "number" ? fmtValue(v, source.unit) : v === null ? "—" : String(v)} />
       )}
     </div>
   );

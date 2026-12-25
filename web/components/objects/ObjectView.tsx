@@ -221,7 +221,7 @@ export function ObjectView({ objectType, pk, connectionId, schemaName }: {
   }
 
   return (
-    <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "var(--bg-0)", overflow: "hidden" }}>
+    <div style={{ height: "var(--route-height, 100dvh)", display: "flex", flexDirection: "column", background: "var(--bg-0)", overflow: "hidden" }}>
       <div className="aug-content-header" style={{ minWidth: 0, overflow: "hidden" }}>
         <Link href={workbench} title="Back to the workbench">
           <Button variant="ghost" size="xs"><Icon name="back" size={14} />Workbench</Button>

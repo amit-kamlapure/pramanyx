@@ -899,6 +899,14 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
                 # binds as one; this can only turn an abstention into an answer.
                 if _norm_name(token) in name_parts:
                     continue
+                # A requested display currency can be spelled out ("in euros") while
+                # the schema uses its ISO code. Never infer conversion or discard an
+                # actual dimension match. The probe above has first say.
+                from pramanyx.orgsettings.store import currency_asked
+
+                code = currency_asked(question)
+                if code and code == currency_asked("in " + token) and code.lower() in name_parts:
+                    continue
                 r.not_found.append(token)
         # STATUS words ("orders were delivered") — the weaker class. Offline only: `db=None`
         # takes `_db_find_value`'s annotation and warmed-sample reads and stops before its

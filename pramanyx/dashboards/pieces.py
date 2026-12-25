@@ -59,6 +59,7 @@ SCENARIO_PIECE = "ScenarioCompare"
 #: 2026-12-03, the Metrics page rebuilt as an app by hand — its ledger as a module (`web/lib/dashboards/catalog.ts`
 #: `MetricsLedger`): it reads the connection's governed metrics as the Metrics page does, never a query of the canvas.
 LEDGER_PIECE = "MetricsLedger"
+REPORT_PIECE = "ReportView"
 
 
 def queries_not_resolved(spec: Any) -> list[str]:

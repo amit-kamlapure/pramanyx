@@ -259,3 +259,13 @@ def test_native_service_key_must_match_the_live_organization(desk, monkeypatch):
         assert team_inference.model() == ""
     finally:
         team_inference.scheduled_team.reset(token)
+
+
+def test_overdue_status_never_links_an_older_success(desk):
+    enable(desk)
+    desk.now += 3600
+    assert schedules.tick() == 1 and status(desk)["run_id"]
+    desk.now += 3600 + schedules.GRACE
+    pending = status(desk)
+    assert pending["outcome"] == "missed" and not pending["run_id"] and not pending["last_at"]
+    assert schedules.tick() == 1 and not status(desk)["enabled"]

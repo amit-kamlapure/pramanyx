@@ -177,7 +177,7 @@ describe("the source panel behind an answer's figure", () => {
                         title="Units sold — Jul 2026" onClose={() => {}} />);
     expect(screen.getByText("7,027")).toBeTruthy();
     expect(screen.queryByText("7.0K")).toBeNull();
-    fireEvent.click(screen.getByTitle("Download as CSV"));
+    fireEvent.click(screen.getByTitle("Download the table as CSV"));
     const [name, body] = vi.mocked(downloadCsv).mock.calls[0];
     expect(name).toMatch(/^units-sold-jul-2026-\d{4}-/);
     expect(body).toBe("units_sold\r\n7027");

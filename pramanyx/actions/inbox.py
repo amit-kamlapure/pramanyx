@@ -377,6 +377,22 @@ def stage_proposal(p: StagedProposal) -> StagedProposal:
     with _LOCK:
         c = _conn()
         try:
+            if p.source == "cockpit" and p.kind == "declared_action" and p.detail.get("app_id"):
+                # Concurrent tabs can confirm the same reviewed request. Serialize
+                # the lookup and insert, leaving other records independent.
+                c.execute("BEGIN IMMEDIATE")
+                outstanding = c.execute("""
+                    SELECT * FROM staged_proposals WHERE org_id=? AND connection_id=?
+                      AND schema_name=? AND proposer=? AND source='cockpit' AND kind='declared_action'
+                      AND action_id=? AND json_extract(detail, '$.workspace')=?
+                      AND json_extract(detail, '$.app_id')=?
+                      AND status IN ('pending','accepted','uncertain','approval_required')
+                """, (p.org_id, p.connection_id, p.schema_name, p.proposer, p.action_id,
+                      p.detail.get("workspace", ""), p.detail["app_id"]))
+                for saved in outstanding:
+                    candidate = _row(saved)
+                    if candidate.params == p.params:
+                        return candidate
             if p.call_id:
                 existing = c.execute(
                     "SELECT * FROM staged_proposals WHERE org_id=? AND run_id=? AND call_id=?",
@@ -436,11 +452,17 @@ def _resolve_once(proposal_id: str, to_status: str, actor: str) -> bool:
     return resolved
 
 
-def _record_outcome(proposal_id: str, status: str, message: str, outcome: dict) -> None:
+def _record_outcome(proposal_id: str, status: str, message: str, outcome: dict, *, verification=None) -> None:
     """Write the terminal execution result onto an already-accepted proposal."""
     with _LOCK:
         c = _conn()
         try:
+            if verification:
+                row = c.execute("SELECT detail FROM staged_proposals WHERE id=?", (proposal_id,)).fetchone()
+                if row:
+                    detail = json.loads(row[0] or "{}")
+                    detail["execution_check"] = str(verification.get("status") or "unavailable")
+                    c.execute("UPDATE staged_proposals SET detail=? WHERE id=?", (json.dumps(detail), proposal_id))
             c.execute(
                 "UPDATE staged_proposals SET status=?, status_message=?, outcome=? WHERE id=?",
                 (status, message, json.dumps(outcome or {}), proposal_id))
@@ -521,7 +543,8 @@ def proposals_for_trace(trace_id: str) -> list[StagedProposal]:
 
 
 def list_proposals(connection_id: Optional[str] = None, status: Optional[str] = None,
-                   limit: int = 100, kind: Optional[str] = None) -> list[StagedProposal]:
+                   limit: int = 100, kind: Optional[str] = None, *,
+                   origin: Optional[tuple[str, str, str, str]] = None) -> list[StagedProposal]:
     org = current_org_id()
     clauses, params = ["org_id=?"], [org]
     if connection_id:
@@ -530,12 +553,18 @@ def list_proposals(connection_id: Optional[str] = None, status: Optional[str] = 
         clauses.append("status=?"); params.append(status)
     if kind:
         clauses.append("kind=?"); params.append(kind)
+    priority = ""
+    if origin:
+        clauses.extend(["source='cockpit'", "proposer=?", "json_extract(detail,'$.workspace')=?",
+                        "json_extract(detail,'$.app_id')=?", "action_id=?"])
+        params.extend(origin)
+        priority = "(status IN ('pending','accepted','uncertain','approval_required')) DESC, "
     with _LOCK:
         c = _conn()
         try:
             rows = c.execute(
                 f"SELECT * FROM staged_proposals WHERE {' AND '.join(clauses)} "
-                f"ORDER BY created_at DESC LIMIT ?", [*params, limit]).fetchall()
+                f"ORDER BY {priority}created_at DESC, rowid DESC LIMIT ?", [*params, limit]).fetchall()
             return [_row(r) for r in rows]
         finally:
             c.close()
@@ -825,8 +854,8 @@ def accept_proposal(proposal_id: str, *, actor: str, mint_grant: bool = False,
         return _executor_result()("action_changed", False, p.action_id, message=moved), ""
     result = execute_kinetic_action(action, p.params, actor=actor, scope=p.connection_id,
                                     approved=True, schema_name=p.schema_name)
-    _record_outcome(proposal_id, result.status if result.ok else result.status,
-                    result.message, result.outcome)
+    _record_outcome(proposal_id, result.status, result.message, result.outcome,
+                    verification=getattr(result, "verification", None))
 
     grant_id = ""
     if mint_grant and result.ok:

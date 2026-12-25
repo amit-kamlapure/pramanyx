@@ -286,6 +286,13 @@ describe("CLARITY — the result's ways out are one Tools ▾", () => {
     expect(screen.getByTestId("results-export-menu")).toHaveTextContent("SQL INSERTs");
     fireEvent.keyDown(screen.getByTestId("results-tools"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Schedule…" }));
+    expect(screen.getByTestId("schedule-popover")).toHaveTextContent("Quick alerts need one number");
+  });
+
+  it("opens a schedule for a single numeric result", async () => {
+    mount(result({rows:[[8]], row_count:1, truncated:false, cut_by:null}));
+    fireEvent.keyDown(screen.getByTestId("results-tools"), {key:"Enter"});
+    fireEvent.click(await screen.findByRole("menuitem",{name:"Schedule…"}));
     expect(screen.getByTestId("schedule-popover")).toHaveTextContent("alerts on any change");
   });
 

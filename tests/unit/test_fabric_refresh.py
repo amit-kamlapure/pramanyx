@@ -611,3 +611,20 @@ def test_frappe_marketplace_to_background_verification(field, monkeypatch, tmp_p
     with pytest.raises(HTTPException) as changed:
         api.review(key, req, None, field.owner)
     assert changed.value.status_code == 403
+
+
+@pytest.mark.parametrize("code", [408, 429, 500, 502, 503, 504, 403])
+def test_direct_http_error_preserves_last_good_and_retries_only_transient(field, code):
+    field.send("start_refresh")
+
+    def unavailable():
+        raise HTTPException(code, "private details")
+
+    field.hook = unavailable
+    due(field)
+    assert field.status()["enabled"] == (code != 403)
+    assert field.review()["facts"][0]["value"] == "Paid"
+    if code != 403:
+        field.hook = None
+        due(field)
+        assert field.status()["attempts"] == 0

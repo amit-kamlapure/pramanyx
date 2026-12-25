@@ -425,6 +425,7 @@ export const removeSheet = (id: string) =>
 /** What reads a sheet, for its maker before removing it. A sheet or a dashboard not shared with them is named and counted,
  *  never read (`withheld`). */
 export interface SheetDependents {
+  apps?: {title?:string; edition?:string; withheld?:boolean}[];
   sheets: { id: string; name: string; maker: string; empties: string[]; links: string[]; withheld: boolean }[];
   dashboards: { title: string; yours: boolean; owner: string; cards: string[]; count: number; pieces: string[]; withheld: boolean }[];
   cards: { title: string; yours: boolean }[];
@@ -840,6 +841,10 @@ const cardsWord = (n: number) => `${formatCount(n)} card${n === 1 ? "" : "s"}`;
 /** What reads a sheet, a line each, in what happens to it when the sheet goes; [] when nothing does. */
 export function dependentWords(d: SheetDependents): string[] {
   const lines: string[] = [];
+  for (const app of d.apps ?? []) {
+    lines.push(app.withheld ? "Another App will lose its linked data." :
+      `Your App “${app.title}” (${app.edition}) will lose its linked data. Relink it before removing this sheet.`);
+  }
   for (const s of d.sheets) {
     if (s.withheld) {
       lines.push(`The sheet ${s.name}, made by ${s.maker} and not shared with you: what it reads from this one goes empty.`);

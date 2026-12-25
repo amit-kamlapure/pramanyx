@@ -9,6 +9,7 @@ export type Profile = {
   sections: {label: string; items: string[]}[]; labels: Record<string, string>;
   required: string[]; hidden: string[]; widgets: string[];
   pins: {kind: "canvas" | "dashboard" | "agent"; id: string; label: string; conn: string}[];
+  briefing_group?: string; designation?: string; business_scope?: string; responsibilities?: string; priorities?: string; authority?: string; escalation?: string;
   perspective: string; focus: string[]; onboarding: string; subscriptions: string[];
   users: string[]; groups: string[]; workspace: string; priority: number; is_default: boolean; revision: number;
 };
@@ -27,7 +28,7 @@ const aliases = new Map(Object.entries({
   hub: "intel-hub", integrations: "settings", playbook: "settings", activity: "security",
   inquiries: "record", decisions: "record", missions: "record", claims: "record", corrections: "record",
   fleet: "agentic-ops", agents: "agentic-ops", [legacyAgentOpsId]: "agentic-ops", "action-centre": "agentic-ops",
-  developer: "agentic-ops",
+  developer: "agentic-ops", workers: "schedules",
 }));
 export const primarySection = (id: string) => aliases.get(id) ?? id;
 export const catalog = NAV_DESTINATIONS.flatMap(d => d.sections).filter(s => !aliases.has(s.id));
@@ -39,6 +40,12 @@ export function fixedSections(ids: Iterable<string>): Profile["sections"] {
     label: group.id === "home" ? "" : group.label,
     items: group.sections.map(s => s.id).filter(id => !aliases.has(id) && tools.has(id)),
   })).filter(group => group.items.length);
+}
+
+// Presentation only. Authorization and bookmarks use the complete profile.
+export function railSections(profile: Profile, contextual: ReadonlySet<string>) {
+  return profile.sections.map(group => ({...group, items: group.items.filter(id => !contextual.has(id))}))
+    .filter(group => group.items.length);
 }
 
 export function fixedNavigation(profile: Profile): Profile {
@@ -54,13 +61,13 @@ export function makeProfile(): Profile {
 const business = "home intelligence now inbox discover ontology catalog documents conversations canvases dashboards schedules record agentic-ops";
 export const templates: Profile[] = [
   ["business","Business",business],
-  ["analyst","Analyst",business+" workers intel-hub builder spreadsheets semantic declared-actions memory"],
-  ["operator","AI operations",business+" workers ai-factory evals declared-actions memory semantic builder"],
-  ["admin","Administration",business+" workers intel-hub ai-factory evals spend security"],
+  ["analyst","Analyst",business+" intel-hub builder spreadsheets semantic declared-actions memory"],
+  ["operator","AI operations",business+" ai-factory evals declared-actions memory semantic builder"],
+  ["admin","Administration",business+" intel-hub ai-factory evals spend security"],
   ["all","All tools",catalog.map(s=>s.id).join(" ")],
 ].map(([id,name,keys])=>({...makeProfile(),id,name,sections:fixedSections(keys.split(" "))}));
 
-type Access = {actor:string; org:string; workspace:string; selected:boolean; signedIn:boolean;
+type Access = {reporting?: {title:string; team:string; manager:string; reports:string[]}; actor:string; org:string; workspace:string; selected:boolean; signedIn:boolean;
   canDeclareDomains?:boolean; canAnalyze:boolean; canWrite:boolean; canConnect:boolean;
   profile:Profile; base:Profile; choices:{id:string;name:string}[]; canManage:boolean};
 type Experience = Access & {ready:boolean; managed:boolean; scope:string; error:string; refresh:()=>void;

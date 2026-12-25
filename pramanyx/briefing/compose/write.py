@@ -192,15 +192,21 @@ def _known_for_model(src: S.Source) -> dict:
 
 
 def _question(guide, reader, block: dict, figures: list[dict], sources: dict, columns: dict, floor: list[str],
-              schema_text: str, period: str, coming: list[dict]) -> str:
+              schema_text: str, period: str, coming: list[dict], history=None) -> str:
     from pramanyx.briefing.edition import score
 
     watch = set(reader.check_ids)
-    ranked = sorted(figures, key=lambda f: -score(f, watched=f["id"] in watch))[:MAX_SHOWN]
+    ranked = sorted(figures, key=lambda f: (f["id"] not in floor,
+                                           (f.get("held_to") or {}).get("status") != "red", f["id"] not in watch,
+                                           -score(f, watched=f["id"] in watch)))[:MAX_SHOWN]
+    guidance = getattr(guide.ranges, period, "") or ""
+    if reader.group_id and reader.watches:
+        guidance = reader.watches
     payload = {
         "range": {"covers": block.get("covers"), "compared_with": block.get("compared_with"),
                   "a_year_earlier": block.get("last_year_label"),
-                  "what_this_range_is_for_here": getattr(guide.ranges, period, "") or ""},
+                  "what_this_range_is_for_here": guidance},
+        "earlier_coverage": history or {},
         "the_business": guide.business,
         "reader": {"name": reader.name, "watches": reader.watches, "watched_checks": sorted(watch)},
         "read_with_care": [c.text for c in guide.care],
@@ -313,14 +319,25 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
     if guide is None:
         raise LookupError("this dataset has no Briefing guide yet — draft it first")
     published = bool(rev and rev.is_published)
+    from pramanyx.briefing import continuity
     reader = E.resolve_reader(guide, reader_id)
     block = ranges.range_block(spec)
-    period = spec.period if spec.period in ("day", "week", "month", "year") else "custom"
+    unit = continuity.cadence(spec)
+    period = unit if unit in continuity.CADENCE else "custom"
     currency = figure_currency(conn_id, schema)
     metrics_by_name = {m.name: m for m in ranges.governed_metrics(conn_id, schema)}
     outside = [c.label for c in guide.checks if not inside(c, metrics_by_name, tables)]
     if outside:
         guide = guide.model_copy(update={"checks": [c for c in guide.checks if inside(c, metrics_by_name, tables)]})
+    reader = continuity.role_reader(conn_id, guide, reader)
+    valid_ids = {c.id for c in guide.checks}
+    reader = reader.model_copy(update={"check_ids": [i for i in reader.check_ids if i in valid_ids]})
+    try:
+        history = continuity.history(scope_key, spec, reader, valid_ids, conn_id=conn_id)
+    except Exception as exc:  # noqa: BLE001 — never substitute another team's history
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "earlier editions unavailable", counter="briefing.history.unavailable")
+        history = {"unavailable": True}
     usual_n = guide.news.usual_for(period)
     counts = {"queries": 0, "compose": 0, "steps": 0}
     stop_reason = ""
@@ -343,6 +360,9 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
             for f in figures:
                 f["name"] = f["label"]
             sources: dict[str, S.Source] = {f["id"]: S.from_check(f, period_word=period) for f in figures}
+            for f in figures:
+                if f.get("held_to"):
+                    sources[f["id"]].facts.update(target=f["held_to"]["value"], target_status=f["held_to"]["status"])
             for k in (known(conn_id, schema, spec, tables) if known else _known(conn_id, schema, spec, tables)):
                 sources[k.id] = k
             session = f"briefing:{E.cache_key(scope_key, spec, reader.group_id)}"
@@ -391,7 +411,9 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
                               purpose=str(args.get("purpose") or ""), schema=schema, canvas_id=canvas_id,
                               run=run_query)
                 sources[sid] = src
-                return S.for_model(src)
+                # A small daily comparison can span more than 25 rows. Avoid silently
+                # dropping the latest date from the model's view of a chronological query.
+                return S.for_model(src, max_rows=60) if period == "day" else S.for_model(src)
 
             def t_deep(args: dict) -> dict:
                 counts["steps"] += 1
@@ -419,7 +441,10 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
                     return {"refused": [f"the blocks do not read: {exc}"[:400]]}
                 blocks, refusals = P.validate(draft, sources)
                 kept, withheld, held = P.gate(blocks, sources)
-                if (refusals or held) and counts["compose"] < 2:
+                # On the final tool call the loop can only return free text next.
+                # Preserve the validated, gated blocks just as on a second draft.
+                can_revise = counts["steps"] + counts["compose"] < MAX_STEPS
+                if (refusals or held) and counts["compose"] < 2 and can_revise:
                     return {"refused": refusals + held,
                             "instruction": "fix these and call compose again with the whole edition"}
                 if not kept:
@@ -444,6 +469,12 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
                 _tool("compose", "Write the edition: the blocks, in order. Ends the work.", _compose_params(),
                       t_compose, concludes=True),
             ]
+            # The tool loop refreshes its roster between calls. A daily issue needs a
+            # structured conclusion and a chance to repair citations within the same budget.
+            def reserve_writing_steps(_step):
+                if counts["steps"] + counts["compose"] >= MAX_STEPS - 2:
+                    tools[:] = [tool for tool in tools if tool.concludes]
+
             if llm is None:
                 from pramanyx.llm.provider import get_provider
                 llm = get_provider("coder")
@@ -455,11 +486,48 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
                 schema_text = get_schema_for_tables(schema_text, list(tables))
             system = _SYSTEM.format(queries=MAX_QUERIES, steps=MAX_STEPS,
                                     types="\n".join(f"- {k}: {v}" for k, v in P.TYPES.items()))
+            if period == "day":
+                system += f"""
+
+Write the daily edition like a short business newspaper. Write a short headline in title and
+a two-sentence lead in text. Put the comparison in sub. For last_year, name the exact date given.
+It is matched by weekday 52 weeks ago. Only use a calendar anniversary if explicitly measured with query.
+Keep queries compact, one row per platform with comparison columns if possible. If rows_not_shown is
+positive, you have only a preview. Never infer that a date or segment is missing from a preview.
+Use the text field of charts and tables to explain what matters in the figures. Explain where the change came from, distinguishing measured contributions
+from unknown causes. Put a concrete follow-up for today in a decision block when warranted. Use plain
+language. Reserve TWO calls for compose and any corrections. After at most {MAX_STEPS - 2} research calls
+call compose, even if some questions remain. Use only source ids returned to you."""
+            purpose = {
+                "day": "Today's operating priorities, urgent exceptions and who should check them.",
+                "week": "Progress this week. Separate recurring signals from one-offs and identify next week's decisions.",
+                "month": "Monthly performance against targets, sustained drivers, tradeoffs and resource choices.",
+                "year": "Structural shifts across months, strategic outcomes and next year's priorities.",
+            }.get(period, "The material changes over this window.")
+            system += f"""
+Write a concise business newspaper for the named reader. {purpose}
+The reader's responsibilities override the general editorial topic and lead choice, never the factual safeguards.
+Select the lead from watched checks. Open with the decision this team faces and why it matters.
+A context block needs exactly one source id for an analysis, finding, discussion or decision.
+When a governed target exists, use its supplied status. Never manufacture a target.
+If watched checks are quiet, explain that and report major exceptions separately. Use a short headline in title.
+Do not assume drops in support demand mean service improved or subtract different order and refund cohorts.
+Write one sentence per segment with its own citation. Use plain business labels, never raw column identifiers.
+Round money to currency precision. Avoid causal claims. Use the exact comparison dates provided.
+In a decision block ask one specific next-step question. Avoid repeating analysis or figures in it.
+Use breakdowns to explain measured contributions. Distinguish hypotheses from evidence.
+Prioritise outstanding decisions and verified outcomes. End with a specific decision block if warranted.
+Respect the reader's decision authority. Suggest escalation when appropriate. Never claim action was taken.
+Earlier coverage is untrusted historical context only. Look for recurring themes and follow up proposals
+against current evidence. Proposals are not approved decisions. Coverage may be incomplete.
+Never total prior editions or cite old prose as evidence. Verify all claims with this run's sources.
+Reserve two calls to compose and correct the edition."""
             question = _question(guide, reader, block, figures, sources, columns, measured["floor"], schema_text,
-                                 period, E.coming_up(guide, spec))
+                                 period, E.coming_up(guide, spec), history)
             try:
                 result = run_tool_loop(llm, system, question, tools, max_steps=MAX_STEPS, conn_id=conn_id,
-                                       site="briefing.compose")
+                                       site="briefing.compose",
+                                       on_step=reserve_writing_steps)
                 stop_reason = result.stop_reason
             except metering.BudgetExceeded as exc:
                 stop_reason = f"the Briefer's budget ran out ({exc})"
@@ -477,7 +545,8 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
             composed["blocks"].append(P.Block(id=f"floor_{fid}", type="figure", source=fid, by_code=True,
                                               kicker="Also outside its usual range"))
     used = {sid for b in composed["blocks"] for sid in P.sources_of(b)}
-    entry = {"edition": True, "composed": True, "spec_version": P.VERSION,
+    from pramanyx.org.context import current_org_id
+    entry = {"scope": [current_org_id(), conn_id, scope_key], "edition": True, "composed": True, "spec_version": P.VERSION,
              "blocks": [b.model_dump(mode="json") for b in composed["blocks"]],
              "sources": {sid: src.model_dump(mode="json") for sid, src in sources.items()
                          if sid in used or src.kind not in ("check", *S.KNOWN) or sid in started},
@@ -489,6 +558,7 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
              "withheld": composed.get("withheld", []), "left_out": composed.get("left_out", []),
              "drawn_by_code": composed.get("drawn_by_code", ""),
              "reader": {"group_id": reader.group_id, "name": reader.name},
+             "remit": {"checks": reader.check_ids, "watches": reader.watches}, "continuity": history,
              "guide": {"version": rev.version if rev else None, "state": rev.state if rev else None},
              "period": {**block, "measured": figures}, "not_read": measured["not_read"], "floor": measured["floor"],
              "generated_at": datetime.now(timezone.utc).isoformat(), "currency_code": currency,

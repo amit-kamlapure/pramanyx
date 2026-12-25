@@ -879,3 +879,8 @@ def test_the_range_after_a_custom_quarter_is_the_next_quarter():
     nxt = ranges.later_spec(spec)
     assert (nxt.start, nxt.end, nxt.previous_start, nxt.previous_end) == (
         date(2026, 4, 1), date(2026, 7, 1), date(2026, 1, 1), date(2026, 4, 1))
+
+
+def test_daily_prior_year_is_a_weekday_match():
+    day, _ = ranges.resolve_range("yesterday", today=date(2026, 12, 25), lag_days=1, lag_source="learned")
+    assert ranges.phrases(day)["last_year"] == "the same weekday 52 weeks earlier, 2025-12-25"

@@ -125,7 +125,7 @@ def _single_metric(page):
 
 
 def _assignment(page):
-    _open_workers(page)
+    _open_workers(page, maintenance=True)
     page.goto(urljoin(page.url, "/"), wait_until="domcontentloaded")
     _agent(page)
     _click(_role(page, "tablist", "Agent views"), "Metric check", "tab")
@@ -148,7 +148,9 @@ def _team(page):
         r"third reviewer must reject any mismatched window or grain.*2 events.*Timeline.*"
         r"At least one source has no approved measures in scope\. No figures were combined\.",
     )
-    _open_workers(page)
+    _open_workers(page, maintenance=True)
+    page.goto(urljoin(page.url, "/?tab=agentic-ops&layer=workflows"), wait_until="domcontentloaded")
+    _pick(page, "Connection", "theLook")
     page.get_by_text("Metric review team", exact=True).click()
     panel = _role(page, "region", "Metric review")
     expect(_role(panel, "combobox", "Metric to check")).to_have_text("Returned items · thelook · v1")
@@ -397,10 +399,10 @@ def _budget(page):
     return "pass", "Two of four pairs used all four monthly reads. Private browser cap refused further work before dispatch, including after reload. No fallback."
 
 
-def _open_workers(page):
-    page.goto(urljoin(page.url, "/?tab=workers"), wait_until="domcontentloaded")
+def _open_workers(page, *, maintenance=False):
+    destination = "settings&layer=processing" if maintenance else "schedules&layer=checks"
+    page.goto(urljoin(page.url, "/?tab=" + destination), wait_until="domcontentloaded")
     _pick(page, "Connection", "theLook")
-    _see(page, r"\d+ workers? online")
     if not _available(_role(page, "combobox", "Approved metric")):
         raise _Missing("No approved worker metric for theLook.")
     metric = _role(page, "combobox", "Approved metric")
@@ -417,6 +419,8 @@ def _open_workers(page):
     expect(metric).to_have_text(approved)
     _pick(page, "Automatic retries", "Off")
     _pick(page, "Samples", "2")
+    if not maintenance:
+        return
     _pick(page, "Concurrent copies", "2")
     panel = _role(page, "region", "Local load validation")
     expect(panel).to_contain_text("Read only")
@@ -477,7 +481,7 @@ def _stop_and_resume(page):
 
 
 def _worker(page):
-    _open_workers(page)
+    _open_workers(page, maintenance=True)
     # Only the idle development pair with schedulers off can be used for
     # maintenance. Never touch a production pool or another operator's job.
     _see(page, "Two local worker threads started · Schedulers off")

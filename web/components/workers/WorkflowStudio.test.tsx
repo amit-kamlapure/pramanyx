@@ -101,3 +101,15 @@ it("reserves the final observation and requests a proposal without activation", 
     action: "optimize", revision: 4, version: 1, expected: [false, true, false],
   });
 });
+
+it("shows training scores separately and protects the automatic final check", async () => {
+  const automatic = { ...candidate, automatic: true, training_scores: { last: 2, minimum: 1 },
+    evaluation: { ...evaluation, cases: [...evaluation.cases, evaluation.cases[1]] } };
+  vi.mocked(request).mockReset().mockResolvedValue({ ...state, values: ["60", "80", "65"], versions: [base, automatic] });
+  render(<WorkflowStudio url="/studio" connection="orders" />);
+  fireEvent.click(screen.getByText("Open workflow studio"));
+  expect(await screen.findByText(/last 2\/2 · minimum 1\/2/)).toBeVisible();
+  expect(screen.queryByText("Test v2")).toBeNull();
+  expect(screen.queryByText("Improve v2")).toBeNull();
+  expect(screen.getByText("Approve and activate v2")).toBeEnabled();
+});

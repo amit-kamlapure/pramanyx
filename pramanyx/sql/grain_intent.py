@@ -134,6 +134,21 @@ class _ByPhrase:
 _BY_PHRASE = _ByPhrase
 
 
+# A second aggregate at the same grain ("by region and the largest sale per
+# region") does not ask for one row per sale. Keep different dimensions intact.
+_REPEATED_DIMENSION = re.compile(
+    r"\b(by\s+([a-z_]+))\s+and\s+(?:the\s+)?(?:largest|smallest|highest|lowest|max(?:imum)?|"
+    r"min(?:imum)?|average|total)\s+(?:[a-z_]+\s+){0,3}per\s+\2(?=\s*[,.;?]|$)", re.I,
+)
+_ALL_STATUSES = re.compile(r"\bincluding\s+(?:every|all)\s+(?:\w+\s+)?status(?:es)?\b", re.I)
+
+
+def _grouping_question(q: str) -> str:
+    if not _breakdown(q):
+        return q
+    return _REPEATED_DIMENSION.sub(r"\1", _ALL_STATUSES.sub("", q)).strip()
+
+
 def _asks_per_row(q: str) -> bool:
     """Whether the question asks for a row each ("per order", "each order's", "individual") — an "in each status" that is
     the question's only breakdown is not one."""
@@ -178,6 +193,8 @@ def grouped_by_a_row_key(question: str, sql: str) -> Optional[str]:
     ``order_id, status`` is not) nor name the key itself. Returns the repair diagnosis, else
     None."""
     q = (question or "").strip()
+    includes_all_statuses = bool(_ALL_STATUSES.search(q))
+    q = _grouping_question(q)
     if not q or not sql or not _AGG_ASK.search(q) or _asks_per_row(q):
         return None
     by = _BY_PHRASE.search(q)
@@ -202,7 +219,12 @@ def grouped_by_a_row_key(question: str, sql: str) -> Optional[str]:
         key = item.split(".")[-1].lower()
         if (entity and entity.rstrip("s") in heads) or key in ql or key.replace("_", " ") in ql:
             continue
-        rest = ", ".join(i for i in items if i != item)
+        remaining = [i for i in items if i != item]
+        if includes_all_statuses and "status" not in ql:
+            remaining = [i for i in remaining if not re.search(r"(?:^|[._])status$", i, re.I)]
+        if not remaining:
+            continue
+        rest = ", ".join(remaining)
         return (f"GRAIN MISMATCH: the question asks for a total by {by.group(1).strip()}, but the SQL "
                 f"also groups by {item}, a row's own key — that makes one group per row, so nothing "
                 f"is totalled. Group by {rest} only, and do not select {item}.")
@@ -376,6 +398,7 @@ def result_finer_than_asked(question: str, columns: Sequence[str], rows: Sequenc
     breakdowns): it fired on 3, all the receipt above, and on no other.
     """
     q = (question or "").strip()
+    q = _grouping_question(q)
     if not q or not columns or len(rows) < 2 or not _AGG_ASK.search(q) or _asks_per_row(q):
         return None
     by = _BY_PHRASE.search(q)

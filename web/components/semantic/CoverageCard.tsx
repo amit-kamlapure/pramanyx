@@ -177,7 +177,7 @@ export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }:
         Coverage requires an approved metric with changing values.
         {coverage.areas.some(a => a.state === "no_data") && (
           <Button variant="ghost" size="xs" style={{ marginInlineStart: 8 }} aria-pressed={showEmpty} onClick={() => setShowEmpty(v => !v)}>
-            {showEmpty ? "Hide areas without data" : `Show ${coverage.areas.filter(a => a.state === "no_data").length} areas without data`}
+            {showEmpty ? "Hide areas without data" : `Show ${countNoun(coverage.areas.filter(a => a.state === "no_data").length, "area")} without data`}
           </Button>
         )}
       </p>

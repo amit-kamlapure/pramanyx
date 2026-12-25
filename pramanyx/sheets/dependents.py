@@ -98,13 +98,52 @@ def _cards_and_dashboards(sheet: Sheet, person: str) -> tuple[list[dict], list[d
     return dashboards, loose
 
 
+def bound_apps(sheet: Sheet, person: str, column: str = "") -> list[dict]:
+    """A live edition can still use a sheet after the owner unlinks the draft.
+    Never expose another owner's draft, title, connection or fields.
+    """
+    from pramanyx.apps.edits import of
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import owner_of
+    from pramanyx.kernel.ledger import Ledger
+
+    matches = []
+    offset = 0
+    while True:
+        rows = Ledger.default().artifacts_of_kind(versions.KIND, offset=offset, limit=100)
+        for row in rows:
+            if not versions.is_mine(row):
+                continue
+            payload = row["payload"]
+            if payload.get("retired"):
+                continue
+            key = row["natural_key"]
+            mine = bool(person) and owner_of(key, row.get("conn_id") or "") == person
+            state = versions.publication_of(payload)
+            editions = [(state, payload)]
+            if state == "draft" and payload.get("published_to"):
+                editions.append(("published", versions.published(key) or {}))
+            for label, entry in editions:
+                app = entry.get("app") or {}
+                link = of(app.get("html") or "").get("binding", {})
+                if link.get("sheet") != sheet.id or (column and column not in link["fields"]):
+                    continue
+                matches.append({"title": app.get("title") or "Untitled app", "edition": label}
+                               if mine else {"withheld": True})
+                if not mine or column:
+                    break
+        if len(rows) < 100:
+            return matches
+        offset += len(rows)
+
+
 def dependents_of(sheet: Sheet, reader: str, person: str) -> dict:
     """What reads a sheet, for the person about to remove it: other sheets, the dashboards holding a card over its table,
     and such cards on no dashboard. ``reader`` is who the sheets' sharing knows them as; ``person`` is who the dashboards'
     does — the two differ on an install nobody signs in to."""
     dashboards, cards = _cards_and_dashboards(sheet, person)
     return {"sheets": _sheets_reading(sheet, reader), "dashboards": dashboards, "cards": cards,
-            "entities": _entities_placed(sheet)}
+            "entities": _entities_placed(sheet), "apps": bound_apps(sheet, person)}
 
 
 def _entities_placed(sheet: Sheet) -> list[dict]:

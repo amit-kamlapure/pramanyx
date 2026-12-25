@@ -76,7 +76,7 @@ export function SchedulePopover({
     && Number.isFinite(Number(first));
   const blocked = hasParams ? "Bound parameters cannot run unattended. Save a query with fixed values."
     : sample && (sample.truncated || sample.rows.length !== 1 || sample.columns.length !== 1 || !numeric)
-    ? "Quick alerts need one number. Run a single total or count, or use Monitors for other rules."
+    ? "Quick alerts need one number. Run a single total or count, or use Schedules & alerts for other rules."
     : "";
 
   // The count on the menu — read whenever the statement changes. A list request per
@@ -179,7 +179,7 @@ export function SchedulePopover({
         )}
         <div className="aug-fs-xs" style={{ marginBottom: 6, color: "var(--t2)" }}>
           {sample && <strong>{sample.columns[0]} = {String(first)} · </strong>}
-          In-app alerts on change · server time
+          In-app alerts on any change · server time
         </div>
         <label className="aug-fs-chrome" style={{ display: "flex", gap: 6, marginBottom: 10 }}>
           <input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} />

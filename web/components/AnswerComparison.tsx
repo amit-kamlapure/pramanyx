@@ -1,10 +1,12 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { useEffect, useRef, useState } from "react";
 import { getConnections } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { cleanLabel, formatTimestamp, formatPreciseNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { SqlResultTable } from "@/components/AugTable";
 import { Input } from "@/components/ui/input";
 import styles from "./AnswerComparison.module.css";
 
@@ -100,19 +102,14 @@ function Contributions({ result, unit }: { result: Attribution; unit?: string })
       <p>Each row uses the definition, filters and source version from A or B.
         The Shapley method averages each factor’s effect over all six orders of change.
         This explains the calculation. Business causes require separate evidence.</p>
-      <table aria-label="Counterfactual replays">
-        <thead><tr><th>Definition</th><th>Filters</th><th>Data</th><th>Result {unit}</th></tr></thead>
-        <tbody>{result.runs.map(run => <tr key={run.scenario}>
-          {Array.from(run.scenario, (side, i) => <td key={i}>{side}</td>)}
-          <td>{run.value}</td>
-        </tr>)}</tbody>
-      </table>
+      <SqlResultTable name="Counterfactual replays" totals={false} header={c=>c}
+        columns={["Definition","Filters","Data","Result " + unit]}
+        rows={result.runs.map(run=>[...run.scenario,run.value])} renderCell={v=>String(v)} />
     </details>
   </section>;
 }
 
 function Difference({ diff }: { diff: Diff }) {
-  const [limit, setLimit] = useState(20);
   const separate = diff.left.connection !== diff.right.connection;
   const details = diff.changes.filter(c => c.field !== "SQL");
   const primary = details.filter(c => !/fingerprint|Answer path|Model|Agent|Ontology/.test(c.field));
@@ -123,16 +120,18 @@ function Difference({ diff }: { diff: Diff }) {
   </table>;
   return <>
     {separate && <p role="status">Different sources. No currency conversion or calendar alignment has been verified. Figures are shown separately without a total or difference. {!diff.rows.length && diff.note}</p>}
-    {!separate && diff.rows.length > 0 && <table>
-      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : cleanLabel(diff.left.metric || "Result")}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
-      <tbody>{diff.rows.slice(0, limit).map(row => <tr key={JSON.stringify(row.group)}>
-        <th>{row.group.length ? row.group.map(v => v ?? "NULL").join(" / ") : "Total"}</th>
-        <td>{row.state === "added" ? "Absent" : row.left == null ? "NULL" : amount(row.left)}</td>
-        <td>{row.state === "removed" ? "Absent" : row.right == null ? "NULL" : amount(row.right)}</td>
-        <td><strong>{row.delta == null ? row.state === "matched" ? "—" : row.state : signed(row.delta)}</strong></td>
-      </tr>)}</tbody>
-    </table>}
-    {!separate && diff.rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 20)}>More groups ({diff.rows.length - limit})</Button>}
+    {!separate && diff.rows.length > 0 && <SqlResultTable name="Answer differences" totals={false} pageSize={20} header={c=>c}
+      columns={[diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : cleanLabel(diff.left.metric || "Result"),
+        "A","B","B − A " + (diff.left.unit ?? "")]}
+      rows={diff.rows.map(row=>[row.group.length ? row.group.map(v=>v ?? "NULL").join(" / ") : "Total",
+        row.state === "added" ? "Absent" : row.left, row.state === "removed" ? "Absent" : row.right,
+        row.delta ?? (row.state === "matched" ? "—" : row.state)])}
+      renderCell={(v,j,i)=>{
+        const row = diff.rows[i];
+        if (j===3) return <strong>{row.delta == null ? String(v) : signed(row.delta)}</strong>;
+        if (!j || v==="Absent") return String(v);
+        return v == null ? "NULL" : amount(String(v));
+      }} />}
     {!separate && !diff.attribution && (!diff.left.source_version || !diff.right.source_version) &&
       <p role="status">Source snapshot missing for {![diff.left, diff.right].some(a => a.source_version) ? "both answers" : !diff.left.source_version ? "A" : "B"}. Factor replay unavailable.</p>}
     {!separate && (diff.attribution ? <Contributions result={diff.attribution} unit={diff.left.unit} />
@@ -252,7 +251,7 @@ function ComparisonDialog({ initialId, previousId, close }: { initialId?: string
     </>}
     {error ? <p role="alert">{error} <Button variant="ghost" onClick={() => setRetry(retry + 1)}>Retry</Button></p>
       : comparison ? diff ? <Difference diff={diff} /> : <p role="status">Comparing…</p>
-      : !page && <p role="status">Loading answers…</p>}
+      : !page && <Loading what="answers" />}
   </dialog>;
 }
 

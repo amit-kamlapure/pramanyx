@@ -115,3 +115,19 @@ def test_disabled_flag_bypasses(monkeypatch):
     a.close()
     assert a.closed == 1, "disabled pool must close immediately"
     assert p.stats()["idle_total"] == 0
+
+
+def test_registered_checkout_is_scoped_by_org(monkeypatch):
+    from pramanyx.db import connection, pool, registry
+    from pramanyx.org.context import using_org
+
+    monkeypatch.setattr(registry, "get_dsn", lambda cid: ("duckdb", "dummy"))
+    monkeypatch.setattr(registry, "get_meta", lambda cid: {"schema_name": "retail"})
+    monkeypatch.setattr(pool, "acquire", lambda key, factory: key)
+    with using_org("west"):
+        key = connection.open_connection_for("same")
+        assert key == connection.open_connection_for_with_schema("same", "retail")
+    with using_org("east"):
+        assert key != connection.open_connection_for("same")
+        assert key != connection.open_connection_for_with_schema("same", "retail")
+    assert key.startswith("same|")

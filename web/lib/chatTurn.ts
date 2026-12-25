@@ -299,6 +299,7 @@ export interface ChatTurn {
   // Shared
   tablesUsed: string[];
   followups: string[];
+  teamRun?: string;
   analysis: { intent: string; steps: string[] } | null;
   error: string | null;
   errorDetail: ErrorDetail | null;
@@ -614,6 +615,7 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
     t.errorDetail = toErrorDetail(d);
   },
   done: (t, d) => {
+    if (typeof d.team_run === "string" && /^[a-f0-9]{32}$/.test(d.team_run)) t.teamRun = d.team_run;
     if (d.has_receipt) t.receiptId = (d.inv_id as string) ?? t.receiptId;
   },
 };

@@ -36,6 +36,7 @@ class ExecuteRequest(BaseModel):
     propose_if_gated: bool = False
     #: Where the person was when they asked — shown on the approval card beside the params.
     reasoning: str = ""
+    app_id: str = Field(default="", max_length=160)
     #: Arc OC-6 — the version of each property this action sets, as the person read it (0: they saw none set). A run
     #: made against a version since changed is refused (409) and writes nothing.
     expected: dict[str, int] = Field(default_factory=dict)
@@ -131,8 +132,10 @@ def _propose_gated(action, body: ExecuteRequest, connection_id: str, schema_name
 
     from pramanyx.actions.executor import coerce_params
     from pramanyx.actions.inbox import StagedProposal, stage_proposal
+    from pramanyx.workspace.context import current_workspace_id
+    origin = {"app_id": body.app_id, "workspace": current_workspace_id() or ""} if body.app_id else {}
     staged = stage_proposal(StagedProposal(
-        connection_id=connection_id, schema_name=schema_name or "", action_id=action.id,
+        connection_id=connection_id, schema_name=schema_name or "", action_id=action.id, detail=origin,
         params=coerce_params(action, body.params), reasoning=body.reasoning.strip()[:500], proposer=caller(),
         source="cockpit", run_id=_uuid.uuid4().hex, call_id="0"))
     return {"status": "proposed", "action_id": action.id, "inbox_id": staged.id}
@@ -240,10 +243,19 @@ def _finish_accepted_send(proposal_id: str, result) -> str:
 
 
 @router.get("/inbox")
-def list_inbox(connection_id: str = BUILTIN_ID, status: Optional[str] = Query(default=None)):
+def list_inbox(connection_id: str = BUILTIN_ID, status: Optional[str] = Query(default=None),
+               app_id: str = "", action_id: str = ""):
     """The staged proposals for a connection (optionally filtered by status) — the review queue."""
     from pramanyx.actions.inbox import list_proposals
-    return {"proposals": [p.model_dump() for p in list_proposals(connection_id, status)]}
+    if app_id:
+        from pramanyx.workspace.context import current_workspace_id
+        if not connection_id or not action_id:
+            raise HTTPException(400, "Choose a connection and action.")
+        rows = list_proposals(connection_id, status, limit=1, kind="declared_action",
+                              origin=(caller(), current_workspace_id() or "", app_id, action_id))
+    else:
+        rows = list_proposals(connection_id, status)
+    return {"proposals": [p.model_dump() for p in rows]}
 
 
 @router.get("/inbox/{proposal_id}/said")

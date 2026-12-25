@@ -61,7 +61,7 @@ export function HomeFields({ value: p, update }: Fields) {
 }
 
 export function Assignment({ value: p, groups, workspace, update }: Fields & {
-  groups: { id: string; name: string }[]; workspace: string;
+  groups: { id: string; name: string; function?: boolean }[]; workspace: string;
 }) {
   const [spaces, setSpaces] = useState<{ id: string; name: string }[] | null>();
   useEffect(() => {
@@ -89,6 +89,19 @@ export function Assignment({ value: p, groups, workspace, update }: Fields & {
     </div>
     <label className={s.line}><Checkbox checked={p.is_default} onChange={() => update({ is_default: !p.is_default })} />
       {p.workspace ? "Default for this workspace" : "Default for the organization"}</label>
+    <Field label="Briefing team">
+      <SelectField aria-label="Briefing team" value={p.briefing_group ?? ""} onChange={e => update({ briefing_group: e.target.value })}>
+        <option value="">Use reader preferences and memberships</option>
+        {groups.filter(g => g.function).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+      </SelectField>
+    </Field>
+    {p.briefing_group && <>
+      <span className={s.muted}>Published guidance and focus metrics inform the shared team edition. Use team information only. Access stays the same.</span>
+      {([["designation", "Job title"], ["business_scope", "Business area and markets"], ["responsibilities", "Responsibilities"], ["priorities", "Strategic priorities"], ["authority", "Decisions this team owns"], ["escalation", "Escalate when and to whom"]] as const).map(([field, label]) =>
+        <Field key={field} label={label}>
+          <Input aria-label={label} maxLength={400} value={p[field] ?? ""} onChange={e => update({ [field]: e.target.value })} />
+        </Field>)}
+    </>}
     <Field label="Users">
       <PeopleField label="Users" value={p.users.map(id => id.startsWith("user:") ? id : `user:${id}`)}
         onChange={refs => update({ users: refs.map(personWords) })} />

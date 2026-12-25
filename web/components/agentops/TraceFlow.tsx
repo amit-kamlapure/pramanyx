@@ -1194,7 +1194,7 @@ export function TraceFlow({
           // delegated genuinely has no structure to show, and the waterfall reads better.
           <div className="aug-fs-xs" style={{ color: "var(--t3)", flex: "1 1 260px",
                                               minWidth: 0 }}>
-            Sequential run
+            This run followed a single sequence.
           </div>
         )}
         {/* Grouping is offered only when there is something to group — a control that

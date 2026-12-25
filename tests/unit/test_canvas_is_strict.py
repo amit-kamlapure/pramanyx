@@ -111,3 +111,33 @@ def test_the_conversation_is_told_to_answer_inside_the_canvas_or_say_it_is_outsi
     said = route_error(ORDERS_ONLY.refusal(["marts.customers"]))
     assert said["kind"] == "outside" and said["retryable"] is True
     assert "outside this canvas" in said["instruction"]
+
+
+def test_canvas_context_keeps_only_selected_columns_and_rebuilds_local_links():
+    from pramanyx.tools.schema import canvas_table_context
+
+    schema = """TABLE: unrelated
+  -- notes
+
+  private_detail  TEXT
+TABLE: sales.orders
+  -- description
+
+  platform  TEXT
+  customer_id  INT
+
+TABLE: archive.orders
+  restricted  TEXT
+
+TABLE: sales.customers
+  customer_id  INT
+
+DETECTED JOIN PATHS:
+  sales.orders.platform → platforms.platform
+"""
+    one = canvas_table_context(schema, ["sales.orders"])
+    assert "platform  TEXT" in one and "customer_id  INT" in one
+    assert "private_detail" not in one and "restricted" not in one and "platforms." not in one
+    assert "customers" not in one and not canvas_table_context(schema, ["missing"])
+    both = canvas_table_context(schema, ["sales.orders", "sales.customers"])
+    assert "sales.orders.customer_id" in both and "sales.customers.customer_id" in both

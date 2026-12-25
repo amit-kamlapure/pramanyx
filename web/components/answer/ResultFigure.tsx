@@ -180,6 +180,8 @@ export function ResultFigure({
   // A check (route shape "check") verifies the data: its results are tables — the counts a verdict
   // rests on are read, not plotted — unless one has a real dimension; a count by platform is a bar.
   const isCheck = shape === "check";
+  // Keep the visualization editor available when an answer explicitly asks to start as a table.
+  const tableFirst = askedChart === "table" || /\b(?:table only|no chart|without (?:a )?chart|as a table|in tabular form)\b/i.test(question);
   const explicitChart = chartType && chartType !== "auto";
   const showChart = (isCheck
     ? rows.length >= 2 && hasNum && hasCat
@@ -202,7 +204,7 @@ export function ResultFigure({
     });
   }
 
-  if (isSingleRow && hasNum && !isCheck) {
+  if (isSingleRow && hasNum && !isCheck && !tableFirst) {
     return <BriefMetrics metrics={columnsToMetrics(columns, rows)} />;
   }
 
@@ -211,7 +213,7 @@ export function ResultFigure({
       <div className="flex flex-col gap-1.5">
         <BriefFigure source={source} className="aug-hover-frame">
           <ResultChartCard answerCaption liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
-            pencil={chartEdit !== null} onEdit={chartEdit ?? undefined} config={chartSettings ?? undefined} />
+            pencil={chartEdit !== null} onEdit={chartEdit ?? undefined} config={chartSettings ?? (tableFirst ? {view:"table"} : undefined)} />
         </BriefFigure>
         {onShowSource && !sourceInFooter && (
           <Button

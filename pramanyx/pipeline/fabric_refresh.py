@@ -162,7 +162,7 @@ def _publish(claim, actor, events, event, interval):
 def _failed(claim, exc):
     attempt = claim[-2]
     temporary = (isinstance(exc, (TemporaryRead, TimeoutError, ConnectionError))
-                 or isinstance(exc, HTTPException) and exc.status_code == 429
+                 or isinstance(exc, HTTPException) and exc.status_code in (408, 429, 500, 502, 503, 504)
                  or not isinstance(exc, (HTTPException, PermissionError))
                  and classify_error(exc) in (CONNECTION, TIMEOUT))
     retry = temporary and attempt <= runner.DEFAULT_RETRIES

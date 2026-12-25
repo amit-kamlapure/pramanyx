@@ -86,7 +86,7 @@ def exercise(browser, args, conn):
             button(work, "Run review and link inquiry").click()
             expect(button(work, "Approve #4")).to_be_enabled()
         button(work, "Ask agent for status").click()
-        expect(mission).to_contain_text("agent:mission-status")
+        expect(mission.get_by_title("agent:mission-status", exact=True).first).to_have_text("mission-status")
 
         reader.goto(base + "/coworker", timeout=60000)
         box = reader.get_by_role("combobox", name="Connection", exact=True)
@@ -105,17 +105,26 @@ def exercise(browser, args, conn):
         reader.screenshot(path=args.out / f"{conn}-unread.png", animations="disabled")
         row.click()
         thread = reader.get_by_test_id("mission-thread")
-        expect(thread).to_contain_text("agent:mission-status")
+        expect(thread.get_by_title("agent:mission-status", exact=True).first).to_have_text("mission-status")
         expect(button(thread, "Mark channel read")).to_have_count(0)
         expect(thread).to_contain_text("Messages cannot approve actions")
         if args.approvals:
             button(pane, "Approvals").click()
+            button(pane, "Refresh approvals").click()
             button(pane, "Review " + review).click()
             expect(button(pane, "Approve #4")).to_be_enabled()
             expect(button(pane, "Reject #4")).to_be_disabled()
             pane.get_by_label("Reason for rejection").fill("Inspect the training record")
             expect(button(pane, "Reject #4")).to_be_enabled()
             reader.screenshot(path=args.out / f"{conn}-approval.png", animations="disabled")
+            if getattr(args, "decide_sample", False):
+                # Only the fresh training object created in prepare_review is eligible.
+                approve = conn == "theLook"
+                decision = "Approve #4" if approve else "Reject #4"
+                button(pane, decision).click()
+                expect(pane).to_contain_text("Review approved" if approve else "Review rejected")
+                expect(button(pane, decision)).to_have_count(0)
+                reader.screenshot(path=args.out / f"{conn}-decision.png", animations="disabled")
             button(pane, "Close approvals").click()
         button(pane, "All channels").click()
         expect(row).not_to_contain_text("Unread")
@@ -151,7 +160,7 @@ def exercise(browser, args, conn):
         expect(picker).to_contain_text("# " + channel)
         expect(reader).to_have_url(saved_url)
         expect(root).to_contain_text(reply)
-        expect(thread).not_to_contain_text("agent:mission-status")
+        expect(thread.get_by_title("agent:mission-status", exact=True)).to_have_count(0)
 
         button(work, "Refresh thread").click()
         choose(work, "Mission channel", "# " + channel)
@@ -194,7 +203,11 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--connection", choices=["theLook", "Northwind"])
     parser.add_argument("--approvals", action="store_true")
+    parser.add_argument("--decide-sample", action="store_true",
+                        help="Record sample decisions only in a disposable training site with --approvals")
     args = parser.parse_args()
+    if args.decide_sample and not args.approvals:
+        parser.error("--decide-sample requires --approvals")
     args.out.mkdir(parents=True, exist_ok=True)
     expect.set_options(timeout=20000)
     with sync_playwright() as pw:

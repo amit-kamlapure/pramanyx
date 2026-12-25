@@ -28,6 +28,7 @@
  *
  * The Briefing draws a person's dashboards with it (`BriefingDashboards`).
  */
+import { ReportContent } from "./ReportContent";
 import {
   Children, Component, createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject,
@@ -42,6 +43,7 @@ import {
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
+import { QueryReport } from "./QueryReport";
 import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
 import { workedValues } from "@/lib/dashboards/worked";
@@ -103,6 +105,8 @@ import { ScenarioInputsPiece, type ScenarioPreset } from "@/components/dashboard
 /** What a dashboard may ask of the page that holds it. The static doors and `onResize` are absent
  *  on a dashboard the reader may not change — a published one, a strip. */
 export interface DashboardDoors extends TileDoors, StaticDoors {
+  /** Host actions are never serialized into a dashboard or supplied by a model. */
+  afterSection?: (key: string) => ReactNode;
   /** Arc OC-4 — place a table of a segment, from a process board's open-and-overdue count. */
   onPlaceTable?: (entity: string, segment: string) => void;
   /** Arc AP-1 — give an element its room on its section's grid, one grade at a time. `measured` is the room every element
@@ -905,7 +909,7 @@ function PiecesSection({ element, children }: ComponentRenderProps<SectionProps>
   const placedHere = usePlacedHere(key);
   return (
     // in the builder a click anywhere in a section chooses it — and a click on one of its pieces then chooses the piece
-    <section data-testid="dashboard-section" aria-label={element.props.title ?? "Section"} data-key={key ?? undefined} data-selected={(key !== null && selected === key) || undefined}
+    <section data-testid="dashboard-section" aria-label={heading ? element.props.title ?? "Section" : undefined} data-key={key ?? undefined} data-selected={(key !== null && selected === key) || undefined}
       onPointerDownCapture={doors.onSelect && key ? () => doors.onSelect?.(key) : undefined}
       style={{ marginTop: heading ? 20 : 0, borderRadius: "var(--r3)",
         outline: key !== null && selected === key ? "1px dashed var(--accent)" : undefined, outlineOffset: 6 }}>
@@ -942,6 +946,7 @@ function PiecesSection({ element, children }: ComponentRenderProps<SectionProps>
         <PlacedBoxes {...placedHere} />
         <SectionKeys.Provider value={keys}>{children}</SectionKeys.Provider>
       </div>
+      {key && doors.afterSection?.(key)}
     </section>
   );
 }
@@ -1716,6 +1721,15 @@ function DashboardAddRow({ element }: ComponentRenderProps<{ sheet: string; size
 }
 
 /** PENDING 54 — a question the agent answers on its rhythm. The dashboard reads the answers kept and never asks. */
+function DashboardReportView({element}:ComponentRenderProps<{report?:unknown;label:string;size?:Size|null}>){
+  const {connectionId}=useDashboard();
+  return <Cell type="ReportView" props={element.props as Record<string,unknown>} size={element.props.size??"full"} testid="dashboard-report-view">
+    {()=>connectionId && element.props.report
+      ? <ReportContent connectionId={connectionId} report={element.props.report} label={element.props.label}/>
+      : <p>Choose Configure report in Setup.</p>}
+  </Cell>;
+}
+
 function DashboardQuestion({ element }: ComponentRenderProps<{ automation: string; first?: string; size?: Size | null }>) {
   const { connectionId } = useDashboard();
   return (
@@ -1885,7 +1899,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   query: string; label: string; shown: QueryShown; viz?: VizConfig | null; size?: Size | null;
   on_click?: { do: "filter" } | { do: "value"; value: string } | { do: "page"; page: string } | { do: "values"; set: Record<string, string> } | null;
 }>) {
-  const { connectionId, focus, setFocus, spec, elements, clickActs } = useDashboard();
+  const { connectionId, schema, focus, setFocus, spec, elements, clickActs } = useDashboard();
   const { valueOf, setValue, wire } = usePieces();
   const { set } = useStateStore();
   const p = element.props;
@@ -1988,6 +2002,12 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
         // hand showed only an axis's title
         // a card, as every tile is (2026-12-03, the app screens' reference): its title above what it draws — a figure's
         // too, the number standing large beneath it
+        p.shown.report && def?.op === "sql" && connectionId ? (
+          answer && !reading && !error && !waiting.length
+            ? <div style={{overflow:"auto", height:"100%"}}><QueryReport title={p.label} answer={answer} sql={String(args?.sql ?? "")}
+                connectionId={connectionId} schema={schema} mapping={p.shown.report}/></div>
+            : <p role="status">{error || (waiting.length ? "Waiting for " + waiting.join(", ") : "Reading the query…")}</p>
+        ) :
         <Frame testid="dashboard-query-view" shape={p.shown.as === "figure" ? "figure" : p.shown.as === "table" ? "rows" : "trend"}>
           <Title title={p.label} />
           <div style={{ flex: 1, minHeight: 0 }}>
@@ -2206,6 +2226,7 @@ const REGISTRY = {
   QueryFilters: DashboardQueryFilters,
   ScenarioInputs: DashboardScenarioInputs,
   ScenarioCompare: DashboardScenarioCompare,
+  ReportView: DashboardReportView,
   MetricsLedger: DashboardMetricsLedger,
   AddRow: DashboardAddRow,
   Period: DashboardPeriod,

@@ -502,13 +502,9 @@ def _view(object_id, events, through=None, *, owner=None):
 
 @router.get("")
 def reviews(request: Request, owner: str = Depends(review_session)) -> dict:
-    with fabric.journal() as db:
-        ids = db.execute(
-            "SELECT object_id FROM fabric_events WHERE owner=? AND revision=1", (owner,)
-        ).fetchall()
     items = []
     withheld = False
-    for (key,) in ids:
+    for key in fabric.review_candidates(owner):
         try:
             events = _events(request, owner, key)
             first = events[0]
@@ -654,18 +650,16 @@ def waiting_reviews(request, workspace):
             require_permission(perm)(request)
     except HTTPException:
         return []
-    with fabric.journal() as db:
-        ids = db.execute(
-            "SELECT object_id FROM fabric_events WHERE owner=? AND revision=1", (owner,)
-        ).fetchall()
     rows = []
-    for (key,) in ids:
+    for key in fabric.review_candidates(owner):
         try:
             events = _events(request, owner, key)
         except HTTPException as exc:
             # Previously accessible evidence can become unreadable after
             # key rotation or a missing revision. Keep other reviews available.
-            if exc.status_code not in (401, 403, 404, 409, 410):
+            if exc.status_code == 410:  # withdrawn between enumeration and read
+                continue
+            if exc.status_code not in (401, 403, 404, 409):
                 raise
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "Review unavailable in this session", counter="fabric.review_unavailable")

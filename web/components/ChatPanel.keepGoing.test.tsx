@@ -4,7 +4,8 @@
  * A turn that spent every step offers to go on; going on sends the same question with what the turn already did, refusals
  * marked, so the conversation picks up instead of starting over and does not ask a tool that said no again.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sent: { text: string; body: Record<string, unknown> }[] = [];

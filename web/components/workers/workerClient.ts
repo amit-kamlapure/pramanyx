@@ -33,10 +33,10 @@ export async function request<T>(url: string, body?: object, signal?: AbortSigna
     ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   if (!response.ok) {
-    if (response.status === 401) throw new WorkerRequestError(401, "Sign in to view workers.");
+    if (response.status === 401) throw new WorkerRequestError(401, "Sign in to view metric checks.");
     const detail = (await response.json().catch(() => null))?.detail;
     throw new WorkerRequestError(response.status, typeof detail === "string" ? detail : response.status === 403
-      ? "Worker jobs require personal read, run and write access."
+      ? "Metric checks require personal read, run and write access."
       : "Could not confirm the request. Refresh to check its status.");
   }
   return response.json();

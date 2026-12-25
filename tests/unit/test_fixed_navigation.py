@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from pramanyx.rbac.permissions import Permission
-from pramanyx.rbac.profiles import PIN, TOOLS, Pin, Section, TEMPLATES, _schema, template
+from pramanyx.rbac.profiles import PIN, TOOLS, Pin, Profile, Section, TEMPLATES, _schema, template
 from pramanyx.routers import profiles
 
 
@@ -73,3 +73,12 @@ def test_specific_assignment_wins_over_role_and_workspace_defaults():
     default = TEMPLATES["all"].model_copy(update={"is_default": True, "workspace": "team"})
     rows = {p.id: dict(published=p, retired=False) for p in [default, direct]}
     assert profiles._eligible(rows, "ana", set(), "team", SimpleNamespace(), {Permission.ADMIN_MANAGE_ORG}) == "direct"
+
+
+def test_legacy_worker_profile_preserves_destinations_without_duplicate_rows():
+    old = Profile(name="Legacy", landing="workers", required=["workers"],
+                  sections=[{"label": "Old", "items": ["home", "inbox", "schedules", "workers"]}])
+    old.validate_layout()
+    assert old.landing == "schedules"
+    assert old.items() == {"home", "inbox", "schedules", "agentic-ops"}
+    assert "workers" not in TOOLS

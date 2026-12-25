@@ -355,7 +355,22 @@ def _bound(numbers: str, context: str, src: Source, pool: list[float], *, cited:
                     f"{'its usual' if against == ('usual_mean',) else 'every range it is compared with'}")
         return ""
     labels = _labels(src)
-    named = [lab for lab in labels if re.search(rf"(?<!\w){re.escape(lab)}(?!\w)", context)]
+    # Case folding is for category comparisons, not free-text analysis headlines.
+    flags = re.IGNORECASE if src.kind in ("breakdown", "drill") else 0
+
+    def names(part):
+        return [lab for lab in labels if re.search(rf"(?<!\w){re.escape(lab)}(?!\w)", part, flags)]
+
+    named = names(context)
+    if len(named) > 1:
+        # Two independent comparisons in one sentence must each pass on their
+        # own row. Do not split thousands separators or compound segment names.
+        parts = re.split(r"(?i),?\s+(?:while|whereas|and|but)\s+", numbers)
+        if len(parts) > 1 and all(len(names(part)) == 1 and re.search(r"\d", part) for part in parts):
+            for part in parts:
+                reason = _bound(part, part, src, pool, cited=cited)
+                if reason:
+                    return reason
     if len(named) != 1:
         return ""
     lab, rows = named[0], labels[named[0]]

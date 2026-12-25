@@ -5,7 +5,8 @@
  * opened that id — an empty conversation. The address names the run instead (`?run=`), until a question is asked after
  * it; the page opens `?run=` again on load (`app/page.tsx`).
  */
-import { act, render } from "@testing-library/react";
+import { act } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const shown: { messages: unknown[] } = { messages: [] };

@@ -76,7 +76,7 @@ export default function ChartRoute({ params }: { params: Promise<{ id: string }>
     }, WAIT_MS);
   };
 
-  const page = { padding: "16px 18px", display: "flex", flexDirection: "column" as const, gap: 14, minHeight: "100vh",
+  const page = { padding: "16px 18px", display: "flex", flexDirection: "column" as const, gap: 14, minHeight: "var(--route-height, 100vh)",
     background: "var(--bg-0)", color: "var(--t1)" };
   if (answer === undefined || config === undefined) {
     return <div className="aug-fs-sm" style={{ ...page, color: "var(--t3)" }}>Reading the answer…</div>;

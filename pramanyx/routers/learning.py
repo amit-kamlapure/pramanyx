@@ -162,6 +162,12 @@ def _me_user() -> str:
     return acting_person(None)
 
 
+def my_verdicts():
+    """Feedback owned by the acting person, including any withdrawals."""
+    from pramanyx.feedback.verdicts import verdicts_of
+    return verdicts_of(_me_user())
+
+
 @router.get("/me/feedback")
 def my_feedback():
     """Everything the person asking has told the platform that changes later answers, newest first:
@@ -173,10 +179,9 @@ def my_feedback():
 
     Each row says ``withdrawn_at`` when it was taken back; a withdrawn row is read by nothing."""
     from pramanyx.db.history import person_now
-    from pramanyx.feedback.verdicts import verdicts_of
     from pramanyx.semantic.ambiguity_ledger import MEMORY, READ_INTO_EACH_QUESTION, list_resolutions
     who, org = person_now(), current_org_id() or ""
-    mine = verdicts_of(_me_user())
+    mine = my_verdicts()
 
     def _v(r: dict) -> dict:
         return {"id": r["id"], "verdict": r["verdict"], "note": r.get("note") or "", "headline": r.get("headline") or "",

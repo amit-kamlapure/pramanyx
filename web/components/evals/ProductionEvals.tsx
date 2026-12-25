@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useFromAddress } from "@/lib/addressOnce";
 import { Card, Chip, MUTED, ROW } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -71,6 +72,7 @@ export function ProductionEvals({ connections, connId }: { connections: Connecti
   const [chosen, setChosen] = useState("");
   const connection = connections.find(c => c.id === (chosen || connId))?.id ?? connections[0]?.id ?? "";
   const [agent, setAgent] = useState("");
+  useFromAddress(["productionAgent"], ({productionAgent}) => { setAgent(productionAgent); setOpen(true); });
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   return <Card label="Production evaluations" right={<Button size="xs" variant="outline" disabled={busy}

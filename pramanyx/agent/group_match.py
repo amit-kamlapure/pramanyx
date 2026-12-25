@@ -39,8 +39,17 @@ def scope_key(scope):
     return scope["connection"], scope.get("canvas_id") or "", scope.get("schema") or ""
 
 
+# A negative constraint on one query must not switch it to cross-source matching.
+# Keep explicit field equalities and any independent positive join request intact.
+_NEGATED_JOIN = re.compile(
+    r"\b(?:without|no|avoid|do not|don['’]t)\s+(?:(?:a|any|the)\s+)?"
+    r"(?:(?:[\w-]+\s+)?filter\s+(?:or|and)\s+)?"
+    r"(?:(?:[\w-]+)\s+)?join(?:s|ing|ed)?\b", re.I,
+)
+
+
 def requested(text):
-    return bool(_INTENT.search(text))
+    return bool(_INTENT.search(_NEGATED_JOIN.sub(" ", text)))
 
 
 def resolve(question, previous, scopes, *, lookup=None):

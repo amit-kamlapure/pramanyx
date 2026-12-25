@@ -21,6 +21,12 @@ import { SelectField } from "@/components/ui/select";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  listTrustedQueries: vi.fn(async () => [
+    {id:"tq_vetted", connection_id:"shop", status:"approved",question:"Orders",version:1,sql:"SELECT COUNT(*) FROM orders"},
+    {id:"tq_other", connection_id:"other", status:"approved",question:"Other"},
+    {id:"tq_private", connection_id:"shop", status:"approved",question:"Private",owner_automation:"another"},
+    {id:"tq_draft", connection_id:"shop", status:"draft",question:"Draft"},
+  ]),
   // DS-11 — the two SERVED rosters the integration editor reads. Mocked rather than
   // stubbed with a shape of this file's own invention: what is asserted below is that
   // the row renders what the server said, so the fixture has to be the server's shape.
@@ -418,19 +424,30 @@ describe("the Trusted query editor", () => {
   const tq = (config: Record<string, unknown> = {}): AutoEffect =>
     ({ kind: "trusted_query", config });
 
-  it("opens on PICK for a step that names a query", () => {
-    render(<EffectRow e={tq({ query_id: "tq_vetted" })} agents={[]} bots={[]}
+  it("opens on PICK for a step that names a query", async () => {
+    render(<EffectRow connectionId="shop" e={tq({ query_id: "tq_vetted" })} agents={[]} bots={[]}
       onChange={vi.fn()} />);
-    expect(valueOf(screen.getByPlaceholderText("trusted query id"))).toBe("tq_vetted");
+    const picker = await screen.findByLabelText("Approved query");
+    expect(valueOf(picker)).toBe("tq_vetted");
+    expect(optionsOf(picker)).toHaveLength(2);
+    expect(screen.getByText("SELECT COUNT(*) FROM orders")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("SELECT …")).not.toBeInTheDocument();
   });
 
-  it("opens on WRITE for a step whose query was authored here", () => {
-    // `authored_query_id` is what the save path hands back, so re-opening the rail lands
-    // on the mode the author last used rather than on an id they never typed.
-    render(<EffectRow e={tq({ query_id: "tq_x", authored_query_id: "tq_x" })}
-      agents={[]} bots={[]} onChange={vi.fn()} />);
+  it("keeps a saved private query until its author explicitly selects Replace SQL", () => {
+    const onChange = vi.fn();
+    const saved = tq({query_id:"tq_x",authored_query_id:"tq_x"});
+    const row = (e:AutoEffect)=><EffectRow e={e} agents={[]} bots={[]} onChange={onChange} />;
+    const {rerender}=render(row(saved));
+    expect(screen.getByText(/saved private query/)).toBeVisible();
+    expect(screen.queryByPlaceholderText("SELECT …")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:"Replace SQL"}));
+    const next=onChange.mock.calls[0][0];
+    expect(next.config.query_id).toBeUndefined();
+    rerender(row(next));
     expect(screen.getByPlaceholderText("SELECT …")).toBeInTheDocument();
+    expect(screen.getByText(/Saving runs this once/)).toBeVisible();
   });
 
   it("switching to Write SQL CLEARS the picked id, and back again clears the SQL", () => {

@@ -4,13 +4,14 @@
  * description, a body under a toolbar, related assets and sources; Cancel / Save as draft / Publish for its owner, a
  * suggested edit for anyone else (2026-11-17), the owner deciding on one. The API is stubbed.
  */
+import { render } from "@/components/brief/renderBriefing";
 import { Suspense } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import DefinitionRoute from "@/app/definitions/[term]/page";
 import { DefinitionView } from "@/components/definitions/DefinitionView";
 import { editorOf, measureNothing } from "@/components/ui/richTextTesting";
-import { act, change, fireEvent, render, screen, waitFor, within } from "@/lib/testing";
+import { act, change, fireEvent, screen, waitFor, within } from "@/lib/testing";
 
 const base = { statement: { text: "## Definition\nPaid in the last 30 days." }, tier: "approved", state: "published", author: "user:ana",
   approved_by: "user:ana", approved_on: "2026-11-17", aliases: ["paying customer"], links: [{ kind: "metric", ref: "active_customers", label: "Active customers" }],

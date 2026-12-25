@@ -1654,6 +1654,8 @@ class PramanyxOpsConnection(DuckDBConnection):
     dialect = "duckdb"
     # The curated surface — system.db also holds kv/meta/artifacts/lineage, which
     # are noise for behavioural self-investigation.
+    # A snapshot belongs to one request and must never be handed to another.
+    poolable = False
     _OPS_TABLES = ("task_history", "jobs", "events", "session_events")
 
     #: Rows copied per curated table, newest first. Matches the fallback's cap: this is a
@@ -1693,13 +1695,17 @@ class PramanyxOpsConnection(DuckDBConnection):
         """
         import tempfile
 
-        from pramanyx.db.backend import connect_store
+        from pramanyx.db.backend import connect_store, is_postgres
+        from pramanyx.org.context import current_org_id
 
-        fd, dest = tempfile.mkstemp(prefix="pramanyx-ops-", suffix=".sqlite")
-        os.close(fd)
-        os.unlink(dest)                         # sqlite creates it on ATTACH
+        org = current_org_id()
         src = connect_store(self._path)
+        dest = None
         try:
+            if is_postgres():
+                return self._copy_postgres_snapshot(src, org)
+            fd, dest = tempfile.mkstemp(prefix="pramanyx-ops-", suffix=".sqlite")
+            os.close(fd)
             src.execute("ATTACH ? AS snap", (dest,))
             for tbl in self._OPS_TABLES:
                 try:
@@ -1709,14 +1715,18 @@ class PramanyxOpsConnection(DuckDBConnection):
                     # more things to keep in step with four schemas.
                     src.execute(
                         f"CREATE TABLE snap.{tbl} AS "
-                        f"SELECT * FROM main.{tbl} ORDER BY rowid DESC LIMIT ?",
-                        (self._SNAPSHOT_ROW_CAP,))
+                        f"SELECT * FROM main.{tbl} WHERE org_id=? ORDER BY rowid DESC LIMIT ?",
+                        (org, self._SNAPSHOT_ROW_CAP))
                 except Exception as exc:        # noqa: BLE001 — a table that is not
                     # there yet is not a reason to have no snapshot at all.
                     _logging.getLogger(__name__).debug(
                         "pramanyx_ops snapshot skipped %s: %s", tbl, exc)
                     continue
             src.execute("DETACH snap")
+        except Exception:
+            if dest is not None:
+                Path(dest).unlink(missing_ok=True)
+            raise
         finally:
             try:
                 src.close()
@@ -1724,6 +1734,33 @@ class PramanyxOpsConnection(DuckDBConnection):
                 # failing to put the source connection down does not un-build it.
                 _logging.getLogger(__name__).debug("snapshot source close: %s", exc)
         return Path(dest)
+
+    def _copy_postgres_snapshot(self, src, org) -> Path:
+        """Postgres cannot ATTACH a SQLite file. Copy only this tenant's newest rows."""
+        from contextlib import closing
+
+        from pramanyx.db.sqlite_util import private_snapshot
+
+        order = {"task_history": "start_time", "jobs": "created_at",
+                 "events": "seq", "session_events": "seq"}
+        with private_snapshot() as (dest, snapshot):
+            for table in self._OPS_TABLES:
+                info = src.execute(f"PRAGMA table_info({table})").fetchall()
+                if not any(col[1] == "org_id" for col in info):
+                    continue
+                columns = []
+                for _, name, dtype, *_ in info:
+                    kind = {"integer": "INTEGER", "bigint": "INTEGER", "real": "REAL",
+                            "double precision": "REAL"}.get(dtype.casefold(), "TEXT")
+                    columns.append('"' + name.replace('"', '""') + '" ' + kind)
+                snapshot.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
+                values = ",".join("?" for _ in info)
+                with closing(src.execute(
+                    f"SELECT * FROM {table} WHERE org_id=? ORDER BY {order[table]} DESC LIMIT ?",
+                    (org, self._SNAPSHOT_ROW_CAP),
+                )) as rows:
+                    snapshot.executemany(f"INSERT INTO {table} VALUES ({values})", rows)
+        return dest
 
     def _discard_snapshot(self) -> None:
         """Remove the temp copy. Never raises: a leaked temp file is not worth an error
@@ -1749,7 +1786,8 @@ class PramanyxOpsConnection(DuckDBConnection):
             "span_id VARCHAR, trace_id VARCHAR, parent_span_id VARCHAR, task VARCHAR, "
             "input VARCHAR, captured_output VARCHAR, start_time VARCHAR, end_time VARCHAR, "
             "duration_ms DOUBLE, error_message VARCHAR, labels VARCHAR, org_id VARCHAR)")
-        rows = Ledger.default().task_history(limit=100000)
+        from pramanyx.org.context import current_org_id
+        rows = Ledger.default().task_history(limit=self._SNAPSHOT_ROW_CAP, org_id=current_org_id())
         if rows:
             import json as _json
             self._conn.executemany(
@@ -1772,7 +1810,8 @@ class PramanyxOpsConnection(DuckDBConnection):
                 # catalogs; the live-attach and materialise paths both answer it.
                 cols = self._conn.execute(
                     "SELECT column_name, data_type FROM duckdb_columns() "
-                    "WHERE database_name = 'pramanyx_ops' AND table_name = ? ORDER BY column_index",
+                    "WHERE (database_name = 'pramanyx_ops' OR schema_name = 'pramanyx_ops') "
+                    "AND table_name = ? ORDER BY column_index",
                     [tbl]).fetchall()
             except Exception:
                 cols = []
@@ -2467,6 +2506,12 @@ def connection_traits(conn_type: str) -> dict:
     }
 
 
+def _connection_pool_key(conn_id: str, schema: str | None) -> str:
+    # Keep the prefix for evict_conn while separating identical IDs across tenants.
+    from pramanyx.org.context import current_org_id
+    return f"{conn_id}|{(current_org_id(), schema or '')!r}"
+
+
 def open_connection_for(conn_id: str) -> DatabaseConnection:
     """Open (or reuse a pooled) registered connection with stored metadata applied."""
     from pramanyx.db.registry import get_dsn, get_meta
@@ -2474,7 +2519,7 @@ def open_connection_for(conn_id: str) -> DatabaseConnection:
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
     schema_name = meta.get("schema_name")
-    key = f"{conn_id}|{schema_name or ''}"
+    key = _connection_pool_key(conn_id, schema_name)
     return pool.acquire(key, lambda: open_connection(
         conn_type, dsn,
         schema_name=schema_name,
@@ -2495,7 +2540,7 @@ def open_connection_for_with_schema(conn_id: str, schema_name: str | None = None
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
     eff_schema = schema_name or meta.get("schema_name")
-    key = f"{conn_id}|{eff_schema or ''}"
+    key = _connection_pool_key(conn_id, eff_schema)
     return pool.acquire(key, lambda: open_connection(
         conn_type, dsn,
         schema_name=eff_schema,

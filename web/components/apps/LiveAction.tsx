@@ -1,5 +1,7 @@
 "use client";
 
+import { getAppRequest, type StagedProposal } from "@/lib/api";
+import { useExperience } from "@/lib/profiles";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getDeclaredActions, getObjectPage, runOrPropose, type DeclaredAction } from "@/lib/objects";
@@ -9,8 +11,8 @@ import styles from "./LiveData.module.css";
 
 type Review = { params: Record<string,string>; expected: Record<string,number>; objects: string[] };
 
-export function LiveAction({ id, connectionId, title, onRun }: {
-  id: string; connectionId: string; title: string; onRun: () => void;
+export function LiveAction({ appId, id, connectionId, title, onRun }: {
+  appId?: string; id: string; connectionId: string; title: string; onRun: () => void;
 }) {
   const [action,setAction] = useState<DeclaredAction>();
   const [params,setParams] = useState<Record<string,string>>({});
@@ -18,6 +20,39 @@ export function LiveAction({ id, connectionId, title, onRun }: {
   const [review,setReview] = useState<Review>();
   const [busy,setBusy] = useState(false);
   const lock = useRef(false);
+  const {scope} = useExperience();
+  const key = appId && scope ? JSON.stringify(["app-proposal",scope,appId,connectionId,id]) : "";
+  const [tracking, track] = useState<{key:string; row:StagedProposal | null}>();
+  const [failure, fail] = useState("");
+  const [attempt, retry] = useState(0);
+  const proposal = tracking?.key === key ? tracking.row : null;
+  const ref = proposal?.id;
+  const refresh = useRef(onRun);
+  useEffect(() => { refresh.current = onRun; }, [onRun]);
+  useEffect(() => {
+    if (!key || !appId) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const readStatus = async () => {
+      try {
+        const row = await getAppRequest(connectionId,appId,id);
+        if (!live) return;
+        fail("");
+        track({key,row});
+        if (!row) return;
+        if (row.status === "executed") refresh.current();
+        if (["executed","rejected","expired","superseded","failed"].includes(row.status)) return;
+      } catch {
+        if (!live) return;
+        fail("I couldn’t verify the previous request. Check Inbox before trying again.");
+      }
+      timer = setTimeout(readStatus, 10000);
+    };
+    void readStatus();
+    return () => { live = false; clearTimeout(timer); };
+  }, [key,appId,connectionId,id,attempt]);
+  const waiting = !!appId && (!key || tracking?.key !== key || !!failure ||
+    !!proposal && ["uncertain","pending","accepted","approval_required"].includes(proposal.status));
   const read = useCallback(async () => {
     const all = await getDeclaredActions(connectionId);
     const a = Object.hasOwn(all,id) && all[id];
@@ -30,7 +65,7 @@ export function LiveAction({ id, connectionId, title, onRun }: {
     return () => { live = false; };
   }, [read]);
   async function submit() {
-    if (lock.current || !action) return;
+    if (lock.current || !action || waiting) return;
     lock.current = true; setBusy(true); setMessage("");
     try {
       const current = await read();
@@ -60,16 +95,25 @@ export function LiveAction({ id, connectionId, title, onRun }: {
         return;
       }
       setReview(undefined);
-      const out = await runOrPropose(id, review.params, connectionId, undefined, "From app " + title,
-        Object.keys(review.expected).length ? review.expected : undefined);
+      const out = await runOrPropose(id, review.params, connectionId, undefined, "From app " + title + (appId ? " [" + appId + "]" : ""),
+        Object.keys(review.expected).length ? review.expected : undefined, appId);
       if (out.status === "refused") setMessage(out.message);
       else if (out.status === "proposed") {
-        setMessage("Awaiting approval in Actions · " + out.inbox_id); setParams({});
+        if (key) {
+          track(undefined);
+          retry(n => n + 1);
+        } else setMessage("Awaiting approval in Inbox · " + out.inbox_id);
+        setParams({});
       } else {
         setMessage("Action ran" + (out.verification ? " · Check " + out.verification.status + " " + (out.verification.why || "") : " · No verification reported"));
         setParams({}); onRun();
       }
-    } catch (e) { setMessage((review ? "Outcome unconfirmed. Check Actions before retrying. " : "") + String(e)); }
+    } catch (e) {
+      if (key && review) {
+        track(undefined);
+        retry(n => n + 1);
+      }
+      setMessage((review ? "Outcome unconfirmed. Review the execution in Security & Audit before retrying. " : "") + String(e)); }
     finally { lock.current = false; setBusy(false); }
   }
   return <section className={styles.panel} aria-label="Governed action">
@@ -86,9 +130,18 @@ export function LiveAction({ id, connectionId, title, onRun }: {
           onChange={e => setParams({...params,[p.name]:e.target.value})} /></label>)}</div>}
       <div className={styles.line}>
         {review && <Button size="xs" disabled={busy} onClick={() => setReview(undefined)}>Back</Button>}
-        <Button key={review ? "confirm" : "review"} size="xs" disabled={busy} onClick={submit}>{busy ? "Checking…" : review ? "Confirm action" : "Review action"}</Button>
+        <Button key={review ? "confirm" : "review"} size="xs" disabled={busy || waiting} onClick={submit}>{busy ? "Checking…" : review ? "Confirm action" : "Review action"}</Button>
       </div>
     </>}
+    {failure && <div role="alert">{failure} <Button size="xs" onClick={() => retry(n => n + 1)}>Check again</Button></div>}
+    {ref && <div role="status">
+      <a href="/?tab=inbox" target="_blank" rel="noreferrer">Request {ref}</a> · {proposal
+        ? proposal.status.replaceAll("_"," ") : "Checking approval status…"}
+      {proposal && Object.entries(proposal.params).map(([k,v]) => <span key={k}> · {k} → {String(v)}</span>)}
+      {proposal?.status === "executed" && <span> · Verification {String(proposal.detail?.execution_check || "not reported").replaceAll("_"," ")}</span>}
+      {proposal?.status_message && <p>{proposal.status_message}</p>}
+      {proposal?.status === "uncertain" && <p>Confirm the outcome before trying again.</p>}
+    </div>}
     {message && <div role="status">{message}</div>}
   </section>;
 }
