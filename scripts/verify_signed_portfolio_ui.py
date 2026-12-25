@@ -28,7 +28,7 @@ def exercise(browser, check, capture):
             capture(page, "settings-failure.png")
             raise
 
-    from verify_l12_ui import SAMPLES, create_release
+    from verify_l12_ui import SAMPLES, create_release, examples, fill_batch
 
     owner, neighbor = pages
     for sample in ("Northwind", "theLook"):
@@ -36,6 +36,12 @@ def exercise(browser, check, capture):
             for who, page in zip(("Primary", "Second"), pages):
                 create_release(page, sample, f"{who} · {sample}")
                 expect(page.get_by_text("Compact v1 active", exact=True)).to_be_visible()
+            panel = owner.get_by_test_id("task-portfolio")
+            button(panel, "Monitor outcomes").click()
+            fill_batch(panel, examples(sample)[2], sample + " monitoring", "Check drift")
+            expect(panel.get_by_text("Compact routing stopped", exact=True)).to_be_visible()
+            expect(panel.get_by_text("Returned to reference", exact=True)).to_be_visible()
+            capture(owner, f"{sample}-drift-stop.png")
             button(owner, "Retire v1").click()
             button(owner, "Retire version").click()
             expect(owner.get_by_text("Reference active", exact=True)).to_be_visible()

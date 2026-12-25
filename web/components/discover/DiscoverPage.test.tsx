@@ -11,6 +11,7 @@ import { openInApp } from "@/lib/addressOnce";
 import { areaPageHref, type DiscoverAreaPage, type DiscoverHome, type DiscoverItem, type DiscoverItems } from "@/lib/discover";
 import { fireEvent, screen, waitFor, within } from "@/lib/testing";
 import { render } from "@/lib/testingProfile";
+import { Discovery } from "./Discovery";
 
 const readDiscover = vi.fn();
 const readDiscoverItems = vi.fn();
@@ -93,6 +94,12 @@ beforeEach(() => {
 });
 
 describe("Discover", () => {
+  it("opens directly on browse with no embedded Ontology switch", async () => {
+    render(<Discovery conn="8233e4fd" connections={[{ id: "8233e4fd", name: "theLook" }]} />);
+    expect(await screen.findByTestId("discover-areas")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^(Ontology|Browse)$/ })).toBeNull();
+  });
+
   it("opens on the Areas that hold something, each a card that opens its page, with the empty ones a click away", async () => {
     const { onOpenArea } = renderPage();
     const areas = await screen.findByTestId("discover-areas");

@@ -99,7 +99,7 @@ export default function CoworkerChat({
   return (
     <main
       style={{
-        height: "100dvh",
+        height: "var(--route-height, 100dvh)",
         display: "flex",
         flexDirection: "column",
         background: "var(--bg-0)",

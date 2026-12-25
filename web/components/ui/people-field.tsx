@@ -15,7 +15,7 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { findPeople, personRef, personWords, type PersonFound } from "@/lib/people";
 
-export function PeopleField({ id, label, value, onChange, placeholder = "Type a name or an email", testId }: {
+export function PeopleField({ id, label, value, onChange, placeholder = "Type a name or an email", testId, acceptTypedContact = false }: {
   /** The input's id, for a label beside it. */
   id?: string;
   /** What the field names, as a reader of the page hears it. */
@@ -24,6 +24,8 @@ export function PeopleField({ id, label, value, onChange, placeholder = "Type a 
   onChange: (refs: string[]) => void;
   placeholder?: string;
   testId?: string;
+  /** Contact fields can accept a typed reference immediately. Access grants must wait for directory lookup. */
+  acceptTypedContact?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [found, setFound] = useState<PersonFound[]>([]);
@@ -61,6 +63,7 @@ export function PeopleField({ id, label, value, onChange, placeholder = "Type a 
       // A fast Enter after replacing the search must never select the previous person.
       if (pending) {
         if (chosen.has(personRef(q).toLowerCase())) setQ("");
+        else if (acceptTypedContact) add(personRef(q));
         return;
       }
       add(offered[at]?.ref ?? personRef(q));

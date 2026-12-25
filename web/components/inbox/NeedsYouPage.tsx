@@ -67,11 +67,14 @@ const SOURCE_ICON: Record<string, IconName> = {
   decision_due: "bookmark", inquiry_due: "search", departure_owed: "send",
   access_request: "key", access_answer: "lock", mention: "message",
   [STAGED_CHANGE]: "bolt", automation_approval: "recurring", paused_run: "run", automation_broken: "warning",
-  agent_alert: "agents", monitor_alert: "monitor", figure_moved: "scales",
+  metric_check: "activity", agent_alert: "agents", monitor_alert: "monitor", figure_moved: "scales",
 };
 const RAIL_MIN = 220, RAIL_MAX = 520, RAIL_DEFAULT = 280;
 /** How long "Not now" sets a review row aside. */
 const NOT_NOW_DAYS = 30;
+function reviewReminderDate() {
+  return new Date(Date.now() + NOT_NOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+}
 
 const told = () => window.dispatchEvent(new Event(WAITING_CHANGED_EVENT));
 const errorWords = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -184,7 +187,9 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane, connections,
   };
   const openForYou = (r: ForYouRow) => {
     const o = r.open;
-    if (r.source === "mention" && o && o.kind === "definition") {
+    if (r.source === "collab_mention" && r.resolve.href?.startsWith("coworker?")) {
+      window.open("/" + r.resolve.href, "_blank", "noopener,noreferrer");
+    } else if (r.source === "mention" && o && o.kind === "definition") {
       inspector.inspect(definitionSubject({ connection: o.connection_id, term: o.term, area: o.area }, false));
     } else {
       inspector.inspect(forYouSubject(r, { done }));
@@ -309,7 +314,7 @@ function waitingTitle(row: WaitingRow) {
 export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: WaitingRow) => void }) {
   const title = waitingTitle(r);
   // The run status and monitor title already tell the reader what failed.
-  const kind = r.line && (r.source === "run_unfinished" || r.source === "monitor_unproven") ? "" : rowKind(r);
+  const kind = r.line && (r.source === "run_unfinished" || r.source === "monitor_unproven" || r.source === "metric_check") ? "" : rowKind(r);
   const line = [r.line, kind, r.connection_name,
     r.waiting_ms != null ? `waiting ${waitedWords(r.waiting_ms)}` : r.since && r.lane === "for_you" ? relTime(r.since) : ""]
     .filter(Boolean).join(" · ");
@@ -464,7 +469,7 @@ function WaitingPage({ r, onOpenRun, done }: {
         )}
         {r.resolve.surface === "page" && r.resolve.href && (
           <Button size="xs" variant="outline" data-testid="needs-open-page" onClick={() => openInApp(`/${r.resolve.href}`)}>
-            {r.source === "departure_owed" ? "Mark it or answer it" : r.source === "decision_due" ? "Open the decision"
+            {r.source === "metric_check" ? "Review metric check" : r.source === "departure_owed" ? "Mark it or answer it" : r.source === "decision_due" ? "Open the decision"
               : r.source === "inquiry_due" ? "Open the inquiry" : "Open where it is settled"} <Icon name="external" size={12} />
           </Button>
         )}
@@ -610,7 +615,7 @@ function ReviewPage({ r, done, inspect }: {
   };
   const notNow = async () => {
     setBusy("Not now");
-    const until = new Date(Date.now() + NOT_NOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const until = reviewReminderDate();
     try {
       await setItemAside({ kind: "review", ref: `${r.connection_id}:${r.id}`, until, why: "not now, from the Inbox", title: r.title });
       done(key, `Set aside until ${until}`);

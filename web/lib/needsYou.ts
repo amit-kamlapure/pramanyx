@@ -172,7 +172,7 @@ export function waitedWords(ms: number | null): string {
 export const SOURCE_WORDS: Record<string, string> = {
   fabric_review: "Business review", [STAGED_CHANGE]: "Staged change", automation_approval: "Automation approval", paused_run: "Paused deep analysis",
   automation_broken: "Automation that cannot send", agent_alert: "Agent alert", monitor_alert: "Monitor alert",
-  figure_moved: "A figure that moved",
+  metric_check: "Metric check", figure_moved: "A figure that moved",
   decision_due: "Decision due for review", inquiry_due: "Inquiry due for a check", departure_owed: "A send that waits on you",
   access_request: "Ask for access", access_answer: "Your ask for access", mention: "Mention",
 };

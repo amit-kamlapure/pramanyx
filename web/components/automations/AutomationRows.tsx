@@ -16,6 +16,7 @@
  * they already have. Posting to Slack IS authorable and is offered — VA-13 added the
  * `GET /slack-bots` client and the picker below.
  */
+import { Loading } from "@/components/ui/states";
 import React from "react";
 import { listTrustedQueries, type TrustedQueryRow } from "@/lib/api";
 
@@ -367,7 +368,7 @@ function ApprovedQueryPicker({ connectionId, value, onChange }: {
   }, [connectionId, revision]);
   if (!connectionId) return <div>Select a connection to browse approved queries.</div>;
   if (failed) return <div role="alert">Couldn’t load queries. <Button size="xs" onClick={retry}>Retry</Button></div>;
-  if (!queries) return <div>Loading approved queries…</div>;
+  if (!queries) return <Loading what="approved queries" />;
   const active = queries.find(q => q.id === value);
   return <>
     {queries.length > 0 && <SelectField aria-label="Approved query" style={inputStyle}

@@ -11,11 +11,22 @@ import { act, render, screen } from "@testing-library/react";
 import { StrictMode, useEffect, useReducer, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Mount with a resolved profile. The default context withholds the chat
+// entirely until the shell finishes loading permissions.
+vi.mock("@/lib/profiles", async importOriginal => {
+  const profiles = await importOriginal<typeof import("@/lib/profiles")>();
+  const experience = {
+    ready: true, scope: "test", profile: profiles.makeProfile(), allows: () => true, canAnalyze: true, canWrite: true,
+  };
+  return { ...profiles, useExperience: () => experience };
+});
+
 const sent: { session: string; text: string; mount: number }[] = [];
 // React's dev double-run mounts the panel, unmounts it and mounts it again: a send made on a mount that was then torn down
 // is a send whose stream is cut. Each mount of the chat is numbered; one torn down is noted.
 const tornDown = new Set<number>();
 let mounts = 0;
+let chatStatus = "ready";
 const stores = new Map<string, unknown[]>();
 const rendered = new Set<string>();     // every session the panel has drawn
 
@@ -40,7 +51,7 @@ vi.mock("@/lib/usePramanyxChat", () => ({
         stores.set(sessionId, typeof next === "function" ? next(stores.get(sessionId) ?? []) : next);
         bump();
       },
-      regenerate: vi.fn(), stop: vi.fn(), status: "ready", error: undefined, clearError: vi.fn(),
+      regenerate: vi.fn(), stop: vi.fn(), status: chatStatus, error: undefined, clearError: vi.fn(),
     };
   },
 }));
@@ -63,13 +74,14 @@ import { ChatPanel } from "./ChatPanel";
 const QUESTION = "Web Session Conversion Rate has fallen from 100% to 31% (-69%) over the period.";
 
 beforeEach(() => {
+  chatStatus = "ready";
   sent.length = 0;
   tornDown.clear();
   stores.clear();
   rendered.clear();
   vi.useFakeTimers();
   // never the live API: the panel's prewarm and starters read through fetch
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ suggestions: [], starters: [] }), { status: 200 })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ suggestions: [], starters: [], items: [] }), { status: 200 })));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -153,7 +165,7 @@ describe("a question queued from outside the panel", () => {
         await new Promise<void>(r => { releases.push(r); });
         return new Response(JSON.stringify(EARLIER), { status: 200 });
       }
-      return new Response(JSON.stringify({ suggestions: [], starters: [] }), { status: 200 });
+      return new Response(JSON.stringify({ suggestions: [], starters: [], items: [] }), { status: 200 });
     }));
     queueAsk("c1", "Make it a bar chart", "");
     render(<StrictMode><ChatPanel connectionId="c1" beside takesQueued restoreSessionId="s1" /></StrictMode>);
@@ -175,4 +187,19 @@ describe("a question queued from outside the panel", () => {
     expect(sent).toEqual([]);
     expect(screen.getByTestId("queued")).toHaveTextContent("Make it a bar chart");
   });
+});
+
+it("keeps an active Ask turn local until the stream finishes", async () => {
+  const report = vi.fn();
+  chatStatus = "submitted";
+  const panel = <ChatPanel connectionId="c1" beside onLocalWork={report} />;
+  const view = render(panel);
+  await settle();
+  expect(report).toHaveBeenLastCalledWith(true);
+  chatStatus = "streaming";
+  view.rerender(<ChatPanel connectionId="c1" beside onLocalWork={report} />);
+  expect(report).toHaveBeenLastCalledWith(true);
+  chatStatus = "ready";
+  view.rerender(<ChatPanel connectionId="c1" beside onLocalWork={report} />);
+  expect(report).toHaveBeenLastCalledWith(false);
 });

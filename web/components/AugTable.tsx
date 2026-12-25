@@ -13,15 +13,15 @@
  * and each of its columns carries a ▾ that sorts and filters the rows on the page (`components/query/ColumnFilterMenu`).
  */
 
-import { pressKeys } from "@/lib/pressable";
+import { ResultsGrid } from "@/components/query/ResultsGrid";
+import { NumberedPager } from "@/components/dashboards/NumberedPager";
 import React, { useEffect, useMemo, useState } from "react";
 import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
-import { cleanLabel, formatMoney, formatTableNumber, formatPercent, displayCellValue, formatNumberAs,
-  type NumberFormat } from "@/lib/format";
-import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, effectiveCurrencySymbol,
+import { cleanLabel, formatCount, formatMoney, formatTableNumber, formatPercent, displayCellValue } from "@/lib/format";
+import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
-import { sqlColKey, sqlRowObjects } from "@/lib/sqlTable";
+import { sqlRowObjects } from "@/lib/sqlTable";
 import { PERCENT_POINTS, percentScales, unitWords } from "@/lib/columnUnits";
 import { useOrgSettings } from "@/lib/useOrgSettings";
 import { rawCells, TableActions } from "@/components/TableActions";
@@ -31,12 +31,12 @@ import { useThemeStamp } from "@/lib/useThemeStamp";
 import type { TokenName } from "@/lib/tokenFallback";
 import { GRID_HEAD_TOKEN, GRID_LINE_TOKEN } from "@/lib/gridLines";
 import {
-  columnKind, filteredWords, isFiltering, isNumericValue, keptRows, sortRows,
+  columnKind, filteredWords, isFiltering, keptRows, sortRows,
   type ColumnFilter, type ColumnSort,
 } from "@/lib/query/columnFilter";
-import { ColumnFilterButton, ColumnFilterMenu } from "@/components/query/ColumnFilterMenu";
+
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+
 import { Badge } from "@/components/ui/badge";
 import { TONE_BADGE, withSignals, type TableSignal } from "@/lib/tableSignals";
 
@@ -213,22 +213,27 @@ interface SqlResultTableProps {
   /** A row the reader can pick (a dashboard's table that filters the page by its row): each row is then a stop in the tab
    *  order, and Enter or Space picks it as a click does. Called with the row's place in `rows`, whatever is sorted. */
   onRowPick?: (row: number) => void;
-}
+  faded?: (row: number) => boolean;
+  renderCell?: (value: unknown, col: number, row: number) => React.ReactNode;
+  cellStyle?: (value: unknown, col: number) => React.CSSProperties;
+  header?: (column: string) => string;
+  typeHints?: boolean;
+  pageSize?: number;
+  tile?: { more: boolean };
 
-/** The column position a data key names: "c3" → 3. */
-const colOfKey = (key: React.Key | undefined) => Number(String(key ?? "").slice(1));
+}
 
 export function SqlResultTable({
   columns: givenColumns,
   rows: givenRows,
   maxHeight = 320,
-  columnOverrides = {},
+  columnOverrides,
   totals = true,
   maxColWidth = 320,
   name = "table",
   columnUnits: givenUnits,
   signals = null,
-  onRowPick,
+  onRowPick, typeHints, faded, renderCell, cellStyle, header = cleanLabel, pageSize = 100, tile,
 }: SqlResultTableProps) {
   const signed = useMemo(() => withSignals(givenColumns, givenRows as unknown[][], signals), [givenColumns, givenRows, signals]);
   const columns = signed.columns;
@@ -239,25 +244,19 @@ export function SqlResultTable({
   // Re-render when org settings change (currency/date) so the inline cell formatting
   // below re-reads them — tables previously read at render but never subscribed.
   useOrgSettings();
-  // Each column's ▾ — its two sorts, a checklist of its values, a condition — over the rows on the page. Every caller
+  // Each column's ▾ — its two sorts, a checklist of its values, a condition — over all the rows. Every caller
   // shows a result's rows, so every one has it (measured 2026-11-09: the visual builder, a chat answer, a report's
   // exhibits, the catalog's and the Configure tab's samples, an object's linked rows, the fact-check, a chart card's
   // table, the calibration classes); a table of one row has nothing to sort or narrow, and draws none.
   const filterable = rows.length > 1;
   const [showTotals, setShowTotals] = useState(false);
-  // The ▾ menus' state: one sort, a filter per column (by position), and which menu is open, under its arrow.
+  // Sort and filter across all pages by column position.
   const [sort, setSort] = useState<ColumnSort | null>(null);
   const [colFilters, setColFilters] = useState<Record<number, ColumnFilter | undefined>>({});
-  const [menu, setMenu] = useState<{ col: number; anchor: DOMRect } | null>(null);
-  // The ▾ menu's own column actions (the user, 2026-11-09): pinned at the left, and how a number column is shown —
-  // what its cells SHOW; copying, CSV and the filters read the values themselves.
-  const [pinned, setPinned] = useState<number[]>([]);
-  const [formats, setFormats] = useState<Record<number, NumberFormat>>({});
-  const currency = effectiveCurrencySymbol();
-
-  // A new result's columns are a new table: a filter or a sort on the old ones would point at nothing.
-  const shape = columns.join("\u0000");
-  useEffect(() => { setSort(null); setColFilters({}); setMenu(null); setPinned([]); setFormats({}); }, [shape]);
+  const [page, setPage] = useState(1);
+  const shape = JSON.stringify(columns);
+  useEffect(() => { setSort(null); setColFilters({}); }, [shape]);
+  useEffect(() => { setPage(1); }, [shape, sort, colFilters, givenRows.length]);
 
   // Each column's kind — text, number or date — for its sort, its conditions and the words of both.
   const kinds = useMemo(() => columns.map((_c, i) => columnKind(rows.map(r => (r as unknown[])[i]))), [columns, rows]);
@@ -296,129 +295,20 @@ export function SqlResultTable({
   const hasSummable = summable.some(Boolean);
   const firstTextCol = summable.findIndex(s => !s);
 
-  // Build Ant Design column defs. Data keys are POSITIONAL (`c0`, `c1`, …), never the
-  // column name: a result can legally carry two columns with the same name (a join, a
-  // headerless import named 0,1,2…), and name-keyed rows silently collapsed the
-  // duplicate's values (Object.fromEntries last-wins) while React warned about the
-  // duplicate key. The name stays what the reader SEES; the position is what the
-  // table is keyed by. (`columns.indexOf(col)` had the same disease — for a
-  // duplicated name it always answered the FIRST occurrence.)
-  const unordered: TableColumnsType<Record<string, unknown>> = columns.map((col, idx) => {
-    const dataKey = sqlColKey(idx);
-    const isNum = !ORDINAL_COL.test(col) && rows.length > 0 && isNumericValue(rows[0]?.[idx]);
-    const sorted = sort?.col === idx ? sort.dir : null;
-    const filtered = isFiltering(colFilters[idx]);
-    // what shows at rest, and what only where the pointer is: the sort and the ▾ at the head's right edge, each drawn
-    // while it is in force — a sort, a filter, an open menu — as the SQL Editor's grid does (the user, 2026-11-09)
-    const open = menu?.col === idx;
-    const sortInForce = !!sorted;
-    const menuInForce = filtered || open;
-    // WHAT THE POINTER REVEALS TAKES NO ROOM (the user, 2026-11-16: hovering a head pushed every column out of line
-    // with its rows). The grid's column widths are measured from a hidden copy of these heads inside the body, and a
-    // `display:none` that the pointer lifts lifts it in the visible copy only: the hovered head grew (91 → 129px
-    // measured) and the header strip slid 68px out of step with the rows. So with nothing in force the two controls
-    // float over the head's right edge, on its own hover colour; once either is in force both sit in the head, in
-    // both copies alike, and the other is only made invisible, so its room is the same hovered or not.
-    const sortMark = (
-      <Icon name={sorted === "asc" ? "sortasc" : sorted === "desc" ? "sortdesc" : "sort"} size={13} />
-    );
-    const menuMark = filterable ? (
-      <ColumnFilterButton column={cleanLabel(col)} filtered={filtered} open={open}
-        onOpen={anchor => setMenu(m => (m?.col === idx ? null : { col: idx, anchor }))} />
-    ) : null;
-    const sortColour = { color: sortInForce ? "var(--blue4)" : "var(--t3)" };
-    const reveal = "invisible group-hover/head:visible group-focus-within/head:visible";
-    return {
-      key: dataKey,
-      fixed: pinned.includes(idx) ? ("left" as const) : undefined,
-      onHeaderCell: () => ({ className: "group/head" }),
-      title: (
-        <span style={{ display: "flex", alignItems: "center", gap: 4, position: "relative" }}>
-          <span title={cleanLabel(col)} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0,
-            flex: "1 1 auto", textAlign: isNum ? "right" : "left" }}>
-            {pinned.includes(idx) && <Icon name="pin" size={10} label="Pinned" />} {cleanLabel(col)}
-          </span>
-          {/* The sort: the head's own carets are not drawn (`sortIcon`); a click on the head sorts. */}
-          {sortInForce || menuInForce ? (
-            <>
-              <span aria-hidden className={sortInForce ? "inline-flex" : `inline-flex ${reveal}`} style={{ flexShrink: 0, ...sortColour }}>
-                {sortMark}
-              </span>
-              {menuMark && (
-                <span className={menuInForce ? "inline-flex" : `inline-flex ${reveal}`} style={{ flexShrink: 0 }}>{menuMark}</span>
-              )}
-            </>
-          ) : (
-            <span data-testid="head-controls" className="hidden group-hover/head:inline-flex group-focus-within/head:inline-flex"
-              style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", alignItems: "center", gap: 4,
-                       paddingLeft: 12, background: "linear-gradient(to right, transparent, var(--bg-4) 12px)" }}>
-              <span aria-hidden style={{ display: "inline-flex", ...sortColour }}>{sortMark}</span>
-              {menuMark}
-            </span>
-          )}
-        </span>
-      ),
-      dataIndex: dataKey,
-      ellipsis: true,
-      align: isNum ? "right" : "left",
-      // The head still sorts on a click; the rows are sorted here, by the column's kind with blanks last
-      // (`lib/query/columnFilter.ts`), so `sorter: true` only hands Ant the click.
-      sorter: true,
-      sortOrder: sorted === "asc" ? "ascend" : sorted === "desc" ? "descend" : null,
-      sortIcon: () => null,
-      render: (val: unknown) => signed.tones[col] && val !== null && val !== undefined && val !== "" ? (
-        // a signal: its word in the platform's badge, in the tone it is given — neutral when it is given none
-        <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[col][String(val)] ?? "neutral"]}>{String(val)}</Badge>
-      ) : (
-        <span
-          title={val == null ? undefined : String(val)}
-          style={{
-            display: "block", maxWidth: maxColWidth,
-            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-            fontFamily: "var(--font-mono)", fontSize: 11,
-          }}
-        >
-          {formats[idx] ? formatNumberAs(val, formats[idx], currency) : fmt(col, val, columnUnits?.[col])}
-        </span>
-      ),
-      ...columnOverrides[col],
-    };
-  });
-  // A pinned column is drawn first, in the order pinned, and stays at the left as the rest scroll under it.
-  const antCols = [...pinned.map(i => unordered[i]).filter(Boolean), ...unordered.filter((_c, i) => !pinned.includes(i))];
-
-  const allObjects = useMemo(() => sqlRowObjects(columns, rows as unknown[][]), [columns, rows]);
-  const dataSource = useMemo(() => shownIdx.map(i => allObjects[i]), [shownIdx, allObjects]);
-
   const showToggle = totals && hasSummable && rows.length > 0;
-
-  const summary =
-    showToggle && showTotals
-      ? () => (
-          <Table.Summary fixed>
-            <Table.Summary.Row>
-              {columns.map((col, i) => (
-                <Table.Summary.Cell index={i} key={sqlColKey(i)} align={sums[i] !== null ? "right" : "left"}>
-                  {sums[i] !== null ? (
-                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600 }}>
-                      {fmt(col, sums[i] as number, columnUnits?.[col])}
-                    </span>
-                  ) : i === firstTextCol ? (
-                    <span style={{ color: "var(--t3)", fontWeight: 600 }}>{filtering ? "Total of those shown" : "Total"}</span>
-                  ) : null}
-                </Table.Summary.Cell>
-              ))}
-            </Table.Summary.Row>
-          </Table.Summary>
-        )
-      : undefined;
-
-  const clearAll = () => { setColFilters({}); setMenu(null); };
+  const clearAll = () => setColFilters({});
+  const pages = Math.max(1, Math.ceil(shownIdx.length / pageSize));
+  const at = Math.min(pages, page);
+  const from = (at - 1) * pageSize;
+  const slice = useMemo(() => shownRows.slice(from, from + pageSize), [shownRows, from, pageSize]);
+  const sourceIndex = (i: number) => shownIdx[from + i];
+  const objects = useMemo(() => columnOverrides && Object.keys(columnOverrides).length ? sqlRowObjects(columns, rows) : [], [columns, rows, columnOverrides]);
+  type GridRows = React.ComponentProps<typeof ResultsGrid>["rows"];
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-h-0 min-w-0 flex-col gap-1.5">
       {rows.length > 0 && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {showToggle && (<Button
             variant={showTotals ? "secondary" : "outline"} aria-pressed={showTotals} size="xs"
             onClick={() => setShowTotals(v => !v)}
@@ -443,47 +333,42 @@ export function SqlResultTable({
           </div>
         </div>
       )}
-      <AugTable<Record<string, unknown>>
-        grid
-        columns={antCols}
-        dataSource={dataSource}
-        scroll={{ x: "max-content", y: maxHeight }}
-        pagination={dataSource.length > 100 ? { pageSize: 100, size: "small", showSizeChanger: false } : false}
-        summary={summary}
-        onRow={onRowPick ? record => pressKeys(() => onRowPick(Number(record.key))) : undefined}
-        style={{ fontSize: 13 }}
-        locale={filtering ? { emptyText: "No rows match these filters" } : undefined}
-        onChange={(_p, _f, sorter, extra) => {
-          if (extra.action !== "sort") return;
-          const s = Array.isArray(sorter) ? sorter[0] : sorter;
-          setSort(s?.order ? { col: colOfKey(s.columnKey), dir: s.order === "descend" ? "desc" : "asc" } : null);
-        }}
-      />
-      {menu && filterable && menu.col < columns.length && (
-        <ColumnFilterMenu
-          key={`${shape}|${menu.col}`}
-          column={cleanLabel(columns[menu.col])}
-          kind={kinds[menu.col]}
-          rows={rows}
-          col={menu.col}
-          only={filtering ? keptRows(rows, colFilters, kinds, menu.col) : undefined}
-          filter={colFilters[menu.col]}
-          filtered={isFiltering(colFilters[menu.col])}
-          sortDir={sort?.col === menu.col ? sort.dir : null}
-          label={v => cellText(columns[menu.col], v, columnUnits?.[columns[menu.col]]).text}
-          anchor={menu.anchor}
-          onCopyName={() => { navigator.clipboard?.writeText(columns[menu.col]).catch(() => {}); }}
-          pinned={pinned.includes(menu.col)}
-          onPin={() => setPinned(p => (p.includes(menu.col) ? p.filter(x => x !== menu.col) : [...p, menu.col]))}
-          format={formats[menu.col] ?? ""}
-          onFormat={kinds[menu.col] === "number" ? f => setFormats(m => ({ ...m, [menu.col]: f })) : undefined}
-          currency={currency}
-          onSort={dir => setSort({ col: menu.col, dir })}
-          onApply={f => setColFilters(prev => ({ ...prev, [menu.col]: f ?? undefined }))}
-          onClear={() => setColFilters(prev => ({ ...prev, [menu.col]: undefined }))}
-          onClose={() => setMenu(null)}
-        />
-      )}
+      <ResultsGrid columns={columns} rows={slice as GridRows} maxHeight={maxHeight}
+        columnFilters={filterable ? {
+          rows: rows as GridRows,
+          filterOf: i => colFilters[i],
+          isFiltered: i => isFiltering(colFilters[i]),
+          others: i => filtering ? keptRows(rows, colFilters, kinds, i) : undefined,
+          apply: (i, _, f) => setColFilters(old => ({...old, [i]: f ?? undefined})),
+          clear: i => setColFilters(old => ({...old, [i]: undefined})),
+        } : undefined}
+        page={{
+          name, sort, maxWidth: maxColWidth, kinds, typeHints,
+          onSort: (col, dir) => setSort(dir ? { col, dir } : null),
+          label: (col, v) => cellText(columns[col], v, columnUnits?.[columns[col]]).text,
+          header: i => header(columns[i]),
+          pick: onRowPick && (i => onRowPick(sourceIndex(i))),
+          faded: faded && (i => faded(sourceIndex(i))),
+          cellStyle: cellStyle && ((i, j) => cellStyle(slice[i][j], j)),
+          render: (i, j, value) => {
+            const col = columns[j];
+            const override = columnOverrides?.[col]?.render;
+            if (override) return override(value, objects[sourceIndex(i)], i) as React.ReactNode;
+            if (signed.tones[col] && value != null && value !== "") {
+              return <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[col][String(value)] ?? "neutral"]}>{String(value)}</Badge>;
+            }
+            return renderCell ? renderCell(value, j, sourceIndex(i)) : fmt(col, value, columnUnits?.[col]);
+          },
+          summary: showToggle && showTotals ? i => sums[i] !== null
+            ? fmt(columns[i], sums[i], columnUnits?.[columns[i]])
+            : i === firstTextCol ? (filtering ? "Total of those shown" : "Total") : null : undefined,
+        }} />
+      {!slice.length && <span className="aug-fs-sm">{filtering ? "No rows match these filters" : "No rows"}</span>}
+      {pages > 1 && <div data-testid={tile ? "query-tile-pages" : "table-pages"}
+        className="aug-fs-xs flex flex-wrap items-center justify-between gap-2">
+        <span>{from + 1}–{from + slice.length} of {tile?.more ? "the first " : ""}{formatCount(shownRows.length)}</span>
+        <NumberedPager testid={tile ? "query-tile-pager" : "table-pager"} page={at} pages={pages} onPage={setPage} />
+      </div>}
       {/* Said once, beside the amounts it is about: a money column whose dataset's currency no person has
           confirmed prints plain, never under a default "$" (2026-10-23, the Olist study's Gap 14). */}
       {/* a column the answer or the page says is in a currency is not a guess, and needs no note */}

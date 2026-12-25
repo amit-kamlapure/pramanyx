@@ -486,10 +486,18 @@ class ColumnUpdate(BaseModel):
     format: Optional[str] = None
 
 
+def _check_app_field(sheet, column_id):
+    from pramanyx.sheets.dependents import bound_apps
+    if bound_apps(sheet, "", column_id):
+        raise HTTPException(409, "An App uses this field. Relink it and update any published edition first.")
+
+
 @router.patch("/{sheet_id}/columns/{column_id}")
 def update_column(sheet_id: str, column_id: str, req: ColumnUpdate, request: Request) -> dict:
     from pramanyx.sheets import service
     sheet = _sheet(sheet_id, request, EDIT)
+    if req.hidden or (req.kind and sheet.column(column_id) and req.kind != sheet.column(column_id).kind):
+        _check_app_field(sheet, column_id)
     try:
         return _definition(service.update_column(sheet, column_id, by=_who(request), name=req.name,
                                                  description=req.description, kind=req.kind, hidden=req.hidden,
@@ -503,6 +511,7 @@ def update_column(sheet_id: str, column_id: str, req: ColumnUpdate, request: Req
 def remove_column(sheet_id: str, column_id: str, request: Request) -> dict:
     from pramanyx.sheets import service
     sheet = _sheet(sheet_id, request, EDIT)
+    _check_app_field(sheet, column_id)
     try:
         return _definition(service.remove_column(sheet, column_id, by=_who(request)), _who(request))
     except service.Refused as exc:

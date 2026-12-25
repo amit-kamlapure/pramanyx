@@ -59,10 +59,10 @@ export function AreaOwnersEditor({ connId, schema, areas, area, onSaved }: {
           testId={`area-icon-${area.id}`} />
       </span>
       <label className="aug-fs-sm" htmlFor={`owners-${area.id}`} style={MUTED}>Business contacts</label>
-      <PeopleField id={`owners-${area.id}`} label="Business contacts" value={business} onChange={setBusiness}
+      <PeopleField acceptTypedContact id={`owners-${area.id}`} label="Business contacts" value={business} onChange={setBusiness}
         placeholder="who answers for what it means — a name or an email" />
       <label className="aug-fs-sm" htmlFor={`tech-${area.id}`} style={MUTED}>Technical contacts</label>
-      <PeopleField id={`tech-${area.id}`} label="Technical contacts" value={technical} onChange={setTechnical}
+      <PeopleField acceptTypedContact id={`tech-${area.id}`} label="Technical contacts" value={technical} onChange={setTechnical}
         placeholder="who answers for its data — a name or an email" />
       <label className="aug-fs-sm" htmlFor={`parent-${area.id}`} style={MUTED}>Sits under</label>
       <SelectField id={`parent-${area.id}`} value={parent} onChange={(e) => setParent(e.target.value)}>

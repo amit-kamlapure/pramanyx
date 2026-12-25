@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The Briefing READS its edition when it MOUNTS — it opens on the Week and reads the edition last written
+ * The Briefing READS its edition when it MOUNTS — it opens on the Day and reads the edition last written
  * for the person's reader (`GET /exploration/{conn}/briefing/edition`) — and writes one only on a click
  * (Arc BG, §6 item 58: opening never spends). Until 2026-10-29 a mount with nothing built POSTed a build,
  * a model call nobody asked for; these tests count the read, and that no write follows it.
@@ -13,7 +13,8 @@
  * Briefing swapped out for its "Reading this connection's schemas…" state and back in, and a Briefing
  * that mounts again asks again.
  */
-import { act, render, screen, waitFor, change } from "@/lib/testing";
+import { render } from "@/components/brief/renderBriefing";
+import { act, screen, waitFor, change } from "@/lib/testing";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntelligenceWorkspace, type IntelLayer } from "@/components/IntelligenceWorkspace";
@@ -102,7 +103,7 @@ beforeEach(() => {
   vi.mocked(writeBriefingEdition).mockReset();
 });
 
-const WEEK = { preset: "last_week" };
+const DAY = { preset: "yesterday" };
 
 describe("IntelligenceWorkspace — the Briefing asks for its brief only when it is opened", () => {
   it("never mounts the Briefing when the workspace opens on Profile, however often the shell re-renders", async () => {
@@ -119,7 +120,7 @@ describe("IntelligenceWorkspace — the Briefing asks for its brief only when it
   it("reads once for an opened Briefing, through shell re-renders and a switch to Profile, and never writes", async () => {
     const { rerender } = render(shell("briefing"));
     await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(1), { timeout: 5_000 });
-    expect(readBriefingEdition).toHaveBeenLastCalledWith(CONN, WEEK, undefined, "sales", "default", undefined);
+    expect(readBriefingEdition).toHaveBeenLastCalledWith(CONN, DAY, undefined, "sales", "default", undefined);
 
     rerender(shell("briefing"));   // the shell re-renders: ⌘K opens, a nav count lands
     await settle();
@@ -144,7 +145,7 @@ describe("IntelligenceWorkspace — the Briefing asks for its brief only when it
     await settle();
 
     expect(readBriefingEdition).toHaveBeenCalledTimes(1);
-    expect(readBriefingEdition).toHaveBeenLastCalledWith(CONN, WEEK, undefined, "sales", "default", undefined);
+    expect(readBriefingEdition).toHaveBeenLastCalledWith(CONN, DAY, undefined, "sales", "default", undefined);
     expect(writeBriefingEdition).not.toHaveBeenCalled();
     expect(getCatalogTree).not.toHaveBeenCalled();
   });

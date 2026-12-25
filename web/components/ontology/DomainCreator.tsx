@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { useEffect, useId, useState } from "react";
 
 import { PROSE_TEXT } from "@/components/definitions/DefinitionBody";
@@ -113,12 +114,12 @@ function DomainForm({ connectionId, parent = "", onCreated, onCancel }: Props) {
         </div>
         <div style={field}>
           <label htmlFor={prefix + "-technical"}>Technical contacts</label>
-          <PeopleField id={prefix + "-technical"} label="Technical contacts" value={technical} onChange={setTechnical}
+          <PeopleField acceptTypedContact id={prefix + "-technical"} label="Technical contacts" value={technical} onChange={setTechnical}
             placeholder="Type a name or email and press Enter" />
         </div>
         <div style={field}>
           <label htmlFor={prefix + "-business"}>Business contacts</label>
-          <PeopleField id={prefix + "-business"} label="Business contacts" value={business} onChange={setBusiness}
+          <PeopleField acceptTypedContact id={prefix + "-business"} label="Business contacts" value={business} onChange={setBusiness}
             placeholder="Type a name or email and press Enter" />
         </div>
         <div style={field}>
@@ -136,7 +137,7 @@ function DomainForm({ connectionId, parent = "", onCreated, onCancel }: Props) {
         {!connectionId ? <span role="alert" style={problem}>Choose a connection to create a domain.</span>
           : loadError ? <div role="alert" style={problem}>{loadError}{" "}
             <Button size="xs" variant="outline" onClick={() => { setLoadError(""); setAttempt(attempt + 1); }}>Retry</Button>
-          </div> : !areas && <span role="status">Loading domains…</span>}
+          </div> : !areas && <Loading inline what="domains" />}
         {error && <span role="alert" style={problem}>{error}</span>}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>Cancel</Button>

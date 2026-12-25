@@ -417,6 +417,7 @@ def save_chat_turn(
     purpose: str = "",
     status: InvStatus = "complete",
     inv_id: str | None = None,
+    team_run: str = "",
 ) -> str:
     """Persist a chat turn as a history row, linked to a session and
     (when run inside a Canvas) tagged with its canvas_id so Canvas history can
@@ -480,6 +481,7 @@ def save_chat_turn(
         "tables_used": tables_used or [],
         "intent":      intent or "",
         "approach":    approach or [],
+        **({"team_run": team_run} if team_run else {}),
         "insight":     insight or None,
         "overview_report": overview_report or None,   # the interesting-facts tour, when this was one
     }
@@ -1064,6 +1066,8 @@ def _shaped_turns(rows) -> list[dict]:
             d["tables_used"] = report.get("tables_used", [])
             d["intent"]      = report.get("intent", "")
             d["approach"]    = report.get("approach", [])
+            if report.get("team_run"):
+                d["team_run"] = report["team_run"]
             d["insight"]     = report.get("insight", None)
             d["overview_report"] = report.get("overview_report", None)
             d["deep_report"] = None

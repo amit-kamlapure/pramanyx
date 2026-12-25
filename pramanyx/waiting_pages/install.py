@@ -36,7 +36,7 @@ from concurrent.futures import Future, TimeoutError as FutureTimeout
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Hashable, Iterable, Optional
 
-from pramanyx.record.needs_you_pages import PageSource, set_key, register, row
+from pramanyx.record.needs_you_pages import NotReadYet, PageSource, set_key, register, row
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +68,6 @@ def _names(items: Iterable[str], top: int = 3) -> str:
 def _at(mono: float) -> str:
     """When a kept reading was made, as wall-clock UTC."""
     return (datetime.now(timezone.utc) - timedelta(seconds=max(0.0, time.monotonic() - mono))).strftime("%H:%M UTC")
-
-
-class NotReadYet(RuntimeError):
-    """The first reading of a slow box is still being made — the source is named in the lane's ``not_read``."""
 
 
 class _Behind:
@@ -224,7 +220,7 @@ def _security(scope, allowed: set) -> list[dict]:
 def _scorecard(conn_id: str) -> tuple[str, list[dict]]:
     """The scorecard the Health page last made for this connection (`routers/metrics.SCORED`), and when — never one made
     here: scoring runs each targeted metric's query on the warehouse, and a list a person did not ask to score must not
-    (a read never builds). Not scored since the API started, it is not read — said in the lane's ``not_read``."""
+    (a read never builds). An unscored target links to Health until the first reading."""
     from pramanyx.routers.metrics import SCORED
     got = SCORED.get((_org(), conn_id))
     if got is None:
@@ -254,9 +250,11 @@ def _health(scope, allowed: set) -> list[dict]:
             unread.append(cid)
             continue
         got[(org, cid)] = (items, at.replace("T", " ")[:16] + " UTC")
-    if not got and unread:
-        raise NotReadYet("no connection's scorecard has been made since the API started")
     out = []
+    for cid in unread:
+        out.append(row("health", f"{cid}:unscored", "Check metric health", tab="health",
+                       connection_id=cid, conn=cid,
+                       detail=f"{scope.connections.get(cid, cid)} · Open Health to score targets"))
     for (_, cid), (items, at) in got.items():
         name = scope.connections.get(cid, cid)
         bad = sorted((m for m in items if m.get("status") in _STATUS_WORDS),
@@ -772,7 +770,7 @@ def _owners(scope, allowed: set) -> list[dict]:
 
 register(
     PageSource("security_audit", "security", "Query checks", _security),
-    PageSource("health", "health", "Metrics off target", _health),
+    PageSource("health", "health", "Metric health", _health),
     PageSource("spend", "spend", "Model spend", _spend),
     PageSource("access", "settings", "Access", _access),
     PageSource("models", "settings", "Models", _models),

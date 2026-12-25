@@ -90,7 +90,7 @@ export function openInApp(href: string): void {
     window.open(u.href, "_blank", "noopener,noreferrer");
     return;
   }
-  if (u.origin !== window.location.origin || u.pathname !== "/" || !tab) {
+  if (window.location.pathname !== "/" || u.origin !== window.location.origin || u.pathname !== "/" || !tab) {
     window.location.assign(u.toString());
     return;
   }

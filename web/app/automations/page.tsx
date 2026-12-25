@@ -1,4 +1,5 @@
 "use client";
+import { useRouteConnection } from "@/components/shell/routeConnection";
 
 /**
  * `/automations?conn=<connection>&focus=<automation>[&sentence=<words>]`: the platform's schedules and automations as a page of their
@@ -43,6 +44,7 @@ export default function AutomationsRoute({ searchParams }: {
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [failed, setFailed] = useState("");
   const [chosen, setChosen] = useState(asked);
+  useRouteConnection(chosen);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -65,7 +67,7 @@ export default function AutomationsRoute({ searchParams }: {
   if (!connections) return <main style={{ padding: 20 }}><Loading what="schedules" /></main>;
 
   return (
-    <main style={{ display: "flex", flexDirection: "column", height: "100vh", minHeight: 0, background: "var(--bg-0)" }}>
+    <main style={{ display: "flex", flexDirection: "column", height: "var(--route-height, 100vh)", minHeight: 0, background: "var(--bg-0)" }}>
       {!beside && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "12px 20px 0", flexShrink: 0 }}>
           <label htmlFor="automations-connection" className="aug-fs-sm" style={{ color: "var(--t3)" }}>Schedules and automations on</label>

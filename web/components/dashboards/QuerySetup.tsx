@@ -34,6 +34,7 @@ import { withUniqueKeys } from "@/lib/listKeys";
 
 // The setup's default and a column type's kind live in a plain module, so code drawn outside the app (the coworker's
 // answer card) can read them without this screen (2026-11-20).
+import { SqlResultTable } from "@/components/AugTable";
 import { QUERY_DEFAULT, kindOf } from "@/lib/dashboards/queryShown";
 export { QUERY_DEFAULT, kindOf };
 
@@ -322,14 +323,9 @@ export function QuerySetup({ connectionId, card, onKept, onClose, values = NO_VA
               {formatSeconds(preview.got.duration_ms ?? 0)} · {formatCount(preview.got.rows?.length ?? 0)}{preview.got.more ? "+" : ""} rows · {preview.got.columns.map(c => c.name).join(", ")}
               {!ranThis && <span style={{ color: "var(--t3)" }}> · the SQL changed since</span>}
             </span>
-            <div style={{ overflow: "auto" }}>
-              <table className="aug-fs-chrome" style={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
-                <thead className="aug-fs-xs"><tr>{preview.got.columns.map((c, j) => <th key={`${c.name}-${j}`} style={{ textAlign: "left", color: "var(--t3)", fontWeight: 500, padding: "3px 5px", whiteSpace: "nowrap" }}>{c.name}</th>)}</tr></thead>
-                <tbody>{(preview.got.rows ?? []).slice(0, PREVIEW_SHOWN).map((r, i) => (
-                  <tr key={i}>{r.map((v, j) => <td key={j} style={{ padding: "3px 5px", whiteSpace: "nowrap", borderTop: "1px solid var(--b1)" }}>{cellText(v, preview.got.columns?.[j]?.type, undefined, "", "", preview.got.columns?.[j]?.name)}</td>)}</tr>
-                ))}</tbody>
-              </table>
-            </div>
+            <SqlResultTable columns={preview.got.columns.map(c=>c.name)} rows={preview.got.rows ?? []}
+              pageSize={PREVIEW_SHOWN} header={c=>c}
+              renderCell={(v,j)=>cellText(v,preview.got.columns?.[j]?.type,undefined,"","",preview.got.columns?.[j]?.name)} />
           </div>
         )}
       </Row>

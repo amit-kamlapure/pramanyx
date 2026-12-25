@@ -1,13 +1,15 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { needsPlatformNavigation, routeOwners } from "@/components/shell/routeOwner";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { PendingDiscoverSwitch, type DiscoverSwitch } from "@/components/discover/host";
 import { AuthControl } from "@/components/AuthControl";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/states";
-import { getWorkspaces, SignInRequired } from "@/lib/api";
+import { getWorkspaces, SignInRequired, type Workspace } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
 import { ExperienceContext, useResolvedExperience } from "@/lib/profiles";
@@ -15,25 +17,18 @@ import {
   getActiveWorkspace, installWorkspaceHeader, setActiveWorkspace, workspaceHolding, WORKSPACE_EVENT,
 } from "@/lib/workspace";
 
-// Only standalone pages belonging to a rail tool. The root shell resolves its own
-// experience. Public embeds, sign-in and independent apps keep their own access rules.
-const owners = new Map<string, string>([
-  ["agents", "agentic-ops"], ["automations", "agentic-ops"], ["team", "agentic-ops"],
-  ["ontology", "ontology"], ["objects", "ontology"], ["skills", "ontology"],
-  ["definitions", "semantic"], ["metrics", "semantic"],
-  ["sheets", "spreadsheets"], ["questions", "dashboards"],
-  ["documents", "documents"], ["discover", "discover"], ["intelligence", "intelligence"],
-  ["chat", "conversations"], ["coworker", "coworker"], ["coworker-chat", "conversations"],
-  ["chart", "conversations"], ["report", "conversations"], ["receipt", "conversations"],
-]);
+const PlatformRoute = dynamic(() => import("@/components/shell/PlatformRoute"), {
+  ssr: false, loading: () => loading,
+});
 
+type Owner = NonNullable<ReturnType<typeof routeOwners.get>>;
 type Children = { children: ReactNode };
 const loading = <Loading what="workspace" style={{ padding: 20 }} />;
 
 export function StandaloneGuard({ children }: Children) {
   const pathname = usePathname();
   const route = pathname.split("/")[1];
-  const owner = owners.get(route);
+  const owner = routeOwners.get(route);
   if (!owner) return children;
   return (
     <Suspense fallback={loading}>
@@ -42,24 +37,26 @@ export function StandaloneGuard({ children }: Children) {
   );
 }
 
-function StandaloneRoute({ route, owner, children }: Children & { route: string; owner: string }) {
+function StandaloneRoute({ route, owner, children }: Children & { route: string; owner: Owner }) {
   const query = useSearchParams();
   const pending = useRef<DiscoverSwitch | null>(null);
   const conn = query.get("conn") || "";
+  const requested = route === "pipelines" ? query.get("workspace_id") : null;
   const privateSearch = route === "coworker-chat" && query.get("private") === "1";
   if (query.getAll("conn").length > 1) return <Notice>Choose one connection to open this page.</Notice>;
   // A client-side navigation must never mount the next page under the previous scope.
   return (
-    <WorkspaceGate key={JSON.stringify([route, conn])} conn={conn} owner={owner} privateSearch={privateSearch}>
+    <WorkspaceGate key={JSON.stringify([route, conn, requested])} route={route} requested={requested} conn={conn} owner={owner} privateSearch={privateSearch}>
       {route === "coworker" ? <PendingDiscoverSwitch.Provider value={pending}>{children}</PendingDiscoverSwitch.Provider> : children}
     </WorkspaceGate>
   );
 }
 
-type GateProps = Children & { owner: string; privateSearch: boolean };
+type GateProps = Children & { route: string; conn: string; owner: Owner; privateSearch: boolean };
 
-function WorkspaceGate({ conn, ...props }: GateProps & { conn: string }) {
-  const { owner } = props;
+function WorkspaceGate({ requested, ...props }: GateProps & { requested: string | null }) {
+  const { owner, conn } = props;
+  const [spaces, setSpaces] = useState<Workspace[]>([]);
   const [workspace, select] = useState<string>();
   const [failure, fail] = useState("");
   const [attempt, retry] = useState(0);
@@ -81,13 +78,14 @@ function WorkspaceGate({ conn, ...props }: GateProps & { conn: string }) {
       if (!live) return;
       let saved = getActiveWorkspace();
       try { saved ||= localStorage.getItem("pramanyx_last_workspace") || ""; } catch { /* private mode */ }
-      const preferred = spaces.find(w => w.id === saved) ?? spaces.find(w => w.is_default) ?? spaces[0];
+      const preferred = spaces.find(w => w.id === (requested || saved)) ?? spaces.find(w => w.is_default) ?? spaces[0];
       // Empty means the backend's actual default. Never invent a workspace called "default".
       const id = conn ? workspaceHolding(spaces, conn, preferred?.id ?? "") : preferred?.id ?? "";
-      if (id === null) {
+      if (id === null || (requested && requested !== id)) {
         fail("This connection is unavailable in your workspaces.");
         return;
       }
+      setSpaces(spaces);
       setActiveWorkspace(id);
       select(id);
       window.addEventListener(WORKSPACE_EVENT, changed);
@@ -99,13 +97,13 @@ function WorkspaceGate({ conn, ...props }: GateProps & { conn: string }) {
       window.removeEventListener(WORKSPACE_EVENT, changed);
       setActiveWorkspace(null);
     };
-  }, [attempt, conn, owner]);
+  }, [attempt, conn, owner, requested]);
 
   if (failure) return <Notice retry={() => { fail(""); retry(n => n + 1); }}>{failure}</Notice>;
-  return workspace === undefined ? loading : <ProfileGate key={workspace} workspace={workspace} {...props} />;
+  return workspace === undefined ? loading : <ProfileGate spaces={spaces} key={workspace} workspace={workspace} {...props} />;
 }
 
-function ProfileGate({ workspace, owner, privateSearch, children }: GateProps & { workspace: string }) {
+function ProfileGate({ workspace, spaces, owner, route, conn, privateSearch, children }: GateProps & { workspace: string; spaces: Workspace[] }) {
   // The prior page may have cleared the transport in its effect cleanup.
   useEffect(() => { setActiveWorkspace(workspace); }, [workspace]);
   const value = useResolvedExperience(workspace);
@@ -118,7 +116,12 @@ function ProfileGate({ workspace, owner, privateSearch, children }: GateProps & 
   if (!value.allows(owner) || (privateSearch && !value.allows("discover"))) {
     return <Notice>This page isn’t available in your profile.</Notice>;
   }
-  return <ExperienceContext.Provider key={value.scope} value={value}>{children}</ExperienceContext.Provider>;
+  const useShell = owner !== "coworker" && needsPlatformNavigation(route, window.parent !== window);
+  return <ExperienceContext.Provider key={value.scope} value={value}>
+    {useShell ? <PlatformRoute owner={owner} spaces={spaces} conn={conn} route={route}>
+      {children}
+    </PlatformRoute> : children}
+  </ExperienceContext.Provider>;
 }
 
 function Notice({ children, retry }: Children & { retry?: () => void }) {

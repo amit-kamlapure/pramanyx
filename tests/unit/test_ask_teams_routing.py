@@ -134,3 +134,12 @@ def test_signed_plan_scope(monkeypatch, boundary):
     assert bool(calls) == (boundary in ("local", "expired"))
     assert t.personal(plan.label)
     assert not t.personal("openai/chosen")
+
+
+def test_no_join_stays_on_one_connection():
+    from pramanyx.agent.group_match import requested
+
+    assert not requested("Across all groups, with no group filter or platform join, group orders by platform")
+    assert not requested("Count orders without joining anything")
+    assert requested("No platform join. Join Sales and Refunds by calendar month")
+    assert requested("Without joining rows, compare on A.region = B.region")

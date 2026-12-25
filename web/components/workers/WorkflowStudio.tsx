@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatTimestamp } from "@/lib/format";
+import { openInApp } from "@/lib/addressOnce";
 import { getActiveWorkspace } from "@/lib/workspace";
 import { request } from "./workerClient";
 
@@ -16,11 +17,12 @@ type Evaluation = {
 type Revision = {
   number: number; goal: string; author: string; method: string; direction: string; limit: string;
   agent?: string; agent_revision?: string; model?: string; based_on?: number;
-  evaluation?: Evaluation; rejected?: boolean; automatic?: boolean;
+  evaluation?: Evaluation; rejected?: boolean; automatic?: boolean; training_scores?: Record<string, number>;
   test?: { value: string; flagged: boolean }; activated?: boolean;
 };
 type App = { title: string; view: string; note: string };
-type Result = {
+export type RuleResult = {
+  schema: string; plan: string; metric_version?: number;
   revision: number; label: string; metric: string; source: string; values: string[];
   model: string; authors: { id: string; name: string; revision: string }[];
   versions: Revision[]; active: number; token: string | null;
@@ -29,6 +31,7 @@ type Result = {
   app: string | null; review?: App & { approval: string };
   releases: (App & { version: number; artifact: string; restored?: number })[];
 };
+type Result = RuleResult;
 type Act = (action: string, fields?: object) => void;
 const muted = { color: "var(--t2)" };
 const line = "flex flex-wrap items-center gap-2";
@@ -44,6 +47,11 @@ function ImprovementReview({ item, data, busy, act, search = false }: { item: Re
     {!search && <strong>Review v{version} against v{item.based_on}</strong>}
     {search && <p style={muted}>Compare latest, minimum, maximum and average locally. Keep the same threshold and direction.
       The last sample tests the selected rule. Approval is required before activation.</p>}
+    {!search && item.training_scores && <p style={muted}>
+      Training matches · {Object.entries(item.training_scores).map(([method, score]) =>
+        `${method} ${score}/${data.values.length - 1}`).join(" · ")}.
+      {" "}The last sample was held back until {item.method} was selected.
+    </p>}
     {stale && <p>The saved comparison expired. Reject this proposal and collect fresh samples.</p>}
     {!report && !search && !stale && <p style={muted}>Choose what should happen after each sample, using all values up to that point.
       The proposal must match every verdict and correct at least one mistake in v{item.based_on}.</p>}
@@ -150,9 +158,9 @@ function AppDraft({ data, act, busy, connection }: { data: Result; act: Act; bus
   </section>;
 }
 
-export function WorkflowStudio({ url, connection }: { url: string; connection: string }) {
+export function WorkflowStudio({ url, connection, autoOpen = false }: { url: string; connection: string; autoOpen?: boolean }) {
   const [data, show] = useState<Result>();
-  const [busy, wait] = useState(false);
+  const [busy, wait] = useState(autoOpen);
   const [error, fail] = useState("");
   const [goal, write] = useState("");
   const [prior, revise] = useState(0);
@@ -164,7 +172,19 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
   const [permit, hold] = useState("");
   const [expired, expire] = useState(false);
   const run = data?.runs.at(-1);
+  const active = data?.versions.find(v => v.number === data.active);
   const pending = run && run.flagged === undefined;
+  useEffect(() => {
+    if (!autoOpen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void request<Result>(url, undefined, signal)
+      .then(result => { if (!signal.aborted) show(result); })
+      .catch(error => { if (!signal.aborted) fail(error.message); })
+      .finally(() => { if (!signal.aborted) wait(false); });
+    return () => controller.abort();
+  }, [url, autoOpen]);
+
   async function act(action?: string, fields?: object) {
     wait(true);
     fail("");
@@ -181,14 +201,14 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
       if (!action) show(undefined);
     } finally { wait(false); }
   }
-  return <section aria-label="Workflow studio" className="grid gap-3 min-w-0">
+  return <section aria-label="Rule testing" className="grid gap-3 min-w-0">
     <div className={line}>
       <Button disabled={busy} variant={data ? "secondary" : "default"} onClick={() => void act()}>
-        {data ? "Refresh workflow" : "Open workflow studio"}</Button>
+        {data ? "Refresh rule" : busy ? "Loading workflow…" : "Open workflow studio"}</Button>
       {!data && <span style={muted}>Build a review workflow or generate a private app from these samples.</span>}
       {data && <>
-        <Button variant="secondary" aria-pressed={!apps} onClick={() => switchTo(false)}>Workflow</Button>
-        {data.app && <Button variant="secondary" aria-pressed={apps} onClick={() => switchTo(true)}>App generator</Button>}
+        <Button variant="secondary" aria-pressed={!apps} onClick={() => switchTo(false)}>Rule</Button>
+        {data.app && <Button variant="secondary" aria-pressed={apps} onClick={() => switchTo(true)}>Create an app</Button>}
         <span style={muted}>Saved inputs · {data.source.slice(0, 10)} · {data.values.join(" · ")}</span>
       </>}
     </div>
@@ -208,7 +228,7 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
           onClick={() => void act(prior ? "improve" : "generate", { version: prior, goal, author, agent_revision: agent?.revision ?? "", model: data.model })}>
           {prior ? "Propose and test" : "Ask agent to draft"}</Button> :
           <Button disabled={busy || !goal.trim()} onClick={() => void act(prior ? "improve" : "generate", { version: prior, goal })}>
-            {prior ? "Propose and test" : "Generate workflow"}</Button>}
+            {prior ? "Propose and test" : "Draft rule"}</Button>}
       </div>
       {changedAgent && <p role="alert">The original agent revision is unavailable. Start a new workflow draft.</p>}
       <p style={muted}>{author ? data.model ?
@@ -226,8 +246,9 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
               <p style={muted}>{v.method} → {v.direction} {v.limit} → verdict</p></TableCell>
             <TableCell>{v.test ? v.test.value + " · " + verdict(v.test.flagged) : "Untested"}</TableCell>
             <TableCell>{!v.rejected && <div className={line}>
-              <Button variant="secondary" disabled={busy} onClick={() => void act("test", { version: v.number })}>Test v{v.number}</Button>
-              {v.test && <Button variant="secondary" disabled={busy || !!prior}
+              {(!v.automatic || v.activated) && <Button variant="secondary" disabled={busy}
+                onClick={() => void act("test", { version: v.number })}>Test v{v.number}</Button>}
+              {v.test && (!v.automatic || v.activated) && <Button variant="secondary" disabled={busy || !!prior}
                 onClick={() => { revise(v.number); choose(v.agent || author); write(""); }}>
                 Improve v{v.number}</Button>}
               {v.number !== data.active && (!v.based_on || v.activated) && <Button disabled={busy || !v.test}
@@ -245,6 +266,16 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
         </details>}
       {data.versions.filter(v => v.based_on && !v.activated && !v.rejected).map(v =>
         <ImprovementReview key={v.number} item={v} data={data} busy={busy} act={act} />)}
+      {active && <div className={line}>
+        <strong>{active.method} {active.direction === "above" ? ">" : "<"} {active.limit}</strong>
+        <span style={muted}>Equality does not trigger this rule.</span>
+        {active.method === "last" && active.test && Number.isFinite(Number(active.limit)) ?
+          <Button variant="secondary" onClick={() => openInApp("/?" + new URLSearchParams({
+            tab:"monitors", conn:connection, ruleJob:url.split("/").at(-2)!, ruleRevision:String(data.revision),
+            rulePlan:data.plan, ruleConnection:connection,
+          }))}>Review as a recurring alert</Button> :
+          <span style={muted}>Only tested latest-value rules can use a single-reading alert.</span>}
+      </div>}
       {data.active > 0 && <div className={line}>
         <Button disabled={busy || pending} onClick={() => void act("start")}>Run to checkpoint</Button>
         <span style={muted}>Each step runs in a new process. Only numeric inputs and the rule cross into it.</span>
@@ -259,7 +290,7 @@ export function WorkflowStudio({ url, connection }: { url: string; connection: s
           <Button disabled={busy} variant="secondary" onClick={() => void act("restore", { token: permit })}>Restore checkpoint</Button>
         </div>}
       </div>}
-      {!!data.events.length && <details><summary>Workflow history</summary>
+      {!!data.events.length && <details><summary>Rule history</summary>
         {data.events.toReversed().map((event, i) => <div key={data.events.length - i}>
           {formatTimestamp(event.at * 1000)} · {event.by} · {event.action.replaceAll("_", " ")} {event.version ? "v" + event.version : ""}
           {event.evaluation && <details>

@@ -101,6 +101,8 @@ interface Props {
   oneConversation?: boolean;
   /** Told the conversation's id and its first question once it has one: the Ask panel names its tab by it. */
   onSession?: (session: string, title: string) => void;
+  /** A draft or active stream cannot be reconstructed from stored messages. */
+  onLocalWork?: (pending: boolean) => void;
   /** A new conversation, beside this one: what the composer's /new does. Absent, /new is not offered. */
   onNew?: () => void;
   /** The Ask panel's conversation in front: it sends a question asked from outside the panel, on a chart (2026-11-19). */
@@ -873,7 +875,7 @@ export function ChatPanel(props: Props) {
   return <Conversation key={JSON.stringify([scope, props.canvasId, allows("agentic-ops"), allows("semantic")])} {...props} />;
 }
 
-function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, differentPageSource, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
+function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, differentPageSource, address, harness = true, oneConversation = true, onSession, onLocalWork, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -1064,6 +1066,11 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     setSourcePage(null);
   }, [connectionId, sessionId]);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const localWork = busy || !!input || !!attachedFile;
+  useEffect(() => {
+    onLocalWork?.(localWork);
+    return () => onLocalWork?.(false);
+  }, [onLocalWork, localWork]);
   // CA-5 — attachments land NOW, not at send: a file whose upload is deferred to the
   // next question can fail silently after the question has already gone. `pending` is
   // the in-flight name; `results` are the outcomes, each of which must be rendered.
@@ -1888,6 +1895,16 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                       turn={turn}
                       onRerun={(depth) => sendQuestion(turn.question, "auto", { depth })}
                     />
+                    {turn.status === "done" && (turn.teamRun || turn.route?.engine === "team") && connectionId && allows("chat") &&
+                      <Button variant="outline" size="xs" onClick={() => {
+                        if (turn.teamRun) {
+                          window.location.assign("/team?" + new URLSearchParams({conn:connectionId,run:turn.teamRun}));
+                          return;
+                        }
+                        const draft = crypto.randomUUID();
+                        sessionStorage.setItem("team-goal:"+draft, JSON.stringify({connectionId,goal:turn.question.replace(/^\/teams?\s+/i,""),at:Date.now()}));
+                        window.location.assign("/team?" + new URLSearchParams({conn:connectionId,draft}));
+                      }}>{turn.teamRun ? "Review and save this team plan" : "Review a new team plan for this question"}</Button>}
                     {allows("agentic-ops") && <AgentBadge turn={turn} />}
                     {/* WP-2 — isolate a single answer's render: a throw here (a malformed
                         report, a recovered-report shape mismatch) must not white-screen the

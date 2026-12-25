@@ -6,7 +6,8 @@
  * finished turn here, the details opened, and the pairs counted: the duplicate lived ACROSS
  * two components, so a test of either alone could not have seen it.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const MESSAGES = [

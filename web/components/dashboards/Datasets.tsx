@@ -16,6 +16,8 @@ import { toast } from "@/components/ui/toast";
 import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
 import { cmDialect } from "@/lib/query/dialect";
 import { formatSql } from "@/lib/query/format";
+import { SqlResultTable } from "@/components/AugTable";
+import { initialReport } from "@/lib/dashboards/queryReport";
 import { QUERY_DEFAULT, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
 import { BrandSpark, brandEdge } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
@@ -28,7 +30,7 @@ import { SelectField } from "@/components/ui/select";
 import { QueryRefused, askForSql, getCatalogTree, keepDashboardQuery, previewDashboardQuery, type QueryPreview, type QueryShown, type QueryShownAs } from "@/lib/api";
 import { MAX_LABEL, MAX_QUERIES, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
 import {
-  MAX_DATASETS, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, freshWireName, putDataset, putQuery, putValue, swapCard, type DashboardDataset,
+  MAX_DATASETS, placePiece, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, freshWireName, putDataset, putQuery, putValue, swapCard, type DashboardDataset,
   type DashboardSpec,
 } from "@/lib/dashboards/edit";
 import { VALUE_KIND_WORDS, startText, triedValues, typedValue, valuesRead, type ValuesSent } from "@/lib/dashboards/values";
@@ -531,20 +533,9 @@ function DatasetResult({ connectionId, sql, asked, values = null }: {
           </tbody>
         </table>
       ) : (
-        <div style={{ overflow: "auto", maxHeight: 360, borderRadius: "var(--r2)" }}>
-          <table className="aug-fs-chrome" data-testid="data-dataset-rows" style={{ borderCollapse: "collapse", minWidth: "100%" }}>
-            <thead>
-              <tr>{withUniqueKeys(columns, c => c.name).map(([k, c]) => <th key={k} style={{ position: "sticky", top: 0, background: "var(--bg-2)", textAlign: "left", padding: "6px 10px", color: "var(--t2)", fontWeight: 500, whiteSpace: "nowrap" }}>{c.name}</th>)}</tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                // eslint-disable-next-line react/no-array-index-key -- a preview's rows have no identity of their own
-                <tr key={i} style={{ borderTop: "1px solid var(--b1)" }}>
-                  {r.map((v, j) => <td key={columns[j]?.name ?? j} style={{ padding: "5px 10px", color: "var(--t1)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{v == null ? "" : String(v)}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div data-testid="data-dataset-rows">
+          <SqlResultTable columns={columns.map(c=>c.name)} rows={rows} header={c=>c}
+            maxHeight={360} renderCell={v=>v == null ? "" : String(v)} />
         </div>
       ))}
     </div>
@@ -567,7 +558,9 @@ export const SET_IN_PANEL: Record<"figure" | "table" | "chart", string> = {
   chart: "Its X axis, Y axis and colour are set in the panel, each a field of the data.",
 };
 
-export function ChartFromData({ spec, connectionId, busy = false, onChange, onMade, onCancel }: {
+type Display = QueryShownAs | "range" | "comparison" | "reportTable";
+export function ChartFromData({ spec, connectionId, busy = false, onChange, onMade, onCancel, section }: {
+  section?: string;
   spec: DashboardSpec; connectionId: string; busy?: boolean;
   onChange: (next: DashboardSpec, note: string) => void;
   /** The chart's card, kept: the page places it in the box, built on the dataset `dataset`, drawn `as`. */
@@ -576,7 +569,7 @@ export function ChartFromData({ spec, connectionId, busy = false, onChange, onMa
 }) {
   const held = Object.entries(spec.datasets ?? {});
   const [name, setName] = useState(held[0]?.[0] ?? "");
-  const [as, setAs] = useState<QueryShownAs>("bar");
+  const [as, setAs] = useState<Display>("bar");
   const [adding, setAdding] = useState<"" | "table" | "sql">("");
   const [making, setMaking] = useState(false);
   const [problem, setProblem] = useState<string[]>([]);
@@ -584,6 +577,18 @@ export function ChartFromData({ spec, connectionId, busy = false, onChange, onMa
   const chosen = chosenName ? spec.datasets?.[chosenName] : undefined;
   const make = async () => {
     if (!chosen) return;
+    if (as === "range" || as === "comparison" || as === "reportTable") {
+      const known = Object.entries(spec.queries ?? {}).find(([,q]) => q.op === "sql" && q.args.sql === chosen.sql);
+      if (!known && Object.keys(spec.queries ?? {}).length >= MAX_QUERIES) { setProblem(["This app has reached its query limit."]); return; }
+      const label = chosen.label.slice(0,MAX_LABEL);
+      const query = known?.[0] ?? freshWireName(spec,label);
+      const base = known ? spec : putQuery(spec,query,{label,op:"sql",args:{sql:chosen.sql}});
+      const report = {...initialReport,kind:as === "range" ? "figure" : as === "comparison" ? "compare" : "table"};
+      const placed = placePiece(base,"QueryView",{query,label,shown:{...QUERY_DEFAULT,as:"table",summed:false,report}},section);
+      if (!placed.key) { setProblem(["Choose a section to place the report."]); return; }
+      onChange(placed.spec,"Added a report from SQL");
+      return;
+    }
     const sent = paramsOf(spec, chosen.sql);
     if ("refused" in sent) { setProblem(sent.refused); return; }
     setMaking(true); setProblem([]);
@@ -637,12 +642,17 @@ export function ChartFromData({ spec, connectionId, busy = false, onChange, onMa
           )}
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="aug-label">Visualization</span>
-            <SelectField aria-label="Visualization" data-testid="chart-kind" value={as} disabled={making} onChange={e => setAs(e.target.value as QueryShownAs)}>
+            <SelectField aria-label="Visualization" data-testid="chart-kind" value={as} disabled={making} onChange={e => setAs(e.target.value as Display)}>
               {CHART_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
+              <option value="range">Figure with usual range</option>
+              <option value="comparison">Comparison</option>
+              <option value="reportTable">Report table</option>
             </SelectField>
           </div>
           <span className="aug-fs-sm" style={{ color: "var(--t2)", lineHeight: 1.45 }}>
-            Drawn first from the columns of {chosen?.label ?? "the data"}. {SET_IN_PANEL[as === "figure" || as === "table" ? as : "chart"]}
+            {as === "range" || as === "comparison" || as === "reportTable"
+              ? "Reports share a named copy of this SQL. Edit it in Data → Queries. Choose fields and actions in Setup."
+              : <>Drawn first from the columns of {chosen?.label ?? "the data"}. {SET_IN_PANEL[as === "figure" || as === "table" ? as : "chart"]}</>}
           </span>
           {problem.length > 0 && (
             <ul className="aug-fs-sm" role="alert" data-testid="chart-from-data-refused" style={{ margin: 0, paddingLeft: 18, color: "var(--t1)" }}>

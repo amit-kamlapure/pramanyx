@@ -42,8 +42,8 @@ def ledger_like(tmp_path):
     db = tmp_path / "system.db"
     conn = connect_store(db)
     for tbl in ("task_history", "jobs", "events", "session_events"):
-        conn.execute(f"CREATE TABLE {tbl} (a TEXT, b TEXT, payload TEXT)")
-        conn.executemany(f"INSERT INTO {tbl} VALUES (?,?,?)",
+        conn.execute(f"CREATE TABLE {tbl} (a TEXT, b TEXT, payload TEXT, org_id TEXT DEFAULT 'default')")
+        conn.executemany(f"INSERT INTO {tbl}(a,b,payload) VALUES (?,?,?)",
                          [(f"x{i}", f"y{i}", "p" * 200) for i in range(300)])
     conn.commit()
     conn.close()
@@ -188,8 +188,8 @@ def test_a_missing_table_does_not_cost_the_whole_snapshot(tmp_path):
 
     db = tmp_path / "system.db"
     conn = connect_store(db)
-    conn.execute("CREATE TABLE task_history (a TEXT)")
-    conn.execute("INSERT INTO task_history VALUES ('only')")
+    conn.execute("CREATE TABLE task_history (a TEXT, org_id TEXT DEFAULT 'default')")
+    conn.execute("INSERT INTO task_history (a) VALUES ('only')")
     conn.commit()
     conn.close()
 
@@ -234,3 +234,32 @@ def test_nothing_attaches_a_sqlite_file_through_duckdb_without_a_reason():
         f"one this process also opens with python-sqlite3, duckdb's own SQLite will "
         f"truncate its -shm out from under every live mapping — the SIGBUS in "
         f"walFindFrame. Attach a copy, or add the file here with the reason it is safe.")
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_ops_scope_precedes_limit_and_never_pools(tmp_path, monkeypatch, shared):
+    from pramanyx.db import backend
+    from pramanyx.db.connection import PramanyxOpsConnection
+    from pramanyx.org.context import using_org
+
+    path = tmp_path / "system.db"
+    db = backend.connect_store(path)
+    for table in PramanyxOpsConnection._OPS_TABLES:
+        db.execute(f"CREATE TABLE {table}(org_id TEXT, seq INTEGER, created_at TEXT, start_time TEXT)")
+        db.executemany(f"INSERT INTO {table} VALUES (?,?,?,?)",
+                       [("west", 1, "1", "1"), ("west", 2, "2", "2"), ("east", 3, "3", "3")])
+    db.commit()
+    db.close()
+    monkeypatch.setattr(PramanyxOpsConnection, "_SNAPSHOT_ROW_CAP", 1)
+    if shared:
+        monkeypatch.setattr(backend, "connect_store", sqlite3.connect)
+        monkeypatch.setattr(backend, "is_postgres", lambda: True)
+    for org, expected in (("west", 2), ("east", 3)):
+        with using_org(org):
+            conn = PramanyxOpsConnection(path)
+            try:
+                assert not conn.poolable
+                for table in conn._OPS_TABLES:
+                    assert conn._conn.execute(f"SELECT org_id,seq FROM pramanyx_ops.{table}").fetchall() == [(org, expected)]
+            finally:
+                conn.close()

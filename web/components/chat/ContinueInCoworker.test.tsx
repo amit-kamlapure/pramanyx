@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // "Continue in coworker" on every answer (audit R10, 2026-12-09): the conversation carried to the coworker, by the nine
 // dots' own way in, and drawn only while a coworker is running.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render } from "@/components/renderChatForTest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Door = { available: boolean; url?: string | null };
@@ -15,7 +16,6 @@ vi.mock("@/lib/api", () => ({
 import { coworkerHref } from "@/components/shell/AppSwitcher";
 
 async function fresh() {
-  vi.resetModules();
   return import("@/components/chat/ContinueInCoworker");
 }
 

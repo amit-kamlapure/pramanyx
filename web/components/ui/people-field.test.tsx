@@ -19,6 +19,18 @@ function Field({ start = [] as string[], onChange = vi.fn() }) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("naming people", () => {
+  it.each([false, true])("replacing a search and pressing Enter while pending (typed contacts %s)", async (typed) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(DIRECTORY))));
+    const onChange = vi.fn();
+    render(<PeopleField label="People" value={[]} onChange={onChange} acceptTypedContact={typed} />);
+    const box = screen.getByLabelText("People");
+    fireEvent.change(box, { target: { value: "ana" } });
+    expect(await screen.findByRole("option", { name: /Ana Rao/ })).toBeTruthy();
+    fireEvent.change(box, { target: { value: "dee@shop.example" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange.mock.calls).toEqual(typed ? [[["user:dee@shop.example"]]] : []);
+  });
+
   it("offers who exists as a name or an email is typed, and names the one picked", async () => {
     const asked: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {

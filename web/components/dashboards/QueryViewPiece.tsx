@@ -30,6 +30,7 @@ import { useMeasured } from "@/components/dashboards/cellBox";
 
 /** A query's answer: its columns and rows, and what a click on its groups cuts a canvas by. */
 export interface QueryAnswer {
+  truncated?: boolean;
   columns: string[];
   rows: unknown[][];
   byColumn: { table: string; column: string } | null;
@@ -112,7 +113,7 @@ async function receipt(conn: string, args: Arg): ReturnType<typeof appCall> {
   const url = getApiBase() + "/cloud-workers/" + encodeURIComponent(conn) + "/canvas-receipt";
   const response = await fetch(url, { method: "POST", cache: "no-store",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
-  if (!response.ok) return { ok: false, error: "Saved sample unavailable. Check current access in Workers." };
+  if (!response.ok) return { ok: false, error: "Saved sample unavailable. Check access in Schedules & alerts → Metric checks." };
   return response.json();
 }
 
@@ -124,9 +125,9 @@ function asked(key: string, written: string): Promise<Got> {
   const [conn, op, args] = JSON.parse(key) as [string, string, Arg];
   const p = (op === "metric" && args.worker_receipt ? receipt(conn, args) : appCall(conn, op, args)).then((out): Got => {
     if (!out.ok) return { answer: null, error: out.error ?? "The query was refused.", at: Date.now() };
-    const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
+    const r = (out.result ?? {}) as { truncated?: boolean; columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
       units?: Record<string, string> };
-    return { error: "", at: Date.now(), answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
+    return { error: "", at: Date.now(), answer: { truncated: r.truncated, columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
       said: Array.isArray(r.said) ? r.said.map(String) : [], units: r.units ?? {} } };
   }).then(got => {
     ASKING.delete(key);
@@ -252,15 +253,8 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
     const rows = viz.top ? shaped.rows.slice(0, viz.top) : shaped.rows;
     return (
       <div data-testid="query-view-table" style={{ display: "flex", flexDirection: "column", gap: 4, minHeight: 0, height: "100%" }}>
-        <div onClick={onClick ? e => {
-          // the row by its key — its place among the rows given, whatever the reader sorted or filtered — never its place
-          // in the body, which leads with the grid's sizing row (2026-12-03: a click on Swim picked the row below it)
-          const key = (e.target as HTMLElement).closest("tr[data-row-key]")?.getAttribute("data-row-key");
-          const i = key != null && /^\d+$/.test(key) ? Number(key) : -1;
-          if (i >= 0 && rows[i]) onClick(rows[i][0], Object.fromEntries(names.map((n, j) => [n, rows[i][j]])));
-        } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
+        <div style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
           <TableIn columns={names} rows={rows} signals={viz.signals ?? null} units={answer?.units ?? null}
-            // the keyboard's way to the same pick: Enter on a row (the click above reads the row it lands on)
             onRowPick={onClick ? i => { if (rows[i]) onClick(rows[i][0], Object.fromEntries(names.map((n, j) => [n, rows[i][j]]))); } : undefined} />
         </div>
         {foot}
@@ -318,8 +312,8 @@ function TableIn({ columns, rows, signals, units, onRowPick }: {
   const [room, size] = useMeasured<HTMLDivElement>();
   const height = Math.max(120, Math.floor(size.height || 320));
   return (
-    <div ref={room} style={{ height: "100%", minHeight: 120, overflow: "hidden" }}>
-      <SqlResultTable columns={columns} rows={rows} maxHeight={height} signals={signals ?? null} columnUnits={units} onRowPick={onRowPick} />
+    <div ref={room} style={{ height: "100%", minHeight: 120, overflow: "auto" }}>
+      <SqlResultTable columns={columns} rows={rows} maxHeight={Math.max(80, height - 42)} signals={signals ?? null} columnUnits={units} onRowPick={onRowPick} />
     </div>
   );
 }

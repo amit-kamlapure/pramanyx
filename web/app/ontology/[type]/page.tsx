@@ -66,7 +66,7 @@ export default function OntologyTypeRoute({ params, searchParams }: {
     return <main style={{ padding: 20 }}><p className="aug-fs-sm" style={{ color: "var(--t2)" }}>The ontology of this connection has no entity named “{open}”.</p></main>;
   }
   return (
-    <main style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}>
+    <main style={{ display: "flex", flexDirection: "column", minHeight: "var(--route-height, 100vh)" }}>
       <EntityTypePanel full connectionId={connection} schema={schema} objectType={found.object_type} types={map.object_types}
         version={version} onOpen={setOpen} onChanged={() => setVersion((v) => v + 1)} />
     </main>

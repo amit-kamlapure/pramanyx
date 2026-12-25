@@ -1,4 +1,4 @@
-"""Run and reopen L10 reports on the disposable training installation via Workers only."""
+"""Run and reopen L10 reports on the disposable training installation in Settings."""
 import argparse
 import os
 import re
@@ -11,7 +11,7 @@ from verify_worker_sessions_ui import LOCAL, METRICS, UNPRICED, URL, button, cho
 
 
 def select_job(page, connection):
-    page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+    page.goto(URL.replace("tab=schedules&layer=checks", "tab=settings&layer=processing"), wait_until="domcontentloaded", timeout=60000)
     choose(page, "Connection", connection)
     form = page.get_by_role("region", name="New job")
     board = page.get_by_role("region", name="My jobs")
@@ -35,6 +35,8 @@ def select_job(page, connection):
             start.click()
         expect(page.locator("body")).to_contain_text(LOCAL)
         expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
+        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+        choose(page, "Connection", connection)
         field = form.get_by_role("combobox", name="Approved metric")
         approved = re.compile("^" + re.escape(metric) + r" · v[1-9]\d*$")
         if not approved.fullmatch(field.inner_text().strip()):
@@ -43,6 +45,9 @@ def select_job(page, connection):
         expect(field).to_have_text(approved)
         choose(page, "Automatic retries", "Off")
         button(form, "Queue job").click()
+        expect(page.get_by_role("region", name="Job details").get_by_role("status").first).to_have_text(
+            "Succeeded", timeout=45000)
+        button(page, "Background processing").click()
         expect(panel).to_contain_text(connection + " · " + label, timeout=45000)
     title = board.locator('button[aria-pressed="true"]').inner_text()
     expect(panel).to_contain_text(connection + " · " + title)

@@ -11,7 +11,7 @@ const opened = vi.hoisted(() => ({ openInApp: vi.fn() }));
 vi.mock("@/lib/addressOnce", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/addressOnce")>()), ...opened }));
 
 import { SchedulesPage } from "@/components/schedules/SchedulesPage";
-import { fireEvent, render, screen, within } from "@/lib/testing";
+import { change, fireEvent, optionsOf, render, screen, within } from "@/lib/testing";
 
 const row = (over: Record<string, unknown>) => ({
   kind: "monitor", kind_words: "Monitor", id: "m1", name: "Daily orders floor", connection_id: "c1", connection_name: "theLook",
@@ -50,7 +50,7 @@ describe("Schedules & alerts", () => {
     fireEvent.click(within(rows[2]).getByRole("button", { name: "Edit in the Briefing ▸ Schedule" }));
     expect(opened.openInApp).toHaveBeenCalledWith("/?tab=intelligence&conn=c1&schedule=1");
     // Empty kinds don't lead to dead ends. Delivery stays directly accessible.
-    expect(screen.queryByTestId("schedules-kind-delivery_trigger")).toBeNull();
+    expect(optionsOf(screen.getByRole("combobox",{name:"Schedule type"})).map(o=>o.value)).not.toContain("delivery_trigger");
     fireEvent.click(screen.getByRole("button", { name: "Open Delivery" }));
     expect(opened.openInApp).toHaveBeenCalledWith("/?tab=operations&layer=actions");
   });
@@ -77,9 +77,9 @@ describe("Schedules & alerts", () => {
     vi.stubGlobal("fetch", fetcher);
     render(<SchedulesPage workspaceId="w1" />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "orders" } });
-    fireEvent.click(screen.getByTestId("schedules-kind-automation"));
+    change(screen.getByRole("combobox", {name:"Schedule type"}), {target:{value:"automation"}});
     expect(screen.getByText("No schedules match these filters.")).toBeVisible();
-    fireEvent.click(screen.getByTestId("schedules-kind-monitor"));
+    change(screen.getByRole("combobox", {name:"Schedule type"}), {target:{value:"monitor"}});
     expect(fetcher).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Logs" }));
     expect(await screen.findByText("Threshold checked")).toBeVisible();

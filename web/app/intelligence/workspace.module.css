@@ -27,7 +27,7 @@
 .workspace {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--route-height, 100dvh);
   color: var(--t1);
   background: var(--bg-0);
   font-size: 14px;

@@ -3,7 +3,8 @@
  * The Briefing of a schema turned off says so, who turned it off, and the way back on (2026-10-11: LuxExperience's
  * three schemas were off and a rebuilt Briefing still synthesised what was found before).
  */
-import { fireEvent, render, screen } from "@/lib/testing";
+import { render } from "./renderBriefing";
+import { fireEvent, screen } from "@/lib/testing";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/useMe", () => ({ useMe: () => ({ actor: "amit" }) }));

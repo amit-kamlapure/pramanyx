@@ -5,7 +5,7 @@
  * cells are drawn as the Spreadsheets grid draws them ("Let the table be similar to spreadsheets.. properly bordered
  * cells..").
  *
- * The rows are read from the table the reader sees — Ant Design's body rows — and the menu is driven as a person
+ * The rows are read from the table the reader sees — the shared grid's body rows — and the menu is driven as a person
  * drives it: the ▾, a tick, a condition, OK.
  */
 import { fireEvent, render, screen, waitFor, within } from "@/lib/testing";
@@ -20,7 +20,7 @@ import { downloadCsv } from "@/lib/query/csv";
 import { SqlResultTable } from "@/components/AugTable";
 import { GRID_LINE } from "@/lib/gridLines";
 import { LINE as SHEET_LINE } from "@/components/sheets/SheetGrid";
-import { TOKEN_FALLBACK } from "@/lib/tokenFallback";
+
 
 const COLUMNS = ["region", "units", "ordered_on"];
 const ROWS: unknown[][] = [
@@ -52,10 +52,8 @@ afterEach(() => {
 
 const mount = (rows = ROWS, columns = COLUMNS) => render(<SqlResultTable columns={columns} rows={rows} name="orders" />);
 /** The body's rows as the reader sees them, one column's cells. */
-const column = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row"))
+const column = (i: number) => Array.from(document.querySelectorAll("tbody tr"))
   .map(tr => (tr.querySelectorAll("td")[i]?.textContent ?? "").trim());
-/** The arrows the reader sees: Ant also draws each head into a hidden row it measures widths with, which a role
- *  query leaves out, as a screen reader does. */
 const arrows = () => screen.getAllByRole("button", { name: /^Sort and filter |is filtered/ });
 const open = (i: number) => fireEvent.click(arrows()[i]);
 const menu = () => screen.getByTestId("column-filter-menu");
@@ -79,7 +77,7 @@ describe("the arrow at each column's head", () => {
       expect(a.querySelector(".tabler-icon-chevron-down")).not.toBeNull();
       expect(a).not.toHaveAttribute("data-filtered");
       expect(a.parentElement?.className).toContain("hidden group-hover/head:inline-flex");
-      expect(a.parentElement?.nextElementSibling).toBeNull();          // nothing after it: the head's right edge
+      expect(a.parentElement?.nextElementSibling).toHaveStyle({ cursor: "col-resize" });
     }
   });
 
@@ -204,12 +202,9 @@ describe("the checklist", () => {
     expect(column(0)).toEqual(["—"]);
   });
 
-  it("the hidden copy of a head Ant measures with takes no Tab stop", () => {
+  it("renders a single keyboard-accessible filter for each column", () => {
     mount();
-    const all = screen.getAllByTestId("column-filter");
-    const hidden = all.filter(b => b.closest(".ant-table-measure-row"));
-    expect(hidden.length).toBeGreaterThan(0);
-    for (const b of hidden) expect(b.tabIndex).toBe(-1);
+    expect(screen.getAllByTestId("column-filter")).toHaveLength(COLUMNS.length);
     for (const b of arrows()) expect(b.tabIndex).toBe(0);
   });
 
@@ -346,19 +341,10 @@ describe("the cells are a grid, as a sheet's are", () => {
     document.documentElement.setAttribute("data-theme", "light");
     mount();
     expect(GRID_LINE).toBe(SHEET_LINE);
-    expect(document.querySelector(".ant-table")).toHaveClass("ant-table-bordered");
-    const css = Array.from(document.querySelectorAll("style")).map(s => s.textContent ?? "").join("\n");
-    // Ant draws a bordered table's head and body cells with its border colour on each cell's inline end…
-    // Ant's own variables, spelled in pieces: they are Ant's, not tokens of ours (`lint:vars`).
-    const antVar = (name: string) => ["var(", `--ant-${name}`, ")"].join("");
-    const edge = `border-inline-end:${antVar("line-width")} ${antVar("line-type")} ${antVar("table-border-color")}`;
-    const rule = css.split("}").find(r => r.includes("ant-table-bordered") && r.includes(edge)) ?? "";
-    expect(rule).toMatch(/thead>tr>th/);
-    expect(rule).toMatch(/tbody>tr>td/);
-    // …and that colour is the sheet's line (--b2), not the row rule (--b0) it was; the head is on the sheet's ground.
-    expect(css).toContain(`--ant-table-border-color:${TOKEN_FALLBACK.light["--b2"]};`);
-    expect(css).not.toContain(`--ant-table-border-color:${TOKEN_FALLBACK.light["--b0"]};`);
-    expect(css).toContain(`--ant-table-header-bg:${TOKEN_FALLBACK.light["--bg-4"]};`);
+    expect(screen.getByRole("table")).toHaveAttribute("data-module", "Table");
+    for (const cell of document.querySelectorAll<HTMLElement>("thead th, tbody td")) {
+      expect(cell.style.borderRight).toBe(GRID_LINE);
+    }
   });
 });
 
@@ -375,8 +361,8 @@ describe("the ▾ menu's own column actions (2026-11-09: one menu, as in the SQL
     expect(column(1)).toEqual(["1.2K", "0.5"]);
     open(1);
     fireEvent.click(screen.getByTestId("column-pin"));
-    const firstHead = document.querySelector("thead th.ant-table-cell") as HTMLElement;
-    expect(firstHead.className).toContain("ant-table-cell-fix-start");
+    const firstHead = document.querySelector("thead th") as HTMLElement;
+    expect(firstHead.style.position).toBe("sticky");
     expect(firstHead.textContent).toContain("Units");
     open(0);
     expect(screen.getByTestId("column-pin")).toHaveTextContent("Unpin column");
@@ -389,7 +375,7 @@ describe("a year column is a label, not an amount", () => {
   it("writes a `yr` column's years without separators (theLook's deep answer, 2026-11-30: \"2,019\")", () => {
     render(<SqlResultTable columns={["yr", "department", "sale_total"]} name="by year"
       rows={[[2019, "Men", 44948.15], [2020, "Women", 139709.48]]} />);
-    const cells = Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[0]?.textContent?.trim());
+    const cells = Array.from(document.querySelectorAll("tbody tr")).map(tr => tr.querySelectorAll("td")[0]?.textContent?.trim());
     expect(cells).toEqual(["2019", "2020"]);
   });
 });
@@ -398,7 +384,7 @@ describe("what the answer says a column is comes before a guess from its name", 
   it("writes a `currency:USD` column as dollars to the cent, whatever its name (theLook, 2026-11-30: \"264,747.2\")", () => {
     render(<SqlResultTable columns={["yr", "sale_total", "returned"]} name="by year" columnUnits={{ sale_total: "currency:USD", returned: "percent" }}
       rows={[[2019, 44948.15, 0.1], [2021, 264747.2, 0.125]]} />);
-    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
     expect(col(1)).toEqual(["$44,948.15", "$264,747.20"]);
     expect(col(2)).toEqual(["10.0%", "12.5%"]);
   });
@@ -406,7 +392,7 @@ describe("what the answer says a column is comes before a guess from its name", 
   it("writes a `ratio` column as a fraction at any size: a change of 1.7 is +170%, beside 0.367 (2026-12-03)", () => {
     render(<SqlResultTable columns={["category", "revenue_change"]} name="groups" columnUnits={{ revenue_change: "ratio" }}
       rows={[["Jeans", 0.367], ["Blazers & Jackets", 1.7], ["Leggings", -0.285]]} />);
-    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
     expect(col(1)).toEqual(["36.7%", "170.0%", "-28.5%"]);
   });
 });
@@ -415,18 +401,18 @@ describe("a `pp` column is a gap between two percentages (2026-12-02, the user: 
   it("writes each signed in percentage points, and never sums them", () => {
     render(<SqlResultTable columns={["category", "revenue", "vs_store"]} name="signals" columnUnits={{ vs_store: "pp" }}
       rows={[["Jeans", 21659, 0.3], ["Swim", 10929, -3.4], ["Socks", 1200, 0]]} />);
-    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
     expect(col(2)).toEqual(["+0.3 pts", "-3.4 pts", "+0.0 pts"]);
     // Totals sum the revenue, and leave the gaps unsummed
     fireEvent.click(screen.getByRole("button", { name: /Totals/ }));
-    const foot = Array.from(document.querySelectorAll(".ant-table-summary td")).map(td => td.textContent?.trim());
+    const foot = Array.from(document.querySelectorAll("tfoot td")).map(td => td.textContent?.trim());
     expect(foot.some(t => t?.includes("33,788"))).toBe(true);
     expect(foot.some(t => t?.includes("pts"))).toBe(false);
   });
 });
 
 describe("a table's signals (2026-12-02, the user: \"add signal column to any table\" — both levels)", () => {
-  const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+  const col = (i: number) => Array.from(document.querySelectorAll("tbody tr")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
   it("draws a column whose values are signals as badges, each in the tone it is given", () => {
     render(<SqlResultTable columns={["category", "signal"]} name="s" rows={[["Jeans", "Watch"], ["Swim", "Promote"], ["Active", "Review"]]}
       signals={[{ name: "signal", from: "signal", tones: { Promote: "good", Review: "bad" } }]} />);

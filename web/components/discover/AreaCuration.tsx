@@ -81,10 +81,10 @@ export function AreaEditor({ page, workspaceId, onSaved, onCancel }: {
             testId="discover-area-editor-icon" />
         </span>
         <label className="aug-fs-sm" htmlFor="area-business" style={{ ...MUTED, paddingTop: 6 }}>Business contacts</label>
-        <PeopleField id="area-business" label="Business contacts" value={business} onChange={setBusiness}
+        <PeopleField acceptTypedContact id="area-business" label="Business contacts" value={business} onChange={setBusiness}
           placeholder="Who answers for what it means — type a name or an email" testId="area-business-contacts" />
         <label className="aug-fs-sm" htmlFor="area-technical" style={{ ...MUTED, paddingTop: 6 }}>Technical contacts</label>
-        <PeopleField id="area-technical" label="Technical contacts" value={technical} onChange={setTechnical}
+        <PeopleField acceptTypedContact id="area-technical" label="Technical contacts" value={technical} onChange={setTechnical}
           placeholder="Who answers for its data — type a name or an email" testId="area-technical-contacts" />
         <span className="aug-fs-sm" style={{ ...MUTED, paddingTop: 4 }}>Featured</span>
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }} data-testid="discover-area-editor-featured">

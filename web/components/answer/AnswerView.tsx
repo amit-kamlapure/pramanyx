@@ -113,7 +113,7 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEd
 }) {
   const grid = answer.grid;
   if (!grid || !grid.columns.length) return pending ? <FigureSkeleton /> : null;
-  if (!pending && isOneRecord(grid.columns, grid.rows)) {
+  if (!pending && !asksForTableOnly(answer.question) && isOneRecord(grid.columns, grid.rows)) {
     return <FindingFigures columns={grid.columns} row={grid.rows[0] ?? []} answer={said}
                            units={measureUnits(grid.columns, unitsOf(answer.chart?.chart_config))} />;
   }
@@ -177,6 +177,12 @@ export function AnswerOnward({ followups, onFollowUp, children }: {
   );
 }
 
+// Match an explicit output instruction. "Read the orders table only" limits
+// the data source and still needs the normal explanation.
+function asksForTableOnly(question: string) {
+  return /(?:^|[.!?]\s*|\b(?:return|show|give|display|provide)\s+(?:me\s+)?)(?:a\s+|the\s+)?table only[.!?]*\s*$/i.test(question);
+}
+
 export function AnswerView({
   answer, layout = "compact", live, animate = false, findings, resultsTotal, standsOut = [], showGrid = true, gridNote = [],
   alert, bodyNote, meta, drawn, evidence, how, onward, foot, sourceInFooter, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
@@ -185,7 +191,9 @@ export function AnswerView({
   const bodyStreaming = !answer.body && live?.body != null && live.body !== "";
   const body = answer.body || (bodyStreaming ? live!.body! : "");
   const said = [answer.headline, answer.body].filter(Boolean).join(" ");
-  const caveats = pending ? [] : unsaidCaveats(answer);
+  const tableOnly = showGrid && !drawn && !answer.error && !answer.exhibits.length &&
+    !!answer.grid?.columns.length && !!answer.grid.rows.length && asksForTableOnly(answer.question);
+  const caveats = pending ? [] : unsaidCaveats(tableOnly ? { ...answer, headline: "", body: "" } : answer);
   const gaps = answer.gaps.trim();
   const figures = answer.figures.filter(f => f.value.trim()).slice(0, 4);
   const FigureRow = layout === "compact" ? Tally : Figures;
@@ -201,20 +209,20 @@ export function AnswerView({
     <Brief>
       <div data-testid={testId ?? "answer-view"} data-layout={layout} className="flex flex-col gap-4" style={{ minWidth: 0 }}>
         {/* 1 · the headline, and any caution under it */}
-        <Lead answer={answer} live={live} animate={animate} />
+        {!tableOnly && <Lead answer={answer} live={live} animate={animate} />}
         {alert}
 
         {drawn ?? (
           <>
             {/* 2 · the body */}
-            <Body text={body} streaming={bodyStreaming} />
+            {!tableOnly && <Body text={body} streaming={bodyStreaming} />}
             {bodyNote}
-            {!pending && standsOut.length > 0 && (
+            {!tableOnly && !pending && standsOut.length > 0 && (
               <BriefSection label="What stands out"><BriefBullets items={standsOut} /></BriefSection>
             )}
 
             {/* 3 · the figures it rests on, and the period it read */}
-            {figures.length > 0 && (
+            {!tableOnly && figures.length > 0 && (
               <FigureRow testId="answer-figures">
                 {figures.map((f, i) => <Figure key={i} label={f.label} value={figureWords(f.value, f.label, figureResults)} sub={f.note || undefined} />)}
               </FigureRow>

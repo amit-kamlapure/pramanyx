@@ -728,3 +728,31 @@ def test_wrapped_gateway_refusal_and_retry_deadline(monkeypatch):
     with pytest.raises(RuntimeError) as transient:
         P._run_resilient(lambda: fail(503), "https://example.invalid", stats=stats)
     assert P._is_transient(transient.value) and stats["retries"] == 0
+
+
+def test_cancel_long_backoff_does_not_spend_another_request(monkeypatch):
+    from pramanyx.kernel import cancellation
+
+    calls = []
+    with cancellation.scope() as scope:
+        def refuse():
+            calls.append(1)
+            raise RuntimeError("service unavailable, retry in 60s")
+
+        def stop(seconds):
+            assert seconds <= 0.25
+            scope.stop("cancelled")
+
+        monkeypatch.setattr(P.time, "sleep", stop)
+        with pytest.raises(cancellation.RunStopped):
+            P._run_resilient(refuse, "cancel-backoff")
+    assert calls == [1]
+
+
+def test_first_attempt_expired_in_queue_never_calls_provider(monkeypatch):
+    clock = [0.]
+    monkeypatch.setattr(P.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(P, "_pace", lambda url: clock.append(clock.pop() + 10))
+    monkeypatch.setenv("PRAMANYX_LLM_DEADLINE_S", "2")
+    with pytest.raises(TimeoutError, match="deadline"):
+        P._run_resilient(lambda: pytest.fail("sent expired request"), "slow-queue")

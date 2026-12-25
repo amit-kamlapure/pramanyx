@@ -2415,8 +2415,10 @@ def _run_resilient(do, base_url: str, *, stats: dict | None = None,
         # retry must re-queue for the gate rather than re-enter a spent one.
         with _concurrency_slot(base_url):  # held only during the call, never during backoff
             cancellation.checkpoint()
-            if last_failure is not None and time.monotonic() >= deadline:
-                raise last_failure
+            if time.monotonic() >= deadline:
+                if last_failure is not None:
+                    raise last_failure
+                raise TimeoutError("Inference deadline expired waiting for an available slot.")
             if stats is not None:
                 stats["retries"] = attempt
             try:
@@ -2451,7 +2453,16 @@ def _run_resilient(do, base_url: str, *, stats: dict | None = None,
                     raise
         logger.warning("llm: transient error (%s); retry %d/%d in %.1fs",
                        err_name, attempt, err_budget, wait)
-        time.sleep(wait)
+        if cancellation.current() is None:
+            time.sleep(wait)
+        else:
+            # A disconnected or stopped run must not wait out a long Retry-After.
+            # Sleep outside the concurrency slot, checking parent cancellation too.
+            while wait > 0:
+                cancellation.checkpoint()
+                delay = min(wait, 0.25)
+                time.sleep(delay)
+                wait -= delay
 
 
 # ── Wave R1: structured-output recovery, before any extra request ─────────────

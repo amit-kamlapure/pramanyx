@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { useState } from "react";
 import { Field } from "@/components/settings/parts";
 import { Icon, type IconName } from "@/components/ui/icon";
@@ -84,7 +85,7 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
 export default function ProfileEditor({ value, onChange, groups, workspace, usage, personal = false }: Props) {
   const { ready, allows } = useExperience();
   const [panel, setPanel] = useState<Panel>(personal ? "pins" : "tools");
-  if (!ready) return <span role="status">Loading profile…</span>;
+  if (!ready) return <Loading inline what="profile" />;
   if (personal && value.mode === "locked") return <span>Your administrator manages these pins.</span>;
 
   const visible = new Set(value.sections.flatMap(section => section.items).filter(id =>

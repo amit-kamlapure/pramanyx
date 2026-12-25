@@ -503,15 +503,18 @@ def schedules(scope: Scope) -> Found:
     from pramanyx.automations.store import list_automations
     from pramanyx.metastore import scoped_to_workspace
     found = Found()
+    from pramanyx.automations.schedules_view import _automations
     placed = _placed_tags("automation")
-    for a in scoped_to_workspace(list_automations(None, False), key="conn_id", workspace_id=scope.workspace_id):
+    records = list_automations(None, False)
+    states = {r["id"]: r["state"] for r in _automations(set(scope.connections), scope.workspace_id, automations=records)}
+    for a in scoped_to_workspace(records, key="conn_id", workspace_id=scope.workspace_id):
         if a.conn_id not in scope.connections:
             continue
         found.items.append(settle(Item(
             kind="schedule", id=a.id, name=a.name, line=a.description, connection_id=a.conn_id,
             workspace_id=a.workspace_id,
             connection_name=scope.connections[a.conn_id], owner=a.declared_by, updated_at=str(a.updated_at or ""),
-            state="on" if a.enabled else "off", href=_href("/", tab="agentic-ops", layer="automations", conn=a.conn_id, automation=a.id)),
+            state=states[a.id], href=_href("/", tab="agentic-ops", layer="automations", conn=a.conn_id, automation=a.id)),
             scope, placed=placed.get(a.id)))
     return found
 

@@ -43,6 +43,42 @@ def journal():
         yield db
 
 
+def _decode_event(sealed):
+    plain = decrypt_secret(sealed) if is_encrypted(sealed) else None
+    if not plain:
+        raise HTTPException(409, "Evidence unavailable. Check the installation key.")
+    try:
+        event = json.loads(plain)
+    except ValueError:
+        event = None
+    if not isinstance(event, dict) or not event.get("kind") or not event.get("revision"):
+        raise HTTPException(409, "Invalid history. Restore the original receipts.")
+    return event
+
+
+def review_candidates(owner):
+    """Skip terminal withdrawals without replaying every archived review on every Inbox poll.
+
+    A last event can only exclude a review. Callers still read the full current
+    history and check permissions before showing any evidence.
+    """
+    with journal() as db:
+        rows = db.execute("""
+            SELECT e.object_id, e.event FROM fabric_events e
+            JOIN (SELECT owner, object_id, MAX(revision) AS latest FROM fabric_events
+                  WHERE owner=? GROUP BY owner, object_id) t
+              ON e.owner=t.owner AND e.object_id=t.object_id AND e.revision=t.latest
+            """, (owner,)).fetchall()
+    for key, sealed in rows:
+        try:
+            if _decode_event(sealed)["kind"] == "Withdrawn":
+                continue
+        except HTTPException:
+            # The caller reports unavailable evidence per review.
+            pass
+        yield key
+
+
 def history(owner, object_id):
     with journal() as db:
         rows = db.execute(
@@ -51,12 +87,7 @@ def history(owner, object_id):
         ).fetchall()
     result = []
     for revision, (sealed,) in enumerate(rows, 1):
-        plain = decrypt_secret(sealed) if is_encrypted(sealed) else None
-        if not plain:
-            raise HTTPException(
-                409, "Evidence unavailable. Check the installation key."
-            )
-        event = json.loads(plain)
+        event = _decode_event(sealed)
         if event["revision"] != revision:
             raise HTTPException(
                 409, "Incomplete history. Restore the missing receipts."

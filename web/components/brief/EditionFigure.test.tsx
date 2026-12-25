@@ -28,6 +28,12 @@ describe("EditionFigure", () => {
     expect(screen.getByTestId("edition-range-bars").getAttribute("aria-label")).toBe("Average order by week, this week last");
   });
 
+  it("keeps dates from different years in separate bars",()=>{
+    const spec = rangeBarsSpec({...FIG, series:[FIG.series[0],{...FIG.series[0],start:"2027-10-05"}]}, {current:"green",rest:"grey"})!;
+    const rows = (spec.data as {values:{when:string}[]}).values;
+    expect(rows[0].when).not.toEqual(rows[1].when);
+  });
+
   it("bridges a usual range to this one, each step coloured by its sign", () => {
     const steps = [{ label: "A usual range", value: 160960, kind: "base" as const }, { label: "Top clients", value: 9417, kind: "delta" as const },
                    { label: "Everyone else", value: -3388, kind: "delta" as const }, { label: "This range", value: 166989, kind: "total" as const }];

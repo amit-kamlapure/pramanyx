@@ -264,7 +264,8 @@ export function QueryStart({
   return (
     <div data-testid="query-start" style={{ flex: 1, minHeight: 0, overflowY: "auto", background: "var(--bg-0)",
       padding: "20px 22px 28px" }}>
-      <Button variant="default" data-testid="query-start-new" onClick={onNewQuery} disabled={!connId}
+      <h2 className="aug-fs-ui mb-2">Create new</h2>
+      <Button variant="outline" data-testid="query-start-new" onClick={onNewQuery} disabled={!connId}
         title={connId ? "Opens an empty query tab" : "Choose a connection first"}
         className="aug-fs-ui h-auto justify-start"
         style={{ gap: 10, padding: "9px 14px", borderRadius: "var(--r3)" }}>
@@ -282,6 +283,7 @@ export function QueryStart({
             </EmptyState>
           ) : (
             <>
+              <h2 className="aug-fs-ui mb-2">Quick access</h2>
               <Segmented label="Quick access" value={view} onChange={setView} options={[
                 { value: "recent", label: <>Recent {count(distinct)}</>, title: "Statements run here lately, newest first" },
                 { value: "saved", label: <>Saved {count(saved?.length ?? null)}</>, title: "The queries saved for this connection" },

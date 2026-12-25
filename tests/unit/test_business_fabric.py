@@ -232,7 +232,7 @@ def test_owner_inbox_supersedes_and_rejects_stale_decision(context, monkeypatch)
 
     request, owner, key = context
     monkeypatch.setattr(api, "allowed_tools", lambda *_: {"catalog", "inbox"})
-    scope = SimpleNamespace(person="a", workspace_id=None)
+    scope = SimpleNamespace(person="a", workspace_id=None, connections={})
     base = {
         "lanes": [dict(id="decide", count=0, unread=0, rows=[])],
         "badge": 0,
@@ -341,3 +341,12 @@ def test_dissent_and_point_in_time_policy(context):
     send("withdraw")
     with pytest.raises(HTTPException):
         api.replay(key,6,4,7,request,owner)
+
+
+def test_only_withdrawn_history_is_excluded_from_scan(context):
+    request, owner, key = context
+    assert key in log.review_candidates(owner)
+    assert key not in log.review_candidates(owner + "-other")
+    api.change(key, api.Change(op="withdraw", revision=1), request, owner)
+    assert key not in log.review_candidates(owner)
+    assert log.history(owner, key)[-1]["kind"] == "Withdrawn"

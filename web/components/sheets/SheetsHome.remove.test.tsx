@@ -86,7 +86,7 @@ describe("the confirmation", () => {
     expect(asked).toHaveTextContent("This cannot be undone.");
     expect(asked).toHaveTextContent("Its 99,441 rows go for everyone, with every edit and its history.");
     expect(asked).toHaveTextContent("The uploaded file olist_orders_dataset.csv stays and can make a new sheet, though not with those edits.");
-    expect(await within(asked).findByText("No other sheet and no dashboard card reads it.")).toBeInTheDocument();
+    expect(await within(asked).findByText("No linked sheets, Apps or dashboard cards found.")).toBeInTheDocument();
   });
 
   it("does not say a file stays that went with the sheet", async () => {
@@ -124,7 +124,7 @@ describe("the confirmation", () => {
     expect(remove).toBeDisabled();
     fail = false;
     fireEvent.click(within(asked).getByRole("button", { name: "Try again" }));
-    await within(asked).findByText("No other sheet and no dashboard card reads it.");
+    await within(asked).findByText("No linked sheets, Apps or dashboard cards found.");
     expect(remove).toBeEnabled();
   });
 
@@ -144,7 +144,7 @@ describe("the confirmation", () => {
   it("removes it: the row is gone, the page says so, and a second read still leaves it out", async () => {
     await home();
     const asked = await open();
-    await within(asked).findByText("No other sheet and no dashboard card reads it.");
+    await within(asked).findByText("No linked sheets, Apps or dashboard cards found.");
     fireEvent.click(within(asked).getByRole("button", { name: "Remove the sheet" }));
     await waitFor(() => expect(removeSheet).toHaveBeenCalledWith("s1"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove Olist orders" })).toBeNull());
@@ -158,7 +158,7 @@ describe("the confirmation", () => {
     removeSheet.mockImplementationOnce(async () => { throw new Error('Only bo, who made "Olist orders", can change who it is shared with or remove it.'); });
     await home();
     const asked = await open();
-    await within(asked).findByText("No other sheet and no dashboard card reads it.");
+    await within(asked).findByText("No linked sheets, Apps or dashboard cards found.");
     fireEvent.click(within(asked).getByRole("button", { name: "Remove the sheet" }));
     expect(await within(asked).findByRole("alert")).toHaveTextContent("Only bo, who made");
     expect(screen.getByRole("group", { name: "Remove Olist orders" })).toBeInTheDocument();

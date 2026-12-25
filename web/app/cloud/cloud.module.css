@@ -1,5 +1,5 @@
 .shell {
-  height: 100dvh;
+  height: var(--route-height, 100dvh);
   overflow: auto;
   background: var(--bg-1);
   color: var(--t1);

@@ -330,3 +330,19 @@ def test_approving_bypasses_the_gate_and_nothing_else(wire, monkeypatch):
 def test_an_unknown_operation_is_a_refusal_not_a_crash(wire, grant):
     assert callmod.call_operation(grant.id, "gmail.messages.delete").status == "refused"
     assert callmod.call_operation("nope", "gmail.messages.list").status == "refused"
+
+
+@pytest.mark.parametrize(("status", "payload"), [(302, {}), (408, {}), (502, None), (200, None),
+                                                  (200, {"ok": "false"}), (200, {})])
+def test_ambiguous_post_is_never_acknowledged_or_repeated(wire, slack_grant, status, payload):
+    wire["queue"].append((status, payload))
+    result = callmod.call_operation(slack_grant.id, "slack.chat.postMessage",
+                                    {"channel": "#test", "text": "Test"})
+    assert result.status == "uncertain" and not result.data
+    assert len(wire["calls"]) == 1
+
+
+@pytest.mark.parametrize(("status", "payload"), [(302, {}), (200, None), (200, [])])
+def test_bad_read_is_not_empty_success(wire, grant, status, payload):
+    wire["queue"].append((status, payload))
+    assert callmod.call_operation(grant.id, "gmail.messages.list").status == "failed"

@@ -143,6 +143,14 @@ a:hover { color: var(--blue4); }
 .aug-body { flex: 1; display: flex; overflow: hidden; min-height: 0; background: var(--bg-frame); }
 /* The page is a surface set into the frame (2026-11-20): its own ground, and a rounded corner where the top bar and the
    rail meet it — the frame and the work told apart by surface, not by a rule. */
+.aug-route-content {
+  --route-height: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-0);
+}
 .aug-page-surface { background: var(--bg-0); border-top-left-radius: 10px; }
 /* The chosen one of a set — pressed, open, selected, current — is filled; every other secondary is an outline on the
    one surface (2026-12-04). */

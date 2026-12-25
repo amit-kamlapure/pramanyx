@@ -94,13 +94,13 @@ def _resolve(request, workspace, db):
                 actor=user, org=org, workspace=workspace, selected=True, signedIn=bool(principal))
 
 
-def allowed_tools(request: Request, workspace: str = "") -> set[str]:
+def allowed_tools(request: Request, workspace: str = "", *, navigation: bool = False) -> set[str]:
     with closing(database()) as db:
         state = _resolve(request, _workspace(workspace), db)
         tools = state["profile"].visible() | {"settings"}
         # Discover's private conversational lookup is a chat surface. The
         # read-only history page remains available through the effective layout.
-        if not state["canAnalyze"]:
+        if not navigation and not state["canAnalyze"]:
             tools.discard("conversations")
         return tools
 
@@ -109,7 +109,18 @@ def allowed_tools(request: Request, workspace: str = "") -> set[str]:
 def effective(request: Request, response: Response, workspace: str = ""):
     response.headers["Cache-Control"] = "private, no-store"
     with closing(database()) as db:
-        return _resolve(request, _workspace(workspace), db)
+        state = _resolve(request, _workspace(workspace), db)
+    from pramanyx.rbac.directory import people
+    # Only the signed-in person's private view uses reporting lines. Never write
+    # directory identities into a shared edition, saved role or model context.
+    user = state["actor"].removeprefix("user:").casefold()
+    if user and "@" in user and state["signedIn"]:
+        roster = people(state["org"])
+        me = next((person for person in roster if person.email.casefold() == user), None)
+        if me:
+            state["reporting"] = dict(title=me.title, team=me.team, manager=me.manager,
+                                      reports=[person.email for person in roster if person.manager.casefold() == user])
+    return state
 
 
 class Preference(BaseModel):
@@ -208,6 +219,8 @@ def manage(body: Manage, request: Request):
                 value.validate_layout()
                 if value.workspace:
                     _workspace(value.workspace)
+                if value.briefing_group and value.briefing_group not in group_names.keys() - BUILTIN_ROLES.keys():
+                    raise HTTPException(422, "Select a current function group for Briefing.")
                 if set(value.groups) - group_names.keys():
                     raise HTTPException(422, "Remove unavailable groups.")
             if body.action == "preview":
@@ -245,5 +258,5 @@ def manage(body: Manage, request: Request):
         for r in db.execute("SELECT * FROM navigation_usage WHERE org=? AND workspace=?", (org, workspace)).fetchall():
             usage.setdefault(r["pid"], {})[r["tool"]] = r["visits"]
         return dict(rows=list(records.values()), members=sorted(people), history=history,
-                    groups=[{"id": k, "name": v} for k, v in group_names.items()],
+                    groups=[{"id": k, "name": v, "function": k not in BUILTIN_ROLES} for k, v in group_names.items()],
                     usage=usage, saved=saved, impact=impact)

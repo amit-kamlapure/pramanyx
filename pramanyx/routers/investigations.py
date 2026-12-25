@@ -8790,6 +8790,9 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
         parts.append({"type": "data-error", "data": {
             "message": f"This answer was interrupted — {UNCERTAIN_RESULT}.",
         }})
+    elif t.get("team_run"):
+        # This is an opaque pointer. The team reader authorizes access on open.
+        parts.append({"type": "data-done", "data": {"team_run": t["team_run"], "has_receipt": False}})
     elif t.get("sql"):
         # The turn id IS the receipt key; the receipt surface 404-noops gracefully
         # if this turn predates receipts.

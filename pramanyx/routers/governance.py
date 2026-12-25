@@ -38,7 +38,11 @@ def get_usage(
     the total rather than being counted as free.
     """
     from pramanyx.obs.usage import AXES, ensure_catalogue_prices, usage_report
+    from pramanyx.org.context import current_org_id
 
+    org = current_org_id()
+    if org_id is not None and org_id != org:
+        raise HTTPException(status_code=403, detail="Usage is limited to the current organization.")
     axes = tuple(a.strip() for a in (by or "").split(",") if a.strip())
     if not axes:
         raise HTTPException(status_code=400, detail="`by` needs at least one axis")
@@ -49,7 +53,7 @@ def get_usage(
     # Ask the provider's catalogue for rates (at most hourly) BEFORE pricing, as the obs summary does: this reader never
     # did, so on a fresh API process Spend read "$0.00 at least" until something else loaded them (2026-10-12).
     ensure_catalogue_prices()
-    return usage_report(axes=axes, org_id=org_id, scan=scan).to_dict()
+    return usage_report(axes=axes, org_id=org, scan=scan).to_dict()
 
 
 @router.get("/usage/cost-sql")

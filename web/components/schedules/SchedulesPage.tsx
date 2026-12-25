@@ -30,12 +30,12 @@ import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { openInApp } from "@/lib/addressOnce";
-import { formatCount, relTime } from "@/lib/format";
+import { formatCount, formatTimestamp, relTime } from "@/lib/format";
 import { executeSchedule, setScheduleEnabled, nextRunWords, openBriefScheduleNext, readSchedules, type ScheduleKind, type ScheduledThing, type Schedules } from "@/lib/schedules";
 
 const ORDER: ScheduleKind[] = ["monitor", "automation", "briefing", "app_subscription", "delivery_trigger"];
 const KIND_ICON: Record<ScheduleKind, IconName> = {
-  monitor: "monitor", automation: "recurring", briefing: "brief", app_subscription: "apps", delivery_trigger: "send",
+  monitor: "monitor", automation: "recurring", briefing: "brief", app_subscription: "apps", delivery_trigger: "send", operation: "recurring",
 };
 const STATE_TONE: Record<string, Tone> = { failed: "down", on: "up", muted: "amber", paused: "amber" };
 
@@ -53,7 +53,7 @@ function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; r
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const enabled = r.state === "on" || r.state === "failed";
-  const runLabel = r.kind === "monitor" ? enabled ? "Run now" : "Check only"
+  const runLabel = r.state === "paused" ? "Source paused" : r.kind === "monitor" ? enabled ? "Run now" : "Check only"
     : r.kind === "automation" ? "Run now" : r.kind === "delivery_trigger" ? "Send test" : "Send now";
   async function act(run: boolean) {
     setBusy(true);
@@ -99,7 +99,7 @@ function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; r
             <Button size="xs" variant="outline" disabled={busy} aria-label={`Manage ${r.name}`}>{busy ? "Working…" : "Manage"}</Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Content align="end" size="2">
-            <DropdownMenu.Item disabled={!enabled && r.kind !== "monitor"} onSelect={() => void act(true)}>{runLabel}</DropdownMenu.Item>
+            <DropdownMenu.Item disabled={r.state === "paused" || (!enabled && r.kind !== "monitor")} onSelect={() => void act(true)}>{runLabel}</DropdownMenu.Item>
             <DropdownMenu.Item onSelect={() => void act(false)}>{enabled ? "Turn off" : r.state === "off" ? "Turn on" : "Resume"}</DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Root>}
@@ -110,20 +110,24 @@ function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; r
   );
 }
 
-export function SchedulesPage({ workspaceId }: { workspaceId?: string }) {
+export function SchedulesPage({ workspaceId, selectedId }: { workspaceId?: string; selectedId?: string | null }) {
   // A slow or failed switch must never leave the previous workspace's rows actionable.
-  return <WorkspaceSchedules key={workspaceId} workspaceId={workspaceId} />;
+  return <WorkspaceSchedules key={JSON.stringify([workspaceId,selectedId])} workspaceId={workspaceId} selectedId={selectedId} />;
 }
 
-function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
+function WorkspaceSchedules({ workspaceId, selectedId }: { workspaceId?: string; selectedId?: string | null }) {
   const canWrite = !!useMe()?.permissions.includes("resource.write");
   const [got, setGot] = useState<Schedules | null>(null);
   const [failed, setFailed] = useState("");
   const [tries, setTries] = useState(0);
-  const [kind, setKind] = useState<ScheduleKind | "">("");
+  const [kind, setKind] = useState("");
   const [query, setQuery] = useState("");
   const [state, setState] = useState("");
-  const [connection, setConnection] = useState("");
+  const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const origin = params.get("from");
+  const source = origin === "pipelines" || origin === "catalog" ? params.get("conn") : null;
+  const [connection, setConnection] = useState(source || "");
+  const selected = selectedId ?? params.get("id");
   const refresh = () => setTries(n => n + 1);
   useEffect(() => {
     let live = true;
@@ -136,23 +140,28 @@ function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
     .map(r => [r.connection_id, r.connection_name || r.connection_id] as const)), [got]);
   const needle = query.trim().toLowerCase();
   const matching = got?.items.filter(r => (!connection || r.connection_id === connection)
-    && (!state || r.state === state || (state === "on" && r.state === "failed") || (state === "paused" && r.state === "muted"))
+    && (!state || r.state === state || (state === "on" && r.state === "failed" && r.enabled !== false) || (state === "paused" && (r.state === "muted" || r.enabled === false)))
     && (!needle || [r.name, r.kind_words, r.connection_name, r.goes_to, r.said, r.origin, r.state_words]
       .join(" ").toLowerCase().includes(needle))) ?? [];
 
-  const rows = matching.filter(r => !kind || r.kind === kind);
+  const kindOf = (r: ScheduledThing) => r.category || r.kind;
+  const rows = matching.filter(r => !kind || kindOf(r) === kind)
+    .sort((a,b) => Number(b.id === selected) - Number(a.id === selected));
   if (failed && !got) return <Page testId="schedules"><ReadFailed what="what runs by itself" error={failed} onRetry={() => setTries((n) => n + 1)} /></Page>;
   if (!got) return <Page testId="schedules"><Loading what="what runs by itself" /></Page>;
   const total = got.items.length;
   return (
     <Page testId="schedules">
+      {source && origin === "catalog" && <a href={"/?" + new URLSearchParams({tab:"catalog",conn:source})}>← Back to source</a>}
+      {source && origin === "pipelines" && <a href={"/pipelines?" + new URLSearchParams({view:"ingest",conn:source,...(selected && {pipeline:selected})})}>← Back to pipeline and checkpoint</a>}
       <div style={ROW}>
         <p className="aug-fs-ui" data-testid="schedules-head" style={{ margin: 0, color: "var(--t2)" }}>
           {total ? [got.on ? `${formatCount(got.on)} on` : "None enabled", got.failed ? `${formatCount(got.failed)} failed last run` : ""].filter(Boolean).join(" · ")
             : got.not_read.length ? "Some schedules could not be loaded" : "No schedules or alerts yet"}
         </p>
         <div style={{ ...ROW, marginLeft: "auto" }}>
-          <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Open monitors</Button>
+          <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Review alerts</Button>
+          <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=schedules&layer=checks")}>Check a metric</Button>
           <Button size="xs" variant="outline" onClick={() => openInApp(DELIVERY)}>Open Delivery</Button>
           <Button size="xs" variant="outline" onClick={() => openInApp(AUTOMATIONS)}>Agent Ops automations</Button>
           <Button size="xs" variant="outline" onClick={refresh}>Refresh</Button>
@@ -173,32 +182,38 @@ function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
       {total > 0 && <div style={{ ...ROW, marginBlock: 8 }}>
         <Input type="search" aria-label="Search schedules" placeholder="Search names, destinations or timing" value={query}
           style={{ flex: "1 1 230px" }} onChange={e => setQuery(e.target.value)} />
+        <SelectField aria-label="Schedule type" value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="">All types ({formatCount(matching.length)})</option>
+          {ORDER.filter(k => got.counts[k] > 0).map(k =>
+            <option key={k} value={k}>{got.kind_words[k]}s ({formatCount(matching.filter(r => r.kind === k).length)})</option>)}
+          {Array.from(new Set(got.items.map(r => r.category).filter((c): c is string => !!c))).sort().map(c =>
+            <option key={c} value={c}>{c} ({formatCount(matching.filter(r => r.category === c).length)})</option>)}
+        </SelectField>
         <SelectField aria-label="Schedule status" value={state} onChange={e => setState(e.target.value)}>
           <option value="">All states</option><option value="on">On</option><option value="failed">Failed last run</option>
           <option value="paused">Paused</option><option value="off">Off</option><option value="ended">Ended</option>
         </SelectField>
         <SelectField aria-label="Schedule connection" value={connection} onChange={e => setConnection(e.target.value)}>
           <option value="">All connections</option>
+          {connection && !connections.has(connection) && <option value={connection}>Selected source</option>}
           {Array.from(connections, ([id, name]) => <option key={id} value={id}>{name}</option>)}
         </SelectField>
         {(kind || state || connection || query) && <Button size="xs" variant="ghost"
           onClick={() => { setKind(""); setQuery(""); setState(""); setConnection(""); }}>Clear filters</Button>}
       </div>}
-      {total > 0 && <div role="tablist" aria-label="Kinds" style={{ ...ROW, gap: 4, flexWrap: "wrap" }}>
-        <Button role="tab" size="xs" variant={kind === "" ? "secondary" : "ghost"} aria-selected={kind === ""} onClick={() => setKind("")}>
-          {`All ${formatCount(matching.length)}`}
-        </Button>
-        {ORDER.filter(k => got.counts[k] > 0).map((k) => (
-          <Button key={k} role="tab" size="xs" variant={kind === k ? "secondary" : "ghost"} aria-selected={kind === k}
-            data-testid={`schedules-kind-${k}`} onClick={() => setKind(k)}>
-            {`${got.kind_words[k]}s ${formatCount(matching.filter(r => r.kind === k).length)}`}
-          </Button>
-        ))}
-      </div>}
       {total === 0 ? canWrite && <div><Button size="sm" onClick={() => openInApp(AUTOMATIONS)}>Set up an automation</Button></div>
         : <section aria-label="What runs by itself">
           {!rows.length && <p className="aug-fs-sm" style={MUTED}>No schedules match these filters.</p>}
-          {rows.map(r => <Row canWrite={canWrite && !failed} refresh={refresh} key={`${r.kind}:${r.id}`} r={r} />)}
+          {rows.map(r => r.kind === "operation" ? (
+            <div key={r.category + r.id} style={{...ROW,padding:"14px 0",borderBottom:"1px solid var(--card-edge)",background:selected === r.id ? "var(--bg-2)" : undefined}}>
+              <div style={{flex:1}}><strong>{r.name}</strong> · {r.state_words}
+                <div style={MUTED}>{[r.category,r.connection_name,"Yours",r.said].filter(Boolean).join(" · ")}</div>
+                {r.last_status && <div>{r.last_status} {r.last_run_at && formatTimestamp(r.last_run_at)}</div>}
+              </div>
+              {r.next_run && <span>Next {formatTimestamp(r.next_run)}</span>}
+              <a href={r.edit}>Review {r.category}</a>
+            </div>
+          ) : <Row canWrite={canWrite && !failed} refresh={refresh} key={`${r.kind}:${r.id}`} r={r} />)}
         </section>}
     </Page>
   );

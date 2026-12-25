@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { useMe } from "@/lib/useMe";
 
 /**
@@ -208,7 +209,7 @@ export function WorkspaceSwitcher({
                 <Button variant="ghost" size="xs" disabled={busy}
                   onClick={() => { setManaging(null); setError(null); }}>Back</Button>
               </div>
-              {!allConnections ? (error ? null : <div role="status" className="aug-fs-sm">Loading connections…</div>) : allConnections.length === 0 ? (
+              {!allConnections ? (error ? null : <Loading className="aug-fs-sm" what="connections" />) : allConnections.length === 0 ? (
                 <div className="aug-fs-sm" style={{ color: "var(--t3)", padding: "6px 8px 8px",
                   lineHeight: 1.4 }}>
                   No connections in the org yet — add one first, then pick it here.

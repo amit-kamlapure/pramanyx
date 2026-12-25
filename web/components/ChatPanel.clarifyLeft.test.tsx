@@ -4,7 +4,8 @@
  * was asked and the readings it offered, so the answer's receipt keeps the clarification left unanswered — before, only
  * `skip_clarify` went, and nothing anywhere said what had been asked.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sent: { text: string; body: Record<string, unknown> }[] = [];

@@ -21,7 +21,7 @@ import {
 } from "@/lib/api";
 import { Segmented } from "@/components/ui/segmented";
 import { COMPARE_CAVEAT, liveWords } from "@/lib/dashboards/ledger";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { SqlResultTable } from "@/components/AugTable";
 import { Input } from "@/components/ui/input";
 
 /** The control's value: the standing view, or a range. */
@@ -277,28 +277,11 @@ export function RangeSections({ block }: { block: BriefingRangeBlock }) {
       {moves.length > 0 && (
         <div>
           <div className="aug-label" style={{ marginBottom: 4 }}>What moved</div>
-          <Table>
-            <TableHeader>
-              <TableRow style={{ color: "var(--t3)", textAlign: "left" }}>
-                <TableHead style={{ fontWeight: 500, padding: "2px 8px 2px 0" }}>Metric</TableHead>
-                <TableHead style={{ fontWeight: 500, padding: "2px 8px" }}>Segment</TableHead>
-                <TableHead style={{ fontWeight: 500, padding: "2px 8px" }}>This range</TableHead>
-                <TableHead style={{ fontWeight: 500, padding: "2px 8px" }}>Comparison</TableHead>
-                <TableHead style={{ fontWeight: 500, padding: "2px 0 2px 8px" }}>Change</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {moves.map(c => (
-                <TableRow key={`${c.metric}:${c.dimension}:${c.group}`} style={{ borderTop: "1px solid var(--b1)" }}>
-                  <TableCell style={{ padding: "4px 8px 4px 0", color: "var(--t1)" }}>{c.name}</TableCell>
-                  <TableCell style={{ padding: "4px 8px" }}>{c.dimension}: {c.group}</TableCell>
-                  <TableCell style={{ padding: "4px 8px" }}>{c.current_text ?? ""}</TableCell>
-                  <TableCell style={{ padding: "4px 8px", color: "var(--t2)" }}>{c.previous_text ?? ""}</TableCell>
-                  <TableCell style={{ padding: "4px 0 4px 8px", color: "var(--t2)" }}>{c.change_text ?? ""}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <SqlResultTable name="What moved" totals={false} header={c=>c}
+            columns={["Metric","Segment","This range","Comparison","Change"]}
+            rows={moves.map(c=>[c.name, c.dimension + ": " + c.group, c.current, c.previous, c.change])}
+            renderCell={(v,j,i)=> j===2 ? moves[i].current_text ?? "" : j===3 ? moves[i].previous_text ?? ""
+              : j===4 ? moves[i].change_text ?? "" : String(v)} />
           {thin.length > 0 && (
             <div style={{ color: "var(--t3)", marginTop: 4 }}>
               Too few to call: {thin.map(c => `${c.dimension} ${c.group} (${c.n} rows)`).join(", ")}.

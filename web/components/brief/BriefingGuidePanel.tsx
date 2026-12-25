@@ -12,6 +12,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import {
@@ -35,14 +36,14 @@ function stateWords(r: BriefingGuideResponse): string {
     : `Editions read version ${read.version}, a draft no person has published yet.`;
 }
 
-export function BriefingGuidePanel({ connectionId, schema, guide, onChange, readerId, onHide }: {
+export function BriefingGuidePanel({ connectionId, schema, guide, onChange, readerId, teams = [] }: {
   connectionId: string;
   schema?: string;
   guide: BriefingGuideResponse;
   onChange: (g: BriefingGuideResponse) => void;
   /** The reader the edition beside it is written for — marked in the readers list. */
   readerId: string;
-  onHide: () => void;
+  teams?: {id: string; name: string}[];
 }) {
   const doc = guide.guide;
   const ver = guide.version;
@@ -99,18 +100,37 @@ export function BriefingGuidePanel({ connectionId, schema, guide, onChange, read
           onClick={() => run("draft", () => draftBriefingGuide(connectionId, schema))}>
           {busy === "draft" ? "Drafting…" : "Redraft"}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onHide}>Hide</Button>
       </div>
 
       {editing ? (
         <div style={{ display: "grid", gap: 8 }}>
+          <H>Team priorities</H>
+          {teams.map(team => {
+            const r = editing.readers.find(item => item.group_id === team.id) ??
+              { group_id: team.id, name: team.name, watches: "", check_ids: [] };
+            const revise = (patch: Partial<GuideReader>) => {
+              const next = { ...r, ...patch };
+              const rest = editing.readers.filter(item => item.group_id !== team.id);
+              setEditing({ ...editing, readers: next.watches || next.check_ids.length ? [...rest, next] : rest });
+            };
+            return <details key={team.id} open={team.id === readerId}>
+              <summary>{team.name} · {r.check_ids.length} checks</summary>
+              <Textarea rows={3} maxLength={600} aria-label={team.name + " responsibilities"} value={r.watches}
+                placeholder="What should this team watch and decide?" onChange={e => revise({ watches: e.target.value })} />
+              {editing.checks.map(check => <label key={check.id} className="aug-fs-sm" style={{display:"flex", gap:8, paddingBlock:4}}>
+                <Checkbox checked={r.check_ids.includes(check.id)} onChange={() => revise({
+                  check_ids: r.check_ids.includes(check.id) ? r.check_ids.filter(id => id !== check.id) : [...r.check_ids, check.id],
+                })} />{check.label}
+              </label>)}
+            </details>;
+          })}
           <H>The business</H>
           <Textarea aria-label="The business" value={editing.business} rows={4}
             onChange={e => setEditing({ ...editing, business: e.target.value })} />
-          {(["week", "month", "year"] as const).map(k => (
+          {(["day", "week", "month", "year"] as const).map(k => (
             <label key={k} className="aug-fs-sm" style={{ display: "grid", gap: 4 }}>
               <span style={{ color: "var(--t3)" }}>What a {k} is for</span>
-              <Textarea aria-label={`What a ${k} is for`} value={editing.ranges[k]} rows={2}
+              <Textarea aria-label={`What a ${k} is for`} value={editing.ranges[k] ?? ""} rows={2}
                 onChange={e => setEditing({ ...editing, ranges: { ...editing.ranges, [k]: e.target.value } })} />
             </label>
           ))}
@@ -129,16 +149,16 @@ export function BriefingGuidePanel({ connectionId, schema, guide, onChange, read
           <p className="aug-fs-ui" style={{ margin: 0 }}>{doc.business}</p>
           <H>What each range is for</H>
           <ul className="aug-fs-chrome" style={{ margin: 0, paddingLeft: 16 }}>
-            {(["week", "month", "year", "custom"] as const).filter(k => doc.ranges[k]).map(k => (
+            {(["day", "week", "month", "year", "custom"] as const).filter(k => doc.ranges[k]).map(k => (
               <li key={k} style={{ marginBottom: 4 }}><b style={{ color: "var(--t1)", fontWeight: 500 }}>
                 {k[0].toUpperCase() + k.slice(1)}</b> — {doc.ranges[k]}</li>
             ))}
           </ul>
           <H>What counts as news</H>
           <p className="aug-fs-ui" style={{ margin: 0 }}>
-            A figure is news when it leaves its usual range — the {doc.news.usual_week ?? 8} weeks before
-            (for a week), give or take one standard deviation. One more than {doc.news.floor_sd ?? 2} away
-            is on every reader&apos;s edition.
+            Daily editions compare the same weekday over the previous {doc.news.usual_day ?? 8} weeks.
+            Weekly editions use the previous {doc.news.usual_week ?? 8} weeks.
+            Changes beyond {doc.news.floor_sd ?? 2} standard deviations appear for every reader.
           </p>
           {doc.comparisons.length > 0 && (<><H>Fair comparisons</H>
             <ul className="aug-fs-chrome" style={{ margin: 0, paddingLeft: 16 }}>
@@ -164,7 +184,13 @@ export function BriefingGuidePanel({ connectionId, schema, guide, onChange, read
           <H>What an edition measures · {doc.checks.length}</H>
           <ul className="aug-fs-chrome" style={{ margin: 0, paddingLeft: 16 }}>
             {doc.checks.map(c => <li key={c.id} style={{ marginBottom: 3 }}>{c.label}
-              <Ev>{c.metric ? `approved metric ${c.metric}` : c.evidence}</Ev></li>)}
+              <Ev>{c.metric ? `approved metric ${c.metric}` : c.evidence}</Ev>
+              {c.sql && <details className="aug-fs-xs">
+                <summary style={{ cursor: "pointer" }}>Calculation</summary>
+                <code style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{c.sql}</code>
+                <div>{[c.time_column, ...c.filters].filter(Boolean).join(" · ")}</div>
+              </details>}
+            </li>)}
           </ul>
           {doc.dropped.length > 0 && (
             <p className="aug-fs-xs" data-testid="guide-dropped" style={{ color: "var(--t3)", margin: "6px 0 0" }}>

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render } from "./renderBriefing";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BriefFront, leadOf, rankedBy } from "./BriefFront";
@@ -48,7 +49,7 @@ describe("the Briefing's front: a lead figure, then the evidence ranked", () => 
     expect(lead).toHaveTextContent("-5.0% against 26 Oct – 1 Nov (100)");
     expect(lead).toHaveTextContent("Provisional");
     expect(lead).toHaveTextContent("Cached · as the Briefing measured it, Mon 9 Nov at 19:40 UTC");
-    expect(screen.getAllByTestId("brief-ranked-row").map(r => r.textContent?.split(/\d/)[0])).toEqual(["Returns", "Orders", "Aov"]);
+    expect(within(screen.getByRole("table", { name: "Metric changes" })).getAllByRole("row").slice(1).map(r => r.firstElementChild?.textContent)).toEqual(["Returns", "Orders", "Aov"]);
     expect(screen.getByTestId("brief-unmeasured-row")).toHaveTextContent("not measured — it has no formula");
     await waitFor(() => expect(screen.getByTestId("brief-trends")).toHaveTextContent("Revenue fell 6.5% on 1 Nov"));
     expect(screen.getByTestId("brief-trends")).toHaveTextContent("6 more on the desk");

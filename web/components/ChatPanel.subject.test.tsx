@@ -5,7 +5,8 @@
  * one door that reads one, and it can be taken off. A subject chosen on another connection is not this conversation's.
  * The chat transport is a double: no network.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nounOf, setAskSubject, type AskSubject } from "@/lib/askSubject";

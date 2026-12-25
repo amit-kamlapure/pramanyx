@@ -53,7 +53,7 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
     { id: "home",         label: "Home",      icon: "home",
       help: "See what needs you and return to recent work." },
     { id: "intelligence", label: "Briefing",  icon: "brief", blurb: "Cross-domain synthesis",
-      help: "The periodic narrative of what changed in your data, every number citing its source." },
+      help: "Read the daily team briefing, compare changes and check the sources behind each figure." },
     { id: "now",          label: "Now",       icon: "bell",
       help: "Your week: what was sent, what was held back, what was corrected, and what needs you." },
     { id: "inbox",        label: "Inbox",     icon: "inbox",
@@ -89,7 +89,7 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
     // Audit R9 (2026-12-09; the owner: "one Schedules & alerts page — yes"): what runs by itself, in one list — each row
     // edited where it lives (Monitors, Agent Ops ▸ Automations, the Briefing, an app, Delivery).
     { id: "schedules",    label: "Schedules & alerts", icon: "clock",
-      help: "Everything that runs by itself: monitors, automations, Briefing schedules, app subscriptions and Delivery triggers." },
+      help: "Metric checks, monitors, automations, Briefing schedules, app subscriptions and Delivery triggers." },
   ] },
   // Semantics: what the organisation means by its data.
   { id: "semantics", icon: "node", label: "Semantics", sections: [
@@ -118,9 +118,7 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
     { id: "recents",     label: "Agent runs", icon: "run",
       help: "Every question asked and deep analysis run, with its answer and how it was reached." },
     { id: "agentic-ops", label: "Agent Ops",  icon: "agents",
-      help: "Running the agents: their roster, automations, what waits on them and what they send." },
-    { id: "workers", label: "Workers", icon: "activity",
-      help: "Manage background jobs, worker capacity and maintenance." },
+      help: "Running the agents: their roster, automations, workflows, what waits on them and what they send." },
     { id: "ai-factory",  label: "AI Factory", icon: "model",
       help: "Where the organisation's own models are trained, measured and put in service." },
     { id: "evals",       label: "Evals",      icon: "flask",

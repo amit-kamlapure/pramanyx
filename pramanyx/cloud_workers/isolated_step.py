@@ -7,6 +7,9 @@ from decimal import Decimal, localcontext
 def evaluate(task):
     with localcontext() as ctx:
         ctx.prec = 160
+        if task["op"] == "compare_methods":
+            return {method: evaluate(dict(task, op="prefixes", method=method))
+                    for method in ("last", "minimum", "maximum", "mean")}
         if task["op"] == "prefixes":
             # Replay the same reduction and comparison at every saved observation.
             values = task["values"]

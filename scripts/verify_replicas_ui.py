@@ -44,6 +44,7 @@ def main():
             env = dict(PATH=os.environ["PATH"], HOME=tmp, PRAMANYX_SKIP_DOTENV="1",
                        PRAMANYX_DISABLE_SCHEDULERS="1", PRAMANYX_CORS_ORIGINS="http://localhost:3001",
                        PRAMANYX_STATE_DIR=str(root / "data"),
+                       PRAMANYX_FIXTURE_DB=str(root / "data" / "pramanyx.duckdb"),
                        PRAMANYX_DB_URL=f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres")
             with open(root / "startup.log", "w") as log:
                 def server(n):
@@ -80,7 +81,7 @@ def main():
                             p.get_by_label("Backend URL").fill("http://localhost:18186")
                             p.get_by_role("button", name="Save", exact=True).first.click()
                             p.wait_for_timeout(850)
-                            p.reload()
+                            p.goto(origin + "/?tab=settings&layer=system&conn=fixture")
                             expect(p.get_by_label("Backend URL")).to_have_value("http://localhost:18186")
                             expect(p.get_by_role("contentinfo").first.get_by_text("Fixture DB (demo)", exact=False).first).to_be_visible(timeout=22000)
                             approve_fixture_metric(p)

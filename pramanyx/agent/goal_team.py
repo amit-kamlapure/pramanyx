@@ -232,7 +232,12 @@ def handoff(run, info):
         previous=run.get("previous", ""),
         mode=run["mode"],
         checks_passed=info["passed"],
-        numeric_equality_checked="same_number" in info,
+        arithmetic_check=(
+            "total_equals_sum_of_groups" if info["check"] == "reconcile" else
+            "difference" if info["check"] == "compare" else
+            "pairwise_equality" if "same_number" in info else "none"
+        ),
+        numeric_equality_checked=info["check"] == "reconcile" or "same_number" in info,
         findings=[
             dict(
                 index=i + 1,
@@ -255,9 +260,12 @@ Act as an independent reviewer. Verify coverage of the user's goal from actual a
 selections. Check every operator, cutoff, field, and requested unit, scope or time window.
 Hold unsupported or omitted parts, wrong metrics, failed checks or any ungrounded inference.
 Each verified selection has a separate measured result. The app displays every result after
-review. The numbers stay private. When numeric_equality_checked is true, the app has also
-checked and will display whether the two reported numbers match. Treat that check as
-covering numeric equality only. Hold any unsupported claims about equivalent definitions.
+review. The numbers stay private. arithmetic_check names the calculation already performed
+on those results. For total_equals_sum_of_groups, checks_passed confirms that the first
+reading equals the sum of the next two. Verify that the groups cover the requested scope.
+For pairwise_equality or difference, the app displays the computed comparison locally.
+A completed comparison alone does not imply equal numbers or equivalent definitions.
+Hold unsupported claims about equivalence.
 Do not require a result or summary in this handoff. Synthesis happens after review.
 When accepting, issue is empty. When holding, briefly explain why.""",
         handoff(run, info),

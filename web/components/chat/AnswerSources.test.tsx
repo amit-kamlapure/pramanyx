@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@/lib/testing";
+import { render } from "@/components/renderChatForTest";
+import { fireEvent, screen, waitFor } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AnswerSources, SourceBeside } from "@/components/chat/AnswerSources";

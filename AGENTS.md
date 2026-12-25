@@ -5,6 +5,13 @@ reasoning lives in the wave arc docs under `docs/`.
 
 ## Ground rules that have been paid for
 
+- **Never assume what the user means.** Check the request, prior decisions, and the
+  existing product first. If a question remains, ask the user and wait for the answer
+  before acting on that point. Explain questions about existing behaviour without
+  treating them as requests to change it.
+- **Elements are the modules available in Apps.** Check what a user can add and
+  configure by hand in Apps. Linking to a finished result does not establish that
+  the user can build it with those modules.
 - **A gap is something to build, never "not possible".** (the user, 2026-12-02) When a person
   cannot get a true answer because the platform lacks a capability — a funnel, a cohort, a
   calculation it cannot express — that capability is the work: build it into the platform as

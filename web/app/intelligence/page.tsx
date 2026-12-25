@@ -1,4 +1,5 @@
 "use client";
+import { useRouteConnection } from "@/components/shell/routeConnection";
 
 import { use, useEffect, useState } from "react";
 import { installWorkspaceHeader, setActiveWorkspace, workspaceHolding } from "@/lib/workspace";
@@ -155,7 +156,7 @@ export default function Intelligence({ searchParams }: { searchParams: Promise<R
       workspace={workspace}
       q={q}
       picker={
-        spaces.length > 1 ? (
+        window.parent !== window && spaces.length > 1 ? (
           <SelectField
             aria-label="Workspace"
             value={active}
@@ -188,6 +189,7 @@ function Centre({
   const shell = shellOrigin(q.shell);
   const [all, setAll] = useState<Connection[]>([]);
   const [id, setId] = useState(q.conn || "");
+  useRouteConnection(id);
   const [baseline, setBaseline] = useState("");
   const card = q.receipt;
   const [impact, setImpact] = useState<Receipt>();

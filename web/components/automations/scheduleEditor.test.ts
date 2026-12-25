@@ -37,8 +37,8 @@ describe("cronWords", () => {
     expect(cronWords("0 9 * * *")).toBe("Every day at 09:00 UTC");
     expect(cronWords("0 9 * * 1,5")).toBe("Every Mon, Fri at 09:00 UTC");
     expect(cronWords("30 6 15 * *")).toBe("Monthly on day 15 at 06:30 UTC");
-    expect(cronWords("15 * * * *")).toBe("Every hour at minute 15");
-    expect(cronWords("0 9 * * 1-5")).toBe("On the cron schedule 0 9 * * 1-5 (UTC)");
+    expect(cronWords("15 * * * *")).toBe("Every hour at minute 15 UTC");
+    expect(cronWords("0 9 * * 1-5")).toBe("Weekdays at 09:00 UTC");
   });
 });
 

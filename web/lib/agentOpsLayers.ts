@@ -9,7 +9,7 @@
  * Overview rather than on nothing. Live events remain on Overview. Traces have a dedicated view.
  */
 export const AGENT_OPS_LAYERS = [
-  "fleet", "agents", "traces", "attention", "automations", "hub", "departures", "duties", "action-centre", "developer",
+  "fleet", "agents", "traces", "attention", "automations", "workflows", "hub", "departures", "duties", "action-centre", "developer",
 ] as const;
 
 export type AgentOpsLayer = (typeof AGENT_OPS_LAYERS)[number];

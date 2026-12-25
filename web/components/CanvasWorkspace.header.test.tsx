@@ -216,7 +216,7 @@ describe("the landing", () => {
     expect(screen.getByTestId("canvas-landing-name")).toHaveTextContent("Returns");
     expect(screen.getByTestId("canvas-landing-name")).toHaveClass("aug-fs-hero");
     expect(screen.getByTestId("canvas-landing-what")).toHaveTextContent("Orders, items and returns.");
-    expect(screen.getByTestId("canvas-landing-reads")).toHaveTextContent("Reads 1 table · order_items");
+    expect(screen.getByTestId("canvas-landing-reads")).toHaveTextContent("Reads 1 table · thelook · order_items");
     const landing = screen.getByTestId("canvas-landing");
     expect(landing).not.toHaveTextContent("Quick");
     expect(landing).not.toHaveTextContent("What do you want to know");
@@ -238,7 +238,7 @@ describe("the landing", () => {
 
   it("says a canvas over all of a connection reads every table of it", () => {
     show({ ...CANVAS, scopes: [{ connection_id: "thelook", schema_name: null, tables: [] }] });
-    expect(screen.getByTestId("canvas-landing-reads")).toHaveTextContent("Reads every table of theLook.");
+    expect(screen.getByTestId("canvas-landing-reads")).toHaveTextContent("Reads every table in theLook.");
   });
 });
 

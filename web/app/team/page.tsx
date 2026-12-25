@@ -3,10 +3,7 @@
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import {
   installWorkspaceHeader,
-  setActiveWorkspace,
-  workspaceHolding,
 } from "@/lib/workspace";
-import { getWorkspaces } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
 import { shellOrigin } from "@/components/discover/host";
@@ -424,6 +421,7 @@ export default function Team({
       const updated = await read<Home>(base + path, undefined, body);
       if (id === generation.current) {
         setHome(updated);
+        staleSchedule(false);
         if (path) draft();
       }
     } catch (e) {
@@ -470,35 +468,72 @@ export default function Team({
         setGoal(e.data.goal);
       }
     }
+    if (q.draft && !shell) {
+      const key = "team-goal:"+q.draft;
+      const raw = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.connectionId === conn && Date.now()-saved.at < 60000) setGoal(saved.goal);
+      }
+    }
     window.addEventListener("message", fill);
     if (shell)
       window.parent.postMessage(
         { type: "pramanyx:team-ready", connection: conn },
         shell,
       );
-    getWorkspaces()
-      .then(async (ws) => {
+    async function loadTeam() {
+      if (!conn) throw new Error("Choose a connection in Coworker.");
+      const h = await read<Home>(base);
+      if (!live) return;
+      if (q.run && !shell) {
+        if (!/^[a-f0-9]{32}$/.test(q.run)) throw new Error("Invalid team run.");
+        const completed = await read<Run>(base + "/" + q.run);
         if (!live) return;
-        const fallback =
-          ws.find(
-            (w) => w.id === localStorage.getItem("pramanyx_last_workspace"),
-          )?.id || ws[0]?.id;
-        if (!fallback || !conn)
-          throw new Error("Choose a connection in Coworker.");
-        setActiveWorkspace(workspaceHolding(ws, conn, fallback) || fallback);
-        const h = await read<Home>(base);
-        if (live) setHome(h);
-      })
-      .catch((e) => {
-        if (live) fail(errorText(e));
-      });
+        if (completed.state !== "complete") throw new Error("This team run is not complete.");
+        show(completed);
+      }
+      setHome(h);
+    }
+    void loadTeam().catch((e) => {
+      if (live) fail(errorText(e));
+    });
     return () => {
       live = false;
       invalidate();
-      setActiveWorkspace(null);
       window.removeEventListener("message", fill);
     };
-  }, [base, conn, shell]);
+  }, [base, conn, shell, q.draft, q.run]);
+  const [scheduleStale, staleSchedule] = useState(false);
+  const watching = !!home?.department && !!home.teams.some(t => t.shared);
+  useEffect(() => {
+    if (!watching || busy) return;
+    let live = true, reading = false;
+    const refresh = async () => {
+      if (document.hidden || reading) return;
+      reading = true;
+      const started = generation.current;
+      try {
+        const next = await read<Home>(base);
+        if (live && started === generation.current) {
+          setHome(next);
+          staleSchedule(false);
+        }
+      } catch {
+        if (live && started === generation.current) staleSchedule(true);
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [base, watching, busy]);
   const remember = useCallback((r: Run) => {
     show(r);
     setHome(
@@ -611,6 +646,7 @@ export default function Team({
                 ? "Follow-up"
                 : "Team goal"}
           </strong>
+          {(run?.model || home?.model) && <small>Model · {run?.model || home?.model}</small>}
           {home && home.recent.length > 0 && (
             <SelectField
               aria-label="Recent goals"
@@ -649,19 +685,23 @@ export default function Team({
             {error}
           </p>
         )}
+        {watching && scheduleStale && <p className={s.warn} role="alert">
+          Schedule status unavailable. Check access and refresh before acting.
+        </p>}
+        {!!alerts.length && <div role="alert" className={s.warn}>
+          <strong>Needs attention · {alerts.map(t => t.name).join(", ")}</strong>
+          {(run || parent) && <p>Open Saved teams from New goal to review the schedule.</p>}
+        </div>}
         {home && !run && !parent && !!home.teams?.length && (
           <details open={!goal || !!alerts.length}>
             <summary>Saved teams</summary>
             {home.department && <div className={s.row}>
-              {!!alerts.length && <strong role="alert" className={s.warn}>
-                Needs attention · {alerts.map(t => t.name).join(", ")}
-              </strong>}
               {!home.schedule_clock && <small className={s.warn}>Department schedule clock is offline.</small>}
               <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void updateSchedule()}>
                 Refresh schedules
               </Button>
             </div>}
-            {home.teams.map(t => <div key={t.id} className={s.row}>
+            {home.teams.map(t => <div key={t.id} className={s.row} style={q.team === t.id ? {borderLeft:"3px solid var(--accent)", paddingLeft:8} : undefined}>
               <strong>{t.name}</strong>
               <small>{t.shared ? home.department : "Private"}</small>
               {t.stale ? <small>Metrics changed · Plan again</small> :
@@ -675,7 +715,7 @@ export default function Team({
               </> : <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => remove(t.id)}>Remove</Button>)}
               {t.schedule && <div className={s.schedule}>
                 <div className={s.row}>
-                  <strong>{cadence[t.schedule.hours]} · {t.schedule.enabled
+                  <strong>{cadence[t.schedule.hours]} · {attention[t.schedule.outcome] ? "Needs review" : t.schedule.enabled
                     ? t.schedule.running ? "Running" : "Scheduled" : "Paused"}</strong>
                   {t.schedule.enabled && !t.schedule.running && !attention[t.schedule.outcome] &&
                     <small>Next · {formatTimestamp(t.schedule.due * 1000, "short")}</small>}
@@ -717,6 +757,7 @@ export default function Team({
               disabled={!!busy}
               onChange={(e) => setGoal(e.target.value)}
             />
+            {q.draft && <small>Review the question and generate a fresh plan. No assignment has been scheduled.</small>}
             <div className={s.row}>
               {suggestion && (
                 <Button

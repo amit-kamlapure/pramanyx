@@ -7,20 +7,19 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from verify_worker_sessions_ui import LOCAL, METRICS, UNPRICED, button, choose
+from verify_worker_sessions_ui import METRICS, UNPRICED, button, choose, ensure_processing
 
 
 def saved_inputs(page, connection, port):
     """Only write to a fresh, unpriced job selected by the queue receipt."""
-    page.goto(f"http://127.0.0.1:{port}/?tab=workers", wait_until="domcontentloaded", timeout=60000)
-    choose(page, "Connection", connection)
+    page.goto(f"http://127.0.0.1:{port}/?tab=schedules&layer=checks", wait_until="domcontentloaded", timeout=60000)
+    ensure_processing(page, connection)
     form = page.get_by_role("region", name="New job")
     board = page.get_by_role("region", name="My jobs")
-    studio = page.get_by_role("region", name="Workflow studio")
+    studio = page.get_by_role("region", name="Workflow studio", exact=True)
     metric, value = METRICS[connection]
     label = metric.split(" · ")[0]
     expect(form).to_contain_text(UNPRICED)
-    expect(page.locator("body")).to_contain_text("Local SQLite queue")
     expect(board).to_be_visible()
     approved = page.get_by_role("combobox", name="Approved metric", exact=True)
     plan = re.compile(r"^" + re.escape(metric) + r" · v[1-9]\d*$")
@@ -28,16 +27,6 @@ def saved_inputs(page, connection, port):
         approved.click()
         page.get_by_role("option", name=plan).first.click()
     expect(approved).to_have_text(plan)
-    start = button(page, "Start local workers")
-    if start.is_visible():
-        expect(page.locator("body")).to_contain_text("0 workers online · Local SQLite queue", timeout=25000)
-        expect(page.locator("body")).to_contain_text("Development only · Start two workers")
-        start.click()
-        expect(page.locator("body")).to_contain_text(LOCAL)
-        expect(page.locator("body")).to_contain_text("2 workers online", timeout=30000)
-    else:
-        # A local installation with schedulers enabled already runs a queue consumer.
-        expect(page.get_by_text(re.compile(r"^[1-9]\d* workers? online$"))).to_be_visible(timeout=30000)
     expect(page.get_by_role("combobox", name="Approved metric")).to_contain_text(metric)
     expect(form).to_contain_text(UNPRICED)
     choose(page, "Samples", "2")
@@ -56,7 +45,8 @@ def saved_inputs(page, connection, port):
     expect(row).to_contain_text("Succeeded", timeout=60000)
     expect(row).to_contain_text("2 / 2")
     expect(selected).to_have_text(title)
-    button(studio, "Open workflow studio").click()
+    button(page, "Open workflow studio").click()
+    expect(page.get_by_role("combobox", name="Completed check")).to_contain_text(title.split(" · ")[-1])
     expect(studio).to_contain_text("No active revision")
     expect(studio.get_by_role("table")).to_have_count(0)
     return title, value
@@ -64,7 +54,7 @@ def saved_inputs(page, connection, port):
 
 def exercise(page, out, connection, live_model=None, port=3000, workflow_only=False):
     title, value = saved_inputs(page, connection, port)
-    scope = page.get_by_role("region", name="Workflow studio")
+    scope = page.get_by_role("region", name="Workflow studio", exact=True)
     print(connection, title, "saved input", value, flush=True)
 
     def click(name):
@@ -83,8 +73,8 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
 
     def reopen():
         page.reload(wait_until="domcontentloaded", timeout=60000)
-        button(page.get_by_role("region", name="My jobs"), title).click()
-        click("Open workflow studio")
+        expect(page.get_by_role("combobox", name="Completed check")).to_contain_text(title.split(" · ")[-1])
+        expect(button(scope, "Refresh workflow")).to_be_visible()
 
     def revision(n):
         return scope.get_by_role("row").filter(has=button(page, f"Test v{n}"))
@@ -104,7 +94,8 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
         if n == 1 and live_model:
             choose(page, "Workflow author", "Coworker")
             expect(scope).to_contain_text(f"One request to {live_model} sends")
-            fill("Workflow goal", "Flag if the maximum observed value is above 50")
+            fill("Workflow goal", "Review the peak returned item count if it exceeds 55" if connection == "theLook"
+                 else "Flag the maximum freight total if it exceeds 63000")
             click("Ask agent to draft")
             expect(button(scope, "Test v1")).to_be_visible(timeout=75000)
             expect(scope).to_contain_text(live_model)
@@ -123,7 +114,8 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
         see(f"Active revision {n}")
     if live_model:
         click("Improve v1")
-        fill("Workflow goal", "Keep the maximum comparison but set the threshold to above 100000")
+        ceiling = "72" if connection == "theLook" else "68000"
+        fill("Workflow goal", f"Keep watching the maximum, flag only a peak strictly above {ceiling}")
         click("Propose and test")
         expect(button(scope, "Evaluate v3")).to_be_disabled(timeout=90000)
         expect(button(scope, "Activate v3")).to_have_count(0)
@@ -133,7 +125,7 @@ def exercise(page, out, connection, live_model=None, port=3000, workflow_only=Fa
         expect(button(scope, "Approve and activate v3")).to_be_enabled()
         see("Matched 0/2 → 2/2")
         expect(revision(3)).to_contain_text("Based on v1")
-        expect(revision(3)).to_contain_text("maximum → above 100000 → verdict")
+        expect(revision(3)).to_contain_text(f"maximum → above {ceiling} → verdict")
         expect(revision(3)).to_contain_text(live_model)
         expect(revision(3)).to_contain_text(f"{value} · Within rule")
         expect(revision(1)).to_contain_text(f"{value} · Needs review")

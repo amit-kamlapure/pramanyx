@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Follow-ups and Ask again keep the active conversation's depth and page subject. */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nounOf, setAskSubject, type AskSubject } from "@/lib/askSubject";

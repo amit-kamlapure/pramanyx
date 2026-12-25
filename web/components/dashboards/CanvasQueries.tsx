@@ -10,6 +10,9 @@
  *   - A query view says which query it draws, is set up in the one chart editor (`AppPartChart`, rows only), and says what
  *     a click on it does — its event: cut the canvas by what was clicked, set a value to it, or open a page filtered to it.
  */
+import { initialReport, reportMapping, type ReportMapping } from "@/lib/dashboards/queryReport";
+import { metricKey, useReportMetrics } from "./QueryReport";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useContext } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -113,8 +116,8 @@ export function carriedShown(shown: QueryShown, from: DashboardQueryDef | null, 
 }
 
 /** A query view's setup: the query it draws, its chart in the one chart editor, and its event. */
-export function QueryViewSetup({ p, spec, connectionId, set }: {
-  p: Props; spec: DashboardSpec; connectionId: string; set: (patch: Props, note: string) => void;
+export function QueryViewSetup({ p, spec, connectionId, schema, set }: {
+  p: Props; spec: DashboardSpec; connectionId: string; schema?: string; set: (patch: Props, note: string) => void;
 }) {
   const dataTab = useContext(DataTabShown);
   const name = String(p.query ?? "");
@@ -135,13 +138,20 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
   const values = Object.entries(spec.values ?? {}).map(([value, v]) => ({ value, label: v.label }));
   const pages = pagesOf(spec.elements, false).map(t => ({ value: t.key, label: t.label }));
   const by = def && Array.isArray(def.args.by) ? String((def.args.by as unknown[])[0] ?? "") : "";
+  const parsed = reportMapping.safeParse(shown.report);
+  const report = parsed.success && def?.op === "sql" ? parsed.data : null;
+  const catalogue = useReportMetrics({connectionId,schema}, !!report);
+  const update = (changes:Partial<ReportMapping>) => set({shown:{...shown,report:{...(report ?? initialReport),...changes}}},"Updated report");
+  const fields = (label:string, field:"label"|"value"|"baseline") => report && <Row label={label}>
+    <Pick label={label} none="Choose column" value={report[field]} options={columns} onPick={v=>update({[field]:v})}/>
+  </Row>;
   const cuts = !!by && shown.x === by.split(".").pop();
   return (
     <>
       <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a query view's label written by hand")} /></Row>
       <Row label="Query" hint="One of the canvas's queries: its SQL is in the Data tab. Changed there, every view that reads it changes.">
         <Pick label="Query" value={name} options={queries} onPick={v => {
-          const carried = carriedShown(shown, def, spec.queries?.[v] ?? null);
+          const carried = report ? null : carriedShown(shown, def, spec.queries?.[v] ?? null);
           set(carried ? { query: v, shown: carried } : { query: v, shown: FIRST_SHOWN, viz: null }, "a query view's query chosen by hand");
         }} />
         {def && dataTab?.showQuery && (
@@ -150,6 +160,40 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
           </Button></div>
         )}
       </Row>
+      {def?.op === "sql" && <Row label="Display">
+        <Pick label="Display" value={report?.kind ?? "standard"} options={[
+          {value:"standard", label:"Table, figure or chart"}, {value:"figure",label:"Figure with usual range"},
+          {value:"compare",label:"Comparison"}, {value:"table",label:"Report table"},
+        ]} onPick={v=>{
+          if(v==="standard") { const {report: removed,...rest}=shown; set({shown:rest},"Use chart setup"); }
+          else update({kind:v as ReportMapping["kind"], label:"", value:"", baseline:"", dimensions:[]});
+        }}/>
+      </Row>}
+      {report ? <>
+        {report.kind !== "table" && <>
+          {fields(report.kind==="figure" ? "Date" : "Group","label")}
+          {fields(report.kind==="figure" ? "Measure" : "Current","value")}
+          {report.kind==="compare" && fields("Baseline","baseline")}
+          <Row label="Rows per group" hint={report.kind==="figure" ? "The latest date is compared with the mean ± one standard deviation of all earlier dates. Include at least four comparable dates." : "Use Sum only for additive measures."}>
+            <Pick label="Rows per group" value={report.aggregation} options={[
+              {value:"unique",label:"One row"}, {value:"sum",label:"Sum"}, {value:"mean",label:"Average"}]}
+              onPick={v=>update({aggregation:v as ReportMapping["aggregation"]})}/>
+          </Row>
+          <Row label="Unit"><Pick label="Unit" none="Number" value={report.unit} options={["EUR","USD","GBP","INR","percent","ratio"].map(value=>({value,label:value}))} onPick={unit=>update({unit})}/></Row>
+          <Row label="Drill down" hint="Choose up to three dimensions. Readers can select a group before drilling down.">
+            {columns.filter(c=>![report.label,report.value,report.baseline].includes(c.value)).map((c,i)=>
+              <label key={i} className="flex items-center gap-2"><Checkbox checked={report.dimensions.includes(c.value)}
+                disabled={report.dimensions.length>=3 && !report.dimensions.includes(c.value)}
+                onChange={()=>update({dimensions:report.dimensions.includes(c.value) ? report.dimensions.filter(d=>d!==c.value) : [...report.dimensions,c.value]})}/>{c.label}</label>)}
+          </Row>
+        </>}
+        <Row label="Commentary"><Words label="Commentary" value={report.text} max={2000} onSave={text=>update({text})}/></Row>
+        <Row label="Owner metric" hint={catalogue?.error || "Assign owner updates the selected metric. Check its definition before assigning a team."}>
+          <Pick label="Owner metric" none="No ownership action" value={report.metric} options={(catalogue?.rows ?? []).map(m=>({value:metricKey(m),label:(m.label||m.name)+" · "+[m.schema,m.name].filter(Boolean).join(".")+(m.editable?"":" · proposed")}))}
+            onPick={metric=>update({metric})}/>
+        </Row>
+        <label className="flex items-center gap-2"><Checkbox checked={report.ask} onChange={()=>update({ask:!report.ask})}/>Ask about this</label>
+      </> : <>
       {def && (
         <div data-testid="query-view-chart-setup" style={{ borderTop: "1px solid var(--b0)" }}>
           <AppPartChart anyKind values={values} title={String(p.label ?? name)} query={name} records={records}
@@ -203,6 +247,7 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
           </div>
         )}
       </Row>
+      </>}
     </>
   );
 }

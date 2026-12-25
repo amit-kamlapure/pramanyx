@@ -17,6 +17,7 @@ import {
   getBriefSubscriptions, testBriefSubscription, updateBriefSubscription,
   type ActionTrigger, type BriefSubscription,
 } from "@/lib/api";
+import { openInApp } from "@/lib/addressOnce";
 import { formatTimestamp } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -46,7 +47,7 @@ function describe(s: BriefSubscription): string {
   const via = s.bot_id ? ` · Slack bot to ${s.channel ?? ""}` : "";
   const replaces = s.supersedes
     ? ` · replaces an automation, paused after 7 delivered mornings (${s.delivered ?? 0} so far)` : "";
-  return `${what}${via}${replaces}`;
+  return `${what}${s.reader?.startsWith("group:") ? " · " + s.reader.slice(6) : ""}${via}${replaces}`;
 }
 
 const field: React.CSSProperties = {
@@ -54,7 +55,9 @@ const field: React.CSSProperties = {
   color: "var(--t1)", padding: "5px 8px",
 };
 
-export function BriefSchedule({ connId }: { connId: string }) {
+export function BriefSchedule({ connId, daily = false, schema, group, team, cadence }: {
+  connId: string; daily?: boolean; schema?: string; group?: string; team?: string; cadence?: BriefSubscription["period"];
+}) {
   const [subs, setSubs] = useState<BriefSubscription[]>([]);
   const [triggers, setTriggers] = useState<ActionTrigger[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -64,8 +67,8 @@ export function BriefSchedule({ connId }: { connId: string }) {
   // A Slack-bot row's channel, being changed in place (2026-12-15: a channel renamed in Slack left a schedule naming
   // the old one, and the row offered only Resume, Send a test and Remove).
   const [channelEdit, setChannelEdit] = useState<{ id: string; channel: string } | null>(null);
-  const [form, setForm] = useState({ name: "", period: "week" as BriefSubscription["period"],
-    content: "alert_summary" as "alert_summary" | "briefing", send_cron: CRON_PRESETS[0].cron, trigger_id: "" });
+  const [form, setForm] = useState({ name: "", period: cadence ?? (daily ? "day" : "week") as BriefSubscription["period"],
+    content: (cadence || daily ? "briefing" : "alert_summary") as "alert_summary" | "briefing", send_cron: cadence === "month" || cadence === "year" ? PERIOD_CRON[cadence].cron : CRON_PRESETS[daily ? 1 : cadence === "week" ? 2 : 0].cron, trigger_id: "" });
   const presets = (form.period === "month" || form.period === "year")
     ? [PERIOD_CRON[form.period]] : CRON_PRESETS;
 
@@ -105,9 +108,11 @@ export function BriefSchedule({ connId }: { connId: string }) {
 
       {loaded && subs.length === 0 && triggers.length === 0 && (
         <EmptyState variant="inline"
-          title="No delivery triggers exist yet — a schedule needs somewhere to send.">
-          Create a webhook or Slack trigger under Admin ▸ Delivery first;
-          this form will then offer it.
+          title="No delivery destination yet.">
+          Set up a webhook or Slack delivery trigger in{" "}
+          <Button variant="link" size="xs" onClick={() => openInApp("/?tab=schedules&conn=" + encodeURIComponent(connId))}>
+            Schedules &amp; alerts
+          </Button>.
         </EmptyState>
       )}
 
@@ -134,7 +139,8 @@ export function BriefSchedule({ connId }: { connId: string }) {
           <span style={{ flex: 1 }} />
           {s.bot_id && channelEdit?.id === s.id ? (
             <>
-              <Input style={{ ...field, width: 180 }} aria-label="Slack channel" placeholder="#channel"
+              {team && form.content === "briefing" && <span className="aug-fs-sm">For {team}</span>}
+          <Input style={{ ...field, width: 180 }} aria-label="Slack channel" placeholder="#channel"
                 value={channelEdit.channel} autoFocus
                 onChange={e => setChannelEdit({ id: s.id, channel: e.target.value })}
                 onKeyDown={e => { if (e.key === "Escape") setChannelEdit(null); }} />
@@ -183,6 +189,7 @@ export function BriefSchedule({ connId }: { connId: string }) {
 
       {triggers.length > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+          {team && form.content === "briefing" && <span className="aug-fs-sm">For {team}</span>}
           <Input style={{ ...field, width: 180 }} placeholder="Name this delivery"
             value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
           <SelectField style={field} value={form.period}
@@ -216,7 +223,7 @@ export function BriefSchedule({ connId }: { connId: string }) {
             onClick={() => run(() => createBriefSubscription({
               conn_id: connId, name: form.name.trim(), trigger_id: form.trigger_id,
               period: form.period, send_cron: form.send_cron, enabled: true,
-              ...(form.content === "briefing" ? { content: "briefing" as const } : {}),
+              ...(form.content === "briefing" ? { content: "briefing" as const, schema_name:schema, briefing_group:group } : {}),
             }), "Scheduled — the first delivery follows the cron.")}>
             Schedule it
           </Button>

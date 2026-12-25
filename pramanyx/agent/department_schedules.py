@@ -81,7 +81,11 @@ def status(db, team_id, mine):
         outcome = "interrupted"
     elif enabled and not lease and now >= due + GRACE:
         outcome = "missed"
-    result = dict(hours=hours, enabled=bool(enabled), due=due, running=bool(lease),
+    # Between a deadline and the next heartbeat, this slot is already lost.
+    # Never offer the previous successful result as evidence for the missed slot.
+    if enabled and outcome in ("missed", "interrupted"):
+        rid, last_at = "", 0
+    result = dict(hours=hours, enabled=bool(enabled), due=due, running=bool(lease) and outcome != "interrupted",
                   outcome=outcome, last_at=last_at)
     # Department peers see only operational status, never run ids, errors or readings.
     if mine:

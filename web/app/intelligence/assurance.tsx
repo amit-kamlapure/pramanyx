@@ -1,3 +1,4 @@
+import { Loading } from "@/components/ui/states";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
@@ -417,7 +418,7 @@ export function Assurance({ conn, inspect, initial, focused }: { focused?: boole
           )}
         </div>
         {(error || message) && <p role="alert">{error || message}</p>}
-        {!data && !error && <p>Loading protections…</p>}
+        {!data && !error && <Loading what="protections" />}
         {data && !item && (
           <p>
             {focused ? "This answer is no longer protected." : "Choose Protect answer on a verified receipt to keep its snapshot for release checks."}

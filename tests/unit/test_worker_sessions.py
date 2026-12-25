@@ -210,3 +210,29 @@ def test_same_worker_new_attempt_and_spend_limit_survive_pause():
     assert not queue.reserve_read(second, 1, 1)
     assert saved()["grant"]["spent_micros"] == 10
     assert saved()["status"] == "Blocked"
+
+
+def test_alerts_recheck_the_owner_and_disappear_on_retry(monkeypatch):
+    from pramanyx.org import context
+    from pramanyx.routers import profiles
+    from pramanyx.workspace import context as workspace
+
+    monkeypatch.setattr(context, "current_org_id", lambda: "org")
+    monkeypatch.setattr(context, "current_actor", lambda: "alice")
+    monkeypatch.setattr(workspace, "current_workspace_id", lambda: "sales")
+    monkeypatch.setattr(profiles, "allowed_tools", lambda *_: {"schedules"})
+    monkeypatch.setattr(api, "_identity", lambda *_: AUTH)
+    scope = SimpleNamespace(workspace_id="sales", connections={"crm": "CRM"})
+    identifier = queue.submit(OWNER, AUTH, SPEC)
+    claim = queue.claim("first")
+    sample(claim, 0, "123.456")
+    queue.fail(claim, "Private diagnostic")
+    alert, = api.waiting_checks(None, scope)
+    assert alert["resolve"]["href"] == f"?tab=schedules&layer=checks&conn=crm&id={identifier}"
+    assert "Private diagnostic" not in str(alert) and "123.456" not in str(alert)
+    for key in ("org", "workspace", "connection", "person"):
+        monkeypatch.setattr(api, "_identity", lambda *_, field=key: {**AUTH, field: "other"})
+        assert not api.waiting_checks(None, scope)
+    monkeypatch.setattr(api, "_identity", lambda *_: AUTH)
+    queue.submit(OWNER, AUTH, {**SPEC, "request_id": identifier[:32], "samples": 2})
+    assert not api.waiting_checks(None, scope)

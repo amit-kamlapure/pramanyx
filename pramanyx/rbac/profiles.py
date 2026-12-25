@@ -5,7 +5,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from pramanyx.db.backend import connect_store
 from pramanyx.db.store_pool import ensure_once
@@ -18,7 +18,7 @@ SECTIONS = {
     "Analytics": "conversations canvases dashboards builder spreadsheets schedules",
     "Semantics": "semantic intel-hub declared-actions memory",
     "Decisions": "record",
-    "AI": "agentic-ops workers ai-factory evals",
+    "AI": "agentic-ops ai-factory evals",
     "Admin": "spend security",
 }
 TOOLS = set(" ".join(SECTIONS.values()).split())
@@ -57,6 +57,13 @@ class Profile(BaseModel):
     widgets: list[Literal["needs", "recent", "pins", "briefing"]] = ["needs", "recent", "pins"]
     pins: list[Pin] = Field(default_factory=list, max_length=40)
     perspective: str = Field(default="", max_length=600)
+    briefing_group: str = Field(default="", max_length=400)
+    designation: str = Field(default="", max_length=400)
+    business_scope: str = Field(default="", max_length=400)
+    responsibilities: str = Field(default="", max_length=400)
+    priorities: str = Field(default="", max_length=400)
+    authority: str = Field(default="", max_length=400)
+    escalation: str = Field(default="", max_length=400)
     focus: list[Name] = Field(default_factory=list, max_length=30)
     onboarding: str = Field(default="", max_length=1200)
     subscriptions: list[Name] = Field(default_factory=list, max_length=30)
@@ -66,6 +73,20 @@ class Profile(BaseModel):
     priority: int = Field(default=0, ge=-100000, le=100000)
     is_default: bool = False
     revision: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def migrate_worker_links(self):
+        # Normalize old snapshots on read. Never rewrite published history.
+        if "workers" in self.items():
+            for section in self.sections:
+                section.items = [key for key in section.items if key != "workers"]
+            missing = {"schedules", "agentic-ops"} - self.items()
+            self.sections.extend(fixed_sections(missing))
+        if self.landing == "workers":
+            self.landing = "schedules"
+        if "workers" in self.required:
+            self.required = list(dict.fromkeys(["schedules" if k == "workers" else k for k in self.required]))
+        return self
 
     def items(self):
         return {key for section in self.sections for key in section.items}
@@ -118,8 +139,8 @@ def template(key, name, items):
 TEMPLATES = {p.id: p for p in [
     template("business", "Business", BUSINESS),
     template("analyst", "Analyst", TOOLS - ADMIN - {"evals"}),
-    template("operator", "AI operations", BUSINESS | set("workers ai-factory evals declared-actions memory ontology semantic builder".split())),
-    template("admin", "Administration", BUSINESS | ADMIN | {"intel-hub", "evals", "workers"}),
+    template("operator", "AI operations", BUSINESS | set("ai-factory evals declared-actions memory ontology semantic builder".split())),
+    template("admin", "Administration", BUSINESS | ADMIN | {"intel-hub", "evals"}),
     template("all", "All tools", TOOLS),
 ]}
 

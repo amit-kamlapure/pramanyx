@@ -170,6 +170,8 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   const [expanded, setExpanded] = useState<Set<string>>(new Set(["section:connections", "catalog:workspace", "schema:workspace:ecommerce"]));
   const [sel, setSel]           = useState<Sel>(null);
   const [fabric, setFabric] = useState(false);
+  const [reviewId, setReviewId] = useState("");
+  useFromAddress(["fabricReview"], ({fabricReview}) => { setReviewId(fabricReview); setFabric(true); });
   // The table a link names (`?table=`, under `?schema=` and the app's `?conn=`): read when this screen mounts, and again
   // when a link names one while it is open (`lib/addressOnce.ts`), then opened in the tree this screen holds, or on the
   // tree's next answer when it holds none yet. Its connection: the link's, else the page's chosen one — the page writes
@@ -495,7 +497,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
     );
   };
 
-  if (fabric) return <Fabric key={workspaceId} tree={tree} close={() => setFabric(false)} />;
+  if (fabric) return <Fabric key={workspaceId + reviewId} tree={tree} initialId={reviewId} close={() => {setReviewId(""); setFabric(false);}} />;
   if (showAddData) {
     return (
       <AddDataPanel

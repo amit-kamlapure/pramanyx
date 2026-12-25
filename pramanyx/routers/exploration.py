@@ -982,9 +982,41 @@ def read_briefing_desk(conn_id: str, schema: str | None = None, workspace_id: st
             "scope_key": scope_key}
 
 
+def _daily_checks(conn_id: str, schema: str | None, spec, measured: dict) -> dict:
+    """A short front page for a new dataset. Guide checks never enter the approved metric list."""
+    if (spec.preset != "yesterday" or any(measured.get(k) for k in
+            ("measured", "no_data", "unreachable")) or briefing_off_for(conn_id, schema)):
+        return {}
+    # Suggestions without definitions aren't failed measurements. Never replace a
+    # governed result, a retired definition or a failed check with draft values.
+    missing = measured.get("unmeasured") or []
+    if not isinstance(missing, list) or any(not row.get("needs_definition") for row in missing):
+        return {}
+    from pramanyx.briefing import edition, guide
+    from pramanyx.knowledge.period_brief import connection_runner
+    from pramanyx.orgsettings import figure_currency
+
+    doc, revision = guide.current(conn_id, schema)
+    if not doc or not doc.checks or not revision:
+        return {}
+    # Reserve breakdowns and longer investigations for an explicit edition request.
+    checks = [check.model_copy(update={"dimensions": []}) for check in doc.checks[:6]]
+    with connection_runner(conn_id, schema_name=schema, cached=not spec.live) as (run_sql, dialect):
+        result = edition.measure_edition(
+            conn_id, spec, doc.model_copy(update={"checks": checks}), published=revision.is_published,
+            run_sql=run_sql, dialect=dialect, schema=schema, currency=figure_currency(conn_id, schema))
+    fields = ("id", "label", "unit", "current", "previous", "current_text", "previous_text",
+              "rel", "status", "equal_age", "why", "series")
+    return {"daily": {"version": revision.version, "published": revision.is_published,
+                      "business": doc.business, "notes": [note.text for note in doc.care],
+                      "figures": [{key: f[key] for key in fields} for f in result["figures"]],
+                      "missing": result["unmeasured"]}}
+
+
 @router.post("/exploration/{conn_id}/briefing/measures")
 def measure_range_metrics(conn_id: str, schema: str | None = None, workspace_id: str | None = None,
-                          preset: str | None = None, start: str | None = None, end: str | None = None):
+                          preset: str | None = None, start: str | None = None, end: str | None = None,
+                          daily_front: bool = False):
     """The range's approved metrics, measured — the Dashboard's default view (ROADMAP §6 item 43). No
     narrative is written and no model is called. When the range's Briefing was built for the same window
     within its cache age, its figures are returned as they stand, so the two pages cannot disagree about
@@ -1010,7 +1042,16 @@ def measure_range_metrics(conn_id: str, schema: str | None = None, workspace_id:
                 "scope_key": scope_key}
     measured = ranges.measured_block(conn_id, spec, profile=_load_business_profile(conn_id, schema),
                                      workspace_id=workspace_id, schema=schema)
-    return {"period": measured, "from_briefing": False,
+    extra = {}
+    if daily_front:
+        from pramanyx.routers._shared import canonical_schema
+        try:
+            extra = _daily_checks(conn_id, canonical_schema(conn_id, schema), spec, measured)
+        except Exception as exc:  # An optional guide must never hide the original measurement.
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "daily guide checks unavailable", counter="briefing.daily.read")
+            extra = {"daily_error": "Could not read the daily guide checks."}
+    return {**extra, "period": measured, "from_briefing": False,
             "measured_at": datetime.now(timezone.utc).isoformat(), "scope_key": scope_key}
 
 
@@ -2133,7 +2174,14 @@ def _reader_of(request, reader: str | None) -> str:
     function group, else the organisation."""
     if reader is not None:
         return reader
-    from pramanyx.briefing.guide import default_reader
+    from pramanyx.briefing.guide import default_reader, function_groups
+    if request is not None:
+        from contextlib import closing
+        from pramanyx.routers.profiles import _resolve, _workspace, database
+        with closing(database()) as db:
+            role = _resolve(request, _workspace(""), db)["profile"]
+        if role.briefing_group and role.briefing_group in {g["id"] for g in function_groups()}:
+            return role.briefing_group
     return default_reader(_person(request) if request is not None else "")
 
 
@@ -2220,6 +2268,9 @@ def read_briefing_edition(conn_id: str, request: Request = None, schema: str | N
     if off:
         return _off_response(off, scope_key, period=block, reader=reader)
     entry = peek_entry(E.cache_key(scope_key, spec, reader))
+    from pramanyx.org.context import current_org_id
+    if entry and entry.get("scope") and entry["scope"] != [current_org_id(), conn_id, scope_key]:
+        entry = None
     # Arc BC: only a composed edition is one; an Arc BG edition kept before it reads as not written yet. The same
     # range is the same edition however the learned lag has moved since — on 30 Oct it moved 2 → 1 overnight and
     # the week's editions read as never written; the move is said instead (`lag_now`), the figures as they stood.

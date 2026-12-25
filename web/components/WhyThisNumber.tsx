@@ -229,13 +229,13 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
       aria-label="Why this number — Trust Receipt"
       onClick={e => { if (!asPage && e.target === e.currentTarget) onClose(); }}
       style={asPage
-        ? { minHeight: "100vh", background: "var(--bg-0)", display: "flex", justifyContent: "center" }
+        ? { minHeight: "var(--route-height, 100vh)", background: "var(--bg-0)", display: "flex", justifyContent: "center" }
         : { position: "fixed", inset: 0, background: "var(--scrim)", backdropFilter: "blur(2px)", zIndex: 300, display: "flex", justifyContent: "flex-end" }}
     >
       <div style={{
         width: "100%", maxWidth: asPage ? 720 : 460, height: asPage ? "auto" : "100%", background: "var(--bg-1)",
         // the drawer keeps its edge over the page; as a page it is its surface on the ground (2026-11-20)
-        ...(asPage ? { minHeight: "100vh" } : { borderLeft: "1px solid var(--b2)" }),
+        ...(asPage ? { minHeight: "var(--route-height, 100vh)" } : { borderLeft: "1px solid var(--b2)" }),
         display: "flex", flexDirection: "column",
       }}>
         {/* Header */}

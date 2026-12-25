@@ -158,7 +158,7 @@ function Evidence({ post, by }: { post: Post; by: string }) {
       <div className={ui.trace}>
         <span>Asked by {participantName(post.by)}</span>
         {!!post.models?.length && <span>{post.models.join(", ")}</span>}
-        {post.receipt && <span>Receipt {post.receipt}</span>}
+        {!withheld && post.receipt && <a href={`/receipt/${encodeURIComponent(post.receipt)}`} target="_blank" rel="noreferrer">View evidence · {post.receipt}</a>}
       </div>
     </div>
   </details>;

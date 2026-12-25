@@ -14,7 +14,7 @@
  */
 import type { BriefingPeriodBlock } from "@/lib/api";
 import { formatVariance } from "@/lib/format";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { SqlResultTable } from "@/components/AugTable";
 
 /** The sentence shown when a period has nothing to brief on: which period, and why. */
 export function periodUnavailable(block: Pick<BriefingPeriodBlock, "covers" | "unmeasured"> | undefined): string {
@@ -53,26 +53,11 @@ export function PeriodMeasures({ block }: { block: BriefingPeriodBlock }) {
         </div>
       )}
       {block.measured.length > 0 && (
-        <Table>
-          <TableHeader>
-            <TableRow style={{ color: "var(--t3)", textAlign: "left" }}>
-              <TableHead style={{ fontWeight: 500, padding: "2px 8px 2px 0" }}>Metric</TableHead>
-              <TableHead style={{ fontWeight: 500, padding: "2px 8px" }}>{COLUMN[block.period]}</TableHead>
-              <TableHead style={{ fontWeight: 500, padding: "2px 8px" }}>Comparison</TableHead>
-              <TableHead style={{ fontWeight: 500, padding: "2px 0 2px 8px" }}>Change</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {block.measured.map((m) => (
-              <TableRow key={m.name} style={{ borderTop: "1px solid var(--b1)" }}>
-                <TableCell style={{ padding: "4px 8px 4px 0", color: "var(--t1)" }}>{m.name}</TableCell>
-                <TableCell style={{ padding: "4px 8px" }}>{m.current_text ?? ""}</TableCell>
-                <TableCell style={{ padding: "4px 8px", color: "var(--t2)" }}>{m.previous_text ?? ""}</TableCell>
-                <TableCell style={{ padding: "4px 0 4px 8px", color: "var(--t2)" }}>{change(m)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <SqlResultTable name={block.label} totals={false} header={c=>c}
+          columns={["Metric",COLUMN[block.period],"Comparison","Change"]}
+          rows={block.measured.map(m=>[m.name,m.current,m.previous,m.rel])}
+          renderCell={(v,j,i)=> j===1 ? block.measured[i].current_text ?? "" : j===2 ? block.measured[i].previous_text ?? ""
+            : j===3 ? change(block.measured[i]) : String(v)} />
       )}
       {block.unmeasured.length > 0 && (
         <ul style={{ margin: "8px 0 0", paddingLeft: 16, color: "var(--t3)" }}>

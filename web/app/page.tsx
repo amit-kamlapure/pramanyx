@@ -1,6 +1,6 @@
 "use client";
+import { Topbar, Sidebar, NavIcon, VALID_TABS, type NavTab } from "@/components/shell/PlatformNavigation";
 import { CONNECTORS } from "@/lib/connectors.gen";
-import { BrandBar, PramanyxLogo } from "@/components/ui/brand";
 import { ErrorState, Loading, ReadFailed } from "@/components/ui/states";
 import { homeFirstRun } from "@/lib/homeFirstRun";
 import { toast } from "@/components/ui/toast";
@@ -14,14 +14,11 @@ import dynamic from "next/dynamic";
 // Always-eager: on the critical path at first render
 import { ChatPanel, dropChatFromAddress } from "@/components/ChatPanel";
 import { ThreadsRail } from "@/components/ThreadsRail";
-import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { AuthControl } from "@/components/AuthControl";
-import { AppSwitcher } from "@/components/shell/AppSwitcher";
 import { applyTheme, THEME_KEY } from "@/lib/themeSwitch";
 import { cleanLook, getLook, setLook } from "@/lib/look";
+import { useMe } from "@/lib/useMe";
 import { AppearancePanel } from "@/components/settings/AppearancePanel";
-import { useNavCollapsed, useNavCollapsedState } from "@/components/shell/useNavCollapsed";
-import { Tooltip } from "@/components/ui/tooltip";
 import { installAuthFetch } from "@/lib/auth";
 import { getActiveWorkspace, installWorkspaceHeader, setActiveWorkspace, workspaceHolding } from "@/lib/workspace";
 import { runCanvas } from "@/lib/runCanvas";
@@ -38,9 +35,8 @@ import { OpenInQueryProvider, type OpenInQueryRequest } from "@/lib/openInQuery"
 import { getCanvases } from "@/lib/api";
 import { CommandPalette, GlobalCommands } from "@/components/CommandPalette";
 import { Button } from "@/components/ui/button";
-import { Icon, type IconName } from "@/components/ui/icon";
 import { SkeletonRows } from "@/components/ui/motion";
-import { useNavCounts, type NavCounts } from "@/components/shell/useNavCounts";
+import { useNavCounts } from "@/components/shell/useNavCounts";
 import { UpgradeModal } from "@/components/UpgradeModal";
 import { ApprovalModal } from "@/components/ApprovalModal";
 import type { IntelLayer } from "@/components/IntelligenceWorkspace";
@@ -49,13 +45,12 @@ import type { EvalsLayer } from "@/components/EvalsWorkspace";
 import { Workspace as WorkspaceShell, type WorkspaceLayer } from "@/components/Workspace";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { NAVIGATE_EVENT, type NavigateRequest } from "@/lib/navigate";
-import { NAV_SECTION_IDS, SETTINGS_HELP, destinationOf } from "@/lib/navDestinations";
+import { NAV_SECTION_IDS, destinationOf } from "@/lib/navDestinations";
 import { keepTabTitle, pageName, tabTitle } from "@/lib/tabTitle";
 import { usePageSubject } from "@/lib/askSubject";
-import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip, useChromeBackTo } from "@/components/shell/PageChrome";
-import { openAppsList } from "@/lib/dashboards/start";
+import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip } from "@/components/shell/PageChrome";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
-import { AskPanelHost, AskPanelToggle, AskPushedPage } from "@/components/ask/AskPanel";
+import { AskPanelHost, AskPushedPage } from "@/components/ask/AskPanel";
 import { agentOpsLayerOf, type AgentOpsLayer as AgentsLayer } from "@/lib/agentOpsLayers";
 import type { RecordLayer } from "@/components/record/RecordWorkspace";
 
@@ -115,7 +110,8 @@ const SemanticLayerPanel= dynamic(() => import("@/components/SemanticLayerPanel"
 const NowPanel          = dynamic(() => import("@/components/now/NowPanel").then(m => ({ default: m.NowPanel })),                   { ssr: false, loading });
 const RecordWorkspace   = dynamic(() => import("@/components/record/RecordWorkspace").then(m => ({ default: m.RecordWorkspace })), { ssr: false, loading });
 const AgenticOpsWorkspace = dynamic(() => import("@/components/AgenticOpsWorkspace").then(m => ({ default: m.AgenticOpsWorkspace })), { ssr: false, loading });
-import { getApiBase, DEMO_PACK } from "@/lib/config";
+import { getRunsPage } from "@/lib/api";
+import { getApiBase } from "@/lib/config";
 
 // VA-10: the ID-token fetch wrapper must exist before ANY component's first
 // fetch, so it installs at module load — an effect would run after children
@@ -163,78 +159,8 @@ import { searchVisibility } from "@/lib/searchVisibility";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-type NavTab =
-  | "home"              // overview dashboard — stats, health, recents, quick input
-  | "now"               // what needs me this week — slots used, what waits on a person, what was held
-  | "record"            // the Record workspace: Inquiries · Decisions · Missions · Claims · Corrections
-  | "inquiries"         // link → record/inquiries
-  | "decisions"         // link → record/decisions
-  | "missions"          // link → record/missions
-  | "claims"            // link → record/claims
-  | "corrections"       // link → record/corrections
-  | "action-centre"     // link → agentic-ops/action-centre (the authority table)
-  | "developer"         // link → agentic-ops/developer
-  | "spend"             // PX-2 — Operations ▸ Spend (caps, usage, model health, audit feed)
-  | "chat"              // active investigation / chat (hidden from nav)
-  | "canvases"
-  | "canvas-workspace"
-  | "recents"
-  | "fleet"              // agent runs, status, cost (legacy tab id)
-  | "integrations"       // VA-11 — provider catalog: Set up / Connect / revoke
-  | "agents"             // user-defined agents (domain personas, flag agents.user_defined)
-  | "inbox"
-  | "conversations"     // audit R9 — the conversations on this connection, the ones answering now first
-  | "schedules"         // audit R9 — Schedules & alerts: everything that runs by itself, in one list
-  | "briefing"
-  | "intelligence"      // unified multi-layered Intelligence workspace
-  | "intel-hub"         // legacy deep-link → intelligence/hub layer
-  | "intel"             // legacy deep-link → intelligence/domains layer
-  | "graph"             // the Graph page's address: the Ontology's Relationships since 2026-11-26 (A6)
-  | "memory"            // the Memory row (Define) → intelligence/memory layer
-  | "declared-actions"  // the Actions row (Define) → intelligence's declared-actions layer
-  | "evidence"          // the Evidence row (Decide) → intelligence/evidence layer
-  | "ontology"          // legacy deep-link → intelligence/ontology layer
-  | "dashboards"        // deep-link → intelligence/dashboards layer (the process designer hands a new dashboard over)
-  | "operations"        // unified Operations workspace (Monitors / Action Hub / Security)
-  | "workers"
-  | "agentic-ops"       // Agentic Ops — runs · agents · attention · activity · run graphs
-  | "control-room"      // legacy deep-link → agentic-ops (Wave CR's original id)
-  | "evals"             // unified Evals workspace (Suites / Runs) — Wave E
-  | "ai-factory"        // 2026-11-24 — Define ▸ AI Factory: where the organisation's own models are made
-  | "data"              // unified Data workspace (Catalog / Query Builder / Semantic Layer)
-  | "health"
-  | "playbook"
-  | "discover"         // Discover — everything a person may open, by Area (Data's first row; `?id=` opens an Area)
-  | "documents"        // Pages and uploaded files
-  | "spreadsheets"     // Arc SH — the sheets people make, edit, combine and chat with
-  | "catalog"
-  | "builder"           // legacy deep link — resolves to the Query workbench (SE-1)
-  | "query"
-  | "connections"
-  | "metrics"
-  | "monitors"
-  | "actions"
-  | "activity"
-  | "security"
-  | "semantic"
-  | "settings";
-
 type Theme = "dark" | "light";
 
-
-// ── Icon primitives ────────────────────────────────────────────────────────────
-
-// The nav's glyphs come from the ONE icon set (components/ui/icon.tsx). Thirty
-// hand-written paths stood here — one of four such maps in this tree, each having
-// re-drawn the same glyphs slightly differently. `NavIcon` survives as a thin adapter
-// so the ~40 call sites below keep their `name`/`size`/`color` shape.
-function NavIcon({ name, size = 14, color = "currentColor", className }: { name: string; size?: number; color?: string; className?: string }) {
-  return (
-    <span className={className} style={{ color, display: "inline-flex", flexShrink: 0 }}>
-      <Icon name={name as IconName} size={size} />
-    </span>
-  );
-}
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -250,89 +176,6 @@ function freshnessLabel(ts: string | null): string | null {
   const diffD = diffMs / 86_400_000;
   if (diffD < 7) return `${Math.round(diffD)}d ago`;
   return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
-}
-
-/** ⌘K's place: the middle of the top bar, the page's dark ground inside a hairline (2026-12-04, the user: "put the search
- *  bar in the center"). Held on the element itself as well as in globals.css, so it is where it belongs wherever the
- *  stylesheet is read from. */
-const COMMAND_CENTRED: React.CSSProperties = {
-  position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: "min(560px, 38vw)", height: 32,
-  padding: "0 12px", gap: 8, background: "var(--bg-0)", boxShadow: "inset 0 0 0 1px var(--gray-6)", borderRadius: "var(--r3)",
-  fontSize: 13,
-};
-
-function Topbar({
-  onSearchOpen,
-  connections,
-  selectedConn,
-  workspaces,
-  selectedWorkspace,
-  onWorkspaceChange,
-  onCreateWorkspace,
-  onUpdateWorkspace,
-  onDeleteWorkspace,
-  theme,
-}: {
-  onSearchOpen: () => void;
-  connections: Connection[];
-  selectedConn: string;
-  workspaces: Workspace[];
-  selectedWorkspace: string;
-  onWorkspaceChange: (id: string) => void;
-  onCreateWorkspace: (name: string) => Promise<Workspace>;
-  onUpdateWorkspace: (id: string, connectionIds: string[], settings?: Record<string, unknown>) => Promise<void>;
-  onDeleteWorkspace: (id: string) => Promise<void>;
-  /** The active theme and the setter Settings uses — a click here persists exactly as a click there. */
-  theme: Theme;
-}) {
-  // The rail's toggle, left of the wordmark (the user, 2026-11-10: "Place the collapse icon right at the top, left of
-  // Pramanyx logo/text.. this will reduce the overall length of the rail"). It owns ⌘\ too.
-  const [navCollapsed, toggleNav] = useNavCollapsed();
-  const chatAllowed = useExperience().allows("conversations");
-  return (
-    <div className="aug-topbar">
-      <Tooltip content={`${navCollapsed ? "Expand" : "Collapse"} navigation · ⌘\\`} side="bottom" sideOffset={6} delayDuration={400}>
-        <Button variant="ghost" size="icon-xs" className="aug-nav-toggle" data-testid="nav-toggle"
-          aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!navCollapsed}
-          onClick={toggleNav}>
-          <NavIcon name="panel" size={15} />
-        </Button>
-      </Tooltip>
-      {/* The wordmark, then the scope it applies to — the workspace switcher sits beside
-          the name because everything below the topbar is read through it. */}
-      <span className="aug-wordmark" style={{ display: "inline-flex", alignItems: "center", gap: 7, fontFamily: "inherit", textTransform: "none", letterSpacing: 0, fontWeight: 700 }}>
-        <PramanyxLogo height={18} />
-      </span>
-      <WorkspaceSwitcher
-        workspaces={workspaces}
-        selectedWorkspace={selectedWorkspace}
-        onWorkspaceChange={onWorkspaceChange}
-        onCreateWorkspace={onCreateWorkspace}
-        onUpdateWorkspace={onUpdateWorkspace}
-        onDeleteWorkspace={onDeleteWorkspace}
-      />
-
-      {/* ⌘K — search, ask, or run a command — in the middle of the bar (2026-12-04). The agent-runs strip that stood here
-          is gone at the user's word ("remove this entirely"): agent runs are the rail's Agent runs page, and the status
-          strip says what is in flight. */}
-      <button onClick={onSearchOpen} className="aug-command" aria-label="Search, ask, or run a command" style={COMMAND_CENTRED}>
-        <Icon name="search" size={15} />
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          Search, ask, or run a command
-        </span>
-        <kbd>⌘K</kbd>
-      </button>
-
-      {/* Right: Ask, the way to the coworker, and the user menu */}
-      <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-        {/* Ask, on every page (Stage 1 of the plan, 2026-11-19): the one icon that shows or hides the panel */}
-        {chatAllowed && <AskPanelToggle connectionId={selectedConn} />}
-        {/* The nine dots — the way to the coworker. Drawn only while one is running. */}
-        {chatAllowed && <AppSwitcher connectionId={selectedConn || undefined} theme={theme} />}
-        <AuthControl />
-      </div>
-    </div>
-  );
 }
 
 // ── Sidebar ────────────────────────────────────────────────────────────────────
@@ -354,165 +197,66 @@ const DATA_LAYERS: WorkspaceLayer<DataLayer>[] = [
   { id: "semantic", icon: "layers",  label: "Semantic Layer", blurb: "Metrics, entities & glossary" },
 ];
 
-function Sidebar({
-  tab,
-  onNavigate,
-  selectedConn,
-  counts,
-}: {
-  tab: NavTab;
-  onNavigate: (t: NavTab) => void;
-  selectedConn: string;
-  /** Badge counts from read-only sources — see components/shell/useNavCounts.ts. */
-  counts?: NavCounts;
-}) {
-  const backToStart = useChromeBackTo();
-  // A badge is amber when what it counts waits on a human, neutral when it is only a count. ONE amber count (audit R9,
-  // 2026-12-09; the owner: one list, one count): the Inbox's — the one "Needs you" list's not-opened rows, which hold the
-  // open monitor alerts and what Now listed. The Monitors and Now badges, each a count of its own, are gone into it.
-  const badgeFor = (id: string): { value: number; waiting: boolean; noun: string } | null => {
-    if (id === "conversations" && counts?.runningRuns) return { value: counts.runningRuns, waiting: false, noun: "running" };
-    if (id === "inbox" && counts?.needsYou) return { value: counts.needsYou, waiting: true, noun: "not opened" };
-    return null;
-  };
-  // Collapsed (the toggle at the head, or ⌘\), the rail is a column of icons: every row keeps its
-  // aria-label, and a hover names it — after 600ms for the first label, then its neighbours at once.
-  const collapsed = useNavCollapsedState();
-  const {profile, allows} = useExperience();
-  const navRow = (key: string, row: {
-    /** Empty for a section row: it sits under its destination's icon, indented to the labels. */
-    icon: string; label: string; name: string; tip: string;
-    active?: boolean; expanded?: boolean; onClick: () => void; trailing?: React.ReactNode;
-    // An icon with no label has nothing to read, so its tooltip is not optional the way a
-    // labelled row's is — that one only needs one once the rail is collapsed.
-    alwaysTip?: boolean;
-    className?: string;
-    /** The page's own address. A row with one is a link: a plain click goes there in place, as it always did, and
-     *  a ⌘/Ctrl-click, a middle click or "Open in new tab" opens the page beside this one. */
-    href?: string;
-  }) => {
-    const className = `aug-nav-item${row.active ? " active" : ""}${row.className ? ` ${row.className}` : ""}`;
-    const body = (
-      <>
-        {row.active && <BrandBar />}
-        {/* A section's glyph is drawn only on the collapsed rail; open, it is its words under its destination's icon. */}
-        {row.icon && (collapsed || !row.className?.includes("aug-nav-sub")) && <NavIcon name={row.icon} size={14.7} className="aug-nav-glyph" />}
-        <span className="aug-nav-label">{row.label}</span>
-        {row.trailing}
-      </>
-    );
-    return (
-      <Tooltip key={key} content={row.tip} side="right" sideOffset={10} delayDuration={600}
-        disabled={!collapsed && !row.alwaysTip}>
-        {row.href ? (
-          <a href={row.href} className={className} aria-label={row.name} aria-current={row.active ? "page" : undefined}
-            onClick={e => {
-              // a modified or middle click is the browser's: a new tab or window at the page's address
-              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              row.onClick();
-            }}>
-            {body}
-          </a>
-        ) : (
-          <button
-            className={className}
-            onClick={row.onClick}
-            // WP-11 a11y (§1.7-7): the visible <span> label wasn't computing an accessible name,
-            // so every nav button read as anonymous. An explicit aria-label guarantees the name
-            // (and now the badge's count); aria-current marks the active destination.
-            aria-label={row.name}
-            aria-current={row.active ? "page" : undefined}
-            aria-expanded={row.expanded}
-          >
-            {body}
-          </button>
-        )}
-      </Tooltip>
-    );
-  };
-  const badgeTrail = (badge: { value: number; waiting: boolean } | null) => badge && (
-    <span className={`aug-nav-badge${badge.waiting ? " aug-nav-badge-waiting" : ""}`}>{formatCount(badge.value)}</span>
-  );
-  const renderItem = (item: { id: string; icon: string; label: string; blurb?: string; help: string }, className?: string) => {
-    const badge = badgeFor(item.id);
-    const said = badge ? `${item.label} · ${formatCount(badge.value)} ${badge.noun}` : item.label;
-    return navRow(item.id, {
-      icon: item.icon,
-      label: item.label,
-      name: badge ? `${item.label}, ${badge.value} ${badge.noun}` : item.label,
-      // Every row says what its page is (audit R9): its "?" line from the GLOSSARY, on hover, open as well as collapsed —
-      // after what its Briefing tab said on hover, where it was one.
-      tip: [said, item.blurb, item.help].filter(Boolean).join(" — "),
-      alwaysTip: true,
-      active: primarySection(tab) === item.id,
-      // the row of the section a reader is inside takes them to its start: an open dashboard back to the dashboards home;
-      // Apps chosen from another page opens its list, never the app open last (audit 2026-12-08, A15)
-      onClick: () => {
-        if (tab === item.id && backToStart) { backToStart(); return; }
-        if (item.id === "dashboards" && tab !== item.id && selectedConn) openAppsList(selectedConn);
-        onNavigate(item.id as NavTab);
-      },
-      trailing: <>{badgeTrail(badge)}<span className="aug-nav-help" role="img" aria-label={`What is ${item.label}? ${item.help}`}
-        data-testid={`nav-help-${item.id}`}><Icon name="help" size={12} /></span></>,
-      className,
-      // the same address a shared link to this section carries (`?tab=`, resolved by `resolveDeepLinkTab`)
-      href: VALID_TABS.has(item.id as NavTab)
-        ? `?tab=${encodeURIComponent(item.id)}${selectedConn ? `&conn=${encodeURIComponent(selectedConn)}` : ""}` : undefined,
-    });
-  };
-
-  // Every destination open, its sections listed under its name as a small label, each with its own icon — nothing folded
-  // (the user, 2026-11-10: "I dont like the folded sections.. lets have an open one but under labelled sections"). The
-  // first destination, Home, is the rail's head and carries no label. Collapsed, the rail is every section's icon, the
-  // destinations ruled off from one another; a hover names each.
-  const renderDestination = (group: typeof profile.sections[number], index:number) => {
-    const sections = group.items.flatMap(id => catalog.filter(t => t.id === id && allows(id)));
-    if (!sections.length) return null;
-    const dest = destinationOf(sections[0].id);
-    return <div key={index} className="aug-nav-section" role="group" aria-label={group.label || "Navigation"} data-destination={dest?.id}>
-      {group.label && <div className="aug-nav-group" aria-hidden>{group.label}</div>}
-      {sections.map(s => renderItem(s))}
-    </div>;
-  };
-
-  // Seven labelled groups, then Settings pinned to the bottom. The active section is the only coloured thing in the
-  // rail: a 2px accent bar on --bg-sel.
-  return (
-    <nav className="aug-sidebar">
-      <div className="aug-nav-dests" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        {profile.sections.map(renderDestination)}
-      </div>
-      <div className="aug-nav-foot">
-        <div className="aug-nav-foot-row">
-          {renderItem({ id: "settings", icon: "settings", label: "Settings", help: SETTINGS_HELP })}
-          {/* Demo posture is stated, not implied. The hosted demo names a real company, so
-              a visitor must be able to see at a glance that the operational figures are
-              synthetic — and "Local" was simply wrong there: the backend is a recording. */}
-          <div className="aug-fs-xs aug-mono aug-nav-meta" style={{ color: "var(--t3)", padding: "0 14px 0 0", whiteSpace: "nowrap" }}>
-            {DEMO_PACK ? "Demo" : null}
-          </div>
-        </div>
-        {DEMO_PACK && (
-          <div
-            title="These are completed analyses served from a frozen recording. The operational figures are synthetic and are not the financial results of any real company."
-            className="aug-fs-xs aug-nav-meta"
-            style={{ lineHeight: 1.45, color: "var(--t3)", padding: "4px 14px 0" }}
-          >
-            Synthetic data · illustrative only
-          </div>
-        )}
-      </div>
-    </nav>
-  );
-}
-
-
 // ── Home screen ────────────────────────────────────────────────────────────────
 
 type RecentInv = { id: string; kind?: string; question: string; started_at: string; status: string; headline: string | null; connection_id?: string; canvas_id?: string | null };
 
+import { openInApp } from "@/lib/addressOnce";
+const InboxReturns = dynamic(() => import("@/components/now/NowPanel").then(m => m.InboxReturns), {ssr:false});
+const DeliveryReview = dynamic(() => import("@/components/now/NowPanel").then(m => m.DeliveryReview), {ssr:false});
+const Feedback = dynamic(() => import("@/components/MemoryPanel").then(m => m.YoursSection), {ssr:false});
+const TrustedQueries = dynamic(() => import("@/components/MemoryPanel").then(m => m.MemoryPanel), {ssr:false});
+
+function ExpandTask({title,children}: {title:string;children:React.ReactNode}) {
+  const [expanded,expand] = useState(false);
+  return <details onToggle={e => expand(e.currentTarget.open)} className="aug-fs-chrome"
+      style={{padding:"8px 14px",overflow:"auto",maxHeight:"65vh",flexShrink:0}}>
+    <summary style={{cursor:"pointer",color:"var(--t2)"}}>{title}</summary>
+    {expanded && children}
+  </details>;
+}
+
+function AnswerLookup({workspaceId, onOpen}: {
+  workspaceId:string; onOpen:(id:string, kind:"chat"|"investigation", conn?:string, canvas?:string|null)=>void;
+}) {
+  const access = searchVisibility(useExperience());
+  const [query, change] = useState("");
+  const [found, show] = useState<{term:string; rows:RecentInv[]; failed?:boolean}>();
+  const term = query.trim();
+  useEffect(() => {
+    if (!term) return;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await getRunsPage(20,{q:term,workspaceId},request.signal);
+        if (!request.signal.aborted) show({term,rows});
+      } catch {
+        if (!request.signal.aborted) show({term,rows:[],failed:true});
+      }
+    },250);
+    return () => { clearTimeout(timer); request.abort(); };
+  },[term,workspaceId]);
+  const rows = found?.term === term ? found.rows.filter(r =>
+    (!r.canvas_id || access.can("canvases")) && !access.blocked(r.question)) : [];
+  return <div style={{flex:"1 1 260px"}}>
+    <Input type="search" aria-label="Search past answers" placeholder="Search past answers and runs…"
+      value={query} onChange={e => change(e.target.value)}/>
+    {term && <div aria-label="Matching answers" role="region" style={{maxHeight:280,overflow:"auto"}}>
+      {found?.term !== term ? "Searching…" : found.failed ? "Couldn’t search this workspace." : !rows.length
+        ? "No matching answers in this workspace." : rows.map(r =>
+          <button type="button" key={r.id} className="aug-nav-item"
+            style={{width:"100%",display:"flex",textAlign:"left",gap:12,padding:"8px 4px",height:"auto"}}
+            onClick={() => onOpen(r.id,r.kind === "chat" ? "chat" : "investigation",r.connection_id,r.canvas_id)}>
+            <span style={{flex:1,minWidth:0,whiteSpace:"normal"}}>{r.question}</span>
+            <small style={{color:"var(--t2)"}}>{r.status} · {new Date(r.started_at).toLocaleDateString()}</small>
+          </button>)}
+    </div>}
+  </div>;
+}
+
 function HomeScreen({
+  weekly,
+  briefConnection,
   selectedConn,
   workspaceId,
   ready,
@@ -522,6 +266,8 @@ function HomeScreen({
   onTryDemo,
   demoLoading,
 }: {
+  weekly?: React.ReactNode;
+  briefConnection?: Connection;
   selectedConn: string;
   workspaceId: string;
   /** The workspace is known (its list has answered). Read before it, Home's list was read twice — and on a page opened
@@ -579,10 +325,22 @@ function HomeScreen({
           {profile.perspective.trim() && profile.perspective.trim() !== profile.name.trim() &&
             <span className="aug-fs-chrome" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>{profile.perspective}</span>}
         </div>
+        {allows("intelligence") && (briefConnection || briefing) &&
+          <ProfileBriefing key={briefConnection?.id} connectionId={briefConnection?.id ?? ""}
+            schema={briefConnection?.schema_name ?? undefined} onDraft={onSearch} />}
         {(profile.onboarding || !readRuns || result?.runs) && (
           <Welcome firstRun={homeFirstRun(result?.runs ?? null)} onAddConnection={onAddConnection} onTryDemo={onTryDemo}
             demoLoading={demoLoading} onAsk={() => onSearch()} />
         )}
+        <div style={{display:"flex",flexWrap:"wrap",gap:10}}>
+          {chat && workspaceId && <AnswerLookup key={scope + workspaceId} workspaceId={workspaceId} onOpen={onOpenInvestigation}/>}
+          {allows("conversations") && <>
+            <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=conversations")}>Find a conversation</Button>
+            <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=recents")}>Browse all runs</Button>
+          </>}
+          {allows("memory") && <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=memory")}>Review what Coworker learned</Button>}
+        </div>
+        {weekly && <ExpandTask title="What changed this week?">{weekly}</ExpandTask>}
         {/* Needs you is independent of run history, including on an empty install or a failed read. */}
         <div style={{ display: "flex", gap: "20px 28px", flexWrap: "wrap", alignItems: "flex-start", paddingTop: 4 }}>
           {[...new Set([...profile.widgets, "needs"])].map(widget => {
@@ -600,7 +358,6 @@ function HomeScreen({
             );
             if (widget === "briefing" && briefing) return (
               <div key={widget} style={{ flex: "1 1 100%", minWidth: 0, display: "grid", gap: 16 }}>
-                <ProfileBriefing connectionId={selectedConn} onDraft={onSearch} />
                 {(runs.length > 0 || (!chat && selectedConn && allows("record"))) && (
                   <HomeDesk key={selectedConn} connectionId={selectedConn} analyses={runs}
                     onOpenAnalysis={openAnswer} onDraft={onSearch} />
@@ -628,11 +385,15 @@ const RecentsScreen = dynamic(() => import("@/components/runs/AgentRuns").then(m
 
 // ── Settings screen ────────────────────────────────────────────────────────────
 
-function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setSub }: {
+function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setSub, processing, personal }: {
+  personal?: React.ReactNode;
+  processing?: React.ReactNode;
   theme: Theme; setTheme: (t: Theme) => void; workspaceId?: string; workspaceName?: string;
   /** The open section — the shell's, so a link (`?tab=integrations`, `?layer=system`) can name one. */
   sub: SettingsSection; setSub: (s: SettingsSection) => void;
 }) {
+  const me = useMe();
+  const deploymentAdmin = me?.org_id === "default" && me.permissions.includes("admin.manage_org");
   const SUBS: Array<{ id: SettingsSection; label: string }> = [
     { id: "organization", label: "Organization" },
     { id: "profiles", label: "Profiles" },
@@ -640,6 +401,7 @@ function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setS
     { id: "appearance",   label: "Appearance" },
     { id: "models",       label: "Models" },
     { id: "system",       label: "System" },
+    ...(deploymentAdmin ? [{ id: "processing" as const, label: "Background processing" }] : []),
     // The accounts and apps the platform reaches out through — a setting of the install, not a place to work.
     { id: "integrations", label: "Integrations" },
   ];
@@ -664,7 +426,7 @@ function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setS
 
         {sub === "profiles" && <ProfilesPanel />}
 
-        {sub === "appearance" && <AppearancePanel theme={theme} setTheme={setTheme} />}
+        {sub === "appearance" && <><AppearancePanel theme={theme} setTheme={setTheme} />{personal}</>}
 
         {sub === "models" && <InferencePanel />}
 
@@ -672,6 +434,7 @@ function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setS
         {sub === "access" && <><InviteColleague /><RolesPanel /></>}
 
         {sub === "system" && <SystemPanel />}
+        {sub === "processing" && (deploymentAdmin ? processing : <p role="alert">Deployment administrator access required.</p>)}
 
         {sub === "integrations" && <IntegrationsPanel />}
 
@@ -927,18 +690,6 @@ const LAST_WS_KEY = "pramanyx_last_workspace";
  *  state-based shell into route files. Uses the History API directly rather
  *  than next/navigation: the shell is one client page, and a query-param sync
  *  has no server-render surface to disagree with. */
-const VALID_TABS = new Set<NavTab>([
-  "now", "record", "inquiries", "decisions", "missions", "claims", "corrections", "action-centre", "developer",
-  "home", "spend", "chat", "canvases", "canvas-workspace", "recents", "fleet", "agents",
-  "inbox", "conversations", "schedules", "briefing", "intelligence", "intel-hub", "intel",
-  "graph", "memory", "declared-actions", "evidence",
-  "ontology", "dashboards", "operations", "workers", "agentic-ops", "control-room", "evals", "ai-factory", "data",
-  "health", "playbook", "discover", "documents", "spreadsheets", "catalog", "builder", "query", "connections", "metrics",
-  // AO-4 — `integrations` is an Operations layer alias like `monitors`; it was missing
-  // here, so `?tab=integrations` (the link every Slack door hands out) opened Home.
-  "monitors", "actions", "integrations", "activity", "security", "semantic", "settings",
-]);
-
 /** The Data rail ids that are really LAYERS of the Data workspace.
  *
  *  Module scope on purpose: both `navigate()` and the URL boundary need it. Before
@@ -981,10 +732,10 @@ const OPS_LAYER_FOR_TAB: Partial<Record<NavTab, OpsLayer>> = {
 };
 /** The Settings sections. Integrations joined them on 2026-11-10 (the seven destinations); `?tab=integrations`, the
  *  link every Slack door hands out, opens it there. */
-type SettingsSection = "profiles" | "organization" | "access" | "appearance" | "models" | "system" | "integrations";
-const SETTINGS_SECTIONS = new Set<SettingsSection>(["profiles", "organization", "access", "appearance", "models", "system", "integrations"]);
+type SettingsSection = "profiles" | "organization" | "access" | "appearance" | "models" | "system" | "processing" | "integrations";
+const SETTINGS_SECTIONS = new Set<SettingsSection>(["profiles", "organization", "access", "appearance", "models", "system", "processing", "integrations"]);
 const SETTINGS_WORD: Record<SettingsSection, string> = {
-  profiles: "Profiles", organization: "Organization", access: "Access", appearance: "Appearance", models: "Models", system: "System", integrations: "Integrations",
+  profiles: "Profiles", organization: "Organization", access: "Access", appearance: "Appearance", models: "Models", system: "System", processing: "Background processing", integrations: "Integrations",
 };
 const INTEL_LAYER_FOR_TAB: Partial<Record<NavTab, IntelLayer>> = {
   briefing:    "briefing",
@@ -1042,6 +793,7 @@ function resolveDeepLinkTab(t: NavTab): ResolvedTab {
   const data = DATA_LAYER_FOR_TAB[t];
   if (data) return { ...none, tab: "data", dataLayer: data };
   if (t === "activity") return { ...none, tab: "operations", opsLayer: "security", secLens: "activity" };
+  if (t === "workers") return { ...none, tab: "schedules" };
   if (t === "integrations") return { ...none, tab: "settings", settingsSection: "integrations" };
   const ops = OPS_LAYER_FOR_TAB[t];
   if (ops) return { ...none, tab: "operations", opsLayer: ops };
@@ -1166,6 +918,7 @@ export default function Home() {
   const [evalsLayer, setEvalsLayer] = useState<EvalsLayer>("context");
   // The Settings section, held here like a workspace's layer so a link (`?tab=integrations`) can open one and the
   // URL says which is open.
+  const [showChecks, setShowChecks] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("organization");
   const [agentsLayer, setAgentsLayer] = useState<AgentsLayer>("fleet");
   const [recordLayer, setRecordLayer] = useState<RecordLayer>("inquiries");
@@ -1179,6 +932,7 @@ export default function Home() {
    *  that one — `?layer=activity` is the Overview), null otherwise. Setters are stable, so
    *  mount/popstate closures may hold the first instance safely. */
   const applyLayerFor = (target: NavTab, l: string): string | null => {
+    if (target === "schedules") { setShowChecks(l === "checks"); return l === "checks" ? l : null; }
     if (target === "intelligence" && VALID_LAYERS.has(l as IntelLayer)) { setIntelLayer(l as IntelLayer); return l; }
     if (target === "operations" && OPS_LAYERS.has(l as OpsLayer)) { setOpsLayer(l as OpsLayer); return l; }
     if (target === "evals" && EVALS_LAYERS.has(l as EvalsLayer)) { setEvalsLayer(l as EvalsLayer); return l; }
@@ -1198,7 +952,7 @@ export default function Home() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const t = tabFromUrl();
-    const rawLayer = layerFromUrl();
+    const rawLayer = t === "workers" ? "checks" : layerFromUrl();
     const table = params.get("table");
     const canvasId = params.get("canvas");
     // A Data rail id in the URL is a LAYER alias, not a tab that renders — resolve it
@@ -1238,6 +992,7 @@ export default function Home() {
     if (t || rawLayer) pendingDeepLink.current = { tab: resolved?.tab ?? t, layer: layerApplied };
     if (resolved?.tab === "canvas-workspace" && canvasId) {
       setRequestedCanvas(canvasId);
+      setInitialCanvasInvId(params.get("run"));
       setInitialCanvasChatId(params.get("chat"));
     }
   }, []);
@@ -1275,7 +1030,8 @@ export default function Home() {
       if (r.secLens) setSecLens(r.secLens);
       if (r.settingsSection) setSettingsSection(r.settingsSection);
       // a layer named by the event lands as a link's `?layer=` does on a cold load (Discover's links, `lib/addressOnce.ts`)
-      if (detail.params?.layer) applyLayerFor(r.tab, detail.params.layer);
+      if (r.tab === "schedules") setShowChecks(detail.tab === "workers" || detail.params?.layer === "checks");
+      else if (detail.params?.layer) applyLayerFor(r.tab, detail.params.layer);
       setOpenId(detail.params?.id ?? null);
       // a canvas named by the event opens as `?canvas=` does on a cold load: found in the workspace's roster, or said not here
       const wanted = r.tab === "canvas-workspace" ? detail.params?.canvas : null;
@@ -1321,6 +1077,7 @@ export default function Home() {
         : pending.tab === "evals" ? evalsLayer
         : pending.tab === "agentic-ops" ? agentsLayer
         : pending.tab === "record" ? recordLayer
+        : pending.tab === "schedules" && showChecks ? "checks"
         : pending.tab === "settings" ? settingsSection
         : null;
       if ((pending.tab && tab !== pending.tab)
@@ -1345,13 +1102,16 @@ export default function Home() {
       : tab === "evals" ? evalsLayer
       : tab === "agentic-ops" ? agentsLayer
       : tab === "record" ? recordLayer
+      : tab === "schedules" && showChecks ? "checks"
       : tab === "settings" ? settingsSection
       : null;
     // Only the workspace is addressed by a canvas; elsewhere the id is noise that would
     // survive into screens it means nothing on.
     const wantCanvas = tab === "canvas-workspace" ? (requestedCanvas ?? activeCanvas?.id ?? null) : null;
     // Keep a reader, Discover area or selected library entry addressable across reloads and Back.
-    const wantId = tab === "record" || tab === "discover" || tab === "documents" ? openId : null;
+    const wantId = tab === "record" || tab === "discover" || tab === "documents" ||
+      tab === "schedules" || (tab === "agentic-ops" && agentsLayer === "workflows") ||
+      (tab === "settings" && settingsSection === "processing") ? openId : null;
     if (urlTab === writeTab && (urlConn ?? "") === rawSelectedConn
         && (urlLayer ?? null) === wantLayer && (urlCanvas ?? null) === wantCanvas
         && (urlId ?? null) === wantId) {
@@ -1361,6 +1121,7 @@ export default function Home() {
     params.set("tab", writeTab);
     if (tab !== "chat" && tab !== "canvas-workspace") params.delete("chat");
     params.delete("settings");   // the old way to name a Settings section; `layer` says it now
+    if (tab !== "schedules" && ["pipelines","catalog"].includes(params.get("from") || "")) params.delete("from");
     if (wantId) params.set("id", wantId); else params.delete("id");
     if (rawSelectedConn) params.set("conn", rawSelectedConn); else params.delete("conn");
     if (wantLayer) params.set("layer", wantLayer); else params.delete("layer");
@@ -1374,7 +1135,7 @@ export default function Home() {
     } else {
       window.history.pushState(null, "", next);
     }
-  }, [tab, rawSelectedConn, intelLayer, opsLayer, evalsLayer, agentsLayer, recordLayer, settingsSection, dataLayer, activeCanvas, requestedCanvas, openId]);
+  }, [tab, rawSelectedConn, intelLayer, opsLayer, evalsLayer, agentsLayer, recordLayer, settingsSection, dataLayer, activeCanvas, requestedCanvas, openId, showChecks]);
   // The tab names what is open, and nothing else (`lib/tabTitle.ts`): the one thing the page shows, the open canvas, or
   // the page — its layer where the rail names the layer (Health, Monitors…), else the page itself.
   const onPage = usePageSubject();
@@ -1403,11 +1164,13 @@ export default function Home() {
         if (r.secLens) setSecLens(r.secLens);
         if (r.settingsSection) setSettingsSection(r.settingsSection);
         const l = layerFromUrl();
-        if (l) applyLayerFor(r.tab, l);
+        if (r.tab === "schedules") setShowChecks(t === "workers" || l === "checks");
+        else if (l) applyLayerFor(r.tab, l);
         const address = new URLSearchParams(window.location.search);
         setOpenId(address.get("id"));
-        if (r.tab === "documents") {
-          // Page ids belong to a connection. Only restore a library the current workspace can still open.
+        if (r.tab === "documents" || r.tab === "schedules" || (r.tab === "agentic-ops" && l === "workflows")
+            || (r.tab === "settings" && l === "processing")) {
+          // Page and check ids belong to a connection. Only restore a library the current workspace can still open.
           const conn = address.get("conn");
           const ws = navWorkspaces.current;
           if (conn && workspaceHolding(ws.list, conn, ws.current) === ws.current) setSelectedConn(conn);
@@ -1420,7 +1183,7 @@ export default function Home() {
           if (home && home !== ws.current) ws.switchTo(home);
           if (conn) setSelectedConn(conn);
           setActiveCanvas(null);
-          setInitialCanvasInvId(null);
+          setInitialCanvasInvId(address.get("run"));
           setInitialCanvasChatId(address.get("chat"));
           setRequestedCanvas(address.get("canvas"));
           setTab(r.tab);
@@ -1896,6 +1659,7 @@ export default function Home() {
     setShowHistory(false);
     setOpenId(null);
 
+    if (t === "workers" || t === "schedules") { setShowChecks(t === "workers"); setTab("schedules"); return; }
     // The "Briefing" rail item opens the unified Intelligence workspace at its
     // default Briefing lens.
     if (t === "intelligence") {
@@ -2089,6 +1853,25 @@ export default function Home() {
   // Where the rail says the reader is — one value for the rail, the breadcrumb and the title (2026-11-10, ROADMAP §6 item 64).
   const railTab = (tab === "operations" ? opsLayer : tab === "data" ? RAIL_TAB_FOR_DATA_LAYER[dataLayer]
     : tab === "intelligence" ? (RAIL_TAB_FOR_INTEL_LAYER[intelLayer] ?? intelLayer) : tab) as NavTab;
+  const weekDoors: import("@/components/now/NowPanel").NowDoors = {
+                    onOpenDecision: id => openRecord("decisions", id),
+                    onOpenInquiry: id => openRecord("inquiries", id),
+                    onOpenDepartures: openDepartures,
+                    onOpenAttention: () => { setAgentsLayer("attention"); setTab("agentic-ops"); },
+                    onOpenAgentOps: () => setTab("agentic-ops"),
+                    onOpenBriefing: connId => {
+                      if (connId) setSelectedConn(connId);
+                      handleNavigate("intelligence");
+                    },
+                    onOpenCorrections: () => handleNavigate("corrections"),
+                    onOpenMissions: () => handleNavigate("missions"),
+                    onOpenRecord: openRecord,
+                    onOpenHome: () => handleNavigate("home"),
+                  };
+  const jobPanel = (view: "checks" | "workflows" | "processing") => (
+    <WorkersPanel key={experience.scope} view={view} connections={wsConnections} connectionId={selectedConn}
+      jobId={openId ?? ""} onJobChange={setOpenId} onChange={id => { setOpenId(null); setSelectedConn(id); }} />
+  );
   const permitted = experience.allows(railTab);
   useProfileVisit(experience,railTab);
   useEffect(()=>{
@@ -2156,7 +1939,6 @@ export default function Home() {
       <Topbar
         theme={theme}
         onSearchOpen={() => setShowSearch(true)}
-        connections={wsConnections}
         selectedConn={selectedConn}
         workspaces={workspaces}
         selectedWorkspace={selectedWorkspace}
@@ -2212,6 +1994,9 @@ export default function Home() {
             {/* ── ASK (hero screen) ── */}
             {tab === "home" && (
               <HomeScreen key={selectedWorkspace}
+                briefConnection={contextReady && chosenConn?.briefings_enabled !== false ? chosenConn : undefined}
+                weekly={experience.allows("now") && <NowPanel compact connections={wsConnections} contextReady={contextReady}
+                  workspaceId={selectedWorkspace || undefined} doors={weekDoors} />}
                 selectedConn={selectedConn}
                 workspaceId={selectedWorkspace}
                 ready={wsLoaded}
@@ -2232,21 +2017,7 @@ export default function Home() {
                   workspaceId={selectedWorkspace || undefined}
                   connections={wsConnections}
                   contextReady={contextReady}
-                  doors={{
-                    onOpenDecision: id => openRecord("decisions", id),
-                    onOpenInquiry: id => openRecord("inquiries", id),
-                    onOpenDepartures: openDepartures,
-                    onOpenAttention: () => { setAgentsLayer("attention"); setTab("agentic-ops"); },
-                    onOpenAgentOps: () => setTab("agentic-ops"),
-                    onOpenBriefing: connId => {
-                      if (connId) setSelectedConn(connId);
-                      handleNavigate("intelligence");
-                    },
-                    onOpenCorrections: () => handleNavigate("corrections"),
-                    onOpenMissions: () => handleNavigate("missions"),
-                    onOpenRecord: openRecord,
-                    onOpenHome: () => handleNavigate("home"),
-                  }}
+                  doors={weekDoors}
                 />
               </ErrorBoundary>
             )}
@@ -2490,12 +2261,6 @@ export default function Home() {
               </ErrorBoundary>
             )}
 
-            {tab === "workers" && (
-              <ErrorBoundary label="Workers could not be opened.">
-                <WorkersPanel key={selectedWorkspace} connections={wsConnections} connectionId={selectedConn} onChange={setSelectedConn} />
-              </ErrorBoundary>
-            )}
-
             {/* ── Agent Ops ── */}
             {tab === "agentic-ops" && (
               <ErrorBoundary label="The Agents workspace hit an error.">
@@ -2507,7 +2272,8 @@ export default function Home() {
                   // by connection (Automations) no longer need a trip to the rail.
                   onSelectConnection={id => setSelectedConn(id)}
                   layer={agentsLayer}
-                  onLayerChange={setAgentsLayer}
+                  workflowStudio={agentsLayer === "workflows" ? jobPanel("workflows") : null}
+                  onLayerChange={layer => { setOpenId(null); setAgentsLayer(layer); }}
                   workspaceId={activeWs && !activeWs.is_default ? activeWs.id : undefined}
                   workspaceName={activeWs && !activeWs.is_default ? activeWs.name : undefined}
                   onOpenInvestigation={invId => {
@@ -2567,6 +2333,7 @@ export default function Home() {
             {/* ── INBOX: NEEDS YOU ── */}
             {tab === "inbox" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
+                {experience.allows("now") && <div style={{maxHeight:"35%",overflow:"auto"}}><InboxReturns key={experience.scope} /></div>}
                 <NeedsYouPage key={selectedWorkspace} selectedConn={selectedConn} connections={wsConnections} onOpenRun={invId => { setSelectedHistoryInvId(invId); setTab("chat"); }} workspaceId={selectedWorkspace}
                   initialLane={typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("lane") ?? undefined : undefined} />
               </div>
@@ -2575,7 +2342,13 @@ export default function Home() {
             {/* ── SCHEDULES & ALERTS (audit R9) ── */}
             {tab === "schedules" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "auto", background: "var(--bg-0)" }}>
-                <SchedulesPage workspaceId={selectedWorkspace || undefined} />
+                <div className="aug-screen">
+                  {showChecks && <Button variant="ghost" size="xs" onClick={() => {setOpenId(null); setShowChecks(false);}}>← All schedules</Button>}
+                  {!showChecks && experience.allows("now") && <ExpandTask title="Review held deliveries and weekly limits">
+                    <DeliveryReview key={experience.scope} doors={weekDoors} />
+                  </ExpandTask>}
+                  {showChecks ? jobPanel("checks") : <SchedulesPage workspaceId={selectedWorkspace || undefined} selectedId={openId} />}
+                </div>
               </div>
             )}
 
@@ -2640,7 +2413,12 @@ export default function Home() {
                 renderIcon={(name, size, color) => <NavIcon name={name} size={size} color={color} />}
                 renderLayer={id => {
                   if (id === "query") return (
+                    <>
+                    {experience.allows("memory") && <ExpandTask title="Review and approve trusted queries">
+                      <TrustedQueries key={experience.scope} connId={selectedConn} queriesOnly />
+                    </ExpandTask>}
                     <QueryWorkbench initialConnId={selectedConn} onConnectionChange={setSelectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
+                    </>
                   );
                   if (id === "semantic") return (
                     <SemanticLayerPanel
@@ -2693,7 +2471,9 @@ export default function Home() {
             {tab === "settings" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
                 <SettingsScreen theme={theme} setTheme={setTheme} workspaceId={selectedWorkspace} workspaceName={activeWs?.name}
-                  sub={settingsSection} setSub={setSettingsSection} />
+                  personal={experience.allows("memory") && <Feedback key={experience.scope} conns={wsConnections} onChanged={() => {}} />}
+                  processing={jobPanel("processing")}
+                  sub={settingsSection} setSub={section => { setOpenId(null); setSettingsSection(section); }} />
               </div>
             )}
             </>)}

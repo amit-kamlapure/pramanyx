@@ -52,26 +52,90 @@ def _needs_you(scope) -> dict:
     return got
 
 
+def _collab(request, scope):
+    from urllib.parse import urlencode
+    from fastapi import HTTPException, Response
+    from pramanyx.routers.record import mission_channels
+    from pramanyx.record.needs_you_pages import row
+    from pramanyx.workspace.context import current_workspace_id
+    from pramanyx.rbac.deps import require_permission
+    from pramanyx.rbac.permissions import Permission
+
+    from pramanyx.routers.profiles import allowed_tools
+    if scope.workspace_id and scope.workspace_id != current_workspace_id():
+        return []
+    if "conversations" not in allowed_tools(request, current_workspace_id() or ""):
+        return []
+    try:
+        require_permission(Permission.RESOURCE_READ)(request)
+    except HTTPException:
+        return []
+    found = {}
+    for cid in scope.connections:
+        try:
+            channels = mission_channels(cid, request, Response(), with_activity=True)["channels"]
+        except HTTPException:
+            continue
+        for channel in channels:
+            for post in channel.get("activity", ()):
+                if "Mentions" not in post["flags"]:
+                    continue
+                mid = channel["id"] + "." + post["id"]
+                item = row("collab_mention", mid, "You were mentioned in Collab", tab="coworker",
+                           connection_id=cid, since=post["at"], detail="Open the original message")
+                item["resolve"]["href"] = "coworker?" + urlencode(dict(view="channels", conn=cid,
+                    missionChannel=channel["id"], missionMessage=mid))
+                found[mid] = dict(item, key="collab:" + mid, lane="for_you", connection_name=scope.connections[cid])
+    return sorted(found.values(), key=lambda r: r["since"], reverse=True)
+
+
+def _visible_maintenance(view, tools):
+    # Resolve aliases as in the shell. Do not mutate the cached lanes or confuse
+    # history readers with people allowed to start a new chat.
+    aliases = {"health": "intelligence", "actions": "schedules", "monitors": "schedules",
+               "evidence": "record", "graph": "ontology", "recents": "conversations"}
+    lanes = []
+    for lane in view["lanes"]:
+        if lane["id"] != "look_after":
+            lanes.append(lane)
+            continue
+        rows = [r for r in lane["rows"] if not r.get("page") or aliases.get(r["page"], r["page"]) in tools]
+        unread = sum(not r["read"] for r in rows)
+        lanes.append(dict(lane, rows=rows, count=len(rows), unread=unread))
+        view = dict(view, badge=view["badge"] - lane["unread"] + unread, waiting=view["waiting"] - lane["count"] + len(rows))
+    return dict(view, lanes=lanes)
+
+
 def _personal(request, scope):
     # The shared view has a longer cache horizon than a private source grant.
     # Never merge private data into its cached dict, including its nested lists.
     from pramanyx.record.needs_you import read_marks
+    from pramanyx.routers.cloud_workers import waiting_checks
     from pramanyx.routers.fabric import waiting_reviews
 
-    view = _needs_you(scope)
-    try:
-        rows = waiting_reviews(request, scope.workspace_id)
-        if not rows:
-            return view
-        marks = read_marks(scope.person)
-    except Exception:  # noqa: BLE001 — keep unrelated queues available
-        return {**view, "said": [*view["said"], "Business reviews unavailable."]}
-    for row in rows:
-        row["read"] = row["key"] in marks
-    unread = sum(not row["read"] for row in rows)
-    lanes = [dict(lane, count=lane["count"] + len(rows), unread=lane["unread"] + unread,
-                  rows=rows + lane["rows"]) if lane["id"] == "decide" else lane for lane in view["lanes"]]
-    return dict(view, lanes=lanes, badge=view["badge"] + unread, waiting=view["waiting"] + len(rows))
+    from pramanyx.automations.operational import incidents
+    from pramanyx.routers.profiles import allowed_tools
+    view = _visible_maintenance(_needs_you(scope), allowed_tools(request, scope.workspace_id or "", navigation=True))
+    for lane_id, source, read in (
+        ("for_you", "Collab mentions", lambda: _collab(request, scope)),
+        ("decide", "Business reviews", lambda: waiting_reviews(request, scope.workspace_id)),
+        ("alerts", "Stopped schedules", lambda: incidents(request, scope)),
+        ("alerts", "Metric checks", lambda: waiting_checks(request, scope)),
+    ):
+        try:
+            rows = read()
+            if not rows:
+                continue
+            marks = read_marks(scope.person)
+        except Exception:  # noqa: BLE001 — keep unrelated queues available
+            view = {**view, "said": [*view["said"], f"{source} unavailable."]}
+            continue
+        rows = [dict(row, read=row["key"] in marks) for row in rows]
+        unread = sum(not row["read"] for row in rows)
+        lanes = [dict(lane, count=lane["count"] + len(rows), unread=lane["unread"] + unread,
+                      rows=rows + lane["rows"]) if lane["id"] == lane_id else lane for lane in view["lanes"]]
+        view = dict(view, lanes=lanes, badge=view["badge"] + unread, waiting=view["waiting"] + len(rows))
+    return view
 
 
 @router.get("/needs-you")
@@ -108,8 +172,13 @@ def mark_needs_you_read(req: Marks, request: Request, workspace_id: Optional[str
     scope = _scope(request, workspace_id)
     marks = mark(scope.person, req.keys, read=req.read)
     if len(marks) > TIDY_AT:
+        from pramanyx.routers.cloud_workers import waiting_checks
         from pramanyx.routers.fabric import waiting_reviews
+        from pramanyx.automations.operational import incidents
         live = set(needs_you(scope, with_live=True)["live"])
         live.update(r["key"] for r in waiting_reviews(request, scope.workspace_id))
+        live.update(r["key"] for r in waiting_checks(request, scope))
+        live.update(r["key"] for r in _collab(request, scope))
+        live.update(r["key"] for r in incidents(request, scope))
         marks = mark(scope.person, [], live=live)
     return {"marked": len(req.keys), "read": len(marks)}

@@ -197,6 +197,7 @@ async def stream(req, request, connection):
     from pramanyx.routers.investigations import encode_sse as _sse, save_chat_turn
 
     rows, tables, reasons = [], [], []
+    team_run = ""
     dispatched = False
     registry_result = False
     private = group_match.requested(req.question)
@@ -297,7 +298,7 @@ async def stream(req, request, connection):
         else:
             async for frame in run_team(req, ctx, _sse):
                 if isinstance(frame, tuple):
-                    headline, rows, tables, reasons = frame
+                    headline, rows, tables, reasons, team_run = frame
                 else:
                     yield frame
             columns = ["Reading", "Value", "Unit"][: len(rows[0])] if rows else []
@@ -352,8 +353,9 @@ async def stream(req, request, connection):
         intent="Analyst" if req.work_mode == "agent" else "Agent team",
         approach=reasons,
         canvas_id=req.canvas_id,
+        **({"team_run": team_run} if team_run else {}),
     )
-    yield _sse("done", {"inv_id": inv, "has_receipt": False})
+    yield _sse("done", {"inv_id": inv, "has_receipt": False, **({"team_run": team_run} if team_run else {})})
 
 
 async def run_team(req, ctx, _sse):
@@ -424,7 +426,7 @@ async def run_team(req, ctx, _sse):
         reasons.append(
             "Reviewed against the question and checked for distinct execution plans."
         )
-    yield headline, rows, tables, reasons
+    yield headline, rows, tables, reasons, run["id"] if rows and run["state"] == "complete" else ""
 
 
 async def investigate(req, request, connection, scopes, sse):

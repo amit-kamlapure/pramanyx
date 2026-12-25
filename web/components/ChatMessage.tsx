@@ -39,8 +39,8 @@ import { DelegationTrail } from "@/components/DelegationTrail";
 import { GuardReceiptChain } from "@/components/GuardReceiptChain";
 import { SqlView } from "@/components/query/SqlView";
 import { formatSql } from "@/lib/query/format";
-import { csvFilename, downloadCsv, toCsv } from "@/lib/query/csv";
-import { fileSlug, rawCells } from "@/components/TableActions";
+
+
 import { figureValue } from "@/components/FindingFigures";
 import { PlanList } from "@/components/chat/PlanList";
 import { ToolTrail } from "@/components/ToolTrail";
@@ -67,7 +67,7 @@ import {
 import { isAdditiveMeasure } from "@/lib/measureKind";
 import { Icon } from "@/components/ui/icon";
 import { AnswerRecheck } from "@/components/AnswerRecheck";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { SqlResultTable } from "@/components/AugTable";
 import { Textarea } from "@/components/ui/textarea";
 
 /** How a finished turn's time is said: "Completed in" a turn that answered, "Stopped after" one that failed. */
@@ -372,16 +372,6 @@ export function SourcePanel({
           <span className="aug-fs-sm font-medium text-zinc-200 truncate">{title}</span>
         </div>
         <div className="flex items-center gap-0.5 flex-shrink-0 ml-2">
-          {/* Download CSV */}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            onClick={() => downloadCsv(csvFilename(fileSlug(title)), toCsv(columns, rawCells(rows)))}
-            title="Download as CSV"
-            className="text-zinc-500 hover:text-zinc-300 hover:bg-zinc-700/60 dark:hover:bg-zinc-700/60"
-          >
-            <Icon name="download" size={16} label="Download CSV" />
-          </Button>
           {/* Copy SQL */}
           {sql && (
             <Button variant="ghost" size="icon-xs" onClick={handleCopySql} title={copied ? "Copied!" : "Copy SQL"}
@@ -401,39 +391,14 @@ export function SourcePanel({
 
       {/* Data table — scrollable */}
       <div className="flex-1 overflow-auto min-h-0">
-        <Table className="aug-fs-sm">
-          <TableHeader className="sticky top-0 z-10" style={{ background: "var(--bg-1)" }}>
-            <TableRow className="border-b border-zinc-700/60">
-              {columns.map((c, ci) => (
-                <TableHead key={ci} className="px-3 py-1.5 text-left text-zinc-400 whitespace-nowrap font-medium">
-                  <div className="flex items-center gap-1">
-                    <span className="text-zinc-500 font-mono aug-fs-xs select-none">
-                      {isNumeric(rows[0]?.[ci]) ? "1.2" : "Ac"}
-                    </span>
-                    {cleanLabel(c)}
-                  </div>
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row, ri) => (
-              <TableRow key={ri} className="border-b border-zinc-700/20 last:border-0 hover:bg-white/[0.02]">
-                {columns.map((col, ci) => {
-                  const value = (row as unknown[])[ci];
-                  const objectType = objectColumns.get(col.toLowerCase());
-                  return (
-                    <TableCell key={ci} className="px-3 py-1.5 text-zinc-300 font-mono whitespace-nowrap">
-                      {objectType && value != null && value !== ""
-                        ? objectLinkRender(objectType, { connectionId, titles: objectTitles })(value)
-                        : sourceCell(col, value, granByCol[ci])}
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <SqlResultTable name={title} columns={columns} rows={rows} typeHints
+          renderCell={(value, ci) => {
+            const col = columns[ci];
+            const objectType = objectColumns.get(col.toLowerCase());
+            return objectType && value != null && value !== ""
+              ? objectLinkRender(objectType, { connectionId, titles: objectTitles })(value)
+              : sourceCell(col, value, granByCol[ci]);
+          }} />
       </div>
 
       {/* SQL — bottom ~50% of the panel, always visible for easy reading, with a Query Builder
@@ -450,7 +415,7 @@ export function SourcePanel({
               <Button
                 variant="link"
                 size="xs"
-                onClick={() => openInQuery?.({ sql, mode: "sql" })}
+                onClick={() => { openInQuery({ sql, connId: connectionId, mode: "sql" }); onClose(); }}
                 title="Open this query in the SQL Editor"
                 className="h-auto gap-1 px-0 aug-fs-xs text-blue-400 hover:text-blue-300"
               >
@@ -469,12 +434,12 @@ export function SourcePanel({
   );
 }
 
-// ── Investigate body — delegates to the appropriate rich report view ──────────
+// ── Deep analysis body — delegates to the appropriate rich report view ──────────
 // ── Turn renderer registry (the gen-UI seam · REC-U6 / LAYER-05) ──────────────
 // Each answer *shape* (deep / direct / …) is a registry entry, not a
 // branch in a god-component. First match wins — array order IS priority (deep
 // before direct, exactly the old if-chain). Adding a new
-// answer surface = one entry; InvestigateBody never changes. `registerTurnRenderer`
+// answer surface = one entry; AnalysisBody never changes. `registerTurnRenderer`
 // lets a pack/plugin contribute a surface (prepended → matches before the built-ins)
 // without touching this file — the seam the "agent composes its own UI" thesis needs.
 export interface TurnRenderProps {
@@ -488,13 +453,18 @@ export interface TurnRenderer {
   render: (turn: ChatTurn, props: TurnRenderProps) => React.ReactNode;
 }
 
+/** Shared by a streaming chat turn and its saved answer in an App. */
+export function DeepAnswer(props: React.ComponentProps<typeof InvestigationReportView>) {
+  return <InvestigationReportView {...props} />;
+}
+
 export const TURN_RENDERERS: TurnRenderer[] = [
   {
     id: "deep",
     // `queryMode` is a wire value from the backend — "investigate" stays as sent.
     match: (t) => t.queryMode === "investigate" || !!t.deepReport,
     render: (t, p) => (
-      <InvestigationReportView
+      <DeepAnswer
         report={t.deepReport ?? undefined}
         streamingPhases={t.deepReport ? undefined : t.phases}
         streamingReport={t.deepReport ? undefined : (t.reportStream ?? undefined)}
@@ -527,7 +497,7 @@ export function registerTurnRenderer(renderer: TurnRenderer, opts?: { last?: boo
   else TURN_RENDERERS.unshift(renderer);
 }
 
-function InvestigateBody({
+function AnalysisBody({
   turn, onShowSource, connectionId,
 }: {
   turn: ChatTurn;
@@ -1307,8 +1277,8 @@ export function ChatMessage({
     if (!deep) return "Thinking…";
     switch (turn.queryMode) {
       case "direct":  return "Running query…";
-      case "explore": return "Investigating…";
-      default:        return "Investigating…";
+      case "explore": return "Analyzing…";
+      default:        return "Analyzing…";
     }
   }
 
@@ -1417,7 +1387,7 @@ export function ChatMessage({
               <ChainStateNotice turn={turn} />
               <SlowTurnHint turn={turn} />
               {/* Live deep analysis phase stream — show completed phases as they arrive */}
-              {showStreamingBody && <InvestigateBody turn={turn} />}
+              {showStreamingBody && <AnalysisBody turn={turn} />}
             </>
           )}
         </div>
@@ -1572,7 +1542,7 @@ function turnAnswer(turn: ChatTurn, o: {
       };
     }
     return { answer: around, alert: fromCache, evidence: playbook, how,
-      drawn: <InvestigateBody turn={turn} onShowSource={o.onShowSource} connectionId={o.connectionId} /> };
+      drawn: <AnalysisBody turn={turn} onShowSource={o.onShowSource} connectionId={o.connectionId} /> };
   }
 
   // a quick answer: the turn's own words, or — beside one object, where no figure is drawn — the platform's summary of

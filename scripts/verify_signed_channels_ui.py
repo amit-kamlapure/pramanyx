@@ -98,7 +98,11 @@ def direct_messages(ana, sam, lee, capture):
 
     inbox = channels(lee)
     button(inbox, "Private").click()
-    expect(inbox).to_contain_text("No private chats yet.")
+    # Coworker is available to every signed user, even with no human DMs.
+    expect(inbox.get_by_role("button", name="Agent Coworker")).to_be_visible()
+    expect(inbox).not_to_contain_text(DIRECT)
+    expect(inbox).not_to_contain_text("Ana")
+    expect(inbox).not_to_contain_text("Sam")
     lee.goto(ana.url)
     unavailable(lee, "This channel is unavailable")
     capture(lee, "direct-denied.png")

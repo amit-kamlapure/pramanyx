@@ -118,7 +118,24 @@ function readState<T>(load: Load<T>, what: string): ReactNode | null {
   return null;
 }
 
-export function NowPanel({ connections, contextReady, doors, workspaceId }: {
+export function InboxReturns() {
+  const aside = useLoad(getSetAside, []);
+  return <>{aside.error && <p role="alert">Could not load items set aside.</p>}
+    <SetAsideList aside={aside.data?.active ?? []} returned={aside.data?.returned ?? []}
+            onChanged={() => { aside.reload(); window.dispatchEvent(new Event(WAITING_CHANGED_EVENT)); }} />
+  </>;
+}
+
+export function DeliveryReview({doors}: {doors: NowDoors}) {
+  const week = useLoad(readWeek, []);
+  return <Gate load={week} what="delivery limits">{w => <div style={{display:"grid",gap:16}}>
+    <Slots week={w} onChanged={week.reload} />
+    {w.held.length > 0 && <Held held={w.held} doors={doors} />}
+  </div>}</Gate>;
+}
+
+export function NowPanel({ connections, contextReady, doors, workspaceId, compact }: {
+  compact?: boolean;
   connections: Connection[];
   /** The workspace the one "Needs you" list is read for — the rail's badge reads the same. */
   workspaceId?: string;
@@ -184,12 +201,12 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
                     <span style={NUM}>{slots ? `${used} of ${slots} slots used` : "No delivery limits set"}</span>
                     {week.data!.capped && <Chip tone="amber" title={`The newest ${DEPARTURES_READ} departures are all this week's — more may have left`}>a floor</Chip>}
                   </>)} />
-            <Figure testId="now-fig-waiting" label="Needs you"
+            {!compact && <Figure testId="now-fig-waiting" label="Needs you"
               title="Unread inbox items"
               value={one ? formatCount(one.badge) : "—"}
               tone={one && one.badge > 0 ? "amber" : undefined}
               sub={one ? [one.waiting !== one.badge ? `${formatCount(one.waiting)} total` : "Unread",
-                aside.data?.active.length ? `${aside.data.active.length} set aside` : ""].filter(Boolean).join(" · ") : "reading…"} />
+                aside.data?.active.length ? `${aside.data.active.length} set aside` : ""].filter(Boolean).join(" · ") : "reading…"} />}
             <Figure testId="now-fig-held" label="Held this week"
               title="What competed for a place's slot and lost — listed below with its score when there is any, never dropped silently"
               value={week.data ? formatCount(week.data.held.length) : "—"}
@@ -202,6 +219,7 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
           {/* The one "Needs you" list (audit R9): the same rows, count and doors as Home and the Inbox. What Now listed
               under "Waiting on you" — decisions and inquiries due, sends owed, approvals — are its "To decide" rows; "Not
               now" sets one aside on its row; what was set aside, and what came back, is said under it. */}
+          {!compact && <>
           <details className="aug-fs-chrome">
             <summary style={{ cursor: "pointer", color: "var(--t2)" }}>Inbox preview</summary>
             <NeedsYouList key={workspaceId} testId="now-needs" limit={10} onCount={setOne} workspaceId={workspaceId} />
@@ -209,6 +227,7 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
           <SetAsideList aside={aside.data?.active ?? []} returned={aside.data?.returned ?? []}
             onChanged={() => { aside.reload(); window.dispatchEvent(new Event(WAITING_CHANGED_EVENT)); }} />
 
+          </>}
           {runningHere.length > 0 && (
             <Card label="Running now" testId="now-running" right={countNoun(runningHere.length, "run")}>
               {runningHere.map((j, i) => (
@@ -230,7 +249,7 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
           )}
 
           {/* The picture — the week's slots, place by place — beside the Briefing in a line each. */}
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
+          {!compact && <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
             <div style={{ flex: "1.4 1 420px", minWidth: 0 }}>
               <Card label="Slots this week" testId="now-slots"
                 right={week.data ? `since ${dayWords(week.data.weekStart)}` : undefined}>
@@ -246,8 +265,7 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
                 </Gate>
               </Card>
             </div>
-          </div>
-
+          </div>}
           <Card label="Sent this week" testId="now-sent"
             right={<>
               {week.data && week.data.sent.length > 0 && <span>newest first</span>}

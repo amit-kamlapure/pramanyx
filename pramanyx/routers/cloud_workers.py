@@ -145,6 +145,44 @@ def _identity(request: Request, conn_id: str):
     return workload.authority(conn_id, get_principal(request))
 
 
+def waiting_checks(request, scope):
+    """Join private failures after the shared Inbox cache. Reauthorize only affected sources."""
+    from datetime import datetime, timezone
+
+    from pramanyx.org.context import current_actor, current_org_id
+    from pramanyx.record.needs_you_pages import row
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.workspace.context import current_workspace_id
+
+    workspace = current_workspace_id()
+    if not scope.connections or (workspace and scope.workspace_id and workspace != scope.workspace_id):
+        return []
+    owners = {workload.owner(dict(org=current_org_id(), person=current_actor(), workspace=workspace,
+                                  connection=cid)): cid for cid in scope.connections}
+    pending = queue.attention(owners)
+    if not pending or "schedules" not in allowed_tools(request, scope.workspace_id or ""):
+        return []
+    visible = set()
+    for cid in {item[0] for item in pending}:
+        try:
+            if owners.get(workload.owner(_identity(request, cid))) == cid:
+                visible.add(cid)
+        except HTTPException as exc:
+            if exc.status_code not in (401, 403, 404):
+                raise
+    rows = []
+    for cid, identifier, status, at in sorted(pending, key=lambda item: -item[3]):
+        if cid not in visible:
+            continue
+        item = row("metric_check", identifier, f"Metric check {status.lower()} · {scope.connections[cid]} · {identifier[:6]}",
+                   tab="schedules", layer="checks", conn=cid, id=identifier, connection_id=cid,
+                   since=datetime.fromtimestamp(at, timezone.utc).isoformat(),
+                   detail="Review the attempt and retry options." if status == "Failed" else
+                   "Review the limits and access before starting another check.")
+        rows.append(dict(item, key=f"metric_check:{identifier}", lane="alerts", connection_name=scope.connections[cid]))
+    return rows
+
+
 def _local_owner(request, auth):
     if (get_principal(request) is not None or auth["verified_by"] != "sign-in off"
             or auth["person"] != local_operator() or not request.client

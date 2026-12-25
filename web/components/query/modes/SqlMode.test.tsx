@@ -216,14 +216,15 @@ describe("a table's » (the user, 2026-11-09)", () => {
 
   it("with no tab open, opens one holding the statement, named for the table, the cursor at its end", async () => {
     const onTableActionsReady = vi.fn();
-    mount({ onTableActionsReady });
+    const { onInsertReady } = mount({ onTableActionsReady });
     await screen.findByTestId("query-start");
     act(() => actionsOf(onTableActionsReady).insert("lux.orders"));
     expect(screen.queryByTestId("query-start")).toBeNull();
     expect(editor().value).toBe("SELECT * FROM lux.orders LIMIT 100");
     expect(screen.getByRole("tab", { name: "orders" })).toHaveAttribute("aria-selected", "true");
     // the next » goes after the statement, not in front of SELECT (seen live: "lux.customersSELECT * FROM …")
-    act(() => actionsOf(onTableActionsReady).insert(" JOIN lux.customers"));
+    act(() => onInsertReady.mock.calls.at(-1)![0](" JOIN "));
+    act(() => actionsOf(onTableActionsReady).insert("lux.customers"));
     expect(editor().value).toBe("SELECT * FROM lux.orders LIMIT 100 JOIN lux.customers");
   });
 

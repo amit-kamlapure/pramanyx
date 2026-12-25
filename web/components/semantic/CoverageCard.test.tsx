@@ -69,6 +69,8 @@ describe("CoverageCard", () => {
     render(<CoverageCard connId="dcc63d83" schema="luxexperience" rows={[]} onAdopted={() => {}} />);
     const card = await screen.findByTestId("metric-coverage");
     expect(card).toHaveTextContent("1 of 2 areas with data covered");
+    expect(within(card).getAllByTestId("coverage-area").map(a=>a.getAttribute("data-area"))).toEqual(["orders_sales","returns"]);
+    fireEvent.click(within(card).getByRole("button", {name:/Show 1 areas? without data/}));
     const areas = within(card).getAllByTestId("coverage-area");
     expect(areas.map(a => a.getAttribute("data-area"))).toEqual(["orders_sales", "returns", "clienteling_events"]);
     expect(within(areas[0]).getByTestId("coverage-state")).toHaveTextContent("covered");

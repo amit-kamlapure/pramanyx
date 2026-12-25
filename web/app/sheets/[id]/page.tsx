@@ -29,7 +29,7 @@ export default function SheetRoute({ params }: { params: Promise<{ id: string }>
   const { id } = use(params);
   const router = useRouter();
   return (
-    <main style={{ display: "flex", flexDirection: "column", height: "100vh", minHeight: 0 }}>
+    <main style={{ display: "flex", flexDirection: "column", height: "var(--route-height, 100vh)", minHeight: 0 }}>
       <SheetView key={id} sheetId={segment(id)} asReference
         // A sheet a link column points at opens here, as an asset too; there is no list to go back to.
         onOpen={(next) => { if (next) router.push(`/sheets/${encodeURIComponent(next)}`); }}

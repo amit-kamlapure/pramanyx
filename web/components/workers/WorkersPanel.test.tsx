@@ -52,3 +52,41 @@ it("submits the read and USD limits, controls the displayed revision, and closes
   expect(screen.queryByText("Resume")).toBeNull();
   expect(screen.queryByText("Revoke grant")).toBeNull();
 });
+
+const common = {
+  connections: [{ id: "crm", name: "Sales", conn_type: "sqlite" }], connectionId: "crm", onChange: vi.fn(),
+};
+const board = {
+  online: 1, workers: [{ id: "one", seen: 100 }], plans: [], jobs: [], can_drain: true,
+  local_workers: 1, used: 0, hourly: 80, interval: 5, now: 100, unit_micros: 0,
+};
+
+it("keeps maintenance out of schedules and gates processing on server authority", async () => {
+  vi.mocked(request).mockReset().mockResolvedValue(board);
+  const checks = render(<WorkersPanel {...common} view="checks" />);
+  await screen.findByText("Run an approved metric");
+  expect(screen.queryByText("Worker maintenance")).toBeNull();
+  expect(screen.queryByText("Start local workers")).toBeNull();
+  expect(screen.queryByText("Local load validation")).toBeNull();
+  checks.unmount();
+  const admin = render(<WorkersPanel {...common} view="processing" />);
+  await screen.findByText("Worker maintenance");
+  expect(screen.getByText("Start local workers")).toBeVisible();
+  expect(screen.queryByText("Queue job")).toBeNull();
+  admin.unmount();
+  vi.mocked(request).mockResolvedValue({ ...board, can_drain: false });
+  render(<WorkersPanel {...common} view="processing" />);
+  await screen.findByText("Deployment administrator access required.");
+  expect(screen.queryByText("Start local workers")).toBeNull();
+});
+
+it("never opens a different workflow when a linked check is missing or withheld", async () => {
+  const api = vi.mocked(request).mockReset().mockResolvedValue({ ...board, jobs: [
+    { id: "other", status: "Succeeded", spec: {}, created: 101, due: null },
+    { id: "target", status: "Succeeded", spec: {}, created: 100, due: null, withheld: true },
+  ] });
+  render(<WorkersPanel {...common} view="workflows" jobId="target" />);
+  await screen.findByText(/This check is unavailable/);
+  expect(screen.queryByText("Queue job")).toBeNull();
+  expect(api.mock.calls.some(([url]) => url.endsWith("/studio"))).toBe(false);
+});

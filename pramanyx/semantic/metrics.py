@@ -222,9 +222,32 @@ def _read_rows(p: Path) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def _prefer_named_dataset(rows: list[dict]) -> list[dict]:
+    """An explicit dataset supersedes its equivalent pre-dataset definition.
+
+    Preserve the original rows on disk and never merge different grains,
+    connections, approval states, filters or all-dataset defaults.
+    """
+    def identity(m):
+        return (_conn_of(m), m.get("name"), home_schema(m).casefold(),
+                (m.get("sql") or "").strip(), tuple(m.get("filters") or ()),
+                m.get("status"), m.get("unit"), tuple(m.get("tables") or ()),
+                m.get("approved_by"), m.get("approved_at"), m.get("version"),
+                m.get("time_grain"), m.get("time_column"), m.get("entity"),
+                tuple(m.get("dimensions") or ()), json.dumps(m.get("window"), sort_keys=True))
+
+    named = {identity(m) for m in rows if m.get("schema_name") and m.get("sql")
+             and home_schema(m) != ALL_DATASETS}
+    if not named:
+        return rows
+    scoped_names = {(connection, name) for connection, name, *_ in named}
+    return [m for m in rows if m.get("schema_name") or (_conn_of(m), m.get("name")) not in scoped_names
+            or identity(m) not in named]
+
+
 def _load_raw(path: Path | None = None) -> list[dict]:
     """The catalogue: ``path`` alone when a caller names a file, else the layered view."""
-    return _read_rows(path) if path is not None else _view()
+    return _prefer_named_dataset(_read_rows(path) if path is not None else _view())
 
 
 def _atomic_write(p: Path, payload: object) -> None:

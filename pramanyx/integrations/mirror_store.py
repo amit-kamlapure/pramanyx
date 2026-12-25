@@ -47,6 +47,7 @@ def save(channel, binding, previous):
                 ON CONFLICT(channel) DO NOTHING""", [channel, generation, sealed])
         if changed.rowcount != 1:
             raise HTTPException(409, "Settings changed. Reload before retrying.")
+    return generation
 
 
 def record(channel, generation, events):

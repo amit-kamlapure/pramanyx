@@ -116,7 +116,26 @@ const norm = (s: Sel) => ({
  *  reason. The cap is STATED on screen rather than silently applied. */
 const TRANSPOSE_ROWS = 30;
 
+/** A paged host filters and sorts the full result before passing a page to the grid.
+ * Row positions here always address that page. SQL Editor uses the virtual viewport. */
+export interface TablePage {
+  name: string;
+  sort: { col: number; dir: "asc" | "desc" } | null;
+  onSort: (col: number, dir: "asc" | "desc" | null) => void;
+  label: (col: number, value: unknown) => string;
+  header: (col: number) => string;
+  render: (row: number, col: number, value: unknown) => React.ReactNode;
+  cellStyle?: (row: number, col: number) => React.CSSProperties;
+  pick?: (row: number) => void;
+  faded?: (row: number) => boolean;
+  summary?: (col: number) => React.ReactNode;
+  typeHints?: boolean;
+  maxWidth: number;
+  kinds: ColumnKind[];
+}
+
 export function ResultsGrid({
+  page,
   columns,
   columnsTyped,
   rows,
@@ -133,6 +152,7 @@ export function ResultsGrid({
   footLead,
   footTail,
 }: {
+  page?: TablePage;
   columns: string[];
   columnsTyped?: TypedColumn[];
   rows: Cell[][];
@@ -213,7 +233,9 @@ export function ResultsGrid({
 
   // A new result is a new grid: a selection or a hidden column carried over from the
   // previous one would point at cells that no longer exist.
-  const shapeKey = `${columns.join("\u0000")}|${rows.length}`;
+  const paged = !!page;
+  const shapeKey = JSON.stringify([columns, paged ? null : rows.length]);
+  useEffect(() => { if (paged) { setSel(null); setShowValue(false); scrollRef.current?.scrollTo?.(0, 0); } }, [rows, paged]);
   useEffect(() => {
     setSel(null); setHidden(new Set()); setTransposed(false); setShowValue(false);
     setMenu(null); setPicker(null); setRelated(null); setFilterMenu(null); setPinned([]); setFormats({});
@@ -274,9 +296,9 @@ export function ResultsGrid({
   // Each column's kind — its declared type first, else its values — for its sort and its ▾ menu's words. A transposed
   // grid's columns each mix the source fields' types, so every one is text.
   const kinds = useMemo<ColumnKind[]>(
-    () => view.columns.map((_c, i) => (transposed ? "text"
+    () => page?.kinds ?? view.columns.map((_c, i) => (transposed ? "text"
       : columnKind(view.rows.map(r => r[i]), columnsTyped?.[i]?.type))),
-    [view.columns, view.rows, transposed, columnsTyped],
+    [view.columns, view.rows, transposed, columnsTyped, page?.kinds],
   );
   const cols = useMemo(
     () => helper.columns(visibleIdx.map(i => helper.accessor(String(i), {
@@ -284,14 +306,15 @@ export function ResultsGrid({
       header: view.columns[i],
       // A number lands wider than a flag; guessing from the header alone gets `n`
       // wrong. The declared type is what we have before any row is measured.
-      size: view.numeric.has(view.columns[i]) ? 120 : 180,
+      size: page ? Math.min(page.maxWidth, Math.max(104, page.header(i).length * 8 + 44,
+        ...view.rows.slice(0, 50).map(r => page.label(i, r[i]).length * 8 + 32))) : view.numeric.has(view.columns[i]) ? 120 : 180,
       minSize: 64,
       // By kind — numbers by size, dates by the instant — with blanks last whichever way it runs, which needs the
       // direction the table is about to flip the answer for.
       sortFn: (a, b, id) => compareForSort(a.getValue(id), b.getValue(id), kinds[i] ?? "text",
         !!sorting.find(s => s.id === id)?.desc),
     }))),
-    [visibleIdx, view.columns, view.numeric, kinds, sorting],
+    [visibleIdx, view.columns, view.numeric, kinds, sorting, page, view.rows],
   );
 
   const table = useTable({
@@ -305,7 +328,7 @@ export function ResultsGrid({
 
   const modelRows = table.getRowModel().rows;
   const virtualizer = useVirtualizer({
-    count: modelRows.length,
+    count: page ? 0 : modelRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     getItemKey: index => modelRows[index].id,
@@ -313,7 +336,7 @@ export function ResultsGrid({
   });
 
   const totalWidth = table.getTotalSize();
-  const rowW = rowNumberWidth(modelRows.length);
+  const rowW = page ? 0 : rowNumberWidth(modelRows.length);
   const headers0 = table.getHeaderGroups()[0]?.headers ?? [];
   const pickerLeft = picker === null ? 0 : headers0.slice(0, picker).reduce((a, h) => a + h.getSize(), 0);
   /** Where the k-th column on screen sits when it is pinned: after the row numbers and the pinned columns before it. */
@@ -381,6 +404,7 @@ export function ResultsGrid({
   }, [modelRows.length, visibleIdx.length]);
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.defaultPrevented || e.target !== e.currentTarget) return;
     const k = e.key;
     if (k === "Escape") { setSel(null); setShowValue(false); setFind(null); setGoto(null); return; }
     if ((e.metaKey || e.ctrlKey) && (k === "f" || k === "F")) {
@@ -461,8 +485,9 @@ export function ResultsGrid({
   const controlBar = (
     <div data-testid={atFoot ? "grid-foot" : undefined} style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0,
       // one quiet line under the rows, on the panel's own ground — not a toolbar of its own (2026-11-20)
-      padding: "4px 12px", position: "relative", flexWrap: atFoot ? "wrap" : undefined,
+      padding: "4px 12px", position: "relative", flexWrap: atFoot || page ? "wrap" : undefined,
       ...(atFoot ? { minHeight: 33 } : {}) }}>
+      {!page && <>
       {footLead}
       <Button size="xs" variant={transposed ? "secondary" : "soft"} aria-pressed={transposed}
         // `hidden` is keyed by column INDEX, and transposing changes what an index
@@ -478,6 +503,7 @@ export function ResultsGrid({
         <Icon name="column" size={12} />
         {hidden.size ? `Columns · ${hidden.size} hidden` : "Columns"}
       </Button>
+      </>}
       {showColumnMenu && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 8 }} onClick={() => setShowColumnMenu(false)} />
@@ -597,6 +623,11 @@ export function ResultsGrid({
     </div>
   );
 
+  // Paged tables are bounded, so every row on the page is reachable by keyboard.
+  const items = page ? modelRows.map((_, index) => ({ index, start: index * ROW_HEIGHT })) : virtualizer.getVirtualItems();
+  const width = (size: number, pinned: boolean) => ({
+    width: size, flexShrink: 0, flexGrow: page && !pinned ? 1 : 0,
+  });
   const grid = (
     <div
       ref={scrollRef}
@@ -622,21 +653,22 @@ export function ResultsGrid({
       // the head and the cells at 13px, as a sheet's are — every table cell on every page (the user, 2026-11-20)
       className="aug-fs-chrome"
     >
-      <div style={{ width: totalWidth + rowW, minWidth: "100%" }}>
+      <table data-module="Table" aria-label={page?.name ?? "Query results"} style={{ display: "block", width: totalWidth + rowW, minWidth: "100%", borderCollapse: "collapse" }}>
+        <thead style={{ display: "block", position: "sticky", top: 0, zIndex: 2 }}>
         {/* Sticky header. `position: sticky` on the scroll container's own child keeps
             the column names visible through a 10k-row scroll — the thing that made the
             old grid unreadable past the first screen. */}
         {table.getHeaderGroups().map(group => (
-          <div
+          <tr
             key={group.id}
             style={{
               display: "flex", position: "sticky", top: 0, zIndex: 2,
-              width: totalWidth + rowW, background: GRID_HEAD_BG, borderBottom: GRID_LINE,
+              width: page ? "100%" : totalWidth + rowW, background: GRID_HEAD_BG, borderBottom: GRID_LINE,
             }}
           >
             {/* DE-5a — the row-number column's head, pinned at the left: a click selects the whole result, and a right-click
                 opens the selection's menu on it (the user, 2026-11-09). */}
-            <div className="aug-fs-xs" data-testid="grid-rownum-header" aria-label="Row number — select every row"
+            {!page && <th className="aug-fs-xs" data-testid="grid-rownum-header" aria-label="Row number — select every row"
               role="button" tabIndex={-1}
               onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); scrollRef.current?.focus(); selectAll(); }}
               onContextMenu={e => { e.preventDefault(); scrollRef.current?.focus(); const all = selectAll(); openSelectionMenu(e, all); }}
@@ -645,10 +677,12 @@ export function ResultsGrid({
                 lineHeight: `${headerH}px`, color: "var(--t2)", textAlign: "right", userSelect: "none", cursor: "pointer",
                 position: "sticky", left: 0, zIndex: 3, background: GRID_HEAD_BG }}>
               #
-            </div>
+            </th>}
             {group.headers.map((header, ci) => {
-              const sorted = header.column.getIsSorted();
-              const name = String(header.column.columnDef.header);
+              const sorted = page ? (page.sort?.col === Number(header.column.id) ? page.sort.dir : false) : header.column.getIsSorted();
+              const toggle = page ? () => page.onSort(Number(header.column.id), sorted === "asc" ? "desc" : sorted ? null : "asc")
+                : header.column.getToggleSortingHandler();
+              const name = page?.header(Number(header.column.id)) ?? String(header.column.columnDef.header);
               const colIdx = Number(header.column.id);
               const type = typeOf(colIdx);
               const filtered = !!columnFilters && !transposed && columnFilters.isFiltered(colIdx);
@@ -658,12 +692,12 @@ export function ResultsGrid({
               // right edge, each drawn while it is in force — a sort, a filter, an open menu — so nothing in force is hidden
               const onHover = "hidden group-hover/head:inline-flex group-focus-within/head:inline-flex";
               return (
-                <div
+                <th scope="col" aria-sort={sorted ? sorted === "asc" ? "ascending" : "descending" : undefined}
                   key={header.id}
                   className="group/head"
                   data-testid="grid-col-head"
                   style={{
-                    ...cellBase, width: header.getSize(), flexShrink: 0,
+                    ...cellBase, ...width(header.getSize(), isPinned), textAlign: page && kinds[colIdx] === "number" ? "right" : "left",
                     borderBottom: "none", position: isPinned ? "sticky" : "relative", height: headerH, lineHeight: "18px",
                     ...(isPinned ? { left: pinLeft(ci), zIndex: 3, background: GRID_HEAD_BG } : {}),
                     ...(isPinned && ci === pinCount - 1 ? { boxShadow: "2px 0 0 var(--b2)" } : {}),
@@ -671,8 +705,8 @@ export function ResultsGrid({
                     color: "var(--t1)", fontWeight: 600, cursor: "pointer",
                     userSelect: "none",
                   }}
-                  onClick={header.column.getToggleSortingHandler()}
-                  {...pressKeys(header.column.getCanSort() && (e => header.column.getToggleSortingHandler()?.(e)))}
+                  onClick={toggle}
+                  {...pressKeys(header.column.getCanSort() && (e => toggle?.(e)))}
                   onContextMenu={e => {
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, col: ci, column: name, value: null, header: true });
@@ -681,20 +715,21 @@ export function ResultsGrid({
                 >
                   {/* The type's icon, then the name — where a sheet's column head puts them */}
                   <span style={{ display: "flex", alignItems: "center", gap: 6, flex: "1 1 auto", minWidth: 0 }}>
+                    {page?.typeHints && <span className="aug-fs-xs" style={{color:"var(--t3)"}}>{kinds[colIdx] === "number" ? "1.2" : "Ac"}</span>}
                     {typedShown && <ColumnTypeIcon type={type} size={14} title={type || undefined} />}
                     {isPinned && <Icon name="pin" size={10} label="Pinned" />}
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                      {header.isPlaceholder ? null : page ? name : <table.FlexRender header={header} />}
                     </span>
                   </span>
                   {/* The sort, at the head's right edge: drawn while the column is sorted, else only where the pointer is. */}
                   <span className={sorted ? "inline-flex" : onHover} data-testid="grid-col-sort"
-                    style={{ flexShrink: 0, color: sorted ? "var(--blue4)" : "var(--t3)" }}>
+                    style={{ flexShrink: 0, marginRight: page && !sorted ? 22 : 0, color: sorted ? "var(--blue4)" : "var(--t3)" }}>
                     <Button variant="ghost" size="icon-xs" tabIndex={-1}
                       aria-label={sorted === "asc" ? `${name}: lowest first — sort highest first`
                         : sorted === "desc" ? `${name}: highest first — back to the result's order` : `Sort by ${name}`}
                       title={sorted === "asc" ? "Lowest first" : sorted === "desc" ? "Highest first" : "Unsorted"}
-                      onClick={e => { e.stopPropagation(); header.column.getToggleSortingHandler()?.(e); }}
+                      onClick={e => { e.stopPropagation(); toggle?.(e); }}
                       style={{ width: 18, height: 18 }}>
                       <Icon name={sorted === "asc" ? "sortasc" : sorted === "desc" ? "sortdesc" : "sort"} size={13} />
                     </Button>
@@ -705,7 +740,8 @@ export function ResultsGrid({
                       as a column menu is drawn — so it is drawn at rest only while it says something: the column filtered
                       (the funnel) or its menu open. Only where a chip bar exists to feed, never on a transposed grid. */}
                   {columnFilters && !transposed && (
-                    <span className={filtered || menuOpen ? "inline-flex" : onHover} style={{ flexShrink: 0 }}>
+                    <span data-testid="head-controls" className={filtered || menuOpen ? "inline-flex" : page && sorted ? "inline-flex invisible group-hover/head:visible group-focus-within/head:visible" : onHover}
+                      style={{ flexShrink: 0, ...(page && !sorted && !filtered && !menuOpen ? { position: "absolute", right: 0, paddingRight: 5, background: GRID_HEAD_BG } : {}) }}>
                       <ColumnFilterButton column={name} filtered={filtered} open={menuOpen}
                         onOpen={anchor => { setMenu(null); setFilterMenu(m => (m?.col === colIdx ? null : { col: colIdx, anchor })); }} />
                     </span>
@@ -719,28 +755,32 @@ export function ResultsGrid({
                       width: 5, cursor: "col-resize", touchAction: "none",
                     }}
                   />
-                </div>
+                </th>
               );
             })}
-          </div>
+          </tr>
         ))}
-
-        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-          {virtualizer.getVirtualItems().map(item => {
+        </thead>
+        <tbody style={{ display: "block", height: page ? undefined : virtualizer.getTotalSize(), position: "relative" }}>
+          {items.map(item => {
             const row = modelRows[item.index];
             return (
-              <div
+              <tr
                 key={row.id}
                 data-index={item.index}
+                data-row-key={row.index}
+                data-faded={page?.faded?.(row.index) || undefined}
+                onClick={page?.pick ? () => page.pick?.(row.index) : undefined}
+                {...pressKeys(page?.pick && (() => page.pick?.(row.index)))}
                 style={{
-                  position: "absolute", top: 0, left: 0, display: "flex",
-                  width: "100%", transform: `translateY(${item.start}px)`,
+                  display: "flex", width: "100%", opacity: page?.faded?.(row.index) ? 0.35 : 1,
+                  ...(page ? {} : { position: "absolute", top: 0, left: 0, transform: `translateY(${item.start}px)` }),
                 }}
               >
                 {/* DE-5a — the row's number, in the order on screen: the same number the value viewer says and go-to-row
                     takes, pinned at the left. A click selects the whole row (Shift: every row from the first selected);
                     a right-click opens the selection's menu on it. */}
-                <div className="aug-fs-xs" data-testid="grid-rownum" role="button" tabIndex={-1}
+                {!page && <td className="aug-fs-xs" data-testid="grid-rownum" role="button" tabIndex={-1}
                   aria-label={`Row ${item.index + 1} — select the row`}
                   onMouseDown={e => {
                     if (e.button !== 0) return;              // a right-click's press: the menu decides, not the press
@@ -761,7 +801,7 @@ export function ResultsGrid({
                       return whole ? { background: "var(--bg-sel)", color: "var(--t1)" } : { background: GRID_HEAD_BG, color: "var(--t2)" };
                     })()) }}>
                   {item.index + 1}
-                </div>
+                </td>}
                 {row.getAllCells().map((cell, ci) => {
                   const value = cell.getValue() as Cell;
                   const isNull = value === null;
@@ -775,7 +815,7 @@ export function ResultsGrid({
                     && ci >= box.left && ci <= box.right;
                   const isFocus = !!sel && sel.r1 === item.index && sel.c1 === ci;
                   return (
-                    <div
+                    <td
                       key={cell.id}
                       // mousedown, not click: a drag has to start selecting before the
                       // button comes back up, which is what makes "drag across a column
@@ -783,7 +823,7 @@ export function ResultsGrid({
                       onMouseDown={e => {
                         // a right-click presses the button before its menu opens: that press must not make the cell the
                         // selection, or the menu is never about the rows selected (seen live, 2026-11-09)
-                        if (e.button !== 0) return;
+                        if (e.button !== 0 || (e.target as HTMLElement).closest("a,button,input")) return;
                         e.preventDefault();          // no native drag-select
                         dragging.current = true;
                         scrollRef.current?.focus();  // arrows and ⌘C need the focus
@@ -807,28 +847,36 @@ export function ResultsGrid({
                         setMenu({ x: e.clientX, y: e.clientY, col: ci, column: name, value });
                       }}
                       style={{
-                        ...cellBase, width: cell.column.getSize(), flexShrink: 0,
-                        textAlign: view.numeric.has(name) ? "right" : "left",
+                        ...cellBase, ...width(cell.column.getSize(), isPinnedCell),
+                        textAlign: (page ? kinds[Number(cell.column.id)] === "number" : view.numeric.has(name)) ? "right" : "left",
                         fontVariantNumeric: view.numeric.has(name) ? "tabular-nums" : undefined,
                         color: isNull ? "var(--t3)" : "var(--t2)",
-                        cursor: "cell",
+                        cursor: page?.pick ? "pointer" : "cell",
+                        ...page?.cellStyle?.(row.index, Number(cell.column.id)),
                         // a pinned cell is opaque, so what scrolls under it never shows through
                         ...(isPinnedCell ? { position: "sticky", left: pinLeft(ci), zIndex: 1, backgroundColor: "var(--bg-0)" } : {}),
                         ...(isPinnedCell && ci === pinCount - 1 ? { boxShadow: "2px 0 0 var(--b2)" } : {}),
-                        backgroundImage: inSel ? "linear-gradient(var(--bg-sel), var(--bg-sel))" : undefined,
+                        ...(inSel ? { backgroundImage: "linear-gradient(var(--bg-sel), var(--bg-sel))" } : {}),
                         ...(isFocus ? { boxShadow: "inset 0 0 0 1px var(--blue4)" } : {}),
                       }}
                       title={isNull ? "NULL" : String(value)}
                     >
-                      {isNull ? NULL_GLYPH : fmt ? formatNumberAs(value, fmt, currency) : String(value)}
-                    </div>
+                      {page && !fmt ? page.render(row.index, Number(cell.column.id), value)
+                        : isNull ? NULL_GLYPH : fmt ? formatNumberAs(value, fmt, currency) : String(value)}
+                    </td>
                   );
                 })}
-              </div>
+              </tr>
             );
           })}
-        </div>
-      </div>
+        </tbody>
+        {page?.summary && <tfoot style={{ display: "block", position: "sticky", bottom: 0, background: GRID_HEAD_BG }}>
+          <tr style={{ display: "flex" }}>{headers0.map((h,i) => <td key={h.id}
+            style={{ ...cellBase, ...width(h.getSize(), i < pinCount), textAlign: kinds[Number(h.column.id)] === "number" ? "right" : "left",
+              ...(i < pinCount ? { position:"sticky", left:pinLeft(i), background:GRID_HEAD_BG } : {}) }}>
+            {page.summary?.(Number(h.column.id))}</td>)}</tr>
+        </tfoot>}
+      </table>
     </div>
   );
 
@@ -836,7 +884,7 @@ export function ResultsGrid({
     <div style={maxHeight === undefined
       ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }
       : { display: "flex", flexDirection: "column", position: "relative" }}>
-      {!atFoot && controlBar}
+      {!atFoot && !page && controlBar}
       {menu && (
         <CellMenu
           target={menu}
@@ -896,14 +944,15 @@ export function ResultsGrid({
         return (
           <ColumnFilterMenu
             key={`${shapeKey}|${col}`}
-            column={columns[col]}
+            column={page?.header(col) ?? columns[col]}
+            label={page ? v => page.label(col, v) : undefined}
             kind={kinds[col] ?? "text"}
             rows={columnFilters.rows}
             col={col}
             only={columnFilters.others(col)}
             filter={columnFilters.filterOf(col)}
             filtered={columnFilters.isFiltered(col)}
-            sortDir={(() => { const s = sorting.find(x => x.id === String(col)); return s ? (s.desc ? "desc" : "asc") : null; })()}
+            sortDir={page ? (page.sort?.col === col ? page.sort.dir : null) : (() => { const s = sorting.find(x => x.id === String(col)); return s ? (s.desc ? "desc" : "asc") : null; })()}
             note={truncated ? "the result was cut, so more values may exist" : undefined}
             extra={live ? (
               <Button size="xs" variant="ghost" data-testid="column-filter-live" style={{ marginTop: 6, alignSelf: "flex-start" }}
@@ -918,7 +967,7 @@ export function ResultsGrid({
             format={formats[col] ?? defaultFormat(col)}
             onFormat={kinds[col] === "number" ? f => setFormats(m => ({ ...m, [col]: f })) : undefined}
             currency={currency}
-            onSort={dir => setSorting([{ id: String(col), desc: dir === "desc" }])}
+            onSort={dir => page ? page.onSort(col, dir) : setSorting([{ id: String(col), desc: dir === "desc" }])}
             onApply={f => columnFilters.apply(col, kinds[col] ?? "text", f)}
             onClear={() => columnFilters.clear(col)}
             onClose={() => setFilterMenu(null)}
@@ -933,7 +982,7 @@ export function ResultsGrid({
         </div>
       )}
       {grid}
-      {atFoot && controlBar}
+      {(atFoot || (page && (sel || find !== null || goto !== null))) && controlBar}
       {/* ── The value viewer ────────────────────────────────────────────────
           A cell is one line high and clips; this is where a JSON blob, a long
           description or a stack trace is actually readable. Pinned to the bottom of

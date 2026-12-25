@@ -212,3 +212,20 @@ def test_mcp_rechecks_access_and_key_on_every_request(granted, monkeypatch):
     assert client.post(url + "/mcp", headers=headers, json=body).status_code == 403
     client.app.dependency_overrides[reviews.review_session] = lambda: "other"
     assert client.get(url).status_code == 404
+
+
+def test_channel_revision_and_explicit_mcp_rotation(granted):
+    client, url, engine, _ = granted
+    initial = client.get(url).json()["revision"]
+    enabled = client.put(url, json=dict(action="enable_mcp", revision=initial))
+    assert enabled.headers["cache-control"] == "no-store"
+    settings = enabled.json()
+    assert client.put(url, json=dict(action="enable_mcp")).status_code == 409
+    assert client.put(url, json=dict(webhook(engine), revision=initial)).status_code == 409
+    rotated = client.put(url, json=dict(action="rotate_mcp", revision=settings["revision"])).json()
+    assert rotated["key_once"] != settings["key_once"]
+    assert client.put(url, json=dict(action="disable_mcp", revision=settings["revision"])).status_code == 409
+    for key, code in [(settings["key_once"], 401), (rotated["key_once"], 200)]:
+        response = client.post(url + "/mcp", headers={"x-mirror-key": key, "accept": "application/json, text/event-stream"},
+                               json=dict(jsonrpc="2.0", id=1, method="tools/list", params={}))
+        assert response.status_code == code

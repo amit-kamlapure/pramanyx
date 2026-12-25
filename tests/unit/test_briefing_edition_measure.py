@@ -279,3 +279,35 @@ def test_an_unusual_figure_outranks_a_watched_usual_one():
     watched_usual = {"z": 0.4, "streak": 1}
     assert E.score(unusual, watched=False) > E.score(watched_usual, watched=True)
     assert E.score({"z": 1.2}, watched=True) > E.score({"z": 1.2}, watched=False)
+
+
+def test_daily_front_reads_draft_separately_only_when_no_metrics(con, monkeypatch, week):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from pramanyx import orgsettings
+    from pramanyx.knowledge import period_brief
+    from pramanyx.routers import exploration
+
+    day, _ = ranges.resolve_range("yesterday", today=OCT29, lag_days=1, lag_source="learned")
+    doc = G.BriefingGuide(checks=[SALES, AOV])
+    monkeypatch.setattr(G, "current", lambda *_: (doc, SimpleNamespace(is_published=False, version=2)))
+    monkeypatch.setattr(exploration, "briefing_off_for", lambda *_: None)
+    monkeypatch.setattr(orgsettings, "figure_currency", lambda *_: "EUR")
+    monkeypatch.setattr(period_brief, "connection_runner", lambda *a, **kw: nullcontext((_run(con), "duckdb")))
+    read = exploration._daily_checks
+    assert not read("c", "main", week, {})
+    for key in ("measured", "unmeasured", "no_data", "unreachable"):
+        assert not read("c", "main", day, {key: True})
+    front = read("c", "main", day, {})["daily"]
+    suggestion = {"name": "Margin", "needs_definition": True}
+    assert read("c", "main", day, {"unmeasured": [suggestion]})["daily"] == front
+    for other in ({"reason": "query failed"}, {"needs_definition": False}):
+        assert not read("c", "main", day, {"unmeasured": [suggestion, other]})
+    assert not front["published"] and front["version"] == 2
+    sales, aov = front["figures"]
+    assert sales["current"] == aov["current"] * 41
+    assert sales["previous"] == 30 * 160 + 10 * 52 + 75
+    assert "sql" not in sales and "cells" not in sales
+    monkeypatch.setattr(exploration, "briefing_off_for", lambda *_: {"off": True})
+    assert not read("c", "main", day, {})

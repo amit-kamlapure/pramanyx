@@ -388,6 +388,8 @@ def _phrases(spec: RangeSpec) -> dict:
         against = f"the {days} before, {_span(spec.previous_start, spec.previous_end)}"
     last_year = (f"a year earlier, {_span(spec.last_year_start, spec.last_year_end)}"
                  if spec.last_year_start and spec.last_year_end else None)
+    if spec.period == "day" and spec.last_year_start and (spec.start - spec.last_year_start).days == 364:
+        last_year = f"the same weekday 52 weeks earlier, {_d(spec.last_year_start)}"
     return {"covers": covers, "compared_with": against, "last_year": last_year}
 
 
@@ -1211,7 +1213,7 @@ def measure_range(conn_id: str, spec: RangeSpec, *, run_sql: Callable[[str], tup
     for ns in north_stars or []:
         ns_name = ns.get("name") if isinstance(ns, dict) else getattr(ns, "name", "")
         if ns_name and _norm(ns_name) not in seen:
-            unmeasured.append({"name": ns_name, "reason": (
+            unmeasured.append({"name": ns_name, "needs_definition": _norm(ns_name) not in retired, "reason": (
                 "its definition was deprecated, so it is not measured under this name" if _norm(ns_name) in retired
                 else "no approved definition; approve one in the Semantic Layer to measure it")})
     # what was not measured still reads in its area: said where a person would look for it

@@ -550,7 +550,9 @@ it("keeps the answer inline and groups supporting notes without repeating a sing
   fireEvent.click(summary);
   expect(screen.getByText("Metric")).toBeVisible();
   expect(screen.getByText("Order items")).toBeVisible();
-  expect(screen.getByText("Receipt abc")).toBeVisible();
+  const receipt = screen.getByRole("link", {name:"View evidence · abc"});
+  expect(receipt).toBeVisible();
+  expect(receipt).toHaveAttribute("href", "/receipt/abc");
   expect(screen.queryByRole("table")).toBeNull();
 });
 

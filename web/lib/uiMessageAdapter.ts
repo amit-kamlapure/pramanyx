@@ -375,7 +375,7 @@ export class PramanyxToUIMessage {
       // `done` sometimes names the Trust Receipt (has_receipt/inv_id) — the
       // reducer read it, so the projection must be able to. A bare `done`
       // stays partless.
-      if (data["has_receipt"]) chunks.push(this.data("done", data));
+      if (data["has_receipt"] || data["team_run"]) chunks.push(this.data("done", data));
       chunks.push(...this.finish());
       return { chunks, investigationId: this.invId, terminal: true };
     }

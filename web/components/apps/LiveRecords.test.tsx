@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor } from "@/lib/testing";
 import { changesBetween, editsOf, noEdits, validBinding, withEdits } from "@/lib/apps/edits";
 import { LiveRecords, type StageInput } from "./LiveRecords";
 import { LiveAction } from "./LiveAction";
+import { ExperienceContext } from "@/lib/profiles";
+import { getAppRequest } from "@/lib/api";
 
 const api = vi.hoisted(() => ({
   readSheet: vi.fn(), readRows: vi.fn(), setCells: vi.fn(), runOrPropose: vi.fn(), getDeclaredActions: vi.fn(),
@@ -16,6 +18,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 }));
 vi.mock("@/lib/sheets", async importOriginal => ({...await importOriginal<typeof import("@/lib/sheets")>(),...api, isStale: (e: {status: number}) => e.status === 409}));
 vi.mock("@/lib/objects", () => api);
+vi.mock("@/lib/api", async orig => ({...await orig<typeof import("@/lib/api")>(), getAppRequest:vi.fn()}));
 
 const binding = {sheet:"s1", fields:["c1","c2"], settings:{target:"c1"}, action:""};
 const sheet = {id:"s1", name:"Plan", access:"edit", columns:[
@@ -126,8 +129,32 @@ it("requires a confirmed declared action and reports pending approval without cl
   const confirm = await screen.findByText("Confirm action");
   expect(api.runOrPropose).not.toHaveBeenCalled();
   fireEvent.click(confirm);
-  await screen.findByText(/Awaiting approval in Actions/);
+  await screen.findByText(/Awaiting approval in Inbox/);
   expect(done).not.toHaveBeenCalled();
+});
+
+it("recovers an outstanding App request after reload, then displays the verified outcome",async () => {
+  api.getDeclaredActions.mockResolvedValue({plan:{id:"plan",kind:"side_effect",display_name:"Publish plan",params:[]}});
+  const row: NonNullable<Awaited<ReturnType<typeof getAppRequest>>> = {
+    id:"r1",params:{order_id:21},status:"pending",detail:{app_id:"a1"}, connection_id:"nw",
+    schema_name:"",kind:"declared_action",grant_id:"",action_id:"plan",reasoning:"",proposer:"alex",
+    source:"cockpit",status_message:"",outcome:{},created_at:"",resolved_at:null,resolved_by:"",
+  };
+  vi.mocked(getAppRequest).mockResolvedValue(row);
+  const done = vi.fn();
+  const ui = <ExperienceContext.Provider value={{scope:"org/alex/w1"} as React.ContextType<typeof ExperienceContext>}>
+    <LiveAction appId="a1" connectionId="nw" id="plan" title="Planner" onRun={done}/>
+  </ExperienceContext.Provider>;
+  const page = render(ui);
+  await screen.findByText("Request r1");
+  expect(getAppRequest).toHaveBeenCalledWith("nw","a1","plan");
+  expect((await screen.findByText("Review action") as HTMLButtonElement).disabled).toBe(true);
+  expect(done).not.toHaveBeenCalled();
+  page.unmount();
+  vi.mocked(getAppRequest).mockResolvedValue({...row,status:"executed",detail:{execution_check:"verified"}});
+  render(ui);
+  await screen.findByText(/Verification verified/);
+  expect(done).toHaveBeenCalledTimes(1);
 });
 
 it("synchronizes the sheet, scenario and draft without writing or accepting out-of-range suggestions", async () => {

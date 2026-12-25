@@ -172,3 +172,8 @@ export function objectDashboardSpec(p: DashboardFromObject, c: ObjectDashboardCh
   }
   return { root: "cockpit", elements: els };
 }
+
+export function reportDashboard(title:string) {
+  const short=title.trim().slice(0,MAX_TITLE);
+  return placePiece(base(short),"ReportView",{label:short.slice(0,MAX_LABEL),size:"full"}).spec;
+}

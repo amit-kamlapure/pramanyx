@@ -5,7 +5,8 @@
  * "Completed in 177ms" over "Answered at the time limit (170 s of 120 s)". A stream the panel joined gets no clock of its
  * own; the run's time arrives with its answer (`took_ms`, measured by the server); a turn the panel sent is still timed.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "./renderChatForTest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

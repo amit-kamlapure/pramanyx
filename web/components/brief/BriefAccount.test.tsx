@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-/**
- * The Briefing as a running account (2026-11-12). A written edition the server reads as storylines is drawn as: its
- * own lead, what the storylines amount to, every figure on its part of the business, then each storyline with the
- * four things that make it something to act on — and the edition's blocks inside the storyline they belong to, drawn
- * by the same renderer, so nothing the page could do before is lost. Giving a storyline an owner and taking a decision
- * on it go through the doors that already keep those things: the metric's owner, the Record's decision.
- */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+// Story actions are attached to the App module they describe. Evidence lives in Sources & guide.
+
+import { render } from "./renderBriefing";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BriefingEdition as Edition, EditionFigure, EditionStoryline } from "@/lib/api";
@@ -92,50 +88,38 @@ beforeEach(() => {
 const open = async (stories = [story({}), PAUSE]) => {
   api.readBriefingEdition.mockResolvedValue(WRITTEN(stories));
   render(<BriefingEdition connectionId="c" schema="lux" />);
-  await screen.findByTestId("storylines");
+  await screen.findByTestId("edition-dateline");
 };
 
 describe("the Briefing as a running account", () => {
-  it("opens on the edition's lead, then what its storylines amount to", async () => {
+  it("opens directly on the composed report without a second dashboard", async () => {
     await open();
     expect(screen.getByText(/The week's one clear move is delivery/)).toBeTruthy();
-    expect(screen.getByTestId("tally-owned").textContent).toBe("1");          // the Record's decision has its owner
-    expect(screen.getByTestId("tally-decided").textContent).toBe("1");
-    expect(screen.getByTestId("tally-waiting").textContent).toBe("1");
-    expect(screen.queryByTestId("edition-heading")).toBeNull();               // no "The edition" under a front: the account IS the page
+    expect(screen.queryByTestId("business-line")).toBeNull();
+    expect(screen.queryByTestId("tally-owned")).toBeNull();
+    expect(screen.queryByTestId("storylines")).toBeNull();
+    expect(screen.getByText("Orders held inside their usual range.")).toBeTruthy();
   });
 
-  it("lays every measured figure on its part of the business, a move marked and a figure inside left plain", async () => {
+  it("says a storyline's owner, worth and next step on its row, without redrawing the reporting blocks", async () => {
     await open();
-    const stages = screen.getAllByTestId("business-stage");
-    expect(stages.map(s => s.textContent!.slice(0, 12))).toEqual(["Demandall in", "Fulfilment1 "]);
-    expect(within(stages[1]).getByText("usual 6.41–6.67")).toBeTruthy();
-    expect(stages[1].querySelector("[data-called]")!.getAttribute("data-called")).toBe("yes");
-  });
-
-  it("says a storyline's owner, worth and next step on its row, and draws the edition's own blocks inside it", async () => {
-    await open();
-    const [delivery, pause] = screen.getAllByTestId("storyline");
-    expect(within(delivery).getByTestId("storyline-owner").textContent).toBe("No owner");
-    expect(within(delivery).getByTestId("storyline-step").textContent).toBe("Give it to a team");
-    expect(within(pause).getByTestId("storyline-owner").textContent).toBe("Sidha Sadhak");
-    // the first storyline is open: the four things, its chart, its blocks, its trail
+    const action = screen.getByRole("button",{name:/Order-to-delivery days · Assign owner/});
+    expect(action.closest('[data-testid="dashboard-report-view"]')?.textContent).toContain("Express transit holds the rise");
+    fireEvent.click(action);
+    const delivery = screen.getByTestId("storyline");
+    expect(within(delivery).getByText("No owner").textContent).toBe("No owner");
+    expect(within(delivery).getByRole("button",{name:"Give it to a team"})).toBeTruthy();
     const four = within(delivery).getByTestId("storyline-four");
     expect(four.textContent).toContain("Proposed · not taken");
     expect(four.textContent).toContain("Nothing to check");
-    expect(within(delivery).getByText(/Express transit holds the rise/)).toBeTruthy();
     expect(within(delivery).getByTestId("storyline-trail").textContent).toContain("Nobody owns Order-to-delivery days.");
-    // a block no storyline holds is still on the page, under them
-    expect(screen.getByText("Also in this edition")).toBeTruthy();
-    expect(screen.getByText("Orders held inside their usual range.")).toBeTruthy();
-    // every block is drawn exactly once
     expect(screen.getAllByText(/Express transit holds the rise/)).toHaveLength(1);
   });
 
   it("says when a decision has nothing to score, and opens it in the Record", async () => {
     await open();
-    fireEvent.click(within(screen.getAllByTestId("storyline")[1]).getByTestId("storyline-row"));
-    const pause = screen.getAllByTestId("storyline")[1];
+    fireEvent.click(screen.getByRole("button",{name:/Sidha Sadhak.*Review decision/}));
+    const pause = screen.getByTestId("storyline");
     expect(within(pause).getByTestId("storyline-check").textContent).toContain("nothing to score");
     fireEvent.click(within(pause).getByText("Open the decision"));
     expect(nav.requestTab).toHaveBeenCalledWith("decisions", { id: "7b3f" });
@@ -143,20 +127,22 @@ describe("the Briefing as a running account", () => {
 
   it("gives a storyline to a team through the metric's own owner, then reads again", async () => {
     await open();
+    fireEvent.click(screen.getByRole("button",{name:/Order-to-delivery days · Assign owner/}));
     api.setMetricOwner.mockResolvedValue({});
     api.readBriefingEdition.mockResolvedValue(WRITTEN([story({ owner: "Supply chain", owner_from: "metric", waits: true }), PAUSE]));
     const delivery = screen.getAllByTestId("storyline")[0];
-    fireEvent.click(within(delivery).getByTestId("storyline-step"));
+    fireEvent.click(within(delivery).getByRole("button",{name:"Give it to a team"}));
     fireEvent.click(within(delivery).getAllByTestId("storyline-give").find(b => b.textContent === "Supply chain")!);
     await waitFor(() => expect(api.setMetricOwner).toHaveBeenCalledWith("order_to_delivery_days", "c", "Supply chain", "lux"));
-    await waitFor(() => expect(within(screen.getAllByTestId("storyline")[0]).getByTestId("storyline-owner").textContent).toBe("Supply chain"));
-    expect(within(screen.getAllByTestId("storyline")[0]).getByTestId("storyline-step").textContent).toBe("Decide it");
+    await waitFor(() => expect(within(screen.getByTestId("storyline")).getByText("Supply chain").textContent).toBe("Supply chain"));
+    expect(within(screen.getByTestId("storyline")).getByRole("button",{name:"Decide it"}).textContent).toBe("Decide it");
   });
 
   it("takes a decision with what the figure is expected to read, booked before the fact", async () => {
     await open([story({ owner: "Supply chain", owner_from: "metric" }), PAUSE]);
+    fireEvent.click(screen.getByRole("button",{name:/Order-to-delivery days · Supply chain/}));
     record.declareDecision.mockResolvedValue({});
-    fireEvent.click(within(screen.getAllByTestId("storyline")[0]).getByTestId("storyline-step"));
+    fireEvent.click(within(screen.getByTestId("storyline")).getByRole("button",{name:"Decide it"}));
     const form = await screen.findByTestId("decide-dialog");
     // it opens on the edition's own proposal, the storyline's owner and "back inside its usual range"
     expect((within(form).getByTestId("decide-text") as HTMLTextAreaElement).value).toBe("Set an alert on express transit.");
@@ -170,13 +156,10 @@ describe("the Briefing as a running account", () => {
     await waitFor(() => expect(api.readBriefingEdition).toHaveBeenCalledTimes(2));     // the storylines are read again
   });
 
-  it("keeps the measured table one click away, and the desk under the storylines", async () => {
+  it("keeps the measurement checks in Sources & guide", async () => {
     await open();
-    expect(screen.queryByTestId("brief-lead")).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: "Measured table" }));
-    expect(await screen.findByTestId("brief-lead")).toBeTruthy();
-    expect(screen.queryByTestId("business-line")).toBeNull();
-    // the record: four ledgers side by side, the desk's among them
+    expect(screen.queryByTestId("record-ledgers")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name:"Sources & guide"}));
     expect([...screen.getByTestId("record-ledgers").children].map(c => c.getAttribute("data-testid")))
       .toEqual(["account-score", "brief-trends", "edition-withheld", "brief-waiting"]);
     expect(screen.getByTestId("account-score").textContent).toContain("1 of 2 read inside their usual range");
@@ -194,10 +177,9 @@ describe("the Briefing as a running account", () => {
     expect(within(screen.getByLabelText("Sources and guide")).getByText("SELECT 1")).toBeTruthy();
   });
 
-  it("says there is no storyline when every figure held and no decision is cited", async () => {
-    api.readBriefingEdition.mockResolvedValue(WRITTEN([]));
-    render(<BriefingEdition connectionId="c" schema="lux" />);
-    expect((await screen.findByTestId("storylines-none")).textContent).toContain("no storyline to carry");
-    expect(screen.getByTestId("tally-owned").textContent).toBe("0");
+  it("omits empty action panels", async () => {
+    await open([]);
+    expect(screen.queryByTestId("storylines-none")).toBeNull();
+    expect(screen.queryByTestId("tally-owned")).toBeNull();
   });
 });

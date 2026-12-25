@@ -582,13 +582,13 @@ export type ActionOutcome =
 /** Run a declared action; when running it needs approval, the door stages it for a person to accept instead. */
 export async function runOrPropose(
   actionId: string, params: Record<string, unknown>, connectionId: string, schemaName?: string, reasoning = "",
-  expected?: Record<string, number>,
+  expected?: Record<string, number>, appId?: string,
 ): Promise<ActionOutcome> {
   const res = await fetch(`${getApiBase()}/kinetic-actions/${encodeURIComponent(actionId)}/execute${scope(connectionId, schemaName)}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     // Arc OC-6 — the version of each property the action sets, as this page read it: a run against a version
     // someone changed since is refused (409) and writes nothing
-    body: JSON.stringify({ params, propose_if_gated: true, reasoning, ...(expected ? { expected } : {}) }),
+    body: JSON.stringify({ params, propose_if_gated: true, reasoning, ...(appId ? {app_id:appId} : {}), ...(expected ? { expected } : {}) }),
   });
   if (!res.ok) return { status: "refused", message: await refusalOf(res) };
   const body = (await res.json()) as {

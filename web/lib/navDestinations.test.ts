@@ -32,6 +32,7 @@ describe("the rail's groups", () => {
     const before = ["home", "inbox", "now", "canvases", "intelligence", "ontology", "recents", "health", "documents", "record",
       "catalog", "builder", "semantic", "spreadsheets", "agentic-ops", "monitors", "actions", "integrations", "spend", "security", "evals"];
     expect(before.filter(id => id !== "integrations" && !NAV_SECTION_IDS.has(id))).toEqual([]);
+    expect(NAV_SECTION_IDS.has("workers")).toBe(false);
     expect(NAV_SECTION_IDS.has("integrations")).toBe(false);
   });
 

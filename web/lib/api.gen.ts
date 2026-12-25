@@ -26366,6 +26366,15 @@ export interface components {
             /** Unit */
             unit: string;
         };
+        /** CorrectionSource */
+        CorrectionSource: {
+            /** Connection Id */
+            connection_id: string;
+            /** Revision */
+            revision: string;
+            /** Verdict Id */
+            verdict_id: number;
+        };
         /** CoworkerAddress */
         CoworkerAddress: {
             /**
@@ -27517,6 +27526,11 @@ export interface components {
              * @default
              */
             actor: string;
+            /**
+             * App Id
+             * @default
+             */
+            app_id: string;
             /** Expected */
             expected?: {
                 [key: string]: number;
@@ -28007,6 +28021,7 @@ export interface components {
         };
         /** GoldenCreate */
         GoldenCreate: {
+            correction?: components["schemas"]["CorrectionSource"] | null;
             /** Question */
             question: string;
             /** Reference Sql */
@@ -30814,6 +30829,31 @@ export interface components {
         };
         /** Profile */
         Profile: {
+            /**
+             * Authority
+             * @default
+             */
+            authority: string;
+            /**
+             * Briefing Group
+             * @default
+             */
+            briefing_group: string;
+            /**
+             * Business Scope
+             * @default
+             */
+            business_scope: string;
+            /**
+             * Designation
+             * @default
+             */
+            designation: string;
+            /**
+             * Escalation
+             * @default
+             */
+            escalation: string;
             /** Focus */
             focus?: string[];
             /** Groups */
@@ -30860,12 +30900,22 @@ export interface components {
             /** Pins */
             pins?: components["schemas"]["Pin"][];
             /**
+             * Priorities
+             * @default
+             */
+            priorities: string;
+            /**
              * Priority
              * @default 0
              */
             priority: number;
             /** Required */
             required?: string[];
+            /**
+             * Responsibilities
+             * @default
+             */
+            responsibilities: string;
             /**
              * Revision
              * @default 0
@@ -34960,6 +35010,11 @@ export interface components {
              * @default
              */
             bot_id: string;
+            /**
+             * Briefing Group
+             * @default
+             */
+            briefing_group: string;
             /**
              * Channel
              * @default
@@ -53543,6 +53598,7 @@ export interface operations {
                 preset?: string | null;
                 start?: string | null;
                 end?: string | null;
+                daily_front?: boolean;
             };
             header?: never;
             path: {
@@ -57427,6 +57483,8 @@ export interface operations {
             query?: {
                 connection_id?: string;
                 status?: string | null;
+                app_id?: string;
+                action_id?: string;
             };
             header?: never;
             path?: never;

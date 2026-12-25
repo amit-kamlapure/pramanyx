@@ -2,6 +2,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AnswerComparison } from "./AnswerComparison";
 
+// The comparison fixtures below model the receipt endpoints only.
+vi.mock("@/lib/api",async importOriginal=>({...await importOriginal<typeof import("@/lib/api")>(),getConnections:async()=>[]}));
+
 const a = { id: "abc", surface: "Ask", question: "Net sales", value: "90", time: "2026-11-01", unit: "USD" };
 const b = { ...a, id: "xyz", surface: "Coworker", question: "Gross sales", value: "120" };
 const reply = (data: unknown, status = 200) => ({ ok: status === 200, status, json: async () => data });

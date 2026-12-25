@@ -1,5 +1,5 @@
 .page {
-  height: 100dvh;
+  height: var(--route-height, 100dvh);
   overflow: auto;
   color: var(--t1);
   background: var(--bg-0);

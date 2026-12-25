@@ -63,7 +63,7 @@ export default function ReportRoute({ params }: { params: Promise<{ id: string }
 
   return (
     <main data-testid="report-page" className="aug-page-surface"
-      style={{ minHeight: "100vh", position: "relative", background: "var(--bg-1)", color: "var(--t1)" }}>
+      style={{ minHeight: "var(--route-height, 100vh)", position: "relative", background: "var(--bg-1)", color: "var(--t1)" }}>
       <div style={{ padding: "20px 24px 32px", display: "flex", flexDirection: "column", gap: 12 }}>
         {read.state === "reading" && <p className="aug-fs-sm" style={{ color: "var(--t3)" }}>Reading the report…</p>}
         {read.state === "none" && <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>{read.text}</p>}

@@ -107,7 +107,7 @@ unsupported, or requesting any other operation, return clarify with below and an
         if activation is not None:
             release_agent(activation)
     if (rule.method == "clarify" or not re.fullmatch(r"-?\d{1,24}(?:\.\d{1,12})?", rule.limit)
-            or rule.limit not in re.findall(r"(?<![\w.-])-?\d+(?:\.\d+)?(?![\w.])", body.goal)):
+            or rule.limit not in re.findall(r"(?<![\w.-])(?<!\d,)-?\d+(?:\.\d+)?(?!\w|\.(?=\S)|,\d)", body.goal)):
         raise HTTPException(422, "The agent needs a clear comparison and an explicit numeric threshold.")
     return dict(**rule.model_dump(), goal=body.goal, author=agent.name if agent else "Coworker",
                 agent=body.author, agent_revision=agent.config_rev if agent else "",
@@ -263,26 +263,29 @@ def _optimize(state, body, values, source, actor):
         raise HTTPException(409, "This revision has already used its final check.")
     direction, limit = parent["direction"], parent["limit"]
 
-    def score(method):
-        flags = _step(op="prefixes", method=method, direction=direction, limit=limit, values=values[:-1])
-        return sum(a == b for a, b in zip(flags, body.expected[:-1], strict=True))
-
-    best = parent["method"]
-    hits = score(best)
-    for method in ("last", "minimum", "maximum", "mean"):
-        if method != parent["method"] and (result := score(method)) > hits:
-            best, hits = method, result
+    # Compute all training predictions in one isolated process. Neither labels
+    # nor the final observation cross that process boundary.
+    predictions = _step(op="compare_methods", direction=direction, limit=limit, values=values[:-1])
+    scores = {method: sum(a == b for a, b in zip(flags, body.expected[:-1], strict=True))
+              for method, flags in predictions.items()}
+    best = max(scores, key=lambda method: (scores[method], method == parent["method"]))
+    hits = scores[best]
     if best == parent["method"] or hits != len(values) - 1:
         raise HTTPException(422, "No alternative improves the training verdicts without a miss. The rule is unchanged.")
     candidate = dict(method=best, direction=direction, limit=limit, based_on=body.version,
                      goal=f"Flag {best} {direction} {limit}", author="Local rule planner",
-                     automatic=True, number=len(state["versions"]) + 1)
+                     automatic=True, training_scores=scores, number=len(state["versions"]) + 1)
     candidate["test"] = _test_rule(candidate, values, source)
     state["versions"].append(candidate)
     candidate["evaluation"] = _evaluate(state, candidate, body, values, source, actor)
 
 
-def _activate(state, item):
+def _activate(state, item, authors, model):
+    # Initial activation and rollback must honor the same author gate as promotion.
+    if item.get("agent"):
+        _checked_author(item["agent"], item["agent_revision"], authors)
+        if not model or item.get("requested_model", item["model"]) != model:
+            raise HTTPException(409, "Model changed. Request a new proposal.")
     state["active"] = item["number"]
     item["activated"] = True
     # Pending comparisons were made against a different active rule, even after a
@@ -301,6 +304,8 @@ def _change(state, body, values, source, now, actor, authors, model):
         prior = _target(revisions, body.version)
         if prior.get("test", {}).get("source") != source or prior.get("rejected"):
             raise HTTPException(409, "Choose a tested rule that has not been rejected.")
+        if prior.get("automatic") and not prior.get("activated"):
+            raise HTTPException(409, "Resolve this proposal before using it as a baseline.")
         if prior.get("agent") and (body.author, body.agent_revision) != (prior["agent"], prior["agent_revision"]):
             raise HTTPException(409, "Use the original workflow author and agent revision.")
         rule = _agent_plan(body, authors, model, prior) if body.author else plan(body.goal)
@@ -333,16 +338,14 @@ def _change(state, body, values, source, now, actor, authors, model):
                     or report["by"] != actor or body.token != report["id"]
                     or report["id"] != _evaluation_id(state, item, report)):
                 raise HTTPException(409, "Approve the exact passing evaluation before promotion.")
-            if item.get("agent"):
-                _checked_author(item["agent"], item["agent_revision"], authors)
-                if not model or item.get("requested_model", item["model"]) != model:
-                    raise HTTPException(409, "Model changed. Request a new proposal.")
-            _activate(state, item)
+            _activate(state, item, authors, model)
     elif action in ("test", "activate", "rollback"):
         item = _target(revisions, body.version)
         if item.get("rejected"):
             raise HTTPException(409, "This proposal was rejected.")
         if action == "test":
+            if item.get("automatic") and not item.get("activated"):
+                raise HTTPException(409, "Automatic proposals already have a final check.")
             item["test"] = _test_rule(item, values, source)
             for other in revisions:
                 if not other.get("activated") and body.version in (other["number"], other.get("based_on"), active):
@@ -356,7 +359,7 @@ def _change(state, body, values, source, now, actor, authors, model):
                 raise HTTPException(409, "Only a previously active revision can be restored.")
             if item["number"] == active:
                 raise HTTPException(409, "Already active.")
-            _activate(state, item)
+            _activate(state, item, authors, model)
     elif action == "start":
         item = _target(revisions, active)
         if runs and "flagged" not in runs[-1]:
@@ -438,7 +441,8 @@ def studio(auth, identifier, person, tools, body=None, local=False):
         state["events"] = [e for e in state["events"] if not e["action"].endswith("_app")]
     return dict(**state, model=model, authors=[dict(id=a.id, name=a.name, revision=a.config_rev) for a in authors],
                 token=token, revision=revision, values=values, app=home.cockpit_id if apps else None,
-                label=binding["label"] or binding["metric"], metric=binding["metric"], plan=binding["id"])
+                label=binding["label"] or binding["metric"], metric=binding["metric"], plan=binding["id"],
+                schema=binding["schema"], metric_version=binding.get("version"))
 
 
 def canvas_receipt(auth, tools, args):

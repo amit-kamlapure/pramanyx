@@ -103,6 +103,21 @@ const NEXT_ACTIONS: Record<string, string[]> = {
   approved:   ["deprecate"],
   deprecated: ["propose"],
 };
+import { readSchedules } from "@/lib/schedules";
+
+function PlanImpact({connection}: {connection:string}) {
+  const [plans,setPlans] = useState<string[]>();
+  useEffect(() => {
+    let live = true;
+    readSchedules().then(result => {
+      if (live && !result.not_read.includes("Department")) setPlans(result.items.filter(r =>
+        r.category === "Department" && r.connection_id === connection && r.enabled).map(r => r.name));
+    }).catch(() => {});
+    return () => { live = false; };
+  },[connection]);
+  return <div style={MUTED}>Changing the approved metrics can stop department plans that choose their own metrics.
+    {plans?.length ? " Review your plans before continuing · " + plans.join(", ") : plans ? " Other owners may also have plans." : " Impact unknown."}</div>;
+}
 const ACTION_WORD: Record<string, string> = { propose: "Propose", approve: "Approve", reject: "Reject", deprecate: "Deprecate" };
 const STATUS_TONE: Record<string, "up" | "amber" | "plain"> = { approved: "up", proposed: "amber" };
 
@@ -541,6 +556,7 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
       </div>
       {/* A3 — above the buttons on purpose. A report placed after the control that acts on it is read after the
           decision, which is the same as not being read. */}
+      {(actions.includes("approve") || actions.includes("deprecate")) && <PlanImpact key={metric.connection} connection={metric.connection || ""} />}
       {wantReport && report && <DefinitionReportBlock report={report} />}
       {wantReport && reportErr && (
         <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>The definition report is unavailable: {reportErr}</p>

@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-const GRIDS = ["components/AugTable.tsx", "components/query/ResultsGrid.tsx"];
+const GRIDS = ["components/query/ResultsGrid.tsx"];
 
 describe("a grid's head controls answer their own head", () => {
   for (const g of GRIDS) {

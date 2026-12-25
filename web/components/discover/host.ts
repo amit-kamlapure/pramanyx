@@ -39,7 +39,7 @@ export function shellOrigin(said: string | null | undefined): string | null {
 
 // The workspace guard remounts Coworker on a connection change. Carry only
 // navigation intent across that check, never a result, editor or permission.
-export type DiscoverPosition = { tab: "Browse" | "Ontology"; query: string };
+export type DiscoverPosition = { query: string };
 export type DiscoverSwitch = DiscoverPosition & { connection: string; scope: string };
 export const PendingDiscoverSwitch = createContext<{ current: DiscoverSwitch | null } | null>(null);
 export const DiscoverPositionContext = createContext<{

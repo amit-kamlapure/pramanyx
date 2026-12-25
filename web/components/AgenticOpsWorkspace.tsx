@@ -90,6 +90,7 @@ const LAYERS: WorkspaceLayer<AgentOpsLayer>[] = [
   // than to a cron. Filing it under Monitors said the opposite: that it was a metric
   // watch with side effects, next to the agent plane instead of part of it.
   { id: "automations", icon: "gear",   label: "Automations", blurb: "Schedule agent work and review proposals" },
+  { id: "workflows", icon: "flow", label: "Workflow studio", blurb: "Test rules, review proposals and build apps from saved checks" },
   // HB-6 — the hub-wide map. The Roster's Map answers "what does THIS agent touch";
   // this layer answers the hub-wide question the roadmap words exactly: every
   // automation on one screen — trigger, destinations, grant, owner, last run, cost,
@@ -110,6 +111,7 @@ const LAYERS: WorkspaceLayer<AgentOpsLayer>[] = [
 ];
 
 type Props = {
+  workflowStudio?: React.ReactNode;
   layer: AgentOpsLayer;
   /** The connection the Automations layer scopes to — that panel filters by it. */
   connId?: string;
@@ -143,7 +145,7 @@ type Props = {
  * already exist and saying plainly what it cannot measure.
  */
 export function AgenticOpsWorkspace({
-  layer, onLayerChange, workspaceId, workspaceName,
+  layer, onLayerChange, workspaceId, workspaceName, workflowStudio,
   connId, onSelectConnection, onOpenInvestigation, onOpenAutomations,
   onOpenIntegrations, onOpenConnection, onChatWithAgent,
   initialTrace, onOpenRuns, onOpenDeclaredActions, onOpenApprovals, onOpenSettings,
@@ -245,7 +247,7 @@ export function AgenticOpsWorkspace({
 
   return (
     <Workspace
-      layers={LAYERS}
+      layers={layer === "workflows" || !allows("schedules") ? LAYERS : LAYERS.filter(item => item.id !== "workflows")}
       layer={layer}
       onLayerChange={onLayerChange}
       ariaLabel="Agent Ops views"
@@ -305,6 +307,7 @@ export function AgenticOpsWorkspace({
             // than navigating out to Operations — and lands on the one that was clicked.
             onOpenAutomations={openAutomation} />
         );
+        if (id === "workflows") return workflowStudio ?? null;
         if (id === "automations") return (
           <AutomationsPanel connId={connId} workspaceId={workspaceId} focusId={automationFocus} />
         );

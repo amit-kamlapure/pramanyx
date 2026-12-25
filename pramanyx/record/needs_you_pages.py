@@ -38,6 +38,10 @@ LANE = "look_after"
 LANE_TITLE = "To look after"
 
 
+class NotReadYet(RuntimeError):
+    """The first reading is pending. Name the source without logging a failure."""
+
+
 def _parse(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -205,6 +209,9 @@ def page_rows(scope) -> tuple[list[dict], list[str]]:
         for s in PAGE_SOURCES:
             try:
                 got = s.read(scope, allowed) or []
+            except NotReadYet:
+                failed.append(s.source)
+                continue
             except Exception:
                 logger.warning("needs-you: %s could not be read", s.source, exc_info=True)
                 failed.append(s.source)

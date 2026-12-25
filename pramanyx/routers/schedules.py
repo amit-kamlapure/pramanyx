@@ -19,4 +19,15 @@ def get_schedules(request: Request, workspace_id: Optional[str] = None) -> dict:
     ``not_read``, what could not be read."""
     from pramanyx.automations.schedules_view import everything_scheduled
     from pramanyx.routers.discover import scope_of
-    return everything_scheduled(scope_of(request, workspace_id, None))
+    from pramanyx.automations.operational import inventory
+    scope = scope_of(request, workspace_id, None)
+    view = everything_scheduled(scope)
+    extra, missing = inventory(request, scope)
+    view["items"].extend(extra)
+    view["not_read"].extend(missing)
+    view["on"] += sum(r["enabled"] for r in extra)
+    view["failed"] += sum(r["state"] == "failed" for r in extra)
+    if extra:
+        view["kind_words"] = {**view["kind_words"], "operation": "Other schedule"}
+        view["counts"]["operation"] = len(extra)
+    return view

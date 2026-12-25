@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "@/components/ui/states";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
@@ -49,6 +50,7 @@ const layout = z.object({
   labels: z.record(destination, z.string()), required: z.array(destination), hidden: z.array(destination).default([]),
   widgets: z.array(z.enum(["recent", "needs", "pins", "briefing"])),
   pins: z.array(z.object({ kind: z.enum(["canvas", "dashboard", "agent"]), id: z.string(), label: z.string(), conn: z.string() })),
+  briefing_group: z.string().optional(), designation: z.string().optional(), business_scope: z.string().optional(), responsibilities: z.string().optional(), priorities: z.string().optional(), authority: z.string().optional(), escalation: z.string().optional(),
   perspective: z.string(), focus: z.array(z.string()), onboarding: z.string(), subscriptions: z.array(z.string()),
 });
 
@@ -255,6 +257,13 @@ function changes(before: Profile | undefined, next: Profile, impact: Review["imp
   if (impact.removed.length && before) rows.push(["Removed", impact.removed.map(id => labelFor(id)).join(", ")]);
   if (before) {
     compare("Home", p => p.widgets.map(id => widgets[id]).join(", "));
+    compare("Briefing team", p => p.briefing_group ?? "");
+    compare("Job title", p => p.designation ?? "");
+    compare("Business area and markets", p => p.business_scope ?? "");
+    compare("Responsibilities", p => p.responsibilities ?? "");
+    compare("Strategic priorities", p => p.priorities ?? "");
+    compare("Decisions this team owns", p => p.authority ?? "");
+    compare("Escalate when and to whom", p => p.escalation ?? "");
     compare("Focus", p => p.focus.join(", "));
     compare("Subscriptions", p => p.subscriptions.join(", "));
     compare("Perspective", p => p.perspective);
@@ -417,7 +426,7 @@ function Administration() {
       <span role="alert">{error}</span>
       <Button variant="outline" onClick={() => { setError(""); setAttempt(attempt + 1); }}>Retry</Button>
     </div>
-  ) : <Empty>Loading profiles…</Empty>;
+  ) : <Loading what="profiles" />;
 
   if (!value) return <div ref={top}><ProfileList data={data} edit={edit}
     reload={() => { setData(undefined); setAttempt(attempt + 1); }} /></div>;
@@ -513,7 +522,7 @@ function Administration() {
 export default function ProfilesPanel() {
   const { ready, canManage, scope, workspace, base, profile } = useExperience();
   const [tab, setTab] = useState<"profiles" | "mine">("profiles");
-  if (!ready) return <Empty>Loading pins…</Empty>;
+  if (!ready) return <Loading what="pins" />;
   return (
     <Stack>
       {canManage && <div className={s.title}>

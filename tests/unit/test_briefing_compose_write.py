@@ -777,3 +777,34 @@ def test_a_question_asked_in_chat_is_told_too(monkeypatch):
     monkeypatch.setattr(S, "known_discussions", lambda *a, **k: [])
     monkeypatch.setattr("pramanyx.knowledge.period_brief.findings_for", lambda *a, **k: ([], ""))
     assert "finished before the definition of Net Revenue changed" in S.known_context("compose_c1")
+
+
+def test_last_call_keeps_only_validated_blocks(setup, monkeypatch):
+    monkeypatch.setattr(W, "MAX_STEPS", 2)
+    loop, _ = _loop([("query", {"id": "orders", "sql": "SELECT 1"}),
+                     ("compose", {"blocks": [{"type": "lead", "text": "A quiet day for the shop."}, {"type": "pie"}, {"type": "quiet", "text": "Sales hit 99999999."}]})])
+    monkeypatch.setattr("pramanyx.agent.tool_loop.run_tool_loop", loop)
+    day, _ = ranges.resolve_range("yesterday", today=OCT29, lag_days=1, lag_source="learned")
+    entry = W.compose("compose_c1", day, scope_key="compose_c1", reader_id="", llm=object(),
+                      runner=setup["runner"], run_query=_top_orders)
+    assert entry["stop_reason"] == "concluded"
+    assert entry["blocks"][0]["type"] == "lead"
+    assert entry["left_out"] and entry["withheld"]
+    assert "99999999" not in str(entry["blocks"])
+
+
+def test_daily_reserves_two_steps_to_write_and_repair(setup, monkeypatch):
+    def loop(provider, system, question, tools, on_step, **kw):
+        for _ in range(W.MAX_STEPS - 2):
+            query = next(t for t in tools if t.name == "query")
+            query.run({"id": "orders", "sql": "SELECT 1"})
+            on_step(None)
+        assert [t.name for t in tools] == ["compose"]
+        tools[0].run({"blocks": [{"type": "lead", "text": "A quiet day."}]})
+        return LoopResult(answer=None, stop_reason="concluded")
+
+    monkeypatch.setattr("pramanyx.agent.tool_loop.run_tool_loop", loop)
+    day, _ = ranges.resolve_range("yesterday", today=OCT29, lag_days=1, lag_source="learned")
+    entry = W.compose("compose_c1", day, scope_key="compose_c1", reader_id="", llm=object(),
+                      runner=setup["runner"], run_query=_top_orders)
+    assert not entry["drawn_by_code"]

@@ -176,3 +176,21 @@ def test_retail_windows_and_cohort_stop(clients, sample, correct, reads):
     stopped = act(a, live, "monitor", source="Observed", **monitor)
     assert stopped["report"]["stopped"] and stopped["report"]["repair"]
     assert act(a, stopped, "try", value=easy)["prediction"]["route"] == "Reference"
+
+
+def test_monitoring_order_and_visible_history(clients):
+    a, _ = clients
+    live = act(a, approved(a), "release")
+    healthy = WATCH.replace("2,0,1", "2,1,1")
+    check = act(a, live, "monitor", **batch("Latest", healthy))
+    assert check["active"] == 1
+    assert check["checks"] == [dict(version=1, grant=6, source="Latest", through="2020-01-15",
+                                    stopped=False, cases=2)]
+    other = WATCH.replace("i,I", "k,K").replace("j,J", "l,L")
+    act(a, check, "monitor", 409, **batch("Overlapping", other))
+    redacted = act(a, check, "revoke", grant=6)
+    assert not redacted["checks"] and not redacted["report"]
+    act(a, redacted, "monitor", 409, **batch("Old again", other))
+    later = other.replace("-10,", "-13,").replace("-12,", "-14,")
+    stopped = act(a, redacted, "monitor", **batch("Later", later))
+    assert not stopped["active"] and stopped["checks"][0]["stopped"]

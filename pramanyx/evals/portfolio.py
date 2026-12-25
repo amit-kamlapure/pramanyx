@@ -309,7 +309,12 @@ class Task(suites.Suite):
             if not self.active or cmd.revision != self.active["revision"]:
                 raise HTTPException(409, suites.STALE)
             original = self.sources[self.active["evaluation"]]["cases"]
+            # A stale batch must never replace a more recent drift reading, even
+            # after a monitoring grant is revoked. Keep comparison to the release baseline.
             _later(original, fields["cases"])
+            for batch in self.sources.values():
+                if batch.get("role") == "monitor" and batch["revision"] == cmd.revision:
+                    _later(batch["cases"], fields["cases"])
             report = _investigate(self.reference, incumbent, original, fields["cases"], self.floor)
             return self._write("monitor", revision=cmd.revision, report=report, **fields)
         p = self.draft
@@ -356,7 +361,12 @@ class Task(suites.Suite):
         check = self.sources.get(self.investigation) if self.investigation not in self.revoked else None
         if check and any(s["revision"] == check["revision"] and s["blocked"] for s in models):
             check = None
-        return dict(task="local", head=self.head, **self.summary(), sources=sources, models=models,
+        visible = {m["revision"]: m["number"] for m in models if not m["blocked"]}
+        checks = [dict(version=visible[s["revision"]], grant=i, source=s["source"],
+                       through=s["through"], stopped=s["report"]["stopped"], cases=len(s["cases"]))
+                  for i, s in self.sources.items() if i not in self.revoked and s["role"] == "monitor"
+                  and s["revision"] in visible]
+        return dict(task="local", head=self.head, **self.summary(), sources=sources, models=models, checks=checks,
                     replayed=any(r["training"] == self.training() for r in self.runs),
                     report=check["report"] if check else None,
                     log=self.log())

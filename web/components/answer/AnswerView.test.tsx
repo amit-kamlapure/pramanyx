@@ -81,6 +81,23 @@ describe("the one answer view", () => {
     expect(screen.getByRole("group", { name: "What this answer can become" })).toHaveTextContent("Pin to dashboard");
   });
 
+  it("respects table-only output while retaining source cautions, gaps and guards", () => {
+    const data = { ...ANSWER, question: "Count orders. Return a table only.", exhibits: [],
+      grid: { columns: ["orders"], rows: [[19]] }, caveats: [ANSWER.headline] };
+    const { rerender } = render(<AnswerView answer={data} standsOut={["Extra analysis"]} alert="Guard notice" />);
+    expect(screen.getByRole("table")).toHaveTextContent("19");
+    expect(screen.getByTestId("answer-caveats")).toHaveTextContent(ANSWER.headline);
+    expect(screen.getByTestId("answer-gaps")).toHaveTextContent(ANSWER.gaps);
+    expect(screen.getByText("Guard notice")).toBeTruthy();
+    expect(screen.queryByText(ANSWER.body)).toBeNull();
+    expect(screen.queryByText("Extra analysis")).toBeNull();
+    expect(screen.queryByTestId("answer-figures")).toBeNull();
+    rerender(<AnswerView answer={{ ...data, question: "Read the orders table only." }} />);
+    expect(screen.getByText(ANSWER.body)).toBeTruthy();
+    rerender(<AnswerView answer={{ ...data, grid: null }} />);
+    expect(screen.getByText(ANSWER.body)).toBeTruthy();
+  });
+
   it("draws the one grid when the answer cites no exhibits: one record as figures, more as its result, said as computed", () => {
     const one = { ...ANSWER, exhibits: [], figures: [], headline: "Orders were counted",
       grid: { columns: ["orders"], rows: [[1642]] } };

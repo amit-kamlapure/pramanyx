@@ -22,10 +22,11 @@ import { Input } from "@/components/ui/input";
 
 const NEW = "__new__";
 
-export function AddToEvalSuite({ connectionId, sql, question }: {
+export function AddToEvalSuite({ connectionId, sql, question, correctionId }: {
   connectionId: string;
   sql: string;
   question?: string;
+  correctionId?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [suites, setSuites] = useState<EvalSuite[] | null>(null);
@@ -42,7 +43,8 @@ export function AddToEvalSuite({ connectionId, sql, question }: {
         const all = await getEvalSuites();
         // A case's SQL replays against the SUITE's connection — only unbound suites
         // or ones bound to this connection are safe targets.
-        const eligible = all.filter(s => !s.connection_id || s.connection_id === connectionId);
+        const eligible = all.filter(s => correctionId ? s.connection_id === connectionId && s.target === "reference"
+          : !s.connection_id || s.connection_id === connectionId);
         setSuites(eligible);
         setTarget(eligible[0]?.id ?? NEW);
       } catch {
@@ -63,7 +65,8 @@ export function AddToEvalSuite({ connectionId, sql, question }: {
         });
         suiteId = created.id;
       }
-      await addEvalCases(suiteId, [{ question: question ?? "", artifact: sql }]);
+      await addEvalCases(suiteId, [{ question: question ?? "", artifact: sql,
+        ...(correctionId ? {tags:["correction:" + correctionId]} : {}) }]);
       setAdded(true); setOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to add");
@@ -81,7 +84,7 @@ export function AddToEvalSuite({ connectionId, sql, question }: {
       <Button variant="ghost" size="xs" onClick={openPicker}
         className="aug-text-xs font-normal text-zinc-500 hover:text-zinc-300 hover:bg-transparent dark:hover:bg-transparent"
         title="Capture this question + executed SQL as an eval test case">
-        Add as eval case
+        {correctionId ? "Save SQL replay" : "Add as eval case"}
       </Button>
     );
   }

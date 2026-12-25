@@ -381,10 +381,43 @@ def fail(claim, error, retry=False):
             _save(db, job)
 
 
+def _recent(db, owner):
+    rows = db.execute("""SELECT payload FROM worker_jobs WHERE owner=?
+                         ORDER BY (due IS NULL), created DESC, id LIMIT 30""", (owner,)).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+def attention(owners):
+    """Only unresolved failures still reachable on the owner's board. Never expose samples."""
+    if not owners:
+        return []
+    waiting = []
+    with closing(connect_state_store(_FILE)) as db:
+        ensure_once(db, _ensure)
+        # The Inbox badge is read on every page. Skip empty boards in batches
+        # rather than making one round trip per catalog connection.
+        keys = list(owners)
+        populated = []
+        for start in range(0, len(keys), 400):
+            batch = keys[start:start + 400]
+            slots = ",".join("?" for _ in batch)
+            populated.extend(r[0] for r in db.execute(
+                f"SELECT DISTINCT owner FROM worker_jobs WHERE owner IN ({slots}) AND due IS NULL", batch
+            ).fetchall())
+        for owner in populated:
+            connection = owners[owner]
+            jobs = _recent(db, owner)
+            # The retry button uses the parent's prefix as the idempotency key.
+            requests = {job["spec"]["request_id"] for job in jobs}
+            for job in jobs:
+                if job["status"] in ("Failed", "Blocked") and job["id"][:32] not in requests:
+                    waiting.append((connection, job["id"], job["status"], job["events"][-1]["at"]))
+    return waiting
+
+
 def dashboard(owner, auth, *, admin=False):
     with _transaction() as (db, now):
-        rows = db.execute("""SELECT payload FROM worker_jobs WHERE owner=?
-                             ORDER BY (due IS NULL), created DESC, id LIMIT 30""", (owner,)).fetchall()
+        jobs = _recent(db, owner)
         drains = dict(db.execute("SELECT worker,until_at FROM worker_drains WHERE until_at>?", (now,)).fetchall())
         presence = db.execute("""SELECT worker,seen FROM worker_presence WHERE seen>? ORDER BY worker""",
                               (now - MAINTENANCE - LEASE,)).fetchall()
@@ -397,4 +430,4 @@ def dashboard(owner, auth, *, admin=False):
         return dict(now=now, online=online, shared=is_postgres(), lease=LEASE, heartbeat=BEAT,
                     workers=workers, can_drain=admin, maintenance_seconds=MAINTENANCE,
                     used=_used(db, content_hash(auth["org"]), now), hourly=HOURLY,
-                    jobs=[json.loads(row[0]) for row in rows])
+                    jobs=jobs)

@@ -274,16 +274,25 @@ def _send(op, url: str, query: dict, body: dict, *, token: str, token_type: str,
     except Exception as exc:
         # A transport failure MAY have delivered. For a write that distinction is the
         # difference between a retry and a duplicate, so it is carried, not flattened.
-        logger.warning("integration %s unreachable: %s", op.id, exc)
-        return CallResult("uncertain" if op.writes else "failed",
-                          f"{service} was unreachable: {exc}")
+        logger.warning("integration %s unreachable: %s", op.id, type(exc).__name__)
+        return CallResult("uncertain" if op.writes else "failed", f"{service} was unreachable.")
 
-    if not isinstance(payload, dict):
-        payload = {}
+    # A proxy redirect, timeout, or unreadable acknowledgement is not evidence
+    # of delivery. Never replay an ambiguous write or publish an empty read.
+    if not 200 <= status < 300:
+        if op.writes and (status < 400 or status == 408 or status >= 500):
+            return CallResult("uncertain", f"HTTP {status}. Check delivery before retrying.", http_status=status)
+        if status < 400:
+            return CallResult("failed", f"Unexpected HTTP {status} from {service}.", http_status=status)
+        return CallResult("failed", _provider_error(payload if isinstance(payload, dict) else {}, status),
+                          http_status=status)
+    if not isinstance(payload, dict) or (op.ok_in_body and type(payload.get("ok")) is not bool):
+        return CallResult("uncertain" if op.writes else "failed", f"{service} returned no valid confirmation.",
+                          http_status=status)
     # Slack answers `200 {"ok": false, "error": …}`. A body-level failure read as success
     # is how an integration reports a message it never sent — the check `slackbots/post.py`
     # already carries, moved onto the operation as the provider fact it is.
-    if status >= 400 or (op.ok_in_body and not payload.get("ok")):
+    if op.ok_in_body and not payload["ok"]:
         return CallResult("failed", _provider_error(payload, status), http_status=status)
     return CallResult("executed", "", data=payload, http_status=status)
 
