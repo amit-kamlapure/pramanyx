@@ -51,12 +51,12 @@ router = APIRouter(tags=["briefing"], dependencies=[Depends(_brief_owner_guard),
 def write_workspace_edition(request: Request, workspace_id: str, preset: str | None = None,
                             start: date | None = None, end: date | None = None, reader: str | None = None):
     from pramanyx.briefing.workspace import generate
-    from pramanyx.routers.exploration import _reader_of
+    from pramanyx.routers.exploration import resolve_briefing_reader
 
     if not preset and not (start and end):
         raise HTTPException(422, "Choose an edition period.")
     try:
-        parts = generate(workspace_id, preset, _reader_of(request, reader), start=start, end=end)
+        parts = generate(workspace_id, preset, resolve_briefing_reader(request, reader), start=start, end=end)
     except LookupError as exc:
         raise HTTPException(409, str(exc)) from exc
     return parts[0][2]["workspace_issue"]

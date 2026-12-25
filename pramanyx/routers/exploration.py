@@ -2169,9 +2169,12 @@ def publish_briefing_guide(conn_id: str, request: Request, schema: str | None = 
 
 # ── Arc BG-3 · an edition, for one reader ────────────────────────────────────────────────────
 
-def _reader_of(request, reader: str | None) -> str:
-    """The reader a request names, else the person's own (Arc BG-4): their setting, else their first
-    function group, else the organisation."""
+def resolve_briefing_reader(request, reader: str | None) -> str:
+    """Resolve the reader consistently for workspace and individual editions.
+
+    An explicit choice (including the organisation) wins, then a valid profile group,
+    then the reader's saved preference, first function group or the organisation.
+    """
     if reader is not None:
         return reader
     from pramanyx.briefing.guide import default_reader, function_groups
@@ -2259,7 +2262,7 @@ def read_briefing_edition(conn_id: str, request: Request = None, schema: str | N
     from pramanyx.knowledge.briefing import peek_entry
 
     schema, scope_key, tables, _own = edition_scope(conn_id, schema, canvas_id)
-    reader = _reader_of(request, reader)
+    reader = resolve_briefing_reader(request, reader)
     spec = _edition_spec(conn_id, preset, start, end, workspace_id, schema)
     block = ranges.range_block(spec)
     off = briefing_off_for(conn_id, schema)
@@ -2304,7 +2307,7 @@ def write_briefing_edition(conn_id: str, request: Request = None, schema: str | 
 
     asked_canvas = canvas_id
     schema, scope_key, tables, canvas_id = edition_scope(conn_id, schema, canvas_id)
-    reader = _reader_of(request, reader)
+    reader = resolve_briefing_reader(request, reader)
     spec = _edition_spec(conn_id, preset, start, end, workspace_id, schema)
     off = briefing_off_for(conn_id, schema)
     if off:
@@ -2365,13 +2368,14 @@ def drill_briefing_edition(conn_id: str, body: DrillIn, request: Request = None,
 
     schema, scope_key, _tables, _canvas = edition_scope(conn_id, schema, canvas_id)
     spec = _edition_spec(conn_id, preset, start, end, workspace_id, schema)
+    reader = resolve_briefing_reader(request, reader)
     if workspace_id and not canvas_id:
         from pramanyx.briefing.edition import cache_key
         from pramanyx.briefing.workspace import saved_scope
         scope_key = saved_scope(workspace_id, conn_id, schema,
-                                cache_key("", spec, _reader_of(request, reader))[1:], scope_key)
+                                cache_key("", spec, reader)[1:], scope_key)
     try:
-        return W.drill(conn_id, spec, scope_key=scope_key, schema=schema, reader_id=_reader_of(request, reader),
+        return W.drill(conn_id, spec, scope_key=scope_key, schema=schema, reader_id=reader,
                        source_id=body.source_id, column=body.column, segment=body.segment)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -2397,13 +2401,14 @@ def give_briefing_decision(conn_id: str, body: GiveIn, request: Request = None, 
 
     schema, scope_key, _tables, _canvas = edition_scope(conn_id, schema, canvas_id)
     spec = _edition_spec(conn_id, preset, start, end, workspace_id, schema)
+    reader = resolve_briefing_reader(request, reader)
     if workspace_id and not canvas_id:
         from pramanyx.briefing.edition import cache_key
         from pramanyx.briefing.workspace import saved_scope
         scope_key = saved_scope(workspace_id, conn_id, schema,
-                                cache_key("", spec, _reader_of(request, reader))[1:], scope_key)
+                                cache_key("", spec, reader)[1:], scope_key)
     try:
-        return W.give(conn_id, spec, scope_key=scope_key, reader_id=_reader_of(request, reader),
+        return W.give(conn_id, spec, scope_key=scope_key, reader_id=reader,
                       block_id=body.block_id, group_id=body.group_id, by=_person(request))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
