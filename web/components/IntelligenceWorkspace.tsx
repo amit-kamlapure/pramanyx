@@ -22,8 +22,7 @@ const loading = () => (
   </div>
 );
 
-// Arc BG — a connection's Briefing is an edition written from its guide, for a reader; a Data Canvas keeps
-// the earlier Briefing until its editions read the canvas's own tables.
+const WorkspaceBriefing = dynamic(() => import("@/components/brief/WorkspaceBriefing").then(m => m.WorkspaceBriefing), { ssr: false, loading });
 const BriefingEdition  = dynamic(() => import("@/components/brief/BriefingEdition").then(m => ({ default: m.BriefingEdition })), { ssr: false, loading });
 const OntologyPanel    = dynamic(() => import("@/components/OntologyPanel").then(m => ({ default: m.OntologyPanel })),       { ssr: false, loading });
 const ProfileLayer     = dynamic(() => import("@/components/ProfileLayer").then(m => ({ default: m.ProfileLayer })),       { ssr: false, loading });
@@ -82,7 +81,7 @@ const DASHBOARD_LAYER: WorkspaceLayer<IntelLayer> = { id: "dashboards", icon: "a
 
 type Props = {
   connectionId: string;
-  onInvestigate: (q?: string, mode?: "ask" | "investigate", insightId?: string) => void;
+  onInvestigate: (q?: string, mode?: "ask" | "investigate", insightId?: string, agentId?: string, connectionId?: string) => void;
   /** Active layer — controlled by the shell so external nav can deep-link. */
   layer: IntelLayer;
   /** S1 — `?table=` deep link: open the Ontology's Relationships straight onto one entity. */
@@ -117,33 +116,18 @@ type Props = {
  * scope (connection + schema pickers, the five panels, the icon set); the shell owns
  * the header chrome, the perspective switcher, and the keep-alive layered body.
  */
-export function IntelligenceWorkspace({ connectionId, onInvestigate, layer, onLayerChange, connections, onConnectionChange, canvasId, workspaceId, initialGraphTable, contextReady = true, hideTabs = false }: Props) {
-  // Shared schema scope — one selector that filters Briefing, Hub, and Domains
-  // together (a connection can expose several schemas; a canvas is already scoped).
-  const [schemas, setSchemas]               = useState<string[]>([]);
+export function IntelligenceWorkspace({ connectionId, onInvestigate: startAnalysis, layer, onLayerChange, connections, onConnectionChange, canvasId, workspaceId, initialGraphTable, contextReady = true, hideTabs = false }: Props) {
+  // The connection and schema picker belongs to the other layers. Briefing
+  // reads the workspace's Catalog selections, independent of the last picker value.
+  const [schemas, setSchemas] = useState<string[]>([]);
   const [selectedSchema, setSelectedSchema] = useState<string | null>(null);
-  // WP-5 — has the schema selector settled? The briefing auto-fetch must wait for this.
-  // Otherwise the panel's first render (selectedSchema still null) fires an UNSCOPED
-  // briefing request that races the SCOPED one issued once the catalog resolves — the two
-  // hit different cached briefs, and the VERDICT headline visibly flips as the last lands.
   const [schemaResolved, setSchemaResolved] = useState(false);
-  // The connection's declared schema, read out HERE so the effect below keys on the value, not on
-  // `connections`: the shell rebuilds that array on every one of its renders. Keyed on the array,
-  // the effect re-ran each time — ⌘K, a nav count, a layer switch — and for a connection with no
-  // declared schema every re-run re-gated the scope and re-read the catalog tree. The re-gate swaps
-  // the kept-alive Briefing out and back in, and a Briefing that mounts again posts its brief again,
-  // on screen or behind another layer (IntelligenceWorkspace.test.tsx).
   const metaSchema = connections?.find(c => c.id === connectionId)?.schema_name ?? null;
+  const needsPicker = layer !== "briefing";
   useEffect(() => {
-    // A canvas is already table-scoped → ready immediately. But "no connection yet" is NOT
-    // ready: setting resolved=true here would leak a stale `true` into the first render where
-    // connectionId appears (before this effect re-runs), and the panel would fire an UNSCOPED
-    // briefing request in that window — the exact race WP-5 removes.
+    if (!needsPicker) return;
     if (canvasId) { setSchemas([]); setSelectedSchema(null); setSchemaResolved(true); return; }
     if (!connectionId) { setSchemas([]); setSelectedSchema(null); setSchemaResolved(false); return; }
-    // Fast path: a connection whose registry meta names its single schema resolves
-    // INSTANTLY — the catalog tree opens EVERY connection (seconds on a cold API,
-    // BigQuery included), and the schema-gated Briefing rendered blank for all of it.
     if (metaSchema) {
       setSchemas([metaSchema]); setSelectedSchema(metaSchema); setSchemaResolved(true);
       // The registry names one schema, and an ontology may be built on another the connection holds (the explorer's
@@ -170,10 +154,10 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate, layer, onLa
       })
       .catch(() => { if (alive) { setSchemas([]); setSchemaResolved(true); } });
     return () => { alive = false; };
-  }, [connectionId, canvasId, metaSchema]);
+  }, [connectionId, canvasId, metaSchema, needsPicker]);
   const schema = selectedSchema ?? undefined;
   // A question handed to the Agent as a deep analysis — the Evidence layer's door and the metric drawer's.
-  const askAgent = (q: string) => onInvestigate(q, "investigate");
+  const askAgent = (q: string, source?: string) => startAnalysis(q, "investigate", undefined, undefined, source);
 
   // Arc CT-7 — the Dashboards tab, beside the Briefing.
   const withDashboard = !canvasId;
@@ -199,8 +183,8 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate, layer, onLa
   }, [layer, onLayerChange]);
   const shownLayer: IntelLayer = layer === "graph" ? "ontology" : layer;
 
-  const showConnPicker = !canvasId && !!onConnectionChange && (connections?.length ?? 0) > 1;
-  const showSchema = !canvasId && schemas.length > 1;
+  const showConnPicker = needsPicker && !canvasId && !!onConnectionChange && (connections?.length ?? 0) > 1;
+  const showSchema = needsPicker && !canvasId && schemas.length > 1;
   // The exploration principles: the scope's maturity, beside the picker that chose it.
   // not on the dashboards, whose room is the dashboard's (the user, 2026-11-18); the Catalog says a dataset's maturity in full
   const showMaturity = !canvasId && !!connectionId && schemaResolved && layer === "hub";
@@ -223,8 +207,6 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate, layer, onLa
         </label>
       )}
 
-      {/* Shared schema scope — drives Briefing / Hub / Domains together. Only shown
-          when the connection exposes more than one schema (and never for a canvas). */}
       {showSchema && (
         <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span className="aug-label">Schema</span>
@@ -256,45 +238,20 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate, layer, onLa
       renderIcon={(name, size, color) => <Icon name={name} size={size} color={color} />}
       headerControls={headerControls}
       renderLayer={id => {
-        // `key` on the scope: a schema switch REMOUNTS the brief rather than mutating it in
-        // place. Without it the panel keeps every piece of per-scope state it doesn't
-        // explicitly reset — which is how one schema's synthesis stayed on screen under
-        // another schema's verdict. Belt to the server-side scope_key guard's braces.
-        // Mount the brief only once the schema selector has SETTLED. The key includes
-        // the schema, so mounting before it resolves meant: mount bare (fetch wave 1,
-        // content paints) → schema arrives → key change REMOUNTS the panel (blank) →
-        // fetch wave 2 repaints — the visible ~1s "briefing flicker", plus every
-        // request issued twice under two scope keys. One settled mount, one wave.
-        // A Data Canvas reads its own edition — only the canvas's tables — on the same page (Arc BC).
-        if (id === "briefing" && (canvasId || schemaResolved)) return (
-          <BriefingEdition key={`${connectionId}:${canvasId ?? ""}:${schema ?? ""}`} connectionId={connectionId} schema={schema}
-            workspaceId={workspaceId} canvasId={canvasId} onDeepAnalysis={askAgent} />
-        );
-        if (id === "briefing") return (
-          // PX-0 (§3.14) — never a SILENT pane while the schema resolves. This gate was
-          // a bare grey div, and with no connection selected it held forever: the app's
-          // default landing was a black void with no words on it. An empty state says
-          // what is happening and, when nothing is coming, where the door is.
-          <SharedEmptyState icon="brief"
-            title={connectionId ? "Reading this connection's schemas…"
-              : !contextReady ? "Finding your connections…"
-              : "No connection selected"}>
-            {connectionId
-              ? "The briefing opens once its schema scope settles — a cold catalog can take a few seconds."
-              : !contextReady
-              ? "The workspace and its connections are still loading."
-              : showConnPicker
-              ? "Briefings are per connection. Choose one in the bar above."
-              : "Briefings are per connection. Add one from the Catalog, then come back here."}
-          </SharedEmptyState>
-        );
+        if (id === "briefing") {
+          if (canvasId) return <BriefingEdition connectionId={connectionId} workspaceId={workspaceId}
+            canvasId={canvasId} onDeepAnalysis={askAgent} />;
+          if (!contextReady) return <SharedEmptyState icon="brief" title="Finding your workspace…" />;
+          return <WorkspaceBriefing workspaceId={workspaceId} connections={connections ?? []}
+            onDeepAnalysis={askAgent} />;
+        }
         if (id === "dashboards") return (
           <MetricDetailHost connectionId={connectionId} schema={schema} workspaceId={workspaceId}
             pageKey={`cockpit:${connectionId}:${schema ?? ""}`} onAskWhy={askAgent}>
             <BriefingDashboards connectionId={connectionId} schema={schema} />
           </MetricDetailHost>
         );
-        if (id === "ontology") return <OntologyPanel connectionId={connectionId} onInvestigate={q => onInvestigate(q)} schema={schema}
+        if (id === "ontology") return <OntologyPanel connectionId={connectionId} onInvestigate={q => startAnalysis(q)} schema={schema}
           relationships={graphAsk} />;
         if (id === "hub")      return <ProfileLayer connectionId={connectionId} canvasId={canvasId} schema={schema} workspaceId={workspaceId} />;
         if (id === "evidence") return <EvidencePanel connectionId={connectionId} canvasId={canvasId} onInvestigate={askAgent} />;

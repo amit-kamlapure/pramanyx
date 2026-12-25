@@ -268,7 +268,7 @@ export async function executeSchedule(row: ScheduledThing): Promise<string> {
     }
     default: {
       const result = await testBriefSubscription(row.id);
-      return [result.status === "ok" ? "Sent" : result.status, result.error].filter(Boolean).join(" · ");
+      return [result.status === "ok" ? (result.sent === false ? "Edition saved" : "Sent") : result.status, result.error].filter(Boolean).join(" · ");
     }
   }
 }

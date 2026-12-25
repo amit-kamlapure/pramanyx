@@ -14,11 +14,11 @@
  * that mounts again asks again.
  */
 import { render } from "@/components/brief/renderBriefing";
-import { act, screen, waitFor, change } from "@/lib/testing";
+import { act, screen, waitFor } from "@/lib/testing";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntelligenceWorkspace, type IntelLayer } from "@/components/IntelligenceWorkspace";
-import { buildRangeBriefing, getCatalogTree, readBriefingEdition, readBriefingGuide, readRangeBriefing, writeBriefingEdition } from "@/lib/api";
+import { buildRangeBriefing, getCatalogTree, getDatasets, readBriefingEdition, readBriefingGuide, readRangeBriefing, writeBriefingEdition } from "@/lib/api";
 
 // Every async call in the API module stays pending unless a test answers it, so the real
 // BriefingPanel renders its loading state and nothing reaches the no-network guard. Synchronous
@@ -79,7 +79,17 @@ beforeAll(async () => {
   await import("@/components/BriefingPanel");
 }, 60_000);
 
+const datasets = (id: string, ...active: string[]) => ({
+  connection_id: id,
+  schemas: [
+    { name: "ops", off: { reason: "out_of_domain" }, tables: [] },
+    { name: "archive", off: null, tables: [{ off: { reason: "deprecated" } }] },
+    ...active.map(name => ({ name, off: null, tables: [] })),
+  ],
+} as unknown as Awaited<ReturnType<typeof getDatasets>>);
+
 beforeEach(() => {
+  vi.mocked(getDatasets).mockReset().mockResolvedValue(datasets(CONN, "sales"));
   vi.mocked(getCatalogTree).mockReset().mockResolvedValue({
     sections: [{
       id: "connections", label: "Connections",
@@ -136,9 +146,67 @@ describe("IntelligenceWorkspace — the Briefing asks for its brief only when it
     // The scope was resolved once. A re-render is no reason to re-read the catalog tree, which
     // opens every connection.
     expect(getCatalogTree).toHaveBeenCalledTimes(1);
+    expect(getDatasets).toHaveBeenCalledTimes(1);
   });
 
-  it("briefs a connection that declares its schema on that schema, without reading the catalog", async () => {
+  it("ignores the connection default when it is off in Catalog and keeps the picker on other layers", async () => {
+    const { rerender } = render(shell("briefing", "ops"));
+    await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(1));
+    expect(readBriefingEdition).toHaveBeenCalledWith(CONN, DAY, undefined, "sales", "default", undefined);
+    expect(screen.queryByRole("combobox", { name: "Schema scope" })).toBeNull();
+    rerender(shell("hub"));
+    expect(await screen.findByRole("combobox", { name: "Schema scope" })).toBeTruthy();
+  });
+
+  it("fails closed with every source off, and on lookup failure retries Catalog before reading", async () => {
+    vi.mocked(getDatasets).mockResolvedValueOnce(datasets(CONN))
+      .mockRejectedValueOnce(new Error("Unavailable"));
+    const first = render(shell("briefing"));
+    await screen.findByText("No sources enabled for Briefing");
+    expect(readBriefingEdition).not.toHaveBeenCalled();
+    expect(readBriefingGuide).not.toHaveBeenCalled();
+    first.unmount();
+    render(shell("briefing", "ops"));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(readBriefingEdition).not.toHaveBeenCalled();
+    await act(async () => retry.click());
+    await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(1));
+    expect(readBriefingEdition).toHaveBeenCalledWith(CONN, DAY, undefined, "sales", "default", undefined);
+  });
+
+  it("cannot restore a late response from a previous workspace, even with the same connection", async () => {
+    let finish!: (v: ReturnType<typeof datasets>) => void;
+    vi.mocked(getDatasets).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { rerender } = render(shell("briefing"));
+    await waitFor(() => expect(getDatasets).toHaveBeenCalledTimes(1));
+    rerender(<IntelligenceWorkspace connectionId={CONN} layer="briefing" onLayerChange={noop}
+      onInvestigate={noop} connections={[{ id: CONN, name: "Warehouse" }]} workspaceId="another" />);
+    await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(1));
+    await act(async () => finish(datasets(CONN, "stale")));
+    expect(readBriefingEdition).toHaveBeenCalledTimes(1);
+    expect(readBriefingEdition).toHaveBeenCalledWith(CONN, DAY, undefined, "sales", "another", undefined);
+  });
+
+  it("reads all enabled workspace sources regardless of the connection in the URL", async () => {
+    vi.mocked(getDatasets).mockImplementation(async id => id === CONN
+      ? datasets(CONN, "sales", "service") : datasets(id, "orders"));
+    const connections = [{ id: CONN, name: "Warehouse" }, { id: "b2", name: "Trading" }];
+    const props = { connections, workspaceId:"default", layer: "briefing" as const, onLayerChange:noop,
+      onInvestigate:noop, onConnectionChange:noop };
+    const { rerender } = render(<IntelligenceWorkspace {...props} connectionId="b2" />);
+    await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(readBriefingEdition).mock.calls.map(([conn,,,schema]) => [conn,schema]))
+      .toEqual([[CONN,"sales"], [CONN,"service"], ["b2","orders"]]);
+    expect(screen.queryByRole("combobox", { name:"Connection" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name:"Schema scope" })).toBeNull();
+    rerender(<IntelligenceWorkspace {...props} connectionId={CONN} />);
+    await settle();
+    expect(getDatasets).toHaveBeenCalledTimes(2);
+    expect(readBriefingEdition).toHaveBeenCalledTimes(3);
+    expect(writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
+  it("checks Catalog Analysis even with a declared default and never loads the picker tree", async () => {
     const { rerender } = render(shell("briefing", "sales"));
     await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(1), { timeout: 5_000 });
     rerender(shell("briefing", "sales"));
@@ -148,6 +216,8 @@ describe("IntelligenceWorkspace — the Briefing asks for its brief only when it
     expect(readBriefingEdition).toHaveBeenLastCalledWith(CONN, DAY, undefined, "sales", "default", undefined);
     expect(writeBriefingEdition).not.toHaveBeenCalled();
     expect(getCatalogTree).not.toHaveBeenCalled();
+    expect(getDatasets).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("combobox", { name: "Schema scope" })).toBeNull();
   });
 });
 
@@ -168,6 +238,7 @@ describe("IntelligenceWorkspace — the Dashboards tab, beside the Briefing (Arc
     render(<IntelligenceWorkspace connectionId={CONN} layer="briefing" onLayerChange={noop} onInvestigate={noop}
       canvasId="cv1" workspaceId="default" />);
     await waitFor(() => expect(readBriefingEdition).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+    expect(getDatasets).not.toHaveBeenCalled();
     expect(vi.mocked(readBriefingEdition).mock.calls[0].at(-1)).toBe("cv1");
     expect(await screen.findByTestId("briefing-edition")).toBeTruthy();
     expect(writeBriefingEdition).not.toHaveBeenCalled();

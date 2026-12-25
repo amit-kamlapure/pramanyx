@@ -208,11 +208,11 @@ def metric_impact(left, right):
     return {"items": sorted(items, key=lambda i: (i["next_run"] or "~", i["name"])), "not_read": sorted(set(missing))}
 
 
-def _subscriptions(allowed: set, triggers: dict) -> list[dict]:
+def _subscriptions(allowed: set, triggers: dict, workspace_id=None) -> list[dict]:
     from pramanyx.briefing.store import list_subscriptions
     out = []
     for s in list_subscriptions():
-        if s.conn_id not in allowed:
+        if (s.workspace_wide and s.workspace_id != workspace_id) or (not s.workspace_wide and s.conn_id not in allowed):
             continue
         cron = s.resolved_cron()
         said, nxt = _when(cron, "UTC")
@@ -231,17 +231,21 @@ def _subscriptions(allowed: set, triggers: dict) -> list[dict]:
         elif s.email_to:
             goes = f"Email to {s.email_to}"
         else:
-            goes = "Nowhere set"
+            goes = "Workspace Briefing" if s.workspace_wide else "Nowhere set"
         if s.content == "dashboard":
             kind, edit = "app_subscription", _href(tab="intelligence", layer="dashboards", conn=s.conn_id,
                                                   dashboard=str(s.dashboard or ""))
             edit_words = "Edit on its app (⋮ ▸ Subscribe…)"
         else:
-            kind, edit = "briefing", _href(tab="intelligence", conn=s.conn_id, schedule="1")
+            kind = "briefing"
+            edit = (_href(tab="intelligence", layer="briefing", schedule="1") if s.workspace_wide else
+                    _href(tab="intelligence", conn=s.conn_id, schedule="1"))
             edit_words = "Edit in the Briefing ▸ Schedule"
         out.append(_row(kind, s.id, s.name, state=state, state_words=words, connection_id=s.conn_id, said=said,
                         next_run=nxt, last_run_at=str(s.last_sent_at or ""), last_status=status,
                         last_error=str(s.last_error or ""), goes_to=goes, edit=edit, edit_words=edit_words))
+        if s.workspace_wide:
+            out[-1].update(workspace_wide=True, kind_words="Workspace Briefing schedule")
     return out
 
 
@@ -285,7 +289,7 @@ def everything_scheduled(scope) -> dict:
         not_read.append("delivery_trigger")
     for kind, read in (("monitor", lambda: _monitors(allowed, names)),
                        ("automation", lambda: automation_rows(allowed, getattr(scope, "workspace_id", None))),
-                       ("briefing", lambda: _subscriptions(allowed, names))):
+                       ("briefing", lambda: _subscriptions(allowed, names, getattr(scope, "workspace_id", None)))):
         try:
             rows += read()
         except Exception:
@@ -295,7 +299,7 @@ def everything_scheduled(scope) -> dict:
                 not_read.append("app_subscription")
     rows += triggers
     for r in rows:
-        r["connection_name"] = scope.connections.get(r["connection_id"], "") if r["connection_id"] else ""
+        r["connection_name"] = scope.connections.get(r["connection_id"], "") if r["connection_id"] and not r.get("workspace_wide") else ""
     order = {k: i for i, k in enumerate(KINDS)}
     rows.sort(key=lambda r: (order[r["kind"]], r["state"] not in ("failed",), r["state"] != "on", r["name"].lower()))
     counts = {k: sum(1 for r in rows if r["kind"] == k) for k in KINDS}

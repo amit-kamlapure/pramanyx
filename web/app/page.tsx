@@ -256,7 +256,7 @@ function AnswerLookup({workspaceId, onOpen}: {
 
 function HomeScreen({
   weekly,
-  briefConnection,
+  briefConnections,
   selectedConn,
   workspaceId,
   ready,
@@ -267,7 +267,7 @@ function HomeScreen({
   demoLoading,
 }: {
   weekly?: React.ReactNode;
-  briefConnection?: Connection;
+  briefConnections: { id: string; name: string }[];
   selectedConn: string;
   workspaceId: string;
   /** The workspace is known (its list has answered). Read before it, Home's list was read twice — and on a page opened
@@ -325,9 +325,8 @@ function HomeScreen({
           {profile.perspective.trim() && profile.perspective.trim() !== profile.name.trim() &&
             <span className="aug-fs-chrome" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>{profile.perspective}</span>}
         </div>
-        {allows("intelligence") && (briefConnection || briefing) &&
-          <ProfileBriefing key={briefConnection?.id} connectionId={briefConnection?.id ?? ""}
-            schema={briefConnection?.schema_name ?? undefined} onDraft={onSearch} />}
+        {allows("intelligence") && (!!briefConnections.length || briefing) &&
+          <ProfileBriefing connections={briefConnections} onDraft={onSearch} />}
         {(profile.onboarding || !readRuns || result?.runs) && (
           <Welcome firstRun={homeFirstRun(result?.runs ?? null)} onAddConnection={onAddConnection} onTryDemo={onTryDemo}
             demoLoading={demoLoading} onAsk={() => onSearch()} />
@@ -1333,6 +1332,10 @@ export default function Home() {
   const [connsLoaded, setConnsLoaded] = useState(false);
   const [wsLoaded, setWsLoaded] = useState(false);
   const contextReady = connsLoaded && wsLoaded;
+  const briefConnections = contextReady && activeWs
+    ? wsConnections.filter(c => c.briefings_enabled !== false)
+      .map(c => ({ id: c.id, name: c.name, schema_name: c.schema_name ?? null }))
+    : [];
   const experience = useResolvedExperience(selectedWorkspace, wsLoaded);
   const landingRequest = useRef(typeof window !== "undefined" && !new URLSearchParams(window.location.search).has("tab"));
   // The rail's counts are read once the workspace is known, not first without it and again with it.
@@ -1994,7 +1997,7 @@ export default function Home() {
             {/* ── ASK (hero screen) ── */}
             {tab === "home" && (
               <HomeScreen key={selectedWorkspace}
-                briefConnection={contextReady && chosenConn?.briefings_enabled !== false ? chosenConn : undefined}
+                briefConnections={briefConnections}
                 weekly={experience.allows("now") && <NowPanel compact connections={wsConnections} contextReady={contextReady}
                   workspaceId={selectedWorkspace || undefined} doors={weekDoors} />}
                 selectedConn={selectedConn}
@@ -2216,7 +2219,7 @@ export default function Home() {
                   onLayerChange={setIntelLayer}
                   hideTabs
                   initialGraphTable={initialGraphTable}
-                  connections={wsConnections.filter(c => c.briefings_enabled !== false).map(c => ({ id: c.id, name: c.name, schema_name: c.schema_name ?? null }))}
+                  connections={briefConnections}
                   onConnectionChange={setSelectedConn}
                   workspaceId={selectedWorkspace}
                   contextReady={contextReady}

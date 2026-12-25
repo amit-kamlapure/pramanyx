@@ -302,7 +302,7 @@ def _start_analysis(conn_id: str, schema: Optional[str], question: str, session:
 
 def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None, reader_id: str = "",
             canvas_id: Optional[str] = None, tables=(), may_start_analysis: bool = True, llm=None, runner=None,
-            run_query=None, known=None, start_analysis=None) -> dict:
+            run_query=None, known=None, start_analysis=None, persist=True) -> dict:
     """Measure, investigate, compose, check — and keep the edition per reader. In a Data Canvas (``canvas_id``,
     its ``tables``) only the checks that read the canvas's tables are measured, the model is shown only those
     tables and its queries run in the canvas's scope; the checks left out are listed on the edition. Raises
@@ -347,7 +347,8 @@ def compose(conn_id: str, spec, *, scope_key: str, schema: Optional[str] = None,
         try:
             from pramanyx.kernel.agents import effective_governance
             from pramanyx.workspace.store import workspace_for_connection
-            gov = effective_governance("briefer", workspace_for_connection(conn_id))
+            from pramanyx.workspace.context import current_workspace_id
+            gov = effective_governance("briefer", current_workspace_id() or workspace_for_connection(conn_id))
             btoken = metering.set_budget(gov.token_budget, gov.time_budget_s)
         except Exception as exc:  # noqa: BLE001 — an unreadable budget never stops an edition; it is said
             from pramanyx.kernel.errors import tolerate
@@ -567,6 +568,8 @@ Reserve two calls to compose and correct the edition."""
              "stop_reason": stop_reason,
              # what each check can be drilled by — the page offers these, a drill accepts no other
              "drill_columns": columns}
+    if not persist:
+        return entry
     keep_entry(E.cache_key(scope_key, spec, reader.group_id), entry)
     entry["version"] = versions.record(conn_id, entry, scope_key=scope_key, range_key=spec.key,
                                        recipe=f"edition@{reader.group_id or '_organisation'}")

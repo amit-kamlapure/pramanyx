@@ -8,6 +8,7 @@
  * block of a type the page does not know is said, and "Not now" puts a decision away.
  */
 import { checkDashboardSpec } from "@/lib/dashboards/rules";
+import { WorkspaceIssue } from "./WorkspaceIssue";
 import { editionSpec } from "./EditionApp";
 import { briefChoices } from "@/components/elements/sources";
 import { render } from "./renderBriefing";
@@ -17,7 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BriefingEdition as Edition, BriefingGuideResponse, EditionSource } from "@/lib/api";
 
 const api = vi.hoisted(() => ({
-  readBriefingEdition: vi.fn(), writeBriefingEdition: vi.fn(), readBriefingGuide: vi.fn(), draftBriefingGuide: vi.fn(),
+  readBriefingEdition: vi.fn(), writeBriefingEdition: vi.fn(), writeWorkspaceEdition: vi.fn(), readBriefingGuide: vi.fn(), draftBriefingGuide: vi.fn(),
   measureRange: vi.fn(), getBriefingDesk: vi.fn(),
   getGroups: vi.fn(), putMyPreference: vi.fn(), drillBriefingEdition: vi.fn(), giveBriefingDecision: vi.fn(),
 }));
@@ -292,6 +293,29 @@ describe("BriefingEdition", () => {
                 rows: [["web", 20000, 18000, 2000, 0.11, 12, true]], facts: { check: "sales", by: "channel", within: { is_top: true, platform: "Mytheresa" } } }) };
   const THREE_COLUMNS = { ...WRITTEN, drill_columns: { sales: ["platform", "is_top", "channel"] } };
   const card = () => screen.getAllByTestId("edition-block")[2];
+
+  it("routes workspace drills and guide navigation to the selected source even with matching block IDs", async () => {
+    const sources = [
+      { connectionId: "dcc63d83", name: "Retail", schema: "sales" },
+      { connectionId: "aabbccdd", name: "Service", schema: "returns" },
+    ];
+    api.readBriefingEdition.mockResolvedValue(WRITTEN);
+    api.drillBriefingEdition.mockResolvedValue(BY_PLATFORM);
+    render(<WorkspaceIssue sources={sources} workspaceId="workspace" onDeepAnalysis={vi.fn()} />);
+    const title = "Where the week's sales came from";
+    expect(await screen.findAllByText(title)).toHaveLength(2);
+    expect(screen.queryByText(/Refused/)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /By platform, within Yes/ })[1]);
+    await screen.findByText(BY_PLATFORM.block.title);
+    expect(screen.getAllByText(title)).toHaveLength(1);
+    expect(api.drillBriefingEdition).toHaveBeenCalledWith("aabbccdd", { preset: "yesterday" }, "leadership",
+      { source_id: "by_top", column: "platform", segment: true }, "returns", "workspace", undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Sources & guide" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Service · returns", pressed: true })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retail · sales" }));
+    expect(within(await screen.findByRole("dialog")).getByRole("button", { name: "Retail · sales", pressed: true })).toBeTruthy();
+  });
 
   it("draws a drill in the card it came from, and adds no card", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
@@ -664,5 +688,47 @@ describe("asking about the edition, in the one Ask panel", () => {
     expect(onPage().textContent).not.toContain("this Briefing");
     fireEvent.click(screen.getByRole("button", { name: "Write it again" }));
     await waitFor(() => expect(onPage()).toHaveTextContent("Asking about this Briefing"));
+  });
+});
+
+describe("Workspace issue", () => {
+  it("uses one lead and one priority list across sources with identical block ids", async () => {
+    const sources = [
+      { connectionId: "dcc63d83", name: "Retail", schema: "sales" },
+      { connectionId: "aabbccdd", name: "Service", schema: "returns" },
+    ];
+    api.readBriefingEdition.mockImplementation(async (connection, range, _reader, schema) => ({
+      ...WRITTEN,
+      period: { ...WRITTEN.period, period: range.preset === "yesterday" ? "day" : "month",
+        measured: [{ id: "sales", label: "Sales", current: 140, outside: true, z: schema === "returns" ? 4 : 2 }] },
+      blocks: [{ id: "lead", type: "lead", title: schema + " news", text: "Measured " + schema },
+        { id: "dec", type: "decision", text: "Review " + schema, actions: ["deep_analysis", "not_now"] }],
+    }));
+    const deep = vi.fn();
+    render(<WorkspaceIssue sources={sources} workspaceId="workspace" onDeepAnalysis={deep} />);
+    await screen.findByText("Review returns");
+    expect(screen.getAllByTestId("edition-dateline")).toHaveLength(1);
+    expect(screen.getAllByText("Today’s priorities")).toHaveLength(1);
+    expect(screen.getAllByText(/Review (returns|sales)/).map(n => n.textContent)).toEqual(["Review returns", "Review sales"]);
+    expect(screen.getByText("returns news").closest("h3")).toHaveClass("aug-fs-display");
+    const lead = screen.getByRole("group", {name:"Lead story"});
+    expect(within(lead).getAllByRole("heading", {level:3})).toHaveLength(1);
+    expect(lead).toHaveTextContent("sales news — Measured sales");
+    expect(screen.queryByText(/Refused/)).toBeNull();
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Deep analysis" })[0]);
+    expect(deep).toHaveBeenCalledWith("Review returns", "aabbccdd");
+    fireEvent.click(screen.getAllByRole("button", { name: "Not now" })[0]);
+    expect(screen.queryByText("Review returns")).toBeNull();
+    expect(screen.getByText("Review sales")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Month" }));
+    await screen.findByText("Next month’s priorities");
+    expect(api.readBriefingEdition).toHaveBeenCalledTimes(4);
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Write workspace edition/ }));
+    await waitFor(() => expect(api.writeWorkspaceEdition).toHaveBeenCalledTimes(1));
+    expect(api.writeWorkspaceEdition).toHaveBeenCalledWith("workspace", { preset: "last_month" }, "leadership");
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.readBriefingEdition).toHaveBeenCalledTimes(6));
   });
 });

@@ -28,7 +28,7 @@ SUPERSEDE_AFTER = 7
 
 #: The fields BR-5 added. Written only when set, so every row stored before them — and every
 #: row that never uses them — stays byte-identical.
-_BR5_FIELDS = ("bot_id", "channel", "schema_name", "supersedes", "dashboard", "dashboard_owner", "file_format", "email_to")
+_BR5_FIELDS = ("workspace_wide", "bot_id", "channel", "schema_name", "supersedes", "dashboard", "dashboard_owner", "file_format", "email_to")
 
 
 class BriefSubscription(BaseModel):
@@ -62,6 +62,7 @@ class BriefSubscription(BaseModel):
     email_to:     str = ""
     #: Owning workspace; "" = UNOWNED, visible wherever its connection is.
     workspace_id: str = ""
+    workspace_wide: bool = False
     enabled:      bool = True
     # HB-1 — a subscription says what it is ABOUT and who it is FOR. Both were
     # implicit before (the whole connection, the organisation); "" keeps exactly that
