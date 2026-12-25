@@ -27,7 +27,7 @@ function whyNot() {
 async function built() {
   const { build } = await import(join(coworker, "webcss.mjs"));
   const files = ["components/AugTable.tsx", "components/answer/ResultFigure.tsx", "components/answer/AnswerView.tsx",
-                 "components/query/ColumnFilterMenu.tsx", "components/charts/ResultChartCard.tsx", "components/ui/button.tsx"]
+                 "components/query/ResultsGrid.tsx", "components/query/ColumnFilterMenu.tsx", "components/charts/ResultChartCard.tsx", "components/ui/button.tsx"]
     .map((f) => join(web, f));
   return build(files);
 }
@@ -79,7 +79,7 @@ test("every rule of the card's copy of the app's stylesheet is scoped to the car
 
 test("the utilities the app's components rely on are in it", { skip: whyNot() || false }, async () => {
   const css = await built();
-  // the result table's head controls: hidden at rest, shown on the hovered head (`AugTable.tsx`)
+  // the result table's head controls: hidden at rest, shown on the hovered head (`ResultsGrid.tsx`)
   assert.match(css, /\.pmx-web \.hidden\{display:none\}/);
   assert.match(css, /\.pmx-web \.group-hover\\\/head\\:inline-flex:is\(:where\(\.group\\\/head\):hover \*\)\{display:inline-flex\}/);
   // the app's dark variant answers to the card's theme, not to the page's `<html>`
