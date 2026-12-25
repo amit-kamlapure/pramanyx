@@ -2176,10 +2176,8 @@ def _reader_of(request, reader: str | None) -> str:
         return reader
     from pramanyx.briefing.guide import default_reader, function_groups
     if request is not None:
-        from contextlib import closing
-        from pramanyx.routers.profiles import _resolve, _workspace, database
-        with closing(database()) as db:
-            role = _resolve(request, _workspace(""), db)["profile"]
+        from pramanyx.routers.profiles import resolved_profile
+        role = resolved_profile(request)["profile"]
         if role.briefing_group and role.briefing_group in {g["id"] for g in function_groups()}:
             return role.briefing_group
     return default_reader(_person(request) if request is not None else "")

@@ -2334,9 +2334,9 @@ async def get_health_scorecard(conn_id: str):
     # (audit R9: a read never builds, and nobody asked for those queries).
     from pramanyx.org.context import current_org_id
     from pramanyx.util.time import now_iso_z
-    from pramanyx.record.needs_you_pages import _KEPT
+    from pramanyx.record.needs_you_pages import invalidate_page_rows
     SCORED[(current_org_id() or "", conn_id)] = (now_iso_z(), results)
-    _KEPT.forget()
+    invalidate_page_rows()
     return results
 
 

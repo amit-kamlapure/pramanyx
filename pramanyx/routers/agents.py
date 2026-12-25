@@ -647,15 +647,14 @@ def create_agent_golden(agent_id: str, body: GoldenCreate):
         raise HTTPException(status_code=422, detail="question and reference_sql are required")
     _check_reference_sql(body.reference_sql)
     if body.correction is not None:
-        from pramanyx.feedback.verdicts import verdicts_of
-        from pramanyx.routers.learning import _me_user
+        from pramanyx.routers.learning import my_verdicts
         from pramanyx.ontology.edit_lock import exclusive
         link = body.correction
         with exclusive("answer-assurance", "registry"):
             agent = _release_subject(agent_id, link.connection_id)
             if not link.revision or agent.config_rev != link.revision:
                 raise HTTPException(409, "Agent changed. Review the correction for the current version.")
-            source = next((r for r in verdicts_of(_me_user()) if r["id"] == link.verdict_id
+            source = next((r for r in my_verdicts() if r["id"] == link.verdict_id
                            and r["connection_id"] == link.connection_id and not r.get("withdrawn_at")
                            and r.get("corrected_sql") == body.reference_sql
                            and r["verdict"] in ("correct", "reject")), None)

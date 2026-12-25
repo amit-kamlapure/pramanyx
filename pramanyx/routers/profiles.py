@@ -94,6 +94,12 @@ def _resolve(request, workspace, db):
                 actor=user, org=org, workspace=workspace, selected=True, signedIn=bool(principal))
 
 
+def resolved_profile(request: Request, workspace: str = ""):
+    """Read the assigned profile with its effective permissions and workspace pins."""
+    with closing(database()) as db:
+        return _resolve(request, _workspace(workspace), db)
+
+
 def allowed_tools(request: Request, workspace: str = "", *, navigation: bool = False) -> set[str]:
     with closing(database()) as db:
         state = _resolve(request, _workspace(workspace), db)
@@ -108,8 +114,7 @@ def allowed_tools(request: Request, workspace: str = "", *, navigation: bool = F
 @router.get("/me")
 def effective(request: Request, response: Response, workspace: str = ""):
     response.headers["Cache-Control"] = "private, no-store"
-    with closing(database()) as db:
-        state = _resolve(request, _workspace(workspace), db)
+    state = resolved_profile(request, workspace)
     from pramanyx.rbac.directory import people
     # Only the signed-in person's private view uses reporting lines. Never write
     # directory identities into a shared edition, saved role or model context.

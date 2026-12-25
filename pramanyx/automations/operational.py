@@ -78,7 +78,9 @@ def _refresh(request, scope):
     for (key,) in ids:
         try:
             events = reviews._events(request, owner, key)
-        except HTTPException:
+        except HTTPException as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Review history unavailable for this refresh")
             continue
         sources = {e["source"]["conn_id"] for e in events if e.get("source", {}).get("conn_id")}
         if not sources.issubset(scope.connections):

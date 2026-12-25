@@ -96,7 +96,7 @@ def _monitors(allowed: set, triggers: dict, *, monitors=None) -> list[dict]:
     return out
 
 
-def _automations(allowed: set, workspace_id: Optional[str], *, automations=None) -> list[dict]:
+def automation_rows(allowed: set, workspace_id: Optional[str], *, automations=None) -> list[dict]:
     from pramanyx.automations.engine import ended_reason, next_fire_utc
     from pramanyx.automations.recurrence import said_when
     from pramanyx.automations.store import list_automations
@@ -200,7 +200,7 @@ def metric_impact(left, right):
                 if refs:
                     related.append(auto)
                     links[auto.id] = refs
-            for row in _automations({conn}, workspace, automations=related):
+            for row in automation_rows({conn}, workspace, automations=related):
                 append(row, links[row["id"]])
         except Exception:
             logger.warning("Could not preview dependent automations", exc_info=True)
@@ -284,7 +284,7 @@ def everything_scheduled(scope) -> dict:
         triggers, names = [], {}
         not_read.append("delivery_trigger")
     for kind, read in (("monitor", lambda: _monitors(allowed, names)),
-                       ("automation", lambda: _automations(allowed, getattr(scope, "workspace_id", None))),
+                       ("automation", lambda: automation_rows(allowed, getattr(scope, "workspace_id", None))),
                        ("briefing", lambda: _subscriptions(allowed, names))):
         try:
             rows += read()

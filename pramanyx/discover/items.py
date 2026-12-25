@@ -503,10 +503,10 @@ def schedules(scope: Scope) -> Found:
     from pramanyx.automations.store import list_automations
     from pramanyx.metastore import scoped_to_workspace
     found = Found()
-    from pramanyx.automations.schedules_view import _automations
+    from pramanyx.automations.schedules_view import automation_rows
     placed = _placed_tags("automation")
     records = list_automations(None, False)
-    states = {r["id"]: r["state"] for r in _automations(set(scope.connections), scope.workspace_id, automations=records)}
+    states = {r["id"]: r["state"] for r in automation_rows(set(scope.connections), scope.workspace_id, automations=records)}
     for a in scoped_to_workspace(records, key="conn_id", workspace_id=scope.workspace_id):
         if a.conn_id not in scope.connections:
             continue

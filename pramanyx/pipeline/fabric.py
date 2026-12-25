@@ -73,9 +73,9 @@ def review_candidates(owner):
         try:
             if _decode_event(sealed)["kind"] == "Withdrawn":
                 continue
-        except HTTPException:
-            # The caller reports unavailable evidence per review.
-            pass
+        except HTTPException as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Latest event unreadable, retaining the review for a full history check")
         yield key
 
 

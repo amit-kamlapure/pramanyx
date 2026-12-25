@@ -74,7 +74,9 @@ def _collab(request, scope):
     for cid in scope.connections:
         try:
             channels = mission_channels(cid, request, Response(), with_activity=True)["channels"]
-        except HTTPException:
+        except HTTPException as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Channel activity unavailable for this Inbox read")
             continue
         for channel in channels:
             for post in channel.get("activity", ()):
