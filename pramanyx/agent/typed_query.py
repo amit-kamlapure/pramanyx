@@ -128,6 +128,31 @@ def _chosen(question: str, graph: Any, named_metrics: list, industry: Any = None
     return chosen
 
 
+def _canvas_graph(graph: Any) -> Any:
+    """Restrict candidates before ranking and link expansion. Never edit the cached graph."""
+    from pramanyx.db.doors import held
+
+    scope = held()
+    if not scope or not scope.tables:
+        return graph
+
+    from pramanyx.tools.table_names import bare, schema_of
+
+    def key(table: str) -> tuple[str, str]:
+        schema = schema_of(table) or (scope.schema or graph.schema_name or "").lower()
+        return schema, bare(table)
+
+    allowed = {key(t) for t in scope.tables}
+    entities = {i: e for i, e in graph.entities.items()
+                if e.source_tables and all(key(t) in allowed for t in e.source_tables)}
+    return graph.model_copy(update={
+        "entities": entities,
+        "relationships": {i: r for i, r in graph.relationships.items()
+                          if r.from_entity in entities and r.to_entity in entities},
+        "table_to_entity": {t: i for t, i in graph.table_to_entity.items() if i in entities},
+    })
+
+
 def catalog_for(question: str, connection_id: str, *, schema_scope: Optional[str] = None) -> tuple[str, list, Any]:
     """``(text, entities, graph)`` — the small catalog a model is shown for this question; ("", [], graph) when the
     question names no entity."""
@@ -136,6 +161,9 @@ def catalog_for(question: str, connection_id: str, *, schema_scope: Optional[str
     from pramanyx.semantic.object_query import object_catalog
     graph = served_ontology_graph(connection_id, schema_scope)
     if graph is None or not graph.entities:
+        return "", [], graph
+    graph = _canvas_graph(graph)
+    if not graph.entities:
         return "", [], graph
     named = [m for m in metrics_named_in(question, connection_id, schema_scope) if getattr(m, "status", "") == "approved"]
     from pramanyx.ontology.industry_words import for_connection
@@ -232,9 +260,15 @@ def ask(question: str, connection_id: str, *, dialect: str = "duckdb", schema_sc
             asked = user + f"\n\nYOUR REPLY: {str(reply.query_json)[:1500]}\nIT WAS NOT A JSON OBJECT. Reply with one."
             continue
         try:
-            from pramanyx.sql.grain_intent import extra_group_key
+            from pramanyx.sql.grain_intent import expected_grain, extra_group_key
             groups = query.get("by") if isinstance(query, dict) else None
             if isinstance(groups, list) and all(isinstance(p, str) for p in groups):
+                grain = expected_grain(question)
+                if grain and grain.entity and re.search(r"\bone row per\b", question, re.I):
+                    field = grain.entity.lower().replace(" ", "_")
+                    if (any(field in e.properties for e in chosen)
+                            and not any(field == path.rsplit(".", 1)[-1].lower() for path in groups)):
+                        raise ObjectQueryRefused(f"Group by the requested property {field}, not another category.")
                 problem = extra_group_key(question, groups)
                 if problem:
                     raise ObjectQueryRefused(problem)

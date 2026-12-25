@@ -1006,4 +1006,31 @@ def build_canvas_schema_context(canvas: "Canvas") -> str:  # type: ignore[name-d
     if scope.is_full_schema:
         return full_schema
 
-    return get_schema_for_tables(full_schema, scope.tables)
+    return canvas_table_context(full_schema, scope.tables)
+
+
+def canvas_table_context(full_schema: str, tables: list[str]) -> str:
+    """Keep only selected table blocks, including annotations separated by blank lines.
+
+    The warehouse footer carries unrelated join paths and metric examples. Rebuild
+    join hints from just the selected tables instead of passing it to the planner.
+    """
+    if not tables:
+        return ""
+    selected = {t.lower() for t in tables}
+    leaves = {bare(t) for t in selected}
+    lines = []
+    keep = False
+    for line in full_schema.splitlines():
+        if line.startswith("TABLE:"):
+            header = TABLE_HEADER.match(line)
+            name = header.group(1).lower() if header else ""
+            keep = name in selected or bare(name) in selected or name in leaves
+        elif line and not line[0].isspace():
+            keep = False
+        if keep and line.strip():
+            if lines and line.startswith("TABLE:"):
+                lines.append("")
+            lines.append(line)
+    blocks = "\n".join(lines).strip()
+    return "\n\n".join(part for part in (blocks, infer_joins(blocks)) if part)
