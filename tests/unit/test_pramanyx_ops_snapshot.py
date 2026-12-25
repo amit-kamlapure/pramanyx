@@ -263,3 +263,17 @@ def test_ops_scope_precedes_limit_and_never_pools(tmp_path, monkeypatch, shared)
                     assert conn._conn.execute(f"SELECT org_id,seq FROM pramanyx_ops.{table}").fetchall() == [(org, expected)]
             finally:
                 conn.close()
+
+
+def test_private_snapshot_failed_copy_is_closed_and_removed():
+    from pramanyx.db.sqlite_util import private_snapshot
+
+    with pytest.raises(RuntimeError, match="copy interrupted"):
+        with private_snapshot() as (path, db):
+            db.execute("CREATE TABLE scratch (n INTEGER)")
+            db.execute("INSERT INTO scratch VALUES (1)")
+            raise RuntimeError("copy interrupted")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        db.execute("SELECT 1")
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        assert not Path(str(path) + suffix).exists()

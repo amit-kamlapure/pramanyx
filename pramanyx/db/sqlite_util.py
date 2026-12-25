@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 BUSY_TIMEOUT_MS = 5000
@@ -100,3 +102,26 @@ def tune(conn: sqlite3.Connection) -> sqlite3.Connection:
 def connect_memory() -> sqlite3.Connection:
     """Private scratch database, even on Postgres deployments. No file or WAL to pin."""
     return tune(sqlite3.connect(":memory:"))
+
+
+@contextmanager
+def private_snapshot():
+    """Build a new single-file export. Only the finished file may be handed to a reader.
+
+    Never accept a store path here. The caller owns the file after a successful
+    close. A failed write leaves no partial copy, journal or pinned connection.
+    """
+    fd, name = tempfile.mkstemp(prefix="pramanyx-ops-", suffix=".sqlite")
+    os.close(fd)
+    path = Path(name)
+    try:
+        with closing(sqlite3.connect(name)) as db:
+            tune(db)
+            # A different SQLite library reads this file after the writer exits.
+            # Use a rollback journal so the handoff needs no WAL or shared memory.
+            db.execute("PRAGMA journal_mode=DELETE")
+            with db:
+                yield path, db
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise

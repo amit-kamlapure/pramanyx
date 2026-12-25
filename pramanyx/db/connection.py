@@ -1699,13 +1699,13 @@ class PramanyxOpsConnection(DuckDBConnection):
         from pramanyx.org.context import current_org_id
 
         org = current_org_id()
-        fd, dest = tempfile.mkstemp(prefix="pramanyx-ops-", suffix=".sqlite")
-        os.close(fd)
         src = connect_store(self._path)
+        dest = None
         try:
             if is_postgres():
-                self._copy_postgres_snapshot(src, dest, org)
-                return Path(dest)
+                return self._copy_postgres_snapshot(src, org)
+            fd, dest = tempfile.mkstemp(prefix="pramanyx-ops-", suffix=".sqlite")
+            os.close(fd)
             src.execute("ATTACH ? AS snap", (dest,))
             for tbl in self._OPS_TABLES:
                 try:
@@ -1724,7 +1724,8 @@ class PramanyxOpsConnection(DuckDBConnection):
                     continue
             src.execute("DETACH snap")
         except Exception:
-            Path(dest).unlink(missing_ok=True)
+            if dest is not None:
+                Path(dest).unlink(missing_ok=True)
             raise
         finally:
             try:
@@ -1734,14 +1735,15 @@ class PramanyxOpsConnection(DuckDBConnection):
                 _logging.getLogger(__name__).debug("snapshot source close: %s", exc)
         return Path(dest)
 
-    def _copy_postgres_snapshot(self, src, dest, org):
+    def _copy_postgres_snapshot(self, src, org) -> Path:
         """Postgres cannot ATTACH a SQLite file. Copy only this tenant's newest rows."""
-        import sqlite3
         from contextlib import closing
+
+        from pramanyx.db.sqlite_util import private_snapshot
 
         order = {"task_history": "start_time", "jobs": "created_at",
                  "events": "seq", "session_events": "seq"}
-        with closing(sqlite3.connect(dest)) as snapshot, snapshot:
+        with private_snapshot() as (dest, snapshot):
             for table in self._OPS_TABLES:
                 info = src.execute(f"PRAGMA table_info({table})").fetchall()
                 if not any(col[1] == "org_id" for col in info):
@@ -1758,6 +1760,7 @@ class PramanyxOpsConnection(DuckDBConnection):
                     (org, self._SNAPSHOT_ROW_CAP),
                 )) as rows:
                     snapshot.executemany(f"INSERT INTO {table} VALUES ({values})", rows)
+        return dest
 
     def _discard_snapshot(self) -> None:
         """Remove the temp copy. Never raises: a leaked temp file is not worth an error
