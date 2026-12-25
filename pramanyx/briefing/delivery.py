@@ -157,7 +157,6 @@ def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
     send (law 1); alerts as a monitor's declared readings. Returns ``{"brief", "summary",
     "markdown", "held_lines"}``."""
     from pramanyx.briefing import ranges
-    from pramanyx.govern.departure import line_holds
     from pramanyx.knowledge import period_brief
 
     domain_data, profile = period_brief.scope_inputs(sub.conn_id, sub.schema_name or None)
@@ -185,6 +184,11 @@ def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
                                             runner=runner)
         sections = ranges.sheet_lines(brief)
         measurement = ranges.fresh_measurement(sub.conn_id, brief, runner=runner)
+    return _checked_departure(sub, brief, sections, measurement)
+
+
+def _checked_departure(sub, brief, sections, measurement):
+    from pramanyx.govern.departure import line_holds
     block = brief.get("period") or {}
     kept: list = []
     held: list[str] = []
@@ -209,7 +213,43 @@ def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
             "markdown": render_period_markdown(block, kept, len(held))}
 
 
+def _workspace_departure(sub, *, preview=False):
+    from pramanyx.briefing import ranges, workspace
+    from pramanyx.briefing.compose import write
+    from pramanyx.govern.departure import gate_departure
+    from pramanyx.org.context import current_org_id
+
+    reader = sub.reader.removeprefix("group:") if sub.reader.startswith("group:") else ""
+    parts = workspace.generate(sub.workspace_id, ranges.PERIOD_PRESET[sub.period], reader, scheduled=True)
+    summary = f"Workspace Briefing · {parts[0][2]['period']['covers']} · {len(parts)} sources"
+    result = {"summary": summary, "brief": parts[0][2], "markdown": "", "held_lines": []}
+    if not (sub.trigger_id or sub.bot_id):
+        return result
+    # Every source passes its own line and destination checks before a single combined send.
+    sections = []
+    result["parts"] = parts
+    for source, _, entry in parts:
+        row = sub.model_copy(update={"conn_id": source.connection, "schema_name": source.schema or ""})
+        built = _checked_departure(row, entry, write.sheet_lines(entry),
+                                   write.departure_measurement(source.connection, entry))
+        text = f"## {source.label}\n{built['markdown']}"
+        if not preview:
+            verdict = gate_departure(kind="briefing", org_id=current_org_id(), conn_id=source.connection,
+                                     text=text, target=sub.trigger_id or sub.bot_id, actor=f"briefing:{sub.id}",
+                                     source_kind="briefing", source_id=sub.id, source_name=sub.name,
+                                     dated_records=True, declared_definition="Rechecked workspace Briefing evidence",
+                                     held_lines=built["held_lines"])
+            if verdict.held:
+                raise ValueError(f"Workspace delivery held — {verdict.reason_sentence()}")
+        sections.append(text)
+        result["held_lines"].extend(built["held_lines"])
+    result["markdown"] = "\n\n".join(sections)
+    return result
+
+
 def _turned_off(sub: BriefSubscription) -> str:
+    if sub.workspace_wide:
+        return ""
     """Why *sub*'s scope has no Briefing to send — its schema, or every schema of the connection, turned off — or ""."""
     from pramanyx.ontology.visibility import briefing_off
     from pramanyx.routers._shared import schemas_of_connection
@@ -232,7 +272,7 @@ def preview_subscription(sub: BriefSubscription) -> dict:
     if off:
         return {"status": "failed", "error": off, "sent": False}
     try:
-        built = build_period_departure(sub)
+        built = _workspace_departure(sub, preview=True) if sub.workspace_wide else build_period_departure(sub)
     except Exception as exc:  # noqa: BLE001 — a preview that fails says why
         return {"status": "failed", "error": str(exc), "sent": False}
     return {"status": "preview", "sent": False, "summary": built["summary"],
@@ -306,7 +346,7 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
         _deliver_dashboard(sub, trigger, result, delivery_key=delivery_key)
     elif sub.bot_id and sub.content != "briefing":
         result["error"] = "a Slack-bot subscription sends the Briefing (content 'briefing')"
-    elif trigger is None and not sub.bot_id:
+    elif trigger is None and not sub.bot_id and (not sub.workspace_wide or sub.trigger_id):
         result["error"] = "Delivery trigger not found"
     elif sub.content == "briefing":
         _deliver_period(sub, trigger, result, delivery_key=delivery_key)
@@ -354,6 +394,13 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
             result["error"] = str(exc)
 
     if persist:
+        if sub.workspace_wide and sub.id:
+            # A pause or edit during a long model run must survive completion.
+            from pramanyx.briefing.store import get_subscription
+            saved = get_subscription(sub.id)
+            if saved is None:
+                return result
+            sub = saved
         sub.last_sent_at = _now()
         sub.last_status = result["status"]
         sub.last_error = result["error"]
@@ -390,6 +437,14 @@ def _book_delivery(sub: BriefSubscription, built: dict, verdict, result: dict, *
     if result.get("status") != "ok":
         return
     from pramanyx.briefing.deliveries import record_delivery
+    if built.get("parts"):
+        for source, _, entry in built["parts"]:
+            recorded = record_delivery(
+                conn_id=source.connection, scope_key=entry["scope"][2], briefing=entry, to=to, to_kind=to_kind,
+                subscription_id=sub.id, subscription_name=sub.name, departure_id=verdict.record_id,
+                receipt_line=verdict.receipt_line(), held_lines=len(built["held_lines"]))
+            result.setdefault("delivery_id", recorded)
+        return
     scope_key = f"{sub.conn_id}:{sub.schema_name}" if sub.schema_name else sub.conn_id
     result["delivery_id"] = record_delivery(
         conn_id=sub.conn_id, scope_key=scope_key, briefing=built.get("brief") or {}, to=to, to_kind=to_kind,
@@ -511,12 +566,15 @@ def _deliver_period(sub: BriefSubscription, trigger, result: dict, *, delivery_k
         if off:
             result["error"] = f"not sent — {off}"
             return
-        paused = _paused_on_ended_data(sub)
+        paused = "" if sub.workspace_wide else _paused_on_ended_data(sub)
         if paused:
             result["status"], result["error"] = "paused", f"not sent — {paused}"
             return
-        built = build_period_departure(sub)
+        built = _workspace_departure(sub) if sub.workspace_wide else build_period_departure(sub)
         result["summary"], result["markdown"] = built["summary"], built["markdown"]
+        if sub.workspace_wide and not (sub.trigger_id or sub.bot_id):
+            result.update(status="ok", sent=False)
+            return
         verdict = gate_departure(
             kind="briefing", org_id=current_org_id(), conn_id=sub.conn_id,
             text=built["markdown"], target=sub.trigger_id, actor=f"briefing:{sub.id}",

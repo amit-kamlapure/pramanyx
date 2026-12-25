@@ -9,6 +9,7 @@ client pinned to them keeps working for one release.
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -24,14 +25,17 @@ def _brief_owner_guard(request: Request) -> None:
     routes (no ``sub_id``) and in localhost mode."""
     from pramanyx.security.authz import check_owner, get_principal
     if (sid := request.path_params.get("sub_id")):
+        from pramanyx.briefing.store import get_subscription
+        from pramanyx.workspace.context import current_workspace_id
+        sub = get_subscription(sid)
+        if sub and sub.workspace_wide and current_workspace_id() != sub.workspace_id:
+            raise HTTPException(404, "Subscription not found")
         principal = get_principal(request)
         check_owner("brief", sid, principal)
         if principal and request.url.path.endswith("/test"):
             # A preview or manual delivery must not open another user's app
             # through that user's still-valid subscription.
-            from pramanyx.briefing.store import get_subscription
             from pramanyx.dashboards import sharing
-            sub = get_subscription(sid)
             if sub and sub.content == "dashboard":
                 try:
                     sharing.read_shared(sub.conn_id, sub.dashboard_owner, sub.dashboard, reader=principal.user_id)
@@ -43,7 +47,24 @@ def _brief_owner_guard(request: Request) -> None:
 router = APIRouter(tags=["briefing"], dependencies=[Depends(_brief_owner_guard), Depends(connection_owner_guard)])
 
 
+@router.post("/briefing/workspace/edition")
+def write_workspace_edition(request: Request, workspace_id: str, preset: str | None = None,
+                            start: date | None = None, end: date | None = None, reader: str | None = None):
+    from pramanyx.briefing.workspace import generate
+    from pramanyx.routers.exploration import _reader_of
+
+    if not preset and not (start and end):
+        raise HTTPException(422, "Choose an edition period.")
+    try:
+        parts = generate(workspace_id, preset, _reader_of(request, reader), start=start, end=end)
+    except LookupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return parts[0][2]["workspace_issue"]
+
+
 class _SubscriptionBody(BaseModel):
+    workspace_id: str = ""
+    workspace_wide: bool = False
     conn_id:    str
     name:       str
     trigger_id: str = ""
@@ -73,6 +94,11 @@ def _validate_destination(body: "_SubscriptionBody") -> None:
     """A subscription delivers through an Action Hub trigger or a Slack bot and channel, and
     replaces only an automation of its own connection. Refused with the reason."""
     from pramanyx.notifications.store import get_trigger
+    if body.workspace_wide:
+        if body.content != "briefing" or not body.workspace_id or body.schema_name or body.supersedes or body.email_to:
+            raise HTTPException(422, "Choose a workspace Briefing without a fixed schema.")
+        if not body.trigger_id and not body.bot_id:
+            return
     if body.email_to:
         from pramanyx.automations.email import is_address
         if body.content != "dashboard":
@@ -167,11 +193,14 @@ def get_briefing_delivery(delivery_id: str) -> dict:
 def list_briefing_subscriptions(conn_id: Optional[str] = None):
     from pramanyx.briefing.store import list_subscriptions
     from pramanyx.security.authz import org_visible_conn_ids
+    from pramanyx.workspace.context import current_workspace_id
+    workspace = current_workspace_id()
     org_conns = org_visible_conn_ids()  # DATA-06: only this org's subscriptions
     from pramanyx.metastore import scoped_to_workspace
     subs = [
         s for s in list_subscriptions(conn_id)
-        if org_conns is None or s.conn_id in org_conns
+        if (org_conns is None or s.conn_id in org_conns)
+        and (not s.workspace_wide or s.workspace_id == workspace)
     ]
     subs = scoped_to_workspace(subs, key="conn_id")  # …then to the active workspace
     return {"subscriptions": [s.to_dict() for s in subs]}
@@ -193,6 +222,11 @@ def create_briefing_subscription(body: _SubscriptionBody, request: Request):
     from pramanyx.security.authz   import check_owner, get_principal
 
     check_owner("connection", body.conn_id, get_principal(request))  # DATA-06: no cross-org subscribe
+    if body.workspace_wide:
+        from pramanyx.briefing.workspace import connections
+        from pramanyx.workspace.context import current_workspace_id
+        if current_workspace_id() != body.workspace_id or body.conn_id not in connections(body.workspace_id):
+            raise HTTPException(403, "Choose a connection in this workspace.")
     _validate_period(body.period, body.content)
     _validate_destination(body)
     owner, reader = _dashboard_reader(body, request) if body.content == "dashboard" else ("", "")
@@ -202,6 +236,7 @@ def create_briefing_subscription(body: _SubscriptionBody, request: Request):
             raise HTTPException(422, "Select an existing Briefing team.")
     sub = BriefSubscription(
         conn_id=body.conn_id, name=body.name, trigger_id=body.trigger_id,
+        workspace_wide=body.workspace_wide, workspace_id=body.workspace_id if body.workspace_wide else "",
         period=body.period, send_cron=body.send_cron, enabled=body.enabled,
         content=body.content, bot_id=body.bot_id, channel=body.channel.strip(),
         schema_name=body.schema_name, supersedes=body.supersedes,
@@ -255,6 +290,8 @@ def update_briefing_subscription(sub_id: str, body: _SubscriptionBody):
     existing = get_subscription(sub_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Subscription not found")
+    if existing.workspace_wide and (body.conn_id != existing.conn_id or body.content != "briefing"):
+        raise HTTPException(422, "A workspace schedule cannot change owners or content.")
     if (body.period, body.content) != (existing.period, existing.content):
         # validated only when it CHANGES: a subscription saved under an earlier rule can still be
         # paused or renamed (branch review, 2026-09-24)

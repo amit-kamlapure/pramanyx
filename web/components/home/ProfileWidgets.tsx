@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { rankContributions, workspaceSources, type BriefingConnection } from "@/components/brief/workspaceSources";
 import { measureRange, readBriefingEdition } from "@/lib/api";
 import { utcDayWords } from "@/lib/format";
 import { useEditionDay } from "@/components/brief/useEditionDay";
@@ -116,14 +117,30 @@ export function Pinned({ shown, available, total }: ReturnType<typeof useHomePin
 }
 
 // A single link on Home, scoped to the signed-in reader. Leave the whole edition in Briefing.
-function DailyHeadline({ connectionId, schema, workspace }: { connectionId: string; schema: string; workspace: string }) {
+function DailyHeadline({ connections, workspace }: { connections: BriefingConnection[]; workspace: string }) {
+  // Keyed by workspace membership and reader below, not the shell's latest array instance.
+  const members = useRef(connections);
+  const { profile } = useExperience();
   const [summary, setSummary] = useState("");
   useEffect(() => {
     let live = true;
     const day = { preset: "yesterday" } as const;
     async function load() {
-      const edition = await readBriefingEdition(connectionId, day, undefined, schema, workspace);
-      if (!live || edition.off) return;
+      const { sources } = await workspaceSources(members.current);
+      if (!live) return;
+      const results = await Promise.allSettled(sources.map(async source => ({
+        source, edition: await readBriefingEdition(source.connectionId, day, undefined, source.schema, workspace),
+      })));
+      if (!live) return;
+      const items = results.flatMap(r => r.status === "fulfilled" && !r.value.edition.off ? [r.value] : []);
+      const first = rankContributions(items, profile.focus)[0];
+      if (!first) return;
+      const { edition, source: { connectionId, schema } } = first;
+      if (sources.length > 1) {
+        const count = items.filter(i => i.edition.built).length;
+        setSummary(count + " of " + sources.length + " sources ready");
+        return;
+      }
       if (edition.built) {
         setSummary(`Edition ready · ${utcDayWords(edition.period.start)}`);
         return;
@@ -139,32 +156,32 @@ function DailyHeadline({ connectionId, schema, workspace }: { connectionId: stri
     }
     load().catch(() => { /* The link still opens the full status in Briefing. */ });
     return () => { live = false; };
-  }, [connectionId, schema, workspace]);
+  }, [profile.focus, workspace]);
   return summary ? <span className="aug-fs-chrome" style={{flex: "1 1 300px"}}>{summary}</span> : null;
 }
 
-export function ProfileBriefing({ connectionId, schema, onDraft }: {
-  schema?: string; connectionId: string; onDraft: (q: string) => void;
+export function ProfileBriefing({ connections, onDraft }: {
+  connections: BriefingConnection[]; onDraft: (q: string) => void;
 }) {
   const experience = useExperience();
   const { profile, ready, allows } = experience;
-  const day = useEditionDay(ready && !!connectionId && allows("intelligence"));
+  const day = useEditionDay(ready && !!connections.length && allows("intelligence"));
   if (!ready || !allows("intelligence")) return null;
   const configured = profile.widgets.includes("briefing");
   const access = searchVisibility(experience);
   const topics = [...new Set(profile.subscriptions.map(t => t.trim()).filter(Boolean))];
-  const openBriefing = () => openInApp("/?tab=intelligence&layer=briefing" + (connectionId ? "&conn=" + encodeURIComponent(connectionId) : ""));
+  const openBriefing = () => openInApp("/?tab=intelligence&layer=briefing");
   return (
     <section aria-label="Briefing" className={styles.briefing}>
       <div style={row}>
         <Button size="xs" variant="secondary" onClick={openBriefing}>
           <Icon name="brief" size={13} />{profile.labels.intelligence || "Daily briefing"}
         </Button>
-        {connectionId && schema && <DailyHeadline key={JSON.stringify([experience.scope, connectionId, schema, day])} connectionId={connectionId} schema={schema} workspace={experience.workspace} />}
+        {!!connections.length && <DailyHeadline key={JSON.stringify([experience.scope, connections, day])} connections={connections} workspace={experience.workspace} />}
         {configured && profile.focus.length > 0 && <span className="aug-fs-sm" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
           {profile.focus.join(" · ")}
         </span>}
-        {configured && connectionId && allows("schedules") && (
+        {configured && !!connections.length && allows("schedules") && (
           <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => { openBriefScheduleNext(); openBriefing(); }}>
             Schedule Briefing
           </Button>

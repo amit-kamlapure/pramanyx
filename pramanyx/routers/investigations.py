@@ -6378,6 +6378,10 @@ def _read_briefing_part(focus, conn_id: str, schema: Optional[str], canvas_id: O
     from pramanyx.routers.exploration import edition_scope
     try:
         _schema, scope_key, _tables, _canvas = edition_scope(conn_id, schema, canvas_id)
+        if not canvas_id:
+            from pramanyx.briefing.workspace import saved_scope
+            from pramanyx.workspace.context import current_workspace_id
+            scope_key = saved_scope(current_workspace_id(), conn_id, _schema, focus.period, scope_key)
         return edition_part(scope_key, focus.period, focus.id, source=focus.source)
     except HTTPException as exc:
         return EditionPart(refused=f"The Briefing this part is on could not be read: {exc.detail}.")

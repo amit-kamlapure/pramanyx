@@ -281,6 +281,11 @@ def brief_block_for_scope(connection_id: str, schema: str | None, canvas_id: str
     key_metrics = _key_metrics(connection_id, schema) if (from_briefing and not canvas_id) else []
     period_key = (period_key or "").strip()
     if period_key and PERIOD_KEY.match(period_key):
+        if not canvas_id:
+            from pramanyx.briefing.workspace import saved_scope
+            from pramanyx.workspace.context import current_workspace_id
+            scope_key = saved_scope(current_workspace_id(), connection_id, None if scope_key == connection_id else schema,
+                                    period_key, scope_key)
         entry = peek_entry(f"{scope_key}#{period_key}")
         if entry is None:
             # Said, never implied: the user has a period open that has no Briefing built.

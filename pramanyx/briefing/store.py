@@ -89,8 +89,22 @@ def delete_for_connection(conn_id: str) -> int:
     """Remove every brief subscription bound to a connection (catalog delete
     cascade). Returns the number removed."""
     rows = _load()
-    kept = [r for r in rows if r.get("conn_id") != conn_id]
+    kept = []
+    changed = False
+    for row in rows:
+        if row.get("conn_id") == conn_id:
+            changed = True
+            if not row.get("workspace_wide"):
+                continue
+            # A workspace subscription uses a connection for the engine's org lookup only.
+            # Re-home that reference within the same workspace on catalog deletion.
+            from pramanyx.metastore import accessible_catalog_ids
+            candidates = (accessible_catalog_ids(row["workspace_id"]) or set()) - {conn_id}
+            if not candidates:
+                continue
+            row = {**row, "conn_id": sorted(candidates)[0]}
+        kept.append(row)
     removed = len(rows) - len(kept)
-    if removed:
+    if changed:
         _save(kept)
     return removed

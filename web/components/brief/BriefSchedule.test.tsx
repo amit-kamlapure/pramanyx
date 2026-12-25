@@ -52,3 +52,27 @@ describe("a scheduled Briefing's channel", () => {
     expect(api.updateBriefSubscription).not.toHaveBeenCalled();
   });
 });
+
+describe("Workspace schedule", () => {
+  it("can save one in-app issue without an external trigger and run it for the selected team", async () => {
+    const row = { ...trigger, id: "w1", name: "Daily trade", trigger_id: "", content: "briefing" as const,
+      period: "day" as const, workspace_wide: true, workspace_id: "retail", enabled: true };
+    api.getBriefSubscriptions.mockResolvedValueOnce([]).mockResolvedValue([row]);
+    api.createBriefSubscription.mockResolvedValue(row);
+    api.testBriefSubscription.mockResolvedValue({ status: "ok", sent: false });
+    const refresh = vi.fn();
+    render(<BriefSchedule workspaceId="retail" connId="8233e4fd" daily cadence="day" group="sales"
+      team="Sales" onGenerated={refresh} />);
+    change(await screen.findByPlaceholderText("Name this schedule"), { target: { value: "Daily trade" } });
+    expect(screen.getByLabelText("Destination")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Schedule it" }));
+    const run = await screen.findByRole("button", { name: "Run now" });
+    expect(api.createBriefSubscription).toHaveBeenCalledWith({ name: "Daily trade", trigger_id: "", period: "day",
+      conn_id: "8233e4fd", content: "briefing", workspace_wide: true, workspace_id: "retail",
+      send_cron: "0 8 * * *", enabled: true, briefing_group: "sales" });
+    fireEvent.click(run);
+    await screen.findByText("Workspace edition saved.");
+    expect(api.testBriefSubscription).toHaveBeenCalledWith("w1");
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+});

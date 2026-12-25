@@ -8449,6 +8449,8 @@ export async function sendFindingToTrigger(
 // ── Scheduled Brief subscriptions ───────────────────────────────────────────────
 
 export interface BriefSubscription {
+  workspace_id?: string;
+  workspace_wide?: boolean;
   reader?: string;
   id: string;
   conn_id: string;
@@ -8491,7 +8493,7 @@ export async function getBriefSubscriptions(connId?: string): Promise<BriefSubsc
 export async function createBriefSubscription(
   body: { conn_id: string; name: string; trigger_id: string; period?: BriefSubscription["period"]; send_cron?: string; enabled?: boolean;
     content?: "alert_summary" | "briefing" | "dashboard"; dashboard?: string; dashboard_owner?: string; file_format?: "pdf" | "png"; email_to?: string;
-    bot_id?: string; channel?: string; schema_name?: string; briefing_group?: string },
+    bot_id?: string; channel?: string; schema_name?: string; briefing_group?: string; workspace_id?: string; workspace_wide?: boolean },
 ): Promise<BriefSubscription> {
   const res = await fetch(`${getApiBase()}/briefing/subscriptions`, {
     method: "POST",
@@ -8523,6 +8525,7 @@ export async function deleteBriefSubscription(id: string): Promise<void> {
 }
 
 export interface BriefDeliveryResult {
+  sent?: boolean;
   status: "ok" | "failed" | "timeout";
   http_status: number | null;
   error: string | null;
@@ -9260,6 +9263,7 @@ export interface EditionSource {
 }
 
 export interface BriefingEdition {
+  workspace_issue?: { id: string; rank: number; priorities?: Record<string, number>; size: number };
   remit?: { checks: string[]; watches: string };
   continuity?: { unavailable?: boolean; covered_days: number; days: number; available: number; issues: {
     preset?: string; period: string; start: string; last_day: string; previous: boolean; headline: string; proposal: string;
@@ -9436,6 +9440,13 @@ export async function readBriefingEdition(
 }
 
 /** Write the range's edition for a reader: the guide's checks measured, then one model call. */
+export async function writeWorkspaceEdition(workspaceId: string, range: BriefingRange, reader: string) {
+  const query = editionQuery(range, reader, undefined, workspaceId);
+  const res = await fetch(`${getApiBase()}/briefing/workspace/edition?${query}`, { method: "POST" });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "Couldn’t write the workspace Briefing."));
+  return res.json() as Promise<NonNullable<BriefingEdition["workspace_issue"]>>;
+}
+
 export async function writeBriefingEdition(
   connectionId: string, range: BriefingRange, reader?: string, schema?: string, workspaceId?: string, canvasId?: string,
 ): Promise<BriefingEdition> {

@@ -60,6 +60,7 @@ def subscription_as_automation(sub) -> Automation:
     return Automation(
         id=f"{BRIEF_PREFIX}{sub.id}",
         conn_id=sub.conn_id,
+        workspace_id=sub.workspace_id if getattr(sub, "workspace_wide", False) else "",
         name=sub.name,
         description=f"adopted brief subscription {sub.id}",
         conditions=[Condition(kind="schedule", config={"cron": sub.resolved_cron()})],

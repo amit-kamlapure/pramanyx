@@ -2265,6 +2265,9 @@ def read_briefing_edition(conn_id: str, request: Request = None, schema: str | N
     off = briefing_off_for(conn_id, schema)
     if off:
         return _off_response(off, scope_key, period=block, reader=reader)
+    if workspace_id and not canvas_id:
+        from pramanyx.briefing.workspace import saved_scope
+        scope_key = saved_scope(workspace_id, conn_id, schema, E.cache_key("", spec, reader)[1:], scope_key)
     entry = peek_entry(E.cache_key(scope_key, spec, reader))
     from pramanyx.org.context import current_org_id
     if entry and entry.get("scope") and entry["scope"] != [current_org_id(), conn_id, scope_key]:
@@ -2362,6 +2365,11 @@ def drill_briefing_edition(conn_id: str, body: DrillIn, request: Request = None,
 
     schema, scope_key, _tables, _canvas = edition_scope(conn_id, schema, canvas_id)
     spec = _edition_spec(conn_id, preset, start, end, workspace_id, schema)
+    if workspace_id and not canvas_id:
+        from pramanyx.briefing.edition import cache_key
+        from pramanyx.briefing.workspace import saved_scope
+        scope_key = saved_scope(workspace_id, conn_id, schema,
+                                cache_key("", spec, _reader_of(request, reader))[1:], scope_key)
     try:
         return W.drill(conn_id, spec, scope_key=scope_key, schema=schema, reader_id=_reader_of(request, reader),
                        source_id=body.source_id, column=body.column, segment=body.segment)
@@ -2389,6 +2397,11 @@ def give_briefing_decision(conn_id: str, body: GiveIn, request: Request = None, 
 
     schema, scope_key, _tables, _canvas = edition_scope(conn_id, schema, canvas_id)
     spec = _edition_spec(conn_id, preset, start, end, workspace_id, schema)
+    if workspace_id and not canvas_id:
+        from pramanyx.briefing.edition import cache_key
+        from pramanyx.briefing.workspace import saved_scope
+        scope_key = saved_scope(workspace_id, conn_id, schema,
+                                cache_key("", spec, _reader_of(request, reader))[1:], scope_key)
     try:
         return W.give(conn_id, spec, scope_key=scope_key, reader_id=_reader_of(request, reader),
                       block_id=body.block_id, group_id=body.group_id, by=_person(request))

@@ -3847,6 +3847,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/briefing/workspace/edition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write Workspace Edition */
+        post: operations["write_workspace_edition_briefing_workspace_edition_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/briefs/subscriptions": {
         parameters: {
             query?: never;
@@ -35084,6 +35101,16 @@ export interface components {
              * @default
              */
             trigger_id: string;
+            /**
+             * Workspace Id
+             * @default
+             */
+            workspace_id: string;
+            /**
+             * Workspace Wide
+             * @default false
+             */
+            workspace_wide: boolean;
         };
         /** _TestRequest */
         _TestRequest: {
@@ -42560,6 +42587,41 @@ export interface operations {
             path: {
                 sub_id: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_workspace_edition_briefing_workspace_edition_post: {
+        parameters: {
+            query: {
+                workspace_id: string;
+                preset?: string | null;
+                start?: string | null;
+                end?: string | null;
+                reader?: string | null;
+            };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

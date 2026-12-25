@@ -47,7 +47,7 @@ function describe(s: BriefSubscription): string {
   const via = s.bot_id ? ` · Slack bot to ${s.channel ?? ""}` : "";
   const replaces = s.supersedes
     ? ` · replaces an automation, paused after 7 delivered mornings (${s.delivered ?? 0} so far)` : "";
-  return `${what}${s.reader?.startsWith("group:") ? " · " + s.reader.slice(6) : ""}${via}${replaces}`;
+  return `${s.workspace_wide ? "Workspace · " : ""}${what}${s.reader?.startsWith("group:") ? " · " + s.reader.slice(6) : ""}${via}${replaces}`;
 }
 
 const field: React.CSSProperties = {
@@ -55,7 +55,8 @@ const field: React.CSSProperties = {
   color: "var(--t1)", padding: "5px 8px",
 };
 
-export function BriefSchedule({ connId, daily = false, schema, group, team, cadence }: {
+export function BriefSchedule({ connId, daily = false, schema, group, team, cadence, workspaceId, onGenerated }: {
+  workspaceId?: string; onGenerated?: () => void;
   connId: string; daily?: boolean; schema?: string; group?: string; team?: string; cadence?: BriefSubscription["period"];
 }) {
   const [subs, setSubs] = useState<BriefSubscription[]>([]);
@@ -75,16 +76,17 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
   const load = useCallback(async () => {
     try {
       const [s, t] = await Promise.all([
-        getBriefSubscriptions(connId), getActionTriggers().catch(() => []),
+        getBriefSubscriptions(workspaceId ? undefined : connId), getActionTriggers().catch(() => []),
       ]);
       // a dashboard's subscription is kept on its dashboard; this page schedules the Briefing
-      setSubs(s.filter(x => x.content !== "dashboard"));
+      setSubs(s.filter(x => x.content !== "dashboard" &&
+        (x.workspace_wide ? x.workspace_id === workspaceId : !workspaceId || x.conn_id === connId)));
       setTriggers(t.filter(x => x.enabled));
-      setForm(f => ({ ...f, trigger_id: f.trigger_id || t.find(x => x.enabled)?.id || "" }));
+      setForm(f => ({ ...f, trigger_id: workspaceId ? f.trigger_id : f.trigger_id || t.find(x => x.enabled)?.id || "" }));
       setErr("");
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setLoaded(true); }
-  }, [connId]);
+  }, [connId, workspaceId]);
   useEffect(() => { load(); }, [load]);
 
   const run = async (fn: () => Promise<unknown>, done: string) => {
@@ -98,15 +100,16 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
     <div className="aug-fs-sm" style={{ borderRadius: "var(--r3)",
       background: "var(--bg-2)", padding: 12, margin: "0 0 16px" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
-        <span style={{ fontWeight: 600, color: "var(--t1)" }}>Scheduled delivery</span>
+        <span style={{ fontWeight: 600, color: "var(--t1)" }}>{workspaceId ? "Workspace schedule" : "Scheduled delivery"}</span>
         <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
           {/* Audit R9: a row that posts through a Slack bot uses no Delivery trigger — saying "pushed to a Delivery trigger"
               over one, while Delivery listed 0 triggers, was a contradiction. Each row says its own route below. */}
-          this briefing, sent on a schedule — through a Slack bot or a Delivery trigger; every schedule is also listed in Schedules &amp; alerts
+          {workspaceId ? "One edition for all sources enabled for Analysis at run time. Uses the model. Manage it in Schedules & alerts."
+            : "This briefing goes to a Slack bot or a Delivery trigger. Manage it in Schedules & alerts."}
         </span>
       </div>
 
-      {loaded && subs.length === 0 && triggers.length === 0 && (
+      {!workspaceId && loaded && subs.length === 0 && triggers.length === 0 && (
         <EmptyState variant="inline"
           title="No delivery destination yet.">
           Set up a webhook or Slack delivery trigger in{" "}
@@ -128,8 +131,8 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
           <span className="aug-fs-xs" style={{ color: s.last_status === "ok" ? "var(--grn4)"
             : s.last_status ? "var(--red4)" : "var(--t3)" }}>
             {s.last_sent_at
-              ? `last sent ${formatTimestamp(s.last_sent_at, "short")} · ${s.last_status}`
-              : "never sent yet"}
+              ? `last run ${formatTimestamp(s.last_sent_at, "short")} · ${s.last_status}`
+              : "no runs yet"}
           </span>
           {s.last_error && (
             <span className="aug-fs-xs" style={{ color: "var(--red4)" }} title={s.last_error}>
@@ -175,9 +178,12 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
             {s.enabled ? "Pause" : "Resume"}
           </Button>
           <Button size="xs" variant="ghost" disabled={busy}
-            onClick={() => run(() => testBriefSubscription(s.id),
-              "Test delivery sent — the result is on the row after reload.")}>
-            Send a test
+            onClick={() => run(async () => {
+              const result = await testBriefSubscription(s.id);
+              if (result.status !== "ok") throw new Error(result.error || "The schedule failed.");
+              if (s.workspace_wide) onGenerated?.();
+            }, s.workspace_wide && !s.trigger_id && !s.bot_id ? "Workspace edition saved." : "Test delivery sent.")}>
+            {s.workspace_wide && !s.trigger_id && !s.bot_id ? "Run now" : "Send a test"}
           </Button>
           <Button size="xs" variant="ghost" disabled={busy}
             className="text-zinc-500 hover:text-red-400"
@@ -187,44 +193,48 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
         </div>
       ))}
 
-      {triggers.length > 0 && (
+      {(workspaceId ? loaded : triggers.length > 0) && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
           {team && form.content === "briefing" && <span className="aug-fs-sm">For {team}</span>}
-          <Input style={{ ...field, width: 180 }} placeholder="Name this delivery"
+          <Input style={{ ...field, width: 180 }} placeholder={workspaceId ? "Name this schedule" : "Name this delivery"}
             value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-          <SelectField style={field} value={form.period}
+          <SelectField aria-label="Edition period" style={field} value={form.period}
             onChange={e => {
               const period = e.target.value as BriefSubscription["period"];
               // there is no monthly or yearly alert summary: those periods send the briefing
               setForm(f => (period === "month" || period === "year")
                 ? { ...f, period, content: "briefing", send_cron: PERIOD_CRON[period].cron }
-                : { ...f, period, send_cron: CRON_PRESETS.some(p => p.cron === f.send_cron) ? f.send_cron : CRON_PRESETS[0].cron });
+                : { ...f, period, send_cron: workspaceId ? CRON_PRESETS[period === "day" ? 1 : 2].cron : CRON_PRESETS.some(p => p.cron === f.send_cron) ? f.send_cron : CRON_PRESETS[0].cron });
             }}>
             <option value="week">weekly</option>
             <option value="day">daily</option>
             <option value="month">monthly</option>
             <option value="year">yearly</option>
           </SelectField>
-          <SelectField style={field} value={form.content} aria-label="What to send"
+          {!workspaceId && <SelectField style={field} value={form.content} aria-label="What to send"
             onChange={e => setForm(f => ({ ...f, content: e.target.value as "alert_summary" | "briefing" }))}>
             {(form.period === "week" || form.period === "day") && <option value="alert_summary">alert summary</option>}
             <option value="briefing">briefing for the period</option>
-          </SelectField>
-          <SelectField style={field} value={form.send_cron}
+          </SelectField>}
+          <SelectField aria-label="Run time" style={field} value={form.send_cron}
             onChange={e => setForm(f => ({ ...f, send_cron: e.target.value }))}>
             {presets.map(p => <option key={p.cron} value={p.cron}>{p.label}</option>)}
           </SelectField>
           <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>to</span>
-          <SelectField style={field} value={form.trigger_id}
+          <SelectField aria-label="Destination" style={field} value={form.trigger_id}
             onChange={e => setForm(f => ({ ...f, trigger_id: e.target.value }))}>
+            {workspaceId && <option value="">In app only</option>}
             {triggers.map(t => <option key={t.id} value={t.id}>{t.name} ({t.type})</option>)}
           </SelectField>
-          <Button size="sm" disabled={busy || !form.name.trim() || !form.trigger_id}
-            onClick={() => run(() => createBriefSubscription({
+          <Button size="sm" disabled={busy || !form.name.trim() || (!workspaceId && !form.trigger_id)}
+            onClick={() => run(async () => {
+              await createBriefSubscription({
               conn_id: connId, name: form.name.trim(), trigger_id: form.trigger_id,
               period: form.period, send_cron: form.send_cron, enabled: true,
-              ...(form.content === "briefing" ? { content: "briefing" as const, schema_name:schema, briefing_group:group } : {}),
-            }), "Scheduled — the first delivery follows the cron.")}>
+              ...(workspaceId ? { content: "briefing" as const, workspace_id: workspaceId, workspace_wide: true, briefing_group: group } : form.content === "briefing" ? { content: "briefing" as const, schema_name:schema, briefing_group:group } : {}),
+              });
+              setForm(f => ({ ...f, name: "" }));
+            }, workspaceId ? "Scheduled for the next run." : "Scheduled — the first delivery follows the cron.")}>
             Schedule it
           </Button>
         </div>

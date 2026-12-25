@@ -1,4 +1,6 @@
 import { useMemo, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { IssuePart } from "./WorkspaceIssue";
 import type { BriefingEdition, EditionBlock, EditionStoryline } from "@/lib/api";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { MAX_LABEL } from "@/lib/dashboards/catalog";
@@ -42,7 +44,8 @@ export function editionSpec(edition: BriefingEdition, scope: Scope): DashboardSp
   return {root:"app", elements};
 }
 
-export function EditionApp({edition, scope, blocks, draw, stories, onStory, followThrough, openRange}: {
+export function EditionApp({part, edition, scope, blocks, draw, stories, onStory, followThrough, openRange}: {
+  part?: IssuePart;
   edition: BriefingEdition;
   scope: Scope;
   blocks: EditionBlock[];
@@ -72,17 +75,64 @@ export function EditionApp({edition, scope, blocks, draw, stories, onStory, foll
         onClick={()=>onStory(story.id)}>{label} · {story.decision?.taken ? "Review decision" : story.owner || "Assign owner"}</Button>)}
     </div>;
   }
-  return <ReportSnapshot.Provider value={{edition, reports, openRange,
-    renderBlocks:list=>draw(list,actions(list[0]?.id))}}>
-    <ComposedDashboard spec={spec} cards={[]} connectionId={scope.connection} schema={scope.schema}
-      host={{range:{status:edition.period.measured?.some(f=>f.status!=="final")?"provisional":"final"},cards:{}}}
-      doors={{onRefresh:()=>{},afterSection:key=>key==="overview" && <>
-        {decisions.length>0 && <section className="mt-4">
-          <h2 className="aug-label mb-2">{heading}</h2>
-          {draw(decisions)}
-        </section>}
-        {actions()}
-        {followThrough}
-      </>}}/>
+  const snapshot = {edition, reports, openRange,
+    renderBlocks:(list: EditionBlock[])=>draw(list,actions(list[0]?.id))};
+  const host = {range:{status:edition.period.measured?.some(f=>f.status!=="final")?"provisional" as const:"final" as const},cards:{}};
+  const dashboard = (layout: DashboardSpec, after?: ReactNode) =>
+    <ComposedDashboard spec={layout} cards={[]} connectionId={scope.connection} schema={scope.schema}
+      host={host} doors={{onRefresh:()=>{}, afterSection:key=>key==="overview" && after}} />;
+
+  if (part) {
+    // Keep each source's report context, ids, currency and actions intact. Render
+    // into the shared overview and priorities in the workspace's ranked order.
+    const { app, overview } = spec.elements;
+    const summary: string[] = [];
+    const metrics: string[] = [];
+    for (const id of overview.children) {
+      const report = spec.elements[id].props.report as BriefRecipe;
+      if (report.view === "metrics" || report.view === "targets") metrics.push(id);
+      else if (part.lead || report.item !== ":dateline") summary.push(id);
+    }
+    // Specs must contain exactly the reachable nodes, including when a
+    // secondary source contributes metrics but no dateline.
+    function sections(ids: string[], children: string[] = []): DashboardSpec {
+      const elements: DashboardSpec["elements"] = { app: { ...app, children: ids } };
+      for (const id of ids) {
+        const section = id === "overview" ? { ...overview, children } : spec.elements[id];
+        elements[id] = section;
+        for (const child of section.children) elements[child] = spec.elements[child];
+      }
+      return { root: spec.root, elements };
+    }
+    const detail = app.children.filter(id => id !== "overview");
+    const origin = <div className="aug-label mt-4 mb-1">{part.source.name} · {scope.schema} · {edition.period.covers}</div>;
+    const joined = {
+      ...snapshot,
+      renderBlocks: (list: EditionBlock[]) => snapshot.renderBlocks(list.map(b =>
+        b.type === "lead" && !part.lead ? {
+          ...b, type: "quiet", title: undefined, kicker: undefined,
+          text: [b.title, b.text].filter(Boolean).join(" — "),
+        } : b)),
+    };
+    return <ReportSnapshot.Provider value={joined}>
+      {summary.length > 0 && createPortal(<>{origin}{dashboard(sections(["overview"], summary))}</>, part.overview)}
+      {metrics.length > 0 && createPortal(<>{origin}{dashboard(sections(["overview"], metrics))}</>, part.metrics)}
+      {actions()}
+      {decisions.map(b => createPortal(<div style={{order: edition.workspace_issue?.priorities?.[b.id]}}>
+        {origin}{draw([b])}
+      </div>, part.priorities, b.id))}
+      {detail.length > 0 && <>{origin}{dashboard(sections(detail))}</>}
+      {followThrough}
+    </ReportSnapshot.Provider>;
+  }
+  return <ReportSnapshot.Provider value={snapshot}>
+    {dashboard(spec, <>
+      {decisions.length>0 && <section className="mt-4">
+        <h2 className="aug-label mb-2">{heading}</h2>
+        {draw(decisions)}
+      </section>}
+      {actions()}
+      {followThrough}
+    </>)}
   </ReportSnapshot.Provider>;
 }
