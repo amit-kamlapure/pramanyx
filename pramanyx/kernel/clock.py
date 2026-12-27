@@ -375,6 +375,25 @@ def _spans_named(question: str, clock: str = "", now: Optional[datetime] = None)
     return sorted(out, key=lambda x: x[0])
 
 
+_MONTH_NAMES = ("january february march april may june july august september october november december").split()
+_MONTH_WORD = re.compile(r"\b(" + "|".join(_MONTH_NAMES) + r")\b", re.I)
+
+
+def calendar_month(question: str) -> Optional[tuple[date, date]]:
+    """A single explicit month, never one end of a range or comparison."""
+    match = re.search(r"\b(?:in|during|for)\s+([a-z]+)\s+([1-9]\d{3})\b", question, re.I)
+    if not match or match[1].lower() not in _MONTH_NAMES or match[2] == "9999":
+        return None
+    rest = question[:match.start()] + question[match.end():]
+    if _MONTH_WORD.search(rest) or re.search(
+        r"\b(?:\d{4}|since|until|through|before|after|between|from|last|this|previous|today|yesterday|"
+        r"fiscal|compared|versus|vs|to date)\b", rest, re.I
+    ):
+        return None
+    year, month = int(match[2]), _MONTH_NAMES.index(match[1].lower()) + 1
+    return date(year, month, 1), date(year + month // 12, month % 12 + 1, 1)
+
+
 def period_named(question: str, clock: str = "", now: Optional[datetime] = None) -> Optional[tuple[date, date]]:
     """The period a question names, as days ``[start, end)`` on the person's clock — the same reading the answer's prompt
     is given (`clock_line`) — or None when it names none this can read. The last N days, weeks or months end yesterday;

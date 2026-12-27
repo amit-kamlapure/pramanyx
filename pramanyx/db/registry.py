@@ -576,3 +576,14 @@ def delete_connection(conn_id: str) -> bool:
 def _dsn_preview(conn_type: str) -> str:
     from pramanyx.connectors.registry import DSN_PREVIEWS
     return DSN_PREVIEWS.get(conn_type, conn_type)
+
+
+def rename_connection(conn_id: str, label: str, expected: str) -> bool:
+    """Edit only the saved display label, rejecting stale or foreign updates."""
+    if conn_id in _BUILTIN_IDS:
+        return False
+    with _db() as conn:
+        row = conn.execute("UPDATE connections SET name=? WHERE id=? AND org_id=? AND name=?",
+                           (label, conn_id, current_org_id(), expected))
+        conn.commit()
+        return row.rowcount == 1

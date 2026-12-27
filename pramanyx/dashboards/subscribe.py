@@ -53,9 +53,10 @@ def placed_cards(spec: dict) -> list[tuple[str, str]]:
     return seen
 
 
-def _read_card(card_id: str, preset: str, workspace_id: Optional[str]) -> dict:
-    from pramanyx.routers.cards import run_card_route
-    return run_card_route(card_id, preset=preset, workspace_id=workspace_id)
+def _read_card(card, preset: str, workspace_id: Optional[str]) -> dict:
+    from pramanyx.dashboards.cards import for_reader
+    from pramanyx.routers.cards import _run_card
+    return _run_card(for_reader(card), preset=preset, workspace_id=workspace_id, remember=False)
 
 
 def piece_of(title: str, run: dict, covers: str) -> Piece:
@@ -121,23 +122,26 @@ def check_recipient(connection_id: str, owner: str, dashboard: str, address: str
         raise sharing.Refused("This app is not shared with that recipient.") from exc
 
 
-def build_departure(sub: Any, *, read: Callable[[str, str, Optional[str]], dict] = _read_card) -> dict:
+def build_departure(sub: Any, *, preview: bool = False, read: Optional[Callable[[str, str, Optional[str]], dict]] = None) -> dict:
     """The published dashboard for ``sub``'s period, judged line by line. ``{"summary", "markdown", "held_lines", "measurement",
     "file": (bytes, filename, media type)}``. Raises ``ValueError`` with the reason when there is nothing it may send."""
+    from pramanyx.dashboards.delivery_access import capture, reading_as, recheck
+    access, kept = capture(sub, preview=preview)
+    with reading_as(access.runner, sub.workspace_id):
+        result = _render(sub, read, kept)
+    if preview:
+        recheck(sub, access, scheduled=False, preview=True)
+    return {**result, "access": access}
+
+
+def _render(sub, read, kept):
     from pramanyx.briefing import ranges
     from pramanyx.cards.store import get_card
-    from pramanyx.dashboards import sharing, versions
+    from pramanyx.dashboards import versions
     from pramanyx.export.document import Block, ExportDoc
     from pramanyx.export.pdf import render_pdf
     from pramanyx.govern.departure import Measurement, line_holds
 
-    reader = str(sub.reader or "").removeprefix("user:") or sub.dashboard_owner
-    try:
-        got = sharing.read_shared(sub.conn_id, sub.dashboard_owner, sub.dashboard, reader=reader)
-        check_recipient(sub.conn_id, sub.dashboard_owner, sub.dashboard, sub.email_to)
-        kept = next(v for k, v in got.items() if k != "home")            # the version its readers read
-    except sharing.Refused as exc:
-        raise ValueError(str(exc)) from exc
     preset = ranges.PERIOD_PRESET.get(sub.period, "yesterday")
     spec, why = ranges.resolve_for(sub.conn_id, preset, workspace_id=sub.workspace_id or None, schema=sub.schema_name or None)
     if spec is None:
@@ -147,9 +151,21 @@ def build_departure(sub: Any, *, read: Callable[[str, str, Optional[str]], dict]
     pieces: list[Piece] = []
     for card_id, placed in placed_cards(kept["spec"]):
         card = get_card(card_id)
+        if card and card.connection_id != sub.conn_id:
+            raise ValueError("A card belongs to a different source. Check its access before delivery.")
+        if card and (card.scope, card.scope_ref) not in {
+            ("connection", sub.conn_id), ("user", sub.dashboard_owner),
+        }:
+            raise ValueError("A card is outside the publisher's dashboard.")
         named = placed or (card.title if card else card_id)
         try:
-            pieces.append(piece_of(named, read(card_id, preset, sub.workspace_id or None), covers))
+            if read:
+                run = read(card_id, preset, sub.workspace_id or None)
+            elif card:
+                run = _read_card(card, preset, sub.workspace_id or None)
+            else:
+                run = {"error": "Card unavailable"}
+            pieces.append(piece_of(named, run, covers))
         except Exception as exc:  # noqa: BLE001 — one card that cannot be read is said; the rest still leave
             pieces.append(piece_of(named, {"error": type(exc).__name__}, covers))
     measurement = Measurement(source="the dashboard's cards, read at this send", values=[v for p in pieces for v in p.values], rendered=True)

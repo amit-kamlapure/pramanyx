@@ -5,27 +5,42 @@ lacks, the formulas analysts actually use. Measured on LuxExperience (2026-11-05
 platform's own statements — metric runs, Briefing checks, probes — and the candidate door proposed the platform's own
 approved metrics back to a person, sixteen times. Nothing on the statements said who had sent them.
 
-Now every statement the platform hands to a driver carries :data:`SIGNATURE`, a leading comment the engines keep in
-their history views (`pg_stat_statements.query`, BigQuery's `INFORMATION_SCHEMA.JOBS.query`, Snowflake's `QUERY_TEXT`,
-ClickHouse's `system.query_log.query`), and the history reader leaves signed statements out, counting them. The
-statement a result carries (`QueryResult.sql`, the receipts, the ledger) stays as written: the signature travels to the
-engine alone, at the driver call, which is why it is applied there and nowhere earlier. A comment is the one marker
-every engine accepts without a setting; an engine's own tag (a Snowflake query tag, a BigQuery label) would be a
-second, engine-specific channel for the same fact and is deliberately not added.
+The driver adds :data:`SIGNATURE` at the front. PostgreSQL also gets the same marker on its own final line because
+`pg_stat_statements` can discard the prefix. The signature goes to the engine only. The result, receipt and ledger
+keep their original SQL. These comments help filter history for mining. They do not authenticate the sender.
 """
 from __future__ import annotations
 
+import re
+
 SIGNATURE = "/* pramanyx */"
+_PG_TAIL = "\n" + SIGNATURE
+_ASKER = re.compile(r"\s/\* pramanyx asked_by=[A-Za-z0-9@._+\-]{1,120} \*/\Z")
 
 
-def sign(sql: str) -> str:
-    """``sql`` with the platform's signature in front, once."""
+def sign(sql: str, *, postgres: bool = False) -> str:
+    """At the driver boundary only. A new line puts the PG marker outside any final -- comment."""
     text = sql if isinstance(sql, str) else str(sql or "")
-    if is_signed(text):
+    if not text.strip():
         return text
-    return f"{SIGNATURE} {text.lstrip()}" if text.strip() else text
+    if not is_signed(text):
+        text = f"{SIGNATURE} {text.lstrip()}"
+    if postgres and not text.rstrip().endswith(_PG_TAIL):
+        text += _PG_TAIL
+    return text
 
 
-def is_signed(sql: str) -> bool:
-    """Whether a statement — as the platform sent it, or as a history view kept it — opens with the signature."""
-    return (sql or "").lstrip().startswith(SIGNATURE)
+def is_signed(sql: str, *, postgres: bool = False) -> bool:
+    """Recognize only the reserved marker positions, never an arbitrary substring."""
+    text = sql or ""
+    return text.lstrip().startswith(SIGNATURE) or (postgres and text.rstrip().endswith(_PG_TAIL))
+
+
+def postgres_asker_hint(sql: str) -> bool:
+    """Old statements may retain only the trailing asker stamp. It can veto mining, never prove origin."""
+    match = _ASKER.search(sql.rstrip())
+    if not match:
+        return False
+    # A translated stamp can share the last line with SQL. Ignore lookalikes inside a line comment.
+    end = match.start() + 1
+    return "--" not in sql[sql.rfind("\n", 0, end) + 1:end]

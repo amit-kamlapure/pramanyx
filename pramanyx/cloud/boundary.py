@@ -14,11 +14,20 @@ def hosted():
 
 
 def bind():
+    from pramanyx.cloud.recovery_gate import check_startup
+
+    check_startup()
+    verify_installation(initialize=True)
+
+
+def verify_installation(*, initialize=False):
     from pramanyx.kernel.ledger import Ledger
     from pramanyx.security import oidc
 
     root = state_dir()
     marker = root / ".cloud-organization"
+    if not initialize and (not hosted() or not marker.is_file()):
+        raise RuntimeError("Missing hosted installation binding.")
     if not hosted():
         if marker.exists():
             raise RuntimeError(
@@ -49,9 +58,14 @@ def bind():
     if marker.is_symlink() or (marker.exists() and marker.read_text() != digest):
         raise RuntimeError("Volume belongs to a different deployment.")
     ledger = Ledger.default()
-    ledger.kv_put_if_absent("cloud_install", "organization", digest)
+    if initialize:
+        ledger.kv_put_if_absent("cloud_install", "organization", digest)
     if ledger.kv_get("cloud_install", "organization") != digest:
         raise RuntimeError("Database belongs to a different deployment.")
+    if initialize:
+        from pramanyx.cloud import recovery_gate
+
+        recovery_gate.verify_receipt(root, ledger)
     if not marker.exists():
         with tempfile.NamedTemporaryFile(dir=root) as tmp:
             tmp.write(digest.encode())

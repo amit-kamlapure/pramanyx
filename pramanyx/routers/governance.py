@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from pramanyx.obs.week import Week, report
 from pramanyx.security.authz import connection_owner_guard
 
 router = APIRouter(tags=["governance"])
@@ -54,6 +55,18 @@ def get_usage(
     # did, so on a fresh API process Spend read "$0.00 at least" until something else loaded them (2026-10-12).
     ensure_catalogue_prices()
     return usage_report(axes=axes, org_id=org, scan=scan).to_dict()
+
+
+@router.post("/usage/reconcile")
+def reconcile_usage(body: Week, response: Response):
+    """Read-only comparison of seven UTC days. Supplied charges are not persisted."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return report(body)
+    except PermissionError as exc:
+        raise HTTPException(403, "The bill must belong to the active organization.") from exc
+    except OverflowError as exc:
+        raise HTTPException(413, "This week exceeds the comparison limit. No partial totals returned.") from exc
 
 
 @router.get("/usage/cost-sql")

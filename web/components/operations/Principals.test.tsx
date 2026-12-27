@@ -6,6 +6,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ConfirmHost } from "../ui/confirm";
 import { render } from "@/lib/testing";
 
 const api = vi.hoisted(() => ({
@@ -20,6 +21,15 @@ import { Methods, Principals } from "./DeveloperPanel";
 afterEach(() => { vi.clearAllMocks(); });
 
 describe("service principals and their grants", () => {
+  it("cancels a revocation without affecting the service principal", async () => {
+    render(<><ConfirmHost /><Principals onChanged={() => {}} principals={[{ name: "acme" }]} /></>);
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(await screen.findByText(/Services using acme/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(/Services using acme/)).toBeNull());
+    expect(api.revokeServicePrincipal).not.toHaveBeenCalled();
+  });
+
   it("says what each principal is held to", () => {
     render(<Principals onChanged={() => {}} principals={[
       { name: "acme", areas: ["catalog:read"], entities: ["Order"] },
@@ -40,6 +50,31 @@ describe("service principals and their grants", () => {
     expect(api.mintServicePrincipal.mock.calls[0][0]).toEqual(
       { name: "vendor", note: "", areas: ["objects:read"], entities: ["Order", "Customer"] });
     expect(await within(dialog).findByText("k-once")).toBeInTheDocument();
+  });
+
+  it("requires an explicit second selection for organisation-wide catalog reads", async () => {
+    render(<Principals onChanged={() => {}} principals={[]} />);
+    const dialog = within(await openMint());
+    fireEvent.change(dialog.getByLabelText("Service principal name"), { target: { value: "catalog-reader" } });
+    const read = dialog.getByRole("checkbox", { name: "catalog:read" });
+    const org = dialog.getByRole("checkbox", { name: "catalog:read:org" });
+    expect(org).toBeDisabled();
+    fireEvent.click(read);
+    expect(org).toBeEnabled();
+    expect(org).not.toBeChecked();
+    fireEvent.click(org);
+    expect(org).toBeChecked();
+    fireEvent.click(read);
+    expect(org).toBeDisabled();
+    expect(org).not.toBeChecked();
+    fireEvent.click(read);
+    expect(org).not.toBeChecked();
+    fireEvent.click(org);
+    fireEvent.click(dialog.getByRole("button", { name: "Mint it" }));
+    await dialog.findByText("k-once");
+    expect(api.mintServicePrincipal).toHaveBeenCalledWith({
+      name: "catalog-reader", note: "", areas: ["catalog:read", "catalog:read:org"],
+    });
   });
 
   it("mints a principal with no grant as it always did", async () => {

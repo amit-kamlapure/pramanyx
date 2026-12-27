@@ -151,7 +151,12 @@ function Workload({ connection, agent, setAgent, busy, setBusy }: {
         body: stop ? undefined : JSON.stringify(body),
       }));
       if (!ids) {
-        setNotice(stop ? "Schedule stopped." : path === "/schedule" ? "Schedule started." :
+        const result = path === "/promote" || path === "/rollback" || path === "/model-review"
+          ? await response.json() : null;
+        setNotice(result?.action === "Review requested" ? "Review requested. The live model is unchanged." :
+          result?.action === "Cancelled" ? "Release request cancelled. The live model is unchanged." :
+          path === "/model-review" ? (result?.action === "Approved" ? "Approved. The requester can now apply this change." : "Release declined.") :
+          stop ? "Schedule stopped." : path === "/schedule" ? "Schedule started." :
           path === "/promote" ? "Version promoted for new Responder jobs." : "Previous Responder routing restored.");
         setLatest("");
         setRefresh(n => n + 1);

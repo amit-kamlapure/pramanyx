@@ -1,3 +1,5 @@
+import { isApiTarget } from "./apiTarget";
+
 /**
  * The person's clock, on every request to the API (2026-11-17).
  *
@@ -33,8 +35,7 @@ export function installClockHeader(apiBase: string): void {
     } catch {
       return original(input, init);
     }
-    // Only our own API: a relative URL is same-origin; anything else could be a third party.
-    if (!(url.startsWith(apiBase) || url.startsWith("/"))) return original(input, init);
+    if (!isApiTarget(url, apiBase, true)) return original(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     if (!headers.has(CLOCK_HEADER)) headers.set(CLOCK_HEADER, zone);
     return original(input, { ...init, headers });

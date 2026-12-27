@@ -118,6 +118,24 @@ beforeEach(() => {
 });
 
 describe("with no query tab open, the editor area is the start page", () => {
+  it("flushes the last edit on an immediate connection change, page hide or unmount", () => {
+    const { p, rerender, unmount } = mount();
+    fireEvent.click(screen.getByTestId("query-start-new"));
+    fireEvent.change(editor(), { target: { value: "select 'first'" } });
+    rerender(<SqlMode {...p} connId="other" key="other" />);
+    expect(screen.getByTestId("query-start")).toBeVisible();
+    fireEvent.click(screen.getByTestId("query-start-new"));
+    fireEvent.change(editor(), { target: { value: "select 'other'" } });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(localStorage.getItem("aug.sqledit.tabs:other")!).tabs[0].sql).toBe("select 'other'");
+    rerender(<SqlMode {...p} key={CONN} />);
+    expect(editor().value).toBe("select 'first'");
+    fireEvent.change(editor(), { target: { value: "select 42" } });
+    unmount();
+    mount();
+    expect(editor().value).toBe("select 42");
+  });
+
   it("on a connection's first opening; SQL query opens an empty tab, and the editor in place of the page", async () => {
     mount();
     expect(screen.getAllByRole("tab").map(t => t.textContent)).toEqual(["New tab"]);

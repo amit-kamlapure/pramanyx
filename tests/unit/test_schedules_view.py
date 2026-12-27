@@ -92,3 +92,59 @@ def test_the_door_answers_with_the_view(stores, monkeypatch):
     app.include_router(R.router)
     got = TestClient(app).get("/schedules?workspace_id=w1")
     assert got.status_code == 200 and got.json()["counts"]["delivery_trigger"] == 1
+
+
+def test_quiet_checks_advance_eligibility_without_erasing_failure(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from pramanyx.automations import store, engine
+
+    now = datetime.now(timezone.utc)
+    def ago(days):
+        return (now - timedelta(days=days)).isoformat()
+
+    a = Automation(id="scoped", conn_id="c1", name="probe", last_status="error", effects=[Effect(kind="slack_post", config={"bot_id":"test","channel":"#test"})],
+                   last_run_at=ago(17), updated_at=ago(1),
+                   conditions=[Condition(kind="schedule", config={"cron": "0 9 * * *"})])
+    check = {"checked_at": ago(0), "outcome": "not_fired"}
+    run = NS(error="ProbeUnavailable: Timeout contacting oauth service, secret")
+    monkeypatch.setattr(store, "last_checks", lambda ids: {a.id: check})
+    monkeypatch.setattr(store, "last_run", lambda aid: run)
+    monkeypatch.setattr(engine, "last_delivery_claim", lambda aid: "")
+
+    def row():
+        return V.automation_rows({"c1"}, None, automations=[a])[0]
+
+    result = row()
+    assert result["historical_error"] and result["state"] == "on"
+    assert result["last_status"] == "error" and "secret" not in str(result)
+    assert not result["overdue"] and V._moment(result["next_run"]) > now
+    a.updated_at = ago(20)
+    assert row()["state"] == "failed"
+    check["checked_at"] = ago(3)
+    assert row()["overdue"]
+    a.conditions = [Condition(kind="promise_breached", config={"process":"dispatch"})]
+    assert row()["historical_error"]
+    run.error = "Delivery failed"
+    assert row()["state"] == "failed"
+
+
+def test_unknown_owner_is_visible_without_changing_the_schedule(monkeypatch):
+    sub = BriefSubscription(id="old", content="briefing", name="Retail", conn_id="c1")
+    monkeypatch.setattr("pramanyx.briefing.store.list_subscriptions", lambda: [sub])
+    row, = V._subscriptions({"c1"}, {})
+    assert row["state"] == "on" and row["state_words"] == "On · Owner unknown" and row["next_run"]
+    sub.enabled = False
+    row, = V._subscriptions({"c1"}, {})
+    assert row["state_words"] == "Paused · Owner unknown" and not row["next_run"]
+    sub.enabled, sub.scheduled_by = True, "author@example.invalid"
+    row, = V._subscriptions({"c1"}, {})
+    assert row["state_words"] == "Owner needed" and not row["next_run"]
+
+
+def test_enabled_brief_without_owner_has_no_eligible_send(monkeypatch):
+    sub = BriefSubscription(id="new", content="briefing", name="Retail", conn_id="c1", approval_record={})
+    monkeypatch.setattr("pramanyx.briefing.store.list_subscriptions", lambda: [sub])
+    row, = V._subscriptions({"c1"}, {})
+    assert (row["state"], row["state_words"], row["next_run"]) == ("approval", "Owner needed", "")
+    sub.enabled = False
+    assert V._subscriptions({"c1"}, {})[0]["state"] == "paused"

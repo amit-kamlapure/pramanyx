@@ -121,6 +121,8 @@ class TrinoConnection(Connector):
         if _rp is not None:
             return _rp
 
+        from pramanyx.db.query_profile import driver_id, driver_profile
+        profile = None
         _t0 = time.monotonic()
         cur = None
         try:
@@ -138,6 +140,7 @@ class TrinoConnection(Connector):
                 hypothesis_id=hypothesis_id, sql=sql,
                 columns=columns, rows=rows, row_count=len(rows_raw),
             )
+            profile = driver_profile("Trino", driver_id(cur, "query_id", pattern=r"[0-9]{8}_[0-9]{6}_[0-9]+_[a-z0-9]{5}"))
         except Exception as e:
             result = QueryResult(
                 hypothesis_id=hypothesis_id, sql=sql,
@@ -153,7 +156,7 @@ class TrinoConnection(Connector):
                 tolerate(close_exc, "trino: best-effort cursor close; the result is already read",
                          counter="trino.cursor_close_failed", conn_id=self._connection_id)
         elapsed_ms = (time.monotonic() - _t0) * 1000
-        return security_post(self._connection_id, hypothesis_id, sql, result, elapsed_ms)
+        return security_post(self._connection_id, hypothesis_id, sql, result, elapsed_ms, profile=profile)
 
     def dry_run(self, sql: str) -> tuple[bool, str]:
         try:

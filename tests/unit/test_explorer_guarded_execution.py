@@ -198,7 +198,7 @@ def test_guard_failure_never_breaks_the_run(monkeypatch):
     assert asyncio.run(ex._run("SELECT 1", schema=SCHEMA)) is None
 
 
-@pytest.mark.parametrize("call_site", ["pinned", "domain_intel", "synthesis"])
+@pytest.mark.parametrize("call_site", ["pinned", "domain_intel", "synthesis", "defan", "guard"])
 def test_every_model_sql_call_site_passes_a_schema(call_site):
     """Pins the wiring at the three sites that execute model-written SQL. A future `_run(sql)`
     added there without `schema=` would silently drop back to the unguarded path — invisible in
@@ -209,8 +209,10 @@ def test_every_model_sql_call_site_passes_a_schema(call_site):
     src = inspect.getsource(mod)
     marker = {
         "pinned":       'think=f"[pinned] {q[:60]}", schema=sql_writer.schema',
-        "domain_intel": 'rows = await self._run(sql, think=label, schema=sql_writer.schema)',
-        "synthesis":    'schema=sql_writer.schema)',
+        "domain_intel": 'await self._run_finding(sql, think=label, schema=sql_writer.schema)',
+        "synthesis":    'await self._run_finding(sql, think=f"[synth:{ctype}]',
+        "defan":        'think=f"[de-fan] {think_str}", schema=sql_writer.schema)',
+        "guard":        'await self._run(sql, think=think, schema=schema)',
     }[call_site]
     assert marker in src, f"the {call_site} call site no longer passes schema= to _run"
 

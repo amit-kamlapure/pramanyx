@@ -41,7 +41,7 @@ import {
   duplicateWords, itemKey, scopeSummary, unsearchable, whatItIs, type Duplicate, type ScopeSummary, type ScopeTable,
 } from "@/lib/catalogSummary";
 import { readDiscoverItems, type DiscoverUse } from "@/lib/discover";
-import { compactNumber, countNoun, formatCount, formatTimestamp } from "@/lib/format";
+import { compactNumber, countNoun, formatCount, formatTimestamp, formatTimestampWithOffset } from "@/lib/format";
 import { dayWords } from "@/lib/home";
 import { useRichSchema } from "@/lib/schema-context";
 import { bare, schemaOf } from "@/lib/tableName";
@@ -80,7 +80,7 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
   onTest?: () => void;
   testing?: boolean;
   /** What the last Test said: whether it answers, and the server's sentence — the reason, and query history's readiness. */
-  testResult?: { ok: boolean; message: string };
+  testResult?: { ok: boolean; message: string; checked_at?: string };
   onDelete?: () => void;
   onRemoved?: () => void;
   onOpenDocuments?: () => void;
@@ -176,7 +176,7 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
         : <TabStrip label={`${name} views`} value={tab} onChange={setTab} style={{ padding: "0 14px", flexShrink: 0 }} tabs={scopeTabs} />}
 
       {tab === "volumes" ? <VolumesPanel catalogId={connId} />
-        : tab === "permissions" ? <PermissionsPanel catalogId={connId} />
+        : tab === "permissions" ? <PermissionsPanel key={connId} catalogId={connId} onChanged={onRemoved} />
         : tab === "profile" && schema ? (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <SchemaShape connectionId={connId} schemaTables={schema.tables.map(t => t.name)} />
@@ -276,7 +276,7 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
                       {!testing && testResult?.message && (
                         <p className="aug-fs-sm" data-testid="catalog-test-message" role="status"
                           style={{ margin: "6px 0 0", color: testResult.ok ? "var(--t2)" : "var(--red4)", whiteSpace: "pre-wrap" }}>
-                          {testResult.message}
+                          {testResult.checked_at && <>Checked {formatTimestampWithOffset(testResult.checked_at)} · </>}{testResult.message}
                         </p>
                       )}
                     </Card>

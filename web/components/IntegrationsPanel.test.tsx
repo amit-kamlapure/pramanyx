@@ -78,7 +78,10 @@ it("opens on the figures, asks about the half-set-up provider, and keeps the cli
   // Google's app is set up and nothing of it is connected: that needs a person, with the way to act on the row.
   const needs = screen.getByTestId("integrations-to-set-right");
   // in the page's own words — the one "Needs you" list is the only place that says a person is needed (audit R9)
-  expect(within(needs).getByText("To set right")).toBeTruthy();
+  expect(needs).not.toHaveAttribute("open");
+  expect(needs.querySelector("summary")).toHaveTextContent("Google is set up, but nothing is connected");
+  fireEvent.click(within(needs).getByText("Setup issues"));
+  expect(needs).toHaveAttribute("open");
   expect(screen.queryByText(/Needs you/)).toBeNull();
   const half = within(needs).getByTestId("needs-half-set-up");
   expect(half.textContent).toContain("Google is set up, but nothing is connected");
@@ -123,7 +126,7 @@ it("a stored client id the provider will refuse is said, and Connect is held unt
   expect(screen.queryByTestId("needs-half-set-up")).toBeNull();
   const card = screen.getByTestId("integration-card-google");
   expect(within(card).getByTestId("integration-client-problem-google").textContent).toContain("Connect is held until then");
-  for (const b of within(card).getAllByRole("button", { name: "Connect" })) expect(b).toBeDisabled();
+  for (const b of within(card).getAllByRole("button", { name: /^Connect / })) expect(b).toBeDisabled();
 });
 
 it("a card the provider did not grant on the last connect is named, so a sign-in alone never reads as connected", async () => {

@@ -1,0 +1,20 @@
+.scroll { overflow-x: auto; }
+.results {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--t1);
+  font-size: var(--aug-fs-ui);
+  font-variant-numeric: tabular-nums;
+}
+.results th, .results td {
+  text-align: right;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--divide);
+}
+.results th:first-child { text-align: left; }
+.results th { color: var(--t2); font-weight: 500; }
+.results tbody tr:first-child { background: var(--bg-1); }
+.picker { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
+.dimension::first-letter { text-transform: uppercase; }
+.proof { margin-top: 12px; }
+.proof strong { display: block; margin-bottom: 6px; }

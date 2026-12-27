@@ -41,7 +41,8 @@ describe("EntitySection", () => {
     const calls = serve();
     const changed = vi.fn();
     render(<EntitySection metric={REVENUE} onChanged={changed} />);
-    expect(await screen.findByText(/OrderItem, on its created_at — its grain/)).toBeTruthy();
+    expect(await screen.findByText("OrderItem")).toBeTruthy();
+    expect(screen.getByText(/Property: created_at.*its grain/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(changed).toHaveBeenCalled());
     const put = calls.find((c) => c.method === "PUT");

@@ -10,7 +10,7 @@
  * Favorites and recents keep the keys they were always stored under, so nothing a person starred is lost.
  */
 import { DropdownMenu } from "@radix-ui/themes";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { SqlResultTable } from "@/components/AugTable";
 import { Bar, Chip, Empty, Label, MUTED, NUM, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
@@ -30,6 +30,7 @@ import type { Know, ScopeTable, StateWord } from "@/lib/catalogSummary";
 import { getApiBase } from "@/lib/config";
 import { usageLine, type DiscoverUse } from "@/lib/discover";
 import { compactNumber, formatCount, formatTimestamp } from "@/lib/format";
+import { MirrorStatus, type MirrorCollections } from "./MirrorStatus";
 
 // ── Favorites and recents ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -79,7 +80,7 @@ export interface ToolItem {
 }
 
 /** Every tool a selection has, in one menu (CLARITY §3: "Tools in one menu"). */
-export function ToolsMenu({ items, testId, quiet = false }: { items: ToolItem[]; testId?: string;
+export function ToolsMenu({ items, testId, quiet = false, label = "Tools" }: { items: ToolItem[]; label?: string; testId?: string;
   /** A soft fill instead of an outline, on a surface where borders are the exception (the SQL Editor, 2026-11-20). */
   quiet?: boolean }) {
   const shown = items.filter(i => !i.hidden);
@@ -88,7 +89,7 @@ export function ToolsMenu({ items, testId, quiet = false }: { items: ToolItem[];
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         <Button variant={quiet ? "soft" : "ghost"} size="xs" data-testid={testId ?? "catalog-tools"}>
-          Tools <Icon name="chevd" size={12} />
+          {label} <Icon name="chevd" size={12} />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content size="1" align="end">
@@ -338,6 +339,7 @@ export function hasConnectorActions(connType: string): boolean {
 
 export function ConnectorActions({ connId, connType }: { connId: string; connType: string }) {
   const [status, setStatus] = useState<string | null>(null);
+  const [mirror, setMirror] = useState<{ id: string; collections: MirrorCollections }>();
   const [syncing, setSyncing] = useState(false);
   const [statusVersion, setStatusVersion] = useState(0);
   const [files, setFiles] = useState<Array<{ filename: string; table_name: string; size_bytes: number }>>([]);
@@ -345,12 +347,17 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
 
   const isSyncable = SYNCABLE.includes(connType);
+  const isMirror = ["stripe", "hubspot", "frappe"].includes(connType);
   const isKnowledge = KNOWLEDGE.includes(connType);
   const isFileUpload = FILE_UPLOAD.includes(connType);
 
   useEffect(() => {
     let active = true;
     if (isSyncable || isKnowledge) {
+      if (isMirror) {
+        setStatus(null);
+        setMirror(undefined);
+      }
       const endpoint = isKnowledge
         ? `${getApiBase()}/connections/${connId}/knowledge-sync/status`
         : `${getApiBase()}/connections/${connId}/sync-status`;
@@ -359,12 +366,19 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
         return r.json();
       }).then(d => {
         if (!active) return;
-        if (d.failed_objects?.length) {
+        if (isMirror && d.last_sync_per_object && Object.keys(d.last_sync_per_object).length) {
+          setMirror({ id: connId, collections: d.last_sync_per_object });
+          setStatus(null);
+        } else if (d.failed_objects?.length) {
           setStatus(`Sync failed for ${d.failed_objects.join(", ")}. Check read access and retry.`);
         } else {
           setStatus(d.last_sync ? `Last sync: ${formatTimestamp(d.last_sync)}` : "Never synced");
         }
-      }).catch(() => { if (active) setStatus("Sync status unavailable"); });
+      }).catch(() => {
+        if (!active) return;
+        if (isMirror) setMirror(undefined);
+        setStatus("Sync status unavailable");
+      });
     }
     if (isFileUpload) {
       fetch(`${getApiBase()}/connections/${connId}/files`).then(r => r.json())
@@ -372,17 +386,18 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
         .catch(() => {});
     }
     return () => { active = false; };
-  }, [connId, connType, isSyncable, isKnowledge, isFileUpload, statusVersion]);
+  }, [connId, connType, isSyncable, isMirror, isKnowledge, isFileUpload, statusVersion]);
 
-  const handleSync = async () => {
+  const handleSync = async (full = false) => {
     setSyncing(true);
     const endpoint = isKnowledge
       ? `${getApiBase()}/connections/${connId}/knowledge-sync`
-      : `${getApiBase()}/connections/${connId}/sync`;
+      : `${getApiBase()}/connections/${connId}/sync${full ? "?incremental=false" : ""}`;
     try {
       const response = await fetch(endpoint, { method: "POST" });
       if (response.status === 409) setStatus("A sync is already running.");
       else if (!response.ok) setStatus(`Could not start sync (HTTP ${response.status}).`);
+      else if (full) setStatus("Full sync started. Use Refresh status to check completion.");
       else setStatus("Sync started in the background.");
     } catch {
       setStatus("Sync failed");
@@ -425,14 +440,17 @@ export function ConnectorActions({ connId, connType }: { connId: string; connTyp
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {(isSyncable || isKnowledge) && (
         <div style={ROW}>
-          <Button variant="secondary" size="xs" onClick={handleSync} disabled={syncing}>
+          <Button variant="secondary" size="xs" onClick={() => handleSync()} disabled={syncing}>
             {syncing ? "Syncing…" : isKnowledge ? "Sync knowledge" : "Sync now"}
           </Button>
+          {connType === "hubspot" && <Button variant="outline" size="xs" disabled={syncing}
+            onClick={() => handleSync(true)}>Full sync of all selected collections</Button>}
           {isSyncable && <Button variant="ghost" size="xs" disabled={syncing}
             onClick={() => setStatusVersion(v => v + 1)}>Refresh status</Button>}
           {status && <span role="status" className="aug-fs-xs" style={MUTED}>{status}</span>}
         </div>
       )}
+      {isMirror && mirror?.id === connId && <MirrorStatus collections={mirror.collections} />}
       {isFileUpload && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <label className="aug-fs-xs" style={{ ...ROW, cursor: uploading ? "not-allowed" : "pointer", color: "var(--blue4)" }}>
@@ -534,26 +552,34 @@ export function SampleGrid({ connId, tableName, schemaName }: { connId: string; 
   const [reload, setReload] = useState(0);
   // When the rows were read: the Preview says it is live and when (the Evidence → Action study: "sample size/time label").
   const [readAt, setReadAt] = useState<string | null>(null);
-  const fetched = useRef(false);
-
-  useEffect(() => { setData(null); setErr(null); setReadAt(null); fetched.current = false; }, [connId, tableName, schemaName, reload]);
   useEffect(() => {
-    if (fetched.current) return;
-    fetched.current = true;
+    let active = true;
+    setData(null);
+    setErr(null);
+    setReadAt(null);
     setLoad(true);
     sampleTable(connId, tableName, 200, schemaName)
       .then(d => {
+        if (!active) return;
         // Three distinct states: execution error ≠ empty table ≠ data.
         if (d.error) setErr(d.error);
         else { setData(d); setReadAt(new Date().toISOString()); }
       })
-      .catch(e => setErr(`Could not load sample: ${(e as Error).message}`))
-      .finally(() => setLoad(false));
+      .catch(e => { if (active) setErr(`Could not load sample: ${(e as Error).message}`); })
+      .finally(() => { if (active) setLoad(false); });
+    return () => { active = false; };
   }, [connId, tableName, schemaName, reload]);
 
   if (loading) return <div style={{ flex: 1, padding: 16 }} aria-label="Loading sample data"><SkeletonRows rows={8} /></div>;
   if (error) return <div style={{ padding: "16px 22px" }}><ReadFailed what="the sample" error={error} onRetry={() => setReload(n => n + 1)} /></div>;
-  if (!data || data.rows.length === 0) return <div style={{ padding: "16px 22px" }}><Empty>The table is empty — no rows to show.</Empty></div>;
+  if (!data || data.rows.length === 0) return (
+    <div style={{ padding: "16px 22px" }}>
+      <Empty>{data?.caveats?.length ? data.caveats.join(" ") : "The table is empty — no rows to show."}</Empty>
+      <Button variant="ghost" size="xs" onClick={() => setReload(n => n + 1)}>
+        <Icon name="refresh" size={12} /> Read again
+      </Button>
+    </div>
+  );
   return (
     <div style={{ flex: 1, overflow: "auto", padding: "12px 22px" }}>
       <Label right={<>

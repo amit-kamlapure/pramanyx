@@ -1,4 +1,5 @@
 "use client";
+import { usePublishedRead } from "./PublishedVisuals";
 
 /**
  * The dashboard a person opens on (ROADMAP §6 item 43; asked 2026-10-05): the connection's approved
@@ -56,10 +57,11 @@ export function MetricsDashboard({ connectionId, schema, value, onChange, inline
 }) {
   const range: BriefingRange | null = fixed ?? (value.preset === "standing" ? null : value);
   const rangeKey = JSON.stringify(range);
+  const checked = usePublishedRead();
   const load = useLoad(
-    () => (range ? measureRange(connectionId, range, schema) : Promise.resolve(null)),
+    () => (range ? checked(() => measureRange(connectionId, range, schema)) : Promise.resolve(null)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the range is read through its key
-    [connectionId, schema, rangeKey]);
+    [connectionId, schema, rangeKey, checked]);
   // A new period is being read while the one before it is still on screen: said once, under the
   // picker (the user, 2026-10-08: one indicator), and the table it is about to replace is dimmed,
   // so nobody reads the old figures as the new period's. The first read has no table yet; the

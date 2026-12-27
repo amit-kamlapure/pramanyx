@@ -159,6 +159,17 @@ a:hover { color: var(--blue4); }
 .aug-screen { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
 
 /* ── Shell · topbar 48 ───────────────────────────────────────────────────── */
+/* Tints from the wordmark bar. Reading, chart and status colours stay on their own scales. */
+:root {
+  --mark-rose: #F820CC;
+  --mark-violet: #C648FD;
+  --mark-blue: #5A9BFC;
+  --mark-cyan: #04E9FB;
+  --mark-edge: linear-gradient(115deg, var(--mark-rose), var(--mark-violet), var(--mark-blue), var(--mark-cyan));
+  --mark-wash: linear-gradient(105deg, color-mix(in srgb, var(--mark-violet) 14%, transparent),
+    color-mix(in srgb, var(--mark-cyan) 8%, transparent));
+  --mark-ink: color-mix(in srgb, var(--mark-blue) 47%, var(--t1));
+}
 .aug-topbar {
   height: var(--topbar);
   flex-shrink: 0;
@@ -166,7 +177,8 @@ a:hover { color: var(--blue4); }
   align-items: center;
   gap: 12px;
   padding: 0 14px;
-  background: var(--bg-frame);
+  background: linear-gradient(108deg, color-mix(in srgb, var(--mark-violet) 6%, transparent), transparent 38%,
+    color-mix(in srgb,var(--mark-cyan) 4%,transparent)), var(--bg-frame);
   /* No rule under it (the user, 2026-11-20: "Surfaces define structure. Spacing defines groups. Typography defines
      hierarchy. Borders are the exception."): the top bar, the rail and the status strip are one frame on --bg-1, and
      the page sits inside it on --bg-0 — the contrast is the edge. */
@@ -227,7 +239,11 @@ a:hover { color: var(--blue4); }
   cursor: text;
   transition: box-shadow var(--dur-1) var(--ease-out);
 }
-.aug-command:hover { box-shadow: inset 0 0 0 1px var(--gray-7); color: var(--t2); }
+.aug-command > svg { color: var(--mark-ink); }
+.aug-command:hover, .aug-command:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark-blue) 55%, var(--gray-7));
+  color: var(--t2);
+}
 .aug-command kbd { margin-left: auto; font-size: 11px; color: var(--t3); }
 .aug-user-menu {
   display: inline-flex;
@@ -316,7 +332,8 @@ a:hover { color: var(--blue4); }
 :root:not([data-theme="light"]) .aug-nav-item { color: var(--t1); }
 /* Active: one item in the whole rail — --bg-sel, weight 500, a 2px --accent bar at the edge. */
 .aug-nav-item[aria-current="page"],
-.aug-nav-item.active { background: var(--bg-nav-sel); color: var(--t1); font-weight: 500; }
+.aug-nav-item.active { background: var(--mark-wash), var(--bg-nav-sel); color: var(--t1); font-weight: 500; }
+.aug-nav-item:is(.active,[aria-current="page"]) > svg { color: var(--mark-ink); }
 .aug-nav-item[aria-current="page"]::before,
 .aug-nav-item.active::before {
   content: "";
@@ -577,6 +594,15 @@ textarea.aug-input, .aug-textarea { min-height: 56px; padding: 7px 9px; line-hei
   color: var(--t1);
 }
 .aug-tooltip { padding: 7px 9px; font-size: 11px; line-height: 1.45; }
+
+/* Radix renders the tooltip outside its trigger and colors the arrow separately. */
+:root:not([data-theme="light"]) .rt-TooltipContent {
+  background-color: var(--bg-frame);
+  box-shadow: 0 0 0 1px var(--b2), var(--shadow-md);
+}
+:root:not([data-theme="light"]) .rt-TooltipText { color: var(--t1); }
+:root:not([data-theme="light"]) .rt-TooltipArrow { fill: var(--bg-frame); }
+
 /* A toast is a Themes callout since 2026-10-06 (components/ui/toast.tsx). */
 .aug-dialog {
   background: var(--bg-1);

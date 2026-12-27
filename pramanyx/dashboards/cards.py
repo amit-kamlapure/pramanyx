@@ -43,6 +43,19 @@ def cards_of(home: Home) -> list[StoredCard]:
     return [*own(home), *shared(home.connection_id)]
 
 
+def for_reader(card: StoredCard) -> StoredCard:
+    """Only the cadence belongs to the definition. History belongs to whoever ran it."""
+    from pramanyx.cards.models import CardRefresh
+    return card.model_copy(update={"refresh": CardRefresh(cadence=card.refresh.cadence), "query_ref": None})
+
+
+def published_cards(home: Home, spec: dict) -> list[StoredCard]:
+    from pramanyx.dashboards.subscribe import placed_cards
+
+    visible = {key for key, _ in placed_cards(spec or {})}
+    return [for_reader(card) for card in cards_of(home) if card.id in visible]
+
+
 def place(home: Home, card: StoredCard, *, metric: Optional[Any] = None) -> StoredCard:
     """Keep ``card`` as this person's own, on this connection.
 

@@ -587,14 +587,21 @@ def delete_automation(automation_id: str) -> bool:
             conn.close()
 
 
-def set_probation(automation_id: str, on: bool) -> Optional[Automation]:
+def set_probation(automation_id: str, on: bool, *, expected: Optional[Automation] = None) -> Optional[Automation]:
     """HB-2 — the ONE writer of probation state (the upsert preserves it). Graduation
-    turns it off; a person may also put a misbehaving chain back on probation."""
+    turns it off; a person may also put a misbehaving chain back on probation.
+    A reviewed schedule must still have the same revision and ownership at the write."""
+    sql = "UPDATE automations SET probation = ? WHERE id = ?"
+    params = [int(on), automation_id]
+    if expected is not None:
+        if expected.id != automation_id:
+            return None
+        sql += " AND workspace_id = ? AND conn_id = ? AND created_at = ? AND updated_at = ?"
+        params.extend([expected.workspace_id, expected.conn_id, expected.created_at, expected.updated_at])
     with _LOCK:
         conn = _connect()
         try:
-            cur = conn.execute("UPDATE automations SET probation = ? WHERE id = ?",
-                               (int(on), automation_id))
+            cur = conn.execute(sql, params)
             conn.commit()
             if cur.rowcount == 0:
                 return None

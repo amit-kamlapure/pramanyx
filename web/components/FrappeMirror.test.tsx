@@ -33,7 +33,7 @@ it("grants a directly selected balance using its own inspected fingerprint", asy
     .mockResolvedValueOnce(response(item)).mockResolvedValue(response(catalog));
   vi.stubGlobal("fetch", fetch);
   render(<Theme><ConnectorMarketplace /></Theme>);
-  fireEvent.click(await screen.findByText("frappe-invoices v1"));
+  fireEvent.change(await screen.findByLabelText("Connector template"), { target: { value: invoice.package } });
   fireEvent.change(await screen.findByLabelText("Frappe field"), { target: { value: balance.column } });
   await screen.findByText(/Map outstanding_amount/);
   fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "erp" } });

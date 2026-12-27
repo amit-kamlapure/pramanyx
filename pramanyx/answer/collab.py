@@ -58,18 +58,38 @@ def withhold(post: dict, *, blocked=False, clarification="") -> dict:
     elif not (post.get("unverified") and post.get("clarifying")):
         if post.get("unverified") or not declined(text) or re.search(r"\d|[.!?]\s+\S", text):
             text = _WITHHELD
+    post = {k: v for k, v in post.items() if k != "origin"}
     return {**post, "text": text, "unverified": True, "details": "", "grid": None,
             "warnings": [], "sources": []}
 
 
 def thread_for_reader(posts: list[dict]) -> list[dict]:
     """Older composers silently reused a routed agent on unmentioned follow-ups."""
+    from pramanyx.answer.saved_chart import briefing_notes
+
     questions = {p["id"]: p for p in posts if p.get("ask_connection")}
     previous = {}
     visible = []
     for post in posts:
+        # Apply the same projection to earlier sealed replies without rewriting their evidence.
+        if post.get("warnings"):
+            revenue_only = post.get("method") == "breakdown" or "Saved daily revenue chart" in (post.get("sources") or [])
+            post = {**post, "warnings": briefing_notes(post["warnings"], revenue_only=revenue_only)}
+        if (evidence := post.get("evidence")) and evidence.get("warnings"):
+            post = {**post, "evidence": {**evidence, "warnings": briefing_notes(
+                evidence["warnings"], revenue_only=evidence.get("field", "").lower() == "revenue")}}
+        if (snapshot := (post.get("shared") or {}).get("snapshot")) and snapshot.get("warnings"):
+            post = {**post, "shared": {"snapshot": {**snapshot, "warnings": briefing_notes(snapshot["warnings"])}}}
         question = questions.get(post.get("answer_to"))
         if question and post.get("agent"):
+            root = questions.get(post.get("reply_to"))
+            if root and root.get("slack_root") and any(
+                "answered at the time limit" in str(note).lower() and "semantic check" in str(note).lower()
+                for note in post.get("warnings") or []
+            ):
+                # An unchecked fallback cannot stand in for the answer to a
+                # historical question, including in previews or future history.
+                post = withhold(post, blocked=True)
             key = (post.get("reply_to"), question["ask_connection"])
             # Explicit mentions were removed from the stored analysis question,
             # but remain in the original message. Respect any intentional switch.

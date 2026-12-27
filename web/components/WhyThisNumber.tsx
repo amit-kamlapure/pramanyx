@@ -11,7 +11,8 @@
  * Reusable by any surface that can hand it a receipt id (chat today; ResultFigure / KPI tiles /
  * briefing figures once those stamp one).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnswerComparison, BookedResult } from "./AnswerComparison";
 import {
   getAnswerTrace, getPublicReceipt,
@@ -28,7 +29,12 @@ import { GuardChip, type GuardVerdict } from "@/components/ui/trust";
 import { WarrantChip } from "@/components/graph/WarrantChip";
 import { AddToEvalSuite } from "@/components/AddToEvalSuite";
 import { costSummary } from "@/lib/cost";
+import { AUTH_EXPIRED_EVENT } from "@/lib/auth";
+import { CONNECTORS } from "@/lib/connectors.gen";
 import { formatTimestamp } from "@/lib/format";
+import { portalRoot } from "@/lib/hostRoot";
+import { useExperience } from "@/lib/profiles";
+import { WORKSPACE_EVENT } from "@/lib/workspace";
 import { Loading } from "@/components/ui/states";
 
 // A guard's action → its verdict and verb. `flagged` is the only warned one; a repair is a guard
@@ -151,29 +157,91 @@ function SqlBlock({ q }: { q: PublicReceipt["executed_sql"][number] }) {
   );
 }
 
-function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
-  receiptId: string; preloaded?: PublicReceipt | null; onClose: () => void;
+// Only the receipt endpoint decides who may see this statement. The HMAC secret
+// stays on the server. The browser checks the shape and never reconstructs IDs.
+type WarehouseReceipt = PublicReceipt & {
+  warehouse_execution?: {
+    dialect: string;
+    statement_id: string | null;
+    statement_id_status: string;
+    statement_id_source: string | null;
+    effective_principal: string | null;
+    identity_status: string;
+    charged_usage: { status: string; amount: number | null; currency: string | null; source: string | null };
+  };
+};
+
+function warehouseDetails(receipt: WarehouseReceipt) {
+  const w = receipt.warehouse_execution;
+  if (!w || receipt.mode !== "builder" || !receipt.connection.id || receipt.executed_sql.length !== 1
+    || !receipt.executed_sql[0].sql.trim() || !hasSignature(receipt)) return null;
+  const connector = Object.values(CONNECTORS).find(c => c.category === "warehouse" && c.dialect === w.dialect);
+  if (!connector || (receipt.connection.dialect && receipt.connection.dialect !== w.dialect)) return null;
+  // This contract carries no verified principal or billed amount. Never print
+  // unexpected account fields or turn the platform's run metrics into a charge.
+  const usage = w.charged_usage;
+  if (w.identity_status !== "unverified" || w.effective_principal !== null || usage?.status !== "unknown"
+    || usage.amount !== null || usage.currency !== null || usage.source !== null) return null;
+  const id = w.statement_id;
+  if (w.statement_id_status === "unknown" && id === null && w.statement_id_source === null) {
+    return { dialect: connector.label, id: null };
+  }
+  if (w.statement_id_status !== "driver_reported" || w.statement_id_source !== "cursor.query_id"
+    || typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
+    || !/[1-9a-f]/.test(id)) return null;
+  return { dialect: connector.label, id };
+}
+
+function hasSignature(receipt: PublicReceipt) {
+  return typeof receipt.signature === "string" && /^[a-f0-9]{64}$/.test(receipt.signature);
+}
+
+type DrawerProps = {
+  receiptId: string; onClose: () => void;
   /** Idea 11 — the same receipt as a page of its own (`/receipt/<id>`), the address an
    *  exported figure links to: no scrim, no Escape, centred. */
   asPage?: boolean;
-}) {
-  const [rec, setRec] = useState<PublicReceipt | null>(preloaded ?? null);
-  const [state, setState] = useState<"loading" | "ready" | "missing">(
-    preloaded ? "ready" : "loading");
+};
+
+function Drawer(props: DrawerProps) {
+  const { ready, scope, canAnalyze, allows } = useExperience();
+  const showWarehouse = ready && canAnalyze && allows("builder");
+  // A new reader, workspace or profile decision needs a fresh server decision.
+  return <ReceiptBody key={JSON.stringify([scope, props.receiptId, showWarehouse])}
+    {...props} showWarehouse={showWarehouse} />;
+}
+
+function ReceiptBody({ receiptId, onClose, asPage = false, showWarehouse }: DrawerProps & { showWarehouse: boolean }) {
+  const [rec, setRec] = useState<PublicReceipt | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "missing">("loading");
   // PX-5 — which used metric's definition provenance is open. One at a time: the
   // drawer answers "whose definition am I looking at", not "list every claimant".
   const [provFor, setProvFor] = useState<string | null>(null);
 
   useEffect(() => {
-    // The glance row above already fetched this receipt; re-fetching on open would make
-    // the same answer cost two requests again, which is what the S2 collapse removed.
-    if (preloaded) { setRec(preloaded); setState("ready"); return; }
+    // Ask on each open. A previously authorized receipt can outlive access to its run.
     let alive = true;
+    const clear = () => {
+      alive = false;
+      setRec(null);
+      setState("missing");
+    };
+    window.addEventListener(WORKSPACE_EVENT, clear);
+    window.addEventListener(AUTH_EXPIRED_EVENT, clear);
     getPublicReceipt(receiptId)
-      .then(r => { if (alive) { setRec(r); setState(r ? "ready" : "missing"); } })
+      .then(r => {
+        if (!alive) return;
+        if (!r || r.id !== receiptId) { clear(); return; }
+        setRec(r);
+        setState("ready");
+      })
       .catch(() => { if (alive) setState("missing"); });
-    return () => { alive = false; };
-  }, [receiptId, preloaded]);
+    return () => {
+      alive = false;
+      window.removeEventListener(WORKSPACE_EVENT, clear);
+      window.removeEventListener(AUTH_EXPIRED_EVENT, clear);
+    };
+  }, [receiptId]);
 
   useEffect(() => {
     if (asPage) return;
@@ -198,6 +266,7 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
   // a chip label. So the two are separated here and rendered differently.
   const allRows: PublicReceiptGuard[] = rec?.guards ?? [];
   const plan = allRows.find(g => g.name === "semantic_plan" && g.caveat);
+  const warehouse = showWarehouse && rec && !plan ? warehouseDetails(rec) : null;
   const guards = allRows.filter(g => g.action !== "trusted" && g.action !== "example" && g !== plan);
   const trusted = allRows.filter(g => g.action === "trusted");
   // The accepted examples the SQL writer was shown: each names the question it answered, and its caveat says why it
@@ -244,13 +313,13 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <span style={{ fontSize: 13, fontWeight: 650, color: "var(--t1)" }}>Why this number</span>
               {rec && <StatusChip hue="info" strength="soft">{MODE_LABEL[rec.mode] ?? rec.mode}</StatusChip>}
-              {rec?.signature && <StatusChip hue="positive" strength="soft" icon={<Icon name="lock" size={11} />}>server-signed</StatusChip>}
+              {rec && hasSignature(rec) && <StatusChip hue="positive" strength="soft" icon={<Icon name="lock" size={11} />}>server-signed</StatusChip>}
             </div>
             {rec?.question && <div style={{ fontSize: 12, color: "var(--t3)", marginTop: 4, lineHeight: 1.5 }}>{rec.question}</div>}
           </div>
           {asPage
             ? <Button size="xs" variant="ghost" onClick={onClose}>Open Pramanyx →</Button>
-            : <Button size="xs" variant="plain" onClick={onClose} aria-label="Close">✕</Button>}
+            : <Button size="xs" variant="plain" autoFocus onClick={onClose} aria-label="Close">✕</Button>}
         </div>
 
         {/* Body */}
@@ -303,6 +372,29 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                 </Section>
               )}
 
+              {warehouse && (
+                <Section title="Warehouse execution">
+                  <dl className="aug-fs-xs" style={{
+                    display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: "6px 12px",
+                    margin: 0, color: "var(--t2)", lineHeight: 1.5,
+                  }}>
+                    <dt>SQL dialect</dt>
+                    <dd style={{ margin: 0 }}>{warehouse.dialect}</dd>
+                    <dt>Statement ID</dt>
+                    <dd style={{ margin: 0, minWidth: 0 }}>
+                      {warehouse.id ? <>
+                        <code style={{ overflowWrap: "anywhere" }}>{warehouse.id}</code>
+                        <div style={{ color: "var(--t3)" }}>Reported by the SQL driver</div>
+                      </> : "Unknown"}
+                    </dd>
+                    <dt>Warehouse identity</dt>
+                    <dd style={{ margin: 0 }}>Unverified</dd>
+                    <dt>Warehouse charge</dt>
+                    <dd style={{ margin: 0 }}>Unknown</dd>
+                  </dl>
+                </Section>
+              )}
+
               {guards.length > 0 && (
                 <Section title="Guards that fired">
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -311,7 +403,9 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                       return (
                         <div key={`g:${i}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <GuardChip verdict={t.verdict}>{g.name.replace(/_/g, " ")}</GuardChip>
+                            {g.action === "intervened"
+                              ? <span className="aug-fs-xs">{g.name.replace(/_/g, " ")}</span>
+                              : <GuardChip verdict={t.verdict}>{g.name.replace(/_/g, " ")}</GuardChip>}
                             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>{t.verb}</span>
                           </div>
                           {g.caveat && <div className="aug-fs-xs" style={{ color: "var(--t3)", lineHeight: 1.5 }}>{g.caveat}</div>}
@@ -562,11 +656,15 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                   <div data-testid="receipt-model" className={rec.model.fallback ? "aug-fs-xs text-amber-400/90" : "aug-fs-xs"}
                     style={rec.model.fallback ? undefined : { color: "var(--t3)" }}>
                     {rec.model.said || `Model: ${rec.model.id} (${rec.model.role})`}
+                    {rec.model.release && <div style={{ overflowWrap: "anywhere" }}>
+                      Publication {rec.model.release.publication} · Checkpoint <code>{rec.model.release.checkpoint}</code>
+                      <br />Runtime <code>{rec.model.release.runtime}</code>
+                    </div>}
                   </div>
                 )}
-                {costSummary(rec.cost) && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Cost: {costSummary(rec.cost)}</div>}
+                {costSummary(rec.cost) && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>{warehouse ? "Platform usage" : "Cost"}: {costSummary(rec.cost)}</div>}
                 {rec.created_at && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Recorded {formatTimestamp(rec.created_at)}</div>}
-                <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Receipt {rec.id} · server-signed (HMAC)</div>
+                <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Receipt {rec.id}{hasSignature(rec) && " · server-signed (HMAC)"}</div>
                 {/* E6 — capture this exact question + executed SQL as an eval case. Moved
                     here from the older per-mode panel, which was the only place it lived. */}
                 {rec.connection.id && rec.executed_sql[0]?.sql && (
@@ -633,29 +731,25 @@ export function TrustReceiptPage({ receiptId }: { receiptId: string }) {
 
 export function WhyThisNumber({ receiptId }: { receiptId: string }) {
   const [open, setOpen] = useState(false);
-  const [rec, setRec] = useState<PublicReceipt | null>(null);
-
-  // Fetched once here and handed to the drawer, so opening it costs nothing and the chips
-  // and the panel can never disagree about the same answer.
-  useEffect(() => {
-    let alive = true;
-    getPublicReceipt(receiptId)
-      .then(r => { if (alive) setRec(r); })
-      .catch(() => { /* no receipt → the trigger still opens and says so */ });
-    return () => { alive = false; };
-  }, [receiptId]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // The result's stacking context can put even a fixed drawer behind the top bar.
+  const host = open ? portalRoot() : null;
+  function close() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
 
   return (
     <>
       {/* The link alone (the user, 2026-09-30): the row of receipt chips under every answer
           is gone — metrics, guards, readings and sources are all in the drawer it opens. */}
       <div style={{ display: "flex", alignItems: "center", marginTop: 6 }}>
-        <Button size="xs" variant="ghost" onClick={() => setOpen(true)}
+        <Button ref={trigger} size="xs" variant="ghost" onClick={() => setOpen(true)}
           style={{ color: "var(--t3)" }} aria-label="Why this number — open the Trust Receipt">
           Why this number →
         </Button>
       </div>
-      {open && <Drawer receiptId={receiptId} preloaded={rec} onClose={() => setOpen(false)} />}
+      {host && createPortal(<Drawer receiptId={receiptId} onClose={close} />, host)}
     </>
   );
 }

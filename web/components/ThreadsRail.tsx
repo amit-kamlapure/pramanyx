@@ -18,8 +18,9 @@
  * and all — see the route), and filter, which only appears once there are enough
  * threads that scanning them stops being instant.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "@/lib/config";
+import rail from "./ThreadsRail.module.css";
 import { relTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -45,6 +46,22 @@ export interface ChatSessionSummary {
 /** Threads past this count get a filter box — below it, the eye is faster. */
 const FILTER_THRESHOLD = 6;
 
+function dayGroup(iso: string, today: Date) {
+  const date = new Date(iso);
+  if (date.toDateString() === today.toDateString()) return "Today";
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  return date.toDateString() === yesterday.toDateString() ? "Yesterday" : "Older";
+}
+
+function shortAge(iso: string) {
+  const days = Math.floor((Date.now() - Date.parse(iso)) / 86400000);
+  if (days >= 365) return Math.floor(days / 365) + "y";
+  if (days >= 30) return Math.floor(days / 30) + "mo";
+  if (days >= 7) return Math.floor(days / 7) + "w";
+  return relTime(iso);
+}
+
 export function ThreadsRail({
   connectionId,
   activeSessionId,
@@ -69,27 +86,40 @@ export function ThreadsRail({
   const [threads, setThreads] = useState<ChatSessionSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [sharedOnly, setSharedOnly] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const searchToggle = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const renameRef = useRef<HTMLInputElement | null>(null);
 
+  const pending = useRef<AbortController | null>(null);
+  const generation = useRef(0);
   const load = useCallback(() => {
-    fetch(`${getApiBase()}/chat-sessions?conn_id=${encodeURIComponent(connectionId)}`)
+    pending.current?.abort();
+    const read = new AbortController();
+    pending.current = read;
+    fetch(`${getApiBase()}/chat-sessions?conn_id=${encodeURIComponent(connectionId)}`, { signal: read.signal })
       .then((r) => (r.ok ? r.json() : []))
-      .then((rows: ChatSessionSummary[]) => setThreads(Array.isArray(rows) ? rows : []))
-      .catch(() => setThreads([]))
-      .finally(() => setLoaded(true));
+      .then((rows: ChatSessionSummary[]) => { if (!read.signal.aborted) setThreads(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!read.signal.aborted) setThreads([]); })
+      .finally(() => { if (!read.signal.aborted) setLoaded(true); });
   }, [connectionId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setLoaded(false);
+    setThreads([]);
+    load();
+    return () => { generation.current++; pending.current?.abort(); };
+  }, [load]);
 
   // Focus the rename box as it opens — a rename that needs a second click to type in
   // is a rename nobody uses.
   useEffect(() => { if (renaming) renameRef.current?.select(); }, [renaming]);
 
   const commitRename = useCallback((sessionId: string) => {
+    const source = generation.current;
     const title = draft.trim();
     setRenaming(null);
     // Optimistic: the rail is a navigation surface, and waiting on a round-trip to
@@ -103,15 +133,17 @@ export function ThreadsRail({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title }),
-    }).catch(() => { /* best-effort */ }).finally(load);
+    }).catch(() => { /* best-effort */ }).finally(() => { if (source === generation.current) load(); });
   }, [draft, load]);
 
   const remove = useCallback((sessionId: string) => {
+    const source = generation.current;
     setConfirmDelete(null);
     setThreads((prev) => prev.filter((t) => t.session_id !== sessionId));
     fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" })
       .catch(() => { /* best-effort */ })
       .finally(() => {
+        if (source !== generation.current) return;
         load();
         // The open conversation just stopped existing — showing its turns would be
         // showing a thread the store no longer has. Start a fresh one instead.
@@ -128,18 +160,31 @@ export function ThreadsRail({
   // pixels only once there is a second conversation worth returning to.
   if (loaded && threads.length === 0 && !page) return null;
 
+  const today = new Date();
+  const sidebar = coworker && !page;
+  const groups = sidebar ? shown.map(t => dayGroup(t.last_at, today)) : [];
   return (
     <div
+      aria-label={sidebar ? "Conversations" : undefined}
+      role={sidebar ? "region" : undefined}
       data-testid={page ? "conversations-page" : undefined}
       style={page
         ? { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: "8px 14px" }
         : {
-          width: coworker ? "100%" : 208, flex: coworker ? 1 : undefined, minHeight: 0, flexShrink: 0, display: "flex", flexDirection: "column",
-          borderRight: coworker ? undefined : "1px solid var(--divide)", background: coworker ? "transparent" : "var(--bg-1)",
+          width: sidebar ? "100%" : 208, flex: sidebar ? 1 : undefined, minHeight: sidebar ? 180 : 0, flexShrink: 0, display: "flex", flexDirection: "column",
+          borderRight: sidebar ? undefined : "1px solid var(--divide)", background: sidebar ? "transparent" : "var(--bg-1)",
           overflow: "hidden",
         }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
+      {sidebar ? <div className={rail.heading}>
+        <span>{groups[0] ?? "Conversations"}</span>
+        <Button variant="ghost" size="icon-xs" aria-pressed={sharedOnly}
+          title={sharedOnly ? "Show all conversations" : "With others"} aria-label="With others"
+          onClick={() => setSharedOnly(v => !v)}><Icon name="sliders" size={15} /></Button>
+        <Button ref={searchToggle} variant="ghost" size="icon-xs" aria-expanded={searching}
+          title="Search conversations" aria-label="Search conversations"
+          onClick={() => { setSearching(v => !v); setQuery(""); }}><Icon name="search" size={16} /></Button>
+      </div> : <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
                     padding: "10px 10px 6px", gap: 8, flexWrap: "wrap" }}>
         {page && connections?.length && onConnectionChange ? (
           <SelectField aria-label="Conversation connection" variant="soft" value={connectionId}
@@ -150,17 +195,26 @@ export function ThreadsRail({
         {page && threads.some(t => t.running) && <span className="aug-label">
           {threads.filter(t => t.running).length} answering now
         </span>}
-        {coworker && <Button variant="ghost" size="xs" aria-pressed={sharedOnly}
-          onClick={() => setSharedOnly(v => !v)}>{sharedOnly ? "Show all" : "With others"}</Button>}
-        {!coworker && <Button variant={page ? "outline" : "ghost"} size="xs" onClick={onNew}>{page ? "New conversation" : "New"}</Button>}
-      </div>
+        {coworker ? <Button variant="ghost" size="xs" aria-pressed={sharedOnly}
+          onClick={() => setSharedOnly(v => !v)}>{sharedOnly ? "Show all" : "With others"}</Button>
+          : <Button variant={page ? "outline" : "ghost"} size="xs" onClick={onNew}>{page ? "New conversation" : "New"}</Button>}
+      </div>}
       {page && loaded && threads.length === 0 && (
         <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "0 10px" }}>No conversations here yet.</p>
       )}
 
-      {(coworker || threads.length > FILTER_THRESHOLD) && (
+      {(sidebar ? searching : coworker || threads.length > FILTER_THRESHOLD) && (
         <div style={{ padding: "0 8px 6px" }}>
           <Input
+            autoFocus={sidebar}
+            onKeyDown={e => {
+              if (sidebar && e.key === "Escape") {
+                e.stopPropagation();
+                setQuery("");
+                setSearching(false);
+                searchToggle.current?.focus();
+              }
+            }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter conversations"
@@ -175,14 +229,16 @@ export function ThreadsRail({
             {query.trim() ? `No conversation matches “${query.trim()}”.` : "No shared conversations."}
           </div>
         )}
-        {shown.map((t) => {
+        {shown.map((t, index) => {
+          const heading = sidebar && index > 0 && groups[index] !== groups[index - 1]
+            ? <div className={rail.heading}>{groups[index]}</div> : null;
           const active = t.session_id === activeSessionId;
           const isRenaming = renaming === t.session_id;
           const isConfirming = confirmDelete === t.session_id;
 
           if (isRenaming) {
             return (
-              <div key={t.session_id} style={{ padding: "2px 2px 6px" }}>
+              <div key={t.session_id} style={{ padding: "2px 2px 6px" }}>{heading}
                 <Input
                   ref={renameRef}
                   value={draft}
@@ -203,20 +259,30 @@ export function ThreadsRail({
           }
 
           return (
+            <Fragment key={t.session_id}>
+            {heading}
             <div
-              key={t.session_id}
-              className="group"
+              className={sidebar ? rail.row : "group"}
               style={{
-                position: "relative", borderRadius: "var(--r2)", marginBottom: 2,
+                position: "relative", borderRadius: "var(--r2)", marginBottom: sidebar ? 0 : 2,
                 background: active ? "var(--bg-3)" : undefined,
               }}
             >
               <Button
                 variant="plain"
                 onClick={() => onSelect(t.session_id)}
-                className="block h-auto w-full whitespace-normal px-2 py-1.5 text-left font-normal hover:bg-transparent dark:hover:bg-transparent"
+                aria-current={active ? "true" : undefined}
+                className={sidebar ? rail.open : "block h-auto w-full whitespace-normal px-2 py-1.5 text-left font-normal hover:bg-transparent dark:hover:bg-transparent"}
               >
-                <span
+                {sidebar ? <>
+                  <span className={rail.title} title={t.title}>{t.title}</span>
+                  {t.shared && <Icon name="users" size={14} />}
+                  {t.running ? <span data-testid="thread-running" style={{ color: "var(--blue4)" }}>Answering now</span>
+                    : <time className={rail.age} dateTime={t.last_at}>{shortAge(t.last_at)}</time>}
+                  <span className="sr-only">{t.turns} {t.turns === 1 ? "turn" : "turns"}
+                    {t.shared && <span data-testid="thread-shared"> · with {(t.members ?? []).length + 1} people</span>}
+                  </span>
+                </> : <><span
                   className="aug-fs-xs block"
                   style={{
                     color: active ? "var(--t1)" : "var(--t2)",
@@ -239,15 +305,15 @@ export function ThreadsRail({
                   )}
                   {/* one record for both places (2026-11-20): a conversation held in the coworker app says so */}
                   {inTheCoworker(t.session_id) && <span data-testid="thread-coworker">{" · "}in the coworker</span>}
-                </span>
+                </span></>}
               </Button>
 
               {/* Hover actions — invisible until the row is hovered or focused within,
                   so the rail stays a list of conversations rather than a toolbar. */}
               {!isConfirming && (
                 <div
-                  className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
-                  style={{ position: "absolute", top: 4, right: 4, display: "flex", gap: 1 }}
+                  className={sidebar ? rail.actions : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"}
+                  style={sidebar ? undefined : { position: "absolute", top: 4, right: 4, display: "flex", gap: 1 }}
                 >
                   <Button
                     variant="ghost"
@@ -298,6 +364,7 @@ export function ThreadsRail({
                 </div>
               )}
             </div>
+            </Fragment>
           );
         })}
       </div>

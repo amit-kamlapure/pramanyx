@@ -1,4 +1,4 @@
-"""Wave S4 — the weekly digest over Pramanyx's own exhaust.
+"""Wave S4 — the weekly briefing over Pramanyx's own exhaust.
 
 The carrying test is :func:`test_abstentions_are_reported_as_not_countable`. The scoping
 doc listed abstentions as a section; the pre-check found only 3 of 795 receipts carry an
@@ -26,7 +26,7 @@ from pramanyx.knowledge.briefing_content import (
 
 def test_every_section_cites_its_source():
     """A figure a reader cannot trace is a figure they cannot act on — the same rule Q4's
-    caveats follow. A digest is read fast and trusted by default."""
+    caveats follow. A briefing is read fast and trusted by default."""
     d = build_briefing_content("workspace")
     for s in d.sections:
         assert s.source, f"section {s.key} does not say where its number came from"
@@ -74,7 +74,7 @@ def test_an_unmeasurable_section_renders_without_a_number():
     assert s.line() == "Thing: not yet measurable — no field records it"
 
 
-# ── robustness: one failure never sinks the digest ──────────────────────────────────
+# ── robustness: one failure never sinks the briefing ──────────────────────────────────
 
 def test_a_failed_section_is_reported_not_dropped(monkeypatch):
     import pramanyx.knowledge.briefing_content as D
@@ -107,7 +107,7 @@ def test_the_digest_survives_every_section_failing(monkeypatch):
 # ── the narrative is assembled, never generated ─────────────────────────────────────
 
 def test_the_narrative_takes_no_model_call():
-    """A digest whose prose a model wrote is a digest that can be confidently wrong about
+    """A briefing whose prose a model wrote is a briefing that can be confidently wrong about
     the platform's own behaviour — and it reports on the platform to the people who would
     have to notice."""
     import inspect
@@ -116,7 +116,7 @@ def test_the_narrative_takes_no_model_call():
 
     src = inspect.getsource(D)
     for llm in ("complete(", "chat(", "llm", "generate("):
-        assert llm not in src.replace("llm_call", ""), f"digest must not call {llm}"
+        assert llm not in src.replace("llm_call", ""), f"briefing must not call {llm}"
 
 
 def test_the_narrative_names_the_window_and_connection():
@@ -147,4 +147,4 @@ def test_a_nonsense_window_is_clamped_not_crashed():
 
 def test_an_empty_digest_still_renders():
     d = BriefingContent(connection_id="c1")
-    assert "Workspace digest" in d.narrative()
+    assert "Workspace briefing" in d.narrative()

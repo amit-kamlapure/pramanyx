@@ -26,6 +26,8 @@ import {
 } from "@/lib/record";
 import { Absent, Gate, Ledger, Page, Section, day, useLoad, type LedgerColumn } from "@/components/record/kit";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
+import { askConfirm } from "@/components/ui/confirm";
+import styles from "../agentops/Ops.module.css";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -95,6 +97,7 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
 
   return (
     <Page wide>
+      <h2 className={styles.heading}>Extensions and access</h2>
       <Section collapsible label="Packs" meta={packs.data ? countNoun(packs.data.packs.length, "pack") : undefined}
         action={<Button size="xs" variant="ghost" onClick={onOpenPacks} title="Bind a pack to a connection, measure it, activate or demote it">Manage packs</Button>}>
         <Gate load={packs} what="the packs">
@@ -108,13 +111,13 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
         <PackUpload onUploaded={packs.reload} />
       </Section>
 
-      <Section collapsible label="Doors" action={<Button size="xs" variant="ghost" onClick={onOpenIntegrations}>Integrations</Button>}>
+      <Section collapsible label="Ledger API and MCP tools" action={<Button size="xs" variant="ghost" onClick={onOpenIntegrations}>Integrations</Button>}>
         <Gate load={contract} what="the doors">
           {c => <Doors contract={c} />}
         </Gate>
       </Section>
 
-      <Section collapsible label="Events out" meta={events.data ? countNoun(events.data.kinds.length, "kind") : undefined}>
+      <Section collapsible label="Outbound events" meta={events.data ? countNoun(events.data.kinds.length, "kind") : undefined}>
         <Gate load={events} what="the event catalogue">
           {e => <Ledger name="event-catalogue" columns={eventColumns} rows={e.kinds} rowKey={k => k.kind} empty="No event kind is declared." />}
         </Gate>
@@ -126,7 +129,8 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
         </Gate>
       </Section>
 
-      <Section collapsible label="The kits">
+      <h2 className={styles.heading} style={{ marginTop: 24 }}>Development tools</h2>
+      <Section collapsible label="Pack development kit">
         <Gate load={kit} what="the pack kit">
           {k => (
             <>
@@ -157,7 +161,7 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
         </div>
       </Section>
 
-      <Section collapsible label="The agent contract" meta={contract.data ? `version ${contract.data.version}` : undefined}>
+      <Section collapsible label="Agent contract" meta={contract.data ? `version ${contract.data.version}` : undefined}>
         <Gate load={contract} what="the agent contract">
           {c => (
             <>
@@ -315,7 +319,10 @@ export function Methods({ builtin, registered, rule, onChanged }: {
             <span>runs as {m.adapter.tool} on {m.adapter.server_id}</span>
             {m.declared_by && <span>registered by {m.declared_by}</span>}
             <span style={{ flex: 1 }} />
-            <Button size="xs" variant="outline" disabled={busy} onClick={() => void act(() => withdrawMethod(m.name))}>Withdraw</Button>
+            <Button size="xs" variant="outline" disabled={busy} onClick={async () => {
+              if (await askConfirm({ title: "Withdraw projection method?", body: `Remove ${m.name} from the registered methods.`,
+                confirm: "Withdraw method", destructive: true })) void act(() => withdrawMethod(m.name));
+            }}>Withdraw</Button>
           </div>
         </div>
       ))}
@@ -443,6 +450,8 @@ export function Principals({ principals, onChanged }: { principals: ServicePrinc
     setName(""); setNote(""); setAreas([]); setEntities(""); setActions("");
   };
   const revoke = async (p: ServicePrincipal) => {
+    if (!await askConfirm({ title: "Revoke service principal?", body: `Services using ${p.name} will lose access.`,
+      confirm: "Revoke access", destructive: true })) return;
     setError("");
     try { await revokeServicePrincipal(p.name, "revoked from the Developer page"); onChanged(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -496,12 +505,14 @@ export function Principals({ principals, onChanged }: { principals: ServicePrinc
             </div>
             <div data-testid="principal-grant" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-                What it may do — leave everything empty to hold it to the agent policy alone
+                Leave areas empty to follow the agent policy. Organisation-wide catalog access requires both catalog selections.
               </span>
               {PRINCIPAL_AREAS.map(a => (
                 <label key={a.area} className="aug-fs-sm" style={{ display: "flex", gap: 6, alignItems: "center", color: "var(--t2)" }}>
                   <Checkbox checked={areas.includes(a.area)} aria-label={a.area}
-                    onChange={e => setAreas(s => e.target.checked ? [...s, a.area] : s.filter(x => x !== a.area))} />
+                    disabled={a.area === "catalog:read:org" && !areas.includes("catalog:read")}
+                    onChange={e => setAreas(s => e.target.checked ? [...s, a.area] : s.filter(x =>
+                      x !== a.area && !(a.area === "catalog:read" && x === "catalog:read:org")))} />
                   {a.words}
                 </label>
               ))}

@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DropdownMenu } from "@radix-ui/themes";
 
-import { PramanyxMark } from "@/components/ui/brand";
+import { CoworkerMark, CoworkerName, PramanyxMark } from "@/components/ui/brand";
+import styles from "./AppSwitcher.module.css";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { fetchCoworkerDoor, mintCoworkerDelegation, startMyCoworker, type CoworkerDoor } from "@/lib/api";
@@ -51,8 +53,9 @@ const tile: React.CSSProperties = {
   width: 32, height: 32, flex: "none", borderRadius: "var(--r2)", border: "1px solid var(--b2)", background: "var(--bg-1)",
   display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700,
 };
+const markTile = { ...tile, background: "transparent", border: "none" };
 
-type SwitcherProps = { connectionId?: string; theme?: string; current?: "platform" | "coworker" };
+type SwitcherProps = { connectionId?: string; theme?: string; current?: "platform" | "coworker"; compact?: boolean };
 
 export function platformHref(connectionId?: string) {
   return connectionId ? "/?tab=home&conn=" + encodeURIComponent(connectionId) : "/";
@@ -66,7 +69,8 @@ export function AppSwitcher(props: SwitcherProps) {
   return <Switcher key={JSON.stringify([scope, props.connectionId, coworker])} {...props} coworker={coworker} />;
 }
 
-function Switcher({ connectionId, theme, coworker, current = "platform" }: SwitcherProps & { coworker: boolean }) {
+function Switcher({ connectionId, theme, coworker, current = "platform", compact }: SwitcherProps & { coworker: boolean }) {
+  const inCoworker = current === "coworker";
   const [door, setDoor] = useState<CoworkerDoor | null>(null);
   const [open, setOpen] = useState(false);
   // The person, handed to the coworker. Asked for once, when the menu first opens: a page that never opens it mints
@@ -98,15 +102,22 @@ function Switcher({ connectionId, theme, coworker, current = "platform" }: Switc
 
   // Closed by a click anywhere else and by Escape, like every menu a button opens here.
   useEffect(() => {
-    if (!open) return;
+    if (!open || inCoworker) return; // The sidebar's portalled dropdown handles dismissal.
     const away = (e: MouseEvent) => { if (host.current && !host.current.contains(e.target as Node)) setOpen(false); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
-  }, [open]);
+  }, [open, inCoworker]);
 
-  const inCoworker = current === "coworker";
+  function setMenu(next: boolean) {
+    if (next) look();
+    if (next && (href || door?.can_start) && !asked.current) {
+      asked.current = true;
+      mintCoworkerDelegation().then((d) => setDelegation(d ?? undefined)).catch(() => { asked.current = false; });
+    }
+    setOpen(next);
+  }
   const context = connectionId ? "?conn="+encodeURIComponent(connectionId) : "";
   const hrefOf = (url: string) => coworkerHref(url, {
     connectionId, theme, delegation, back: typeof window === "undefined" ? undefined : window.location.href,
@@ -133,21 +144,52 @@ function Switcher({ connectionId, theme, coworker, current = "platform" }: Switc
       setStarting("failed"); setStartNote(e instanceof Error ? e.message : String(e));
     }
   };
+  const desktopNote = starting === "starting" ? "Starting your own coworker — a minute the first time…"
+    : starting === "failed" ? startNote : "Your own coworker: started for you when you open it.";
+  if (inCoworker) {
+    const option = (icon: React.ReactNode, label: string, detail: string, selected = false) => <>
+      <span className={styles.symbol} aria-hidden>{icon}</span>
+      <span className={styles.copy}>{label}<small>{detail}</small></span>
+      {selected && <Icon name="check" size={16} />}
+    </>;
+    return <div ref={host}>
+      <DropdownMenu.Root open={open} onOpenChange={setMenu}>
+        <DropdownMenu.Trigger>
+          <Button variant="ghost" style={{justifyContent: "flex-start"}} aria-label="Switch to" title="Switch to" data-testid="app-switcher" className={styles.trigger}>
+            {!compact && <CoworkerName />}<Icon name="chevd" size={15} />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start" side="bottom" sideOffset={6} aria-label="Switch to" className={styles.products}>
+          <DropdownMenu.Item asChild className={styles.product}>
+            <a href={platformHref(connectionId)} aria-label="Pramanyx">
+              {option(<PramanyxMark size={21} />, "Pramanyx", "Explore data and build analytics")}
+            </a>
+          </DropdownMenu.Item>
+          {coworker && <DropdownMenu.Item className={styles.product} aria-label="Coworker" aria-current="page">
+            {option(<CoworkerMark size={22} />, "Coworker", "Ask questions and work with your team", true)}
+          </DropdownMenu.Item>}
+          <DropdownMenu.Item asChild className={styles.product}>
+            <a href="/cloud" aria-label="Pramanyx Cloud">
+              {option(<Icon name="cloud" size={22} />, "Pramanyx Cloud", "Manage deployments and storage")}
+            </a>
+          </DropdownMenu.Item>
+          {href ? <DropdownMenu.Item asChild className={styles.product}>
+            <a href={href}>{option(<CoworkerMark size={22} />, "Coworker Desktop", "Open your desktop instance")}</a>
+          </DropdownMenu.Item> : door?.can_start && <DropdownMenu.Item className={styles.product} data-testid="app-switcher-start"
+            disabled={starting === "starting"} onSelect={event => { event.preventDefault(); void startMine(); }}>
+            {option(<CoworkerMark size={22} />, "Coworker Desktop", desktopNote)}
+          </DropdownMenu.Item>}
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    </div>;
+  }
   return (
     <div ref={host} style={{ position: "relative" }}>
       <Button variant="ghost" size="icon-xs" aria-haspopup="menu" aria-label="Switch to" title="Switch to" aria-expanded={open} data-testid="app-switcher"
         // Drawn as the top bar's other controls are — a soft fill and full-strength ink, no outline (2026-11-20) — where
         // a bare grey glyph beside the avatar went unseen.
         style={{ width: 26, height: 26, borderRadius: "var(--r2)", background: "var(--bg-hover)", color: "var(--t1)" }}
-        // Looked at again as it opens: a coworker that stopped since the page loaded is not offered.
-        onClick={() => {
-          if (!open) look();
-          if (!open && (href || door?.can_start) && !asked.current) {
-            asked.current = true;
-            mintCoworkerDelegation().then((d) => setDelegation(d ?? undefined)).catch(() => { asked.current = false; });
-          }
-          setOpen((was) => !was);
-        }}>
+        onClick={() => setMenu(!open)}>
         <Icon name="apps" size={16} />
       </Button>
       {open && (
@@ -158,13 +200,13 @@ function Switcher({ connectionId, theme, coworker, current = "platform" }: Switc
         }}>
           <span className="aug-fs-xs" style={{ color: "var(--t3)", padding: "2px 9px 6px" }}>Switch to</span>
           {[
-            { label: "Pramanyx", path: platformHref(connectionId), here: !inCoworker },
-            ...(coworker ? [{ label: "Coworker", path: "/coworker" + context, here: inCoworker }] : []),
-            { label: "Pramanyx Cloud", path: "/cloud", here: false },
-          ].map(({ label, path, here }) => {
+            { label: "Pramanyx", path: platformHref(connectionId), here: true, Mark: PramanyxMark },
+            ...(coworker ? [{ label: "Coworker", path: "/coworker" + context, here: false, Mark: CoworkerMark }] : []),
+            { label: "Pramanyx Cloud", path: "/cloud", here: false, Mark: null },
+          ].map(({ label, path, here, Mark }) => {
             const content = <>
-              <span style={label === "Pramanyx" ? { ...tile, background: "transparent", border: "none" } : tile} aria-hidden>
-                {label === "Pramanyx" ? <PramanyxMark size={22} /> : label[0]}
+              <span style={Mark ? markTile : tile} aria-hidden>
+                {Mark ? <Mark size={22} /> : label[0]}
               </span>
               <span>{label}</span>
             </>;
@@ -175,7 +217,7 @@ function Switcher({ connectionId, theme, coworker, current = "platform" }: Switc
           })}
           {href ? (
             <a role="menuitem" href={href} className="aug-switch-row" style={row}>
-              <span className="aug-fs-chrome" style={tile} aria-hidden>C</span>
+              <span style={markTile} aria-hidden><CoworkerMark size={22} /></span>
               <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
                 <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker Desktop</span>
               </span>
@@ -184,13 +226,11 @@ function Switcher({ connectionId, theme, coworker, current = "platform" }: Switc
             <button type="button" role="menuitem" className="aug-switch-row" data-testid="app-switcher-start"
               disabled={starting === "starting"} onClick={() => { void startMine(); }}
               style={{ ...row, background: "transparent", border: "none", textAlign: "left", cursor: "pointer", font: "inherit" }}>
-              <span className="aug-fs-chrome" style={tile} aria-hidden>C</span>
+              <span style={markTile} aria-hidden><CoworkerMark size={22} /></span>
               <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
                 <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker Desktop</span>
                 <span className="aug-fs-xs" style={{ color: starting === "failed" ? "var(--amb4)" : "var(--t3)" }}>
-                  {starting === "starting" ? "Starting your own coworker — a minute the first time…"
-                    : starting === "failed" ? startNote
-                    : "Your own coworker: started for you when you open it."}
+                  {desktopNote}
                 </span>
               </span>
             </button>

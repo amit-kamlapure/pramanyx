@@ -1,5 +1,10 @@
 "use client";
 
+import { useRef, useState } from "react";
+import { DropdownMenu } from "@radix-ui/themes";
+import menu from "./NewMenu.module.css";
+import { openBriefScheduleNext } from "@/lib/schedules";
+import { openInApp } from "@/lib/addressOnce";
 import { BrandBar, PramanyxLogo } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
@@ -63,6 +68,8 @@ export type NavTab =
   | "documents"        // Pages and uploaded files
   | "spreadsheets"     // Arc SH — the sheets people make, edit, combine and chat with
   | "catalog"
+  | "query-history"
+  | "saved-queries"
   | "builder"           // legacy deep link — resolves to the Query workbench (SE-1)
   | "query"
   | "connections"
@@ -80,7 +87,7 @@ export const VALID_TABS = new Set<NavTab>([
   "inbox", "conversations", "schedules", "briefing", "intelligence", "intel-hub", "intel",
   "graph", "memory", "declared-actions", "evidence",
   "ontology", "dashboards", "operations", "workers", "agentic-ops", "control-room", "evals", "ai-factory", "data",
-  "health", "playbook", "discover", "documents", "spreadsheets", "catalog", "builder", "query", "connections", "metrics",
+  "health", "playbook", "discover", "documents", "spreadsheets", "catalog", "builder", "query", "query-history", "saved-queries", "connections", "metrics",
   // AO-4 — `integrations` is an Operations layer alias like `monitors`; it was missing
   // here, so `?tab=integrations` (the link every Slack door hands out) opened Home.
   "monitors", "actions", "integrations", "activity", "security", "semantic", "settings",
@@ -182,18 +189,20 @@ export function Topbar({
 }
 
 export function Sidebar({
-  tab,
+  onData, onCanvas, onQuery, tab,
   onNavigate,
   selectedConn,
   counts,
 }: {
-  tab: NavTab;
+  onData?:()=>void; onCanvas?:()=>void; onQuery?:()=>void; tab: NavTab;
   onNavigate: (t: NavTab) => void;
   selectedConn: string;
   /** Badge counts from read-only sources — see components/shell/useNavCounts.ts. */
   counts?: NavCounts;
 }) {
   const backToStart = useChromeBackTo();
+  const [hint, setHint] = useState<string | null>(null);
+  const dismissed = useRef<string | null>(null);
   // A badge is amber when what it counts waits on a human, neutral when it is only a count. ONE amber count (audit R9,
   // 2026-12-09; the owner: one list, one count): the Inbox's — the one "Needs you" list's not-opened rows, which hold the
   // open monitor alerts and what Now listed. The Monitors and Now badges, each a count of its own, are gone into it.
@@ -205,7 +214,42 @@ export function Sidebar({
   // Collapsed (the toggle at the head, or ⌘\), the rail is a column of icons: every row keeps its
   // aria-label, and a hover names it — after 600ms for the first label, then its neighbours at once.
   const collapsed = useNavCollapsedState();
-  const {profile, allows} = useExperience();
+  const {profile, allows, canWrite, canAnalyze, canConnect} = useExperience();
+  const upload = canConnect && allows("catalog") && onData;
+  type Action = {label:string; icon:IconName; available:unknown; open:()=>void};
+  const actions: Action[] = [
+    {label:"SQL query", icon:"sql", available:canAnalyze && allows("builder") && selectedConn && onQuery, open:()=>onQuery?.()},
+    {label:"Data Canvas", icon:"canvas", available:canWrite && allows("canvases") && onCanvas, open:()=>onCanvas?.()},
+    {label:"Page", icon:"report", available:canWrite && allows("documents") && selectedConn,
+      open:()=>openInApp("/?tab=documents&newPage=1&conn="+encodeURIComponent(selectedConn))},
+    {label:"Schedule", icon:"clock", available:canWrite && allows("schedules"), open:()=>openInApp("/?tab=schedules&newSchedule=1")},
+    {label:"Monitor", icon:"monitor", available:canWrite && allows("schedules") && allows("monitors"),
+      open:()=>openInApp("/?tab=monitors&newMonitor=1")},
+    {label:"Agent", icon:"agents", available:canWrite && allows("agentic-ops"), open:()=>{
+      const url=new URL(window.location.href);
+      url.searchParams.set("create","agent");
+      window.history.replaceState(window.history.state,"",url);
+      onNavigate("agentic-ops");
+    }},
+    {label:"Briefing schedule", icon:"bell", available:canWrite && allows("schedules") && allows("intelligence"),
+      open:()=>{openBriefScheduleNext();openInApp("/?tab=intelligence&schedule=1");}},
+  ];
+  const action = (a:Action)=>a.available ? <DropdownMenu.Item key={a.icon} onSelect={a.open} className={menu.item}>
+    <Icon name={a.icon} size={16}/>{a.label}
+  </DropdownMenu.Item> : null;
+  const create = (upload || actions.some(a=>a.available)) && <DropdownMenu.Root>
+    <DropdownMenu.Trigger>
+      <Button className={menu.trigger} aria-label="New" variant="ghost" data-testid="platform-new">
+        <Icon name="plus" size={19}/>{!collapsed && "New"}
+      </Button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content side="right" align="start" sideOffset={6} size="2" className={menu.flyout}>
+      {upload && <DropdownMenu.Item className={menu.upload} onSelect={onData}>
+        <Icon name="upload" size={16}/>Add or upload data
+      </DropdownMenu.Item>}
+      {actions.map(action)}
+    </DropdownMenu.Content>
+  </DropdownMenu.Root>;
   const navRow = (key: string, row: {
     /** Empty for a section row: it sits under its destination's icon, indented to the labels. */
     icon: string; label: string; name: string; tip: string;
@@ -230,12 +274,22 @@ export function Sidebar({
     );
     return (
       <Tooltip key={key} content={row.tip} side="right" sideOffset={10} delayDuration={600}
+        open={hint === key} onOpenChange={open => {
+          if (open && dismissed.current === key) return;
+          setHint(current => open ? key : current === key ? null : current);
+        }}
         disabled={!collapsed && !row.alwaysTip}>
         {row.href ? (
           <a href={row.href} className={className} aria-label={row.name} aria-current={row.active ? "page" : undefined}
+            onPointerLeave={() => { dismissed.current = null; }}
+            onBlur={() => { dismissed.current = null; }}
             onClick={e => {
               // a modified or middle click is the browser's: a new tab or window at the page's address
               if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              // Client navigation prevents the default Radix click dismissal.
+              // Close the hint before it can cover the destination catalog tree.
+              dismissed.current = key;
+              setHint(null);
               e.preventDefault();
               row.onClick();
             }}>
@@ -272,7 +326,7 @@ export function Sidebar({
       // after what its Briefing tab said on hover, where it was one.
       tip: [said, item.blurb, item.help].filter(Boolean).join(" — "),
       alwaysTip: true,
-      active: primarySection(tab) === item.id,
+      active: (tab === "query-history" || tab === "saved-queries" ? tab : primarySection(tab)) === item.id,
       // the row of the section a reader is inside takes them to its start: an open dashboard back to the dashboards home;
       // Apps chosen from another page opens its list, never the app open last (audit 2026-12-08, A15)
       onClick: () => {
@@ -299,21 +353,23 @@ export function Sidebar({
   if (allows("home") && allows("inbox") && allows("schedules")) contextual.add("now");
   if (allows("catalog")) { contextual.add("intel-hub"); contextual.add("declared-actions"); }
   if (allows("builder") && allows("home")) contextual.add("memory");
-  const renderDestination = (group: typeof profile.sections[number], index:number) => {
+  const renderDestination = (group: typeof profile.sections[number]) => {
     const sections = group.items.flatMap(id => catalog.filter(t => t.id === id && allows(id)));
     if (!sections.length) return null;
     const dest = destinationOf(sections[0].id);
-    return <div key={index} className="aug-nav-section" role="group" aria-label={group.label || "Navigation"} data-destination={dest?.id}>
+    return <div key={dest?.id} className="aug-nav-section" role="group" aria-label={group.label || "Navigation"} data-destination={dest?.id}>
       {group.label && <div className="aug-nav-group" aria-hidden>{group.label}</div>}
-      {sections.map(s => renderItem(s))}
+      {/* History inherits the SQL tool grant, including on saved custom profiles. */}
+      {sections.flatMap(s => s.id === "builder"
+        ? [renderItem(s), ...(destinationOf(s.id)?.sections ?? []).filter(t => t.id === "query-history" || t.id === "saved-queries").map(t => renderItem(t))]
+        : [renderItem(s)])}
     </div>;
   };
 
-  // Seven labelled groups, then Settings pinned to the bottom. The active section is the only coloured thing in the
-  // rail: a 2px accent bar on --bg-sel.
   return (
     <nav className="aug-sidebar">
       <div className="aug-nav-dests" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {create}
         {railSections(profile, contextual).map(renderDestination)}
       </div>
       <div className="aug-nav-foot">

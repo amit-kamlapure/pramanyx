@@ -12,7 +12,8 @@ describe("Fixed sidebar", () => {
     const fixed = fixedNavigation(old);
     expect(fixed).toMatchObject({ labels: {}, hidden: [], sections: [
       { label: "", items: ["home", "inbox"] },
-      { label: "Analytics", items: ["dashboards", "builder"] },
+      { label: "Data & SQL", items: ["builder"] },
+      { label: "Analytics", items: ["dashboards"] },
     ] });
     const draft = proposeProfile("Start on SQL Editor then Apps", makeProfile());
     expect(draft.landing).toBe("builder");

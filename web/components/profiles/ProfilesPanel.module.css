@@ -6,14 +6,30 @@
   flex-wrap: wrap;
 }
 .title h2 { margin: 0; font-weight: 600; }
-.group { color: var(--t2); margin: 8px 0; font-weight: 600; }
-.list { border: 1px solid var(--b2); border-radius: var(--r3); }
+.group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--t2);
+  margin-bottom: 8px;
+  min-height: 32px;
+}
+.group::before, .title::before {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--b1);
+  order: 1;
+}
+.group > :last-child:not(:first-child), .title > :last-child { order: 2; }
+.tools { font-size: var(--aug-fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.list { container-type: inline-size; }
 .list .entry {
   width: 100%;
   height: auto;
   margin: 0;
   display: flex;
-  padding: 12px 14px;
+  padding: 13px 8px;
   gap: 12px;
   justify-content: flex-start;
   text-align: left;
@@ -21,22 +37,29 @@
   border-radius: 0;
 }
 .list .entry:not(:last-child) { border-bottom: 1px solid var(--divide); }
-.list .entry:first-child { border-start-start-radius: var(--r3); border-start-end-radius: var(--r3); }
-.list .entry:last-child { border-end-start-radius: var(--r3); border-end-end-radius: var(--r3); }
-.text { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.text { display: grid; grid-template-columns: minmax(120px, 36%) minmax(0, 1fr); align-items: baseline; gap: 4px 16px; min-width: 0; flex: 1; }
+.description { color: var(--t2); font-size: var(--aug-fs-chrome); white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 560px) {
+  .text { grid-template-columns: minmax(0, 1fr); }
+  .list .entry { gap: 8px; }
+}
 .text strong { color: var(--t1); font-weight: 600; }
 .symbol {
   display: grid;
   place-items: center;
-  border-radius: var(--r3);
-  background: var(--bg-2);
-  width: 34px;
-  height: 34px;
+  width: 20px;
+  flex-shrink: 0;
 }
 .list .entry[aria-current] {
   background: var(--bg-nav-sel);
   box-shadow: inset 3px 0 var(--blue2);
 }
-.entry[aria-current] .symbol { color: var(--accent-text); background: var(--bg-0); }
+.entry[aria-current] .symbol { color: var(--accent-text); }
 .list .entry:hover { background: var(--bg-hover); }
 .list .entry:hover strong { color: var(--accent-text); }
+
+@container (max-width: 395px) {
+  .list .entry { flex-wrap: wrap; }
+  .list .entry .text { flex-basis: calc(100% - 32px); }
+  .tools { margin-inline-start: auto; }
+}

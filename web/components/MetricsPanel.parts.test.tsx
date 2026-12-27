@@ -62,7 +62,7 @@ describe("a metric's versions", () => {
     expect(rows[0]).toHaveTextContent("v2");
     expect(rows[0]).toHaveTextContent("current");
     expect(rows[0]).toHaveTextContent("filters: status IN ('a', 'b') → none");
-    expect(rows[1]).toHaveTextContent("first kept");
+    expect(rows[1]).toHaveTextContent("First saved version");
     expect(within(rows[0]).queryByTestId("metric-version-put-back")).toBeNull();
     fireEvent.click(within(rows[1]).getByTestId("metric-version-put-back"));
     await waitFor(() => expect(changed).toHaveBeenCalled());
@@ -149,6 +149,26 @@ describe("a metric built from metrics, and a window (M3)", () => {
     expect(formToMetric(metricToForm(PARTS)).window).toBeNull();
   });
 
+  it("captures a grouped receipt only when asked and protects its server-issued ID", async () => {
+    const calls: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/dimensions")) return new Response(JSON.stringify({ metric: "revenue", groupable: true, dimensions: [] }));
+      calls.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ metric: "revenue", label: "Revenue", by: [], grain: "month", receipt_id: "r1",
+        columns: ["period", "revenue"], rows: [["2024-01-01", 30]], caveats: [], sql: "…", links: [] }));
+    }));
+    render(<MetricGrouped metric={PARTS} />);
+    await choose(await screen.findByRole("combobox", {name: "By period"}), "month");
+    const capture = screen.getByRole("checkbox", {name: /encrypted local snapshot/i});
+    expect(capture).not.toBeChecked();
+    fireEvent.click(capture);
+    fireEvent.click(screen.getByTestId("metric-grouped-run"));
+    fireEvent.click(await screen.findByRole("button", {name: "Protect answer"}));
+    expect(await screen.findByText(/Review the result and relationship choices/)).toBeInTheDocument();
+    expect(calls[0].capture_for_review).toBe(true);
+    expect(calls[1]).toEqual({receipt: "r1"});
+  });
+
   it("asks the Grouped read for a window once a period is chosen", async () => {
     const asked: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -164,6 +184,18 @@ describe("a metric built from metrics, and a window (M3)", () => {
     await waitFor(() => expect(screen.getAllByTestId("metric-grouped-row")).toHaveLength(2));
     expect(asked[0]).toMatchObject({ grain: "month", window: { kind: "cumulative" } });
     expect(screen.getByTestId("metric-grouped-sum")).toHaveTextContent("2 rows · a running total");
+    await choose(screen.getByRole("combobox", { name: "Window" }), "offset");
+    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2024-02-01" } });
+    fireEvent.change(screen.getByLabelText("Exclusive end date"), { target: { value: "2024-03-01" } });
+    await choose(screen.getByRole("combobox", { name: "Missing periods" }), "null");
+    expect(screen.queryByTestId("metric-grouped-sum")).toBeNull();
+    fireEvent.click(screen.getByTestId("metric-grouped-run"));
+    await waitFor(() => expect(asked[1]).toMatchObject({
+      grain: "month", start: "2024-02-01", end: "2024-03-01",
+      window: { kind: "offset", basis: "calendar", n: 1, missing: "null" },
+    }));
+    await choose(screen.getByRole("combobox", { name: "Count periods" }), "observed");
+    expect(screen.queryByLabelText("Missing periods")).toBeNull();
   });
 });
 
@@ -198,7 +230,7 @@ describe("the words a metric is known by, and how its figures are shown (M4)", (
     fireEvent.change(screen.getByRole("textbox", { name: "Currency" }), { target: { value: "usd" } });
     fireEvent.click(screen.getByTestId("metric-format-save"));
     await waitFor(() => expect(calls[2]?.body).toEqual({ connection: "c", format: "currency", currency: "USD" }));
-    expect(await screen.findByTestId("metric-words-said")).toHaveTextContent("Its figures are shown so from now on.");
+    expect(await screen.findByTestId("metric-words-said")).toHaveTextContent("Format saved.");
     expect(changed).toHaveBeenCalled();
   });
 });

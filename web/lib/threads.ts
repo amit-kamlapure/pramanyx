@@ -18,8 +18,8 @@ export interface ThreadPeople {
 export interface DirectoryPerson { email: string; name: string; active: boolean }
 
 /** The thread's people, or null for a thread nobody has asked in yet (it is the asker's once they do). */
-export async function readThreadPeople(sessionId: string): Promise<ThreadPeople | null> {
-  const res = await fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(sessionId)}/people`);
+export async function readThreadPeople(sessionId: string, signal?: AbortSignal): Promise<ThreadPeople | null> {
+  const res = await fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(sessionId)}/people`, { signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Who is in this conversation could not be read (${res.status})`);
   const got = await res.json().catch(() => null);

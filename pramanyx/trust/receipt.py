@@ -20,6 +20,7 @@ import threading
 from typing import Optional
 
 from pramanyx.trust.lineage_edges import columns_from_lineage as _columns_from_lineage
+from pramanyx.trust.warehouse_receipt import public_warehouse_execution
 
 #: Bumped to 2 in Wave S2: additive only (`resolved_readings`, `learning`, `activations`).
 #: The projection is rebuilt and re-signed on every read, so existing artifacts gain the new
@@ -311,6 +312,9 @@ def build_public_receipt(raw: dict, *, connection: Optional[dict] = None,
         # who else was told. Live as of this read; null when the caller gave none.
         "record": record or None,
     }
+    warehouse = public_warehouse_execution(art, payload, executed_sql)
+    if warehouse is not None:
+        receipt["warehouse_execution"] = warehouse
     if signed:
         receipt["signature"] = sign(receipt)
     return receipt

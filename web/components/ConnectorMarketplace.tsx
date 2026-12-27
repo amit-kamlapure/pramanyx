@@ -173,6 +173,7 @@ export function ConnectorMarketplace() {
   }
 
   const sourceName = (id: string) => connections.find(c => c.id === id)?.name || id;
+  const templates = catalog?.releases.filter(r => r.version === 1) ?? [];
   const m = preview?.manifest;
   const choices = connections.filter(c => c.conn_type === m?.engine);
   const priorVersion = upgrade?.grants.at(-1)?.manifest.version ?? 0;
@@ -193,7 +194,7 @@ export function ConnectorMarketplace() {
   );
 
   return (
-    <fieldset disabled={busy} className="grid min-w-0 gap-3 text-sm [overflow-wrap:anywhere]">
+    <fieldset disabled={busy} className="grid min-w-0 gap-3 aug-fs-chrome [overflow-wrap:anywhere]">
       <Card label="Connector marketplace" right={<Button variant="secondary" size="sm" onClick={() => reload()}>Reload connectors</Button>}>
         <p style={MUTED}>Connect a record to a private Business Fabric review. Choose a template or paste a manifest from the developer SDK.</p>
         {busy && <p role="status">Checking connectors…</p>}
@@ -201,9 +202,16 @@ export function ConnectorMarketplace() {
         {notice && <p role="status" className="py-2 text-[var(--grn4)]">{notice}</p>}
         {catalog && !editing && !m && (
           <div className="mt-3" style={ROW}>
-            {catalog.releases.filter(r => r.version === 1).map(r => (
-              <Button key={r.package} variant="secondary" onClick={() => start(r)}>{label(r)}</Button>
-            ))}
+            {templates.length > 0 && (
+              <SelectField value="" aria-label="Connector template" disabled={busy}
+                onChange={event => {
+                  const template = templates.find(t => t.package === event.target.value);
+                  if (template) start(template);
+                }}>
+                <option value="" disabled>Choose a template</option>
+                {templates.map(r => <option key={r.package} value={r.package}>{label(r)}</option>)}
+              </SelectField>
+            )}
             <Button variant="secondary" onClick={() => start()}>Import manifest</Button>
             {canWrite && <>
               <Button onClick={() => setTask({ kind: "generate" })}>Generate connector</Button>

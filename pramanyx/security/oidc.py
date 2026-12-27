@@ -206,6 +206,11 @@ def principal_of(claims: dict) -> Principal:
             user = email_key(claims.get("email"))
         except ValueError as exc:
             raise OidcError("Invalid sign-in email") from exc
+        from pramanyx.cloud.recovery_gate import check_issued
+        try:
+            check_issued(issued)
+        except PermissionError as exc:
+            raise OidcError(str(exc)) from exc
         if not allowed(org, user, issued, issuer() + "\n" + sub):
             raise OidcError("This account is not provisioned or needs to sign in again")
     elif deployment:

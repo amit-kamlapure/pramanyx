@@ -4,7 +4,7 @@
  * conversation store under `coworker:<session>`, so a conversation held in the coworker app is listed here beside the
  * app's own, and says where it was held.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ThreadsRail } from "@/components/ThreadsRail";
@@ -29,4 +29,32 @@ describe("conversations held in the coworker", () => {
     expect(screen.getByText("How many orders were delivered?")).toBeInTheDocument();
     expect(screen.getAllByTestId("thread-coworker")).toHaveLength(1);
   });
+});
+
+it("groups Coworker titles by local day and keeps filtering and sharing controls", async () => {
+  const now = new Date();
+  const when = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset, 12).toISOString();
+  const rows = ["Orders", "Refunds", "Returns"].map((title, i) => ({
+    title, session_id: "session-" + i, turns: 2, last_at: when(i), shared: i === 1,
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(rows)));
+  const select = vi.fn();
+  render(<ThreadsRail connectionId="sales" activeSessionId={null} onSelect={select} onNew={vi.fn()} coworker />);
+  expect(await screen.findByText("Today")).toBeVisible();
+  expect(screen.getByText("Yesterday")).toBeVisible();
+  expect(screen.getByText("Older")).toBeVisible();
+  const shared = screen.getByRole("button", { name: "With others" });
+  fireEvent.click(shared);
+  expect(screen.queryByText("Orders")).toBeNull();
+  expect(screen.getByText("Refunds")).toBeVisible();
+  fireEvent.click(shared);
+  const toggle = screen.getByRole("button", { name: "Search conversations" });
+  fireEvent.click(toggle);
+  const search = screen.getByRole("textbox", { name: "Filter conversations" });
+  fireEvent.change(search, { target: { value: "returns" } });
+  expect(screen.queryByText("Yesterday")).toBeNull();
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(toggle).toHaveFocus();
+  fireEvent.click(screen.getByText("Orders"));
+  expect(select).toHaveBeenCalledWith("session-0");
 });

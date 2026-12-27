@@ -233,11 +233,21 @@ def test_scheduled_answer_impact(warehouse):
     follower = Automation(conn_id=conn, name="Watch the floor", conditions=[
         Condition(kind="metric", config={"monitor_id": alert.id})], effects=[finance.effects[0]])
     upsert_automation(follower)
-    _run_one(legacy)
-    rejected = last_run(legacy.id).effects[0]
+    def scheduled_effect(automation):
+        # With an active kernel loop _run_one returns after submission, before persistence.
+        import time
+        _run_one(automation)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            run = last_run(automation.id)
+            if run and run.effects:
+                return run.effects[0]
+            time.sleep(0.02)
+        pytest.fail(f"No effect recorded for {automation.name}")
+
+    rejected = scheduled_effect(legacy)
     assert rejected.status == "dispatch_error" and "dataset" in rejected.message
-    _run_one(finance)
-    read = last_run(finance.id).effects[0]
+    read = scheduled_effect(finance)
     assert read.status == "executed" and read.data["value"] == 90 and read.data["plan_id"]
     token = set_actor(local_operator())
     try:

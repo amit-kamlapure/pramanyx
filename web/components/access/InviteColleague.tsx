@@ -52,11 +52,14 @@ export function InviteColleague() {
   };
 
   return (
-    <Card label="Invite a colleague" testId="invite-colleague"
-      right={got?.sign_in_on ? <span className="aug-fs-xs">{`a link for a role · works once, for ${got.days} days · nothing is emailed`}</span> : undefined}>
+    <Card id="access-invite" label="Invite a colleague" testId="invite-colleague"
+      right={got?.sign_in_on ? <span className="aug-fs-chrome">{`Single-use role link · Valid for ${got.days} days · No email sent`}</span> : undefined}>
       {failed && !got && <p className="aug-fs-sm" role="alert" style={{ margin: 0, color: "var(--t2)" }}>{`The invites could not be read: ${failed}`}</p>}
       {got && !got.sign_in_on && (
-        <p className="aug-fs-sm" data-testid="invite-needs-sign-in" style={{ margin: 0, color: "var(--t2)" }}>{got.said}</p>
+        <details data-testid="invite-needs-sign-in" className="aug-fs-chrome" style={{ color: "var(--t2)" }}>
+          <summary style={{ cursor: "pointer", minHeight: 28 }}>Sign-in required for invitations</summary>
+          <p style={{ maxWidth: "76ch", margin: "4px 0" }}>{got.said}</p>
+        </details>
       )}
       {got?.sign_in_on && (
         <>

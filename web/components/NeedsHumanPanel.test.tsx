@@ -9,7 +9,7 @@
  *
  * Every API function the panel calls is stubbed, and the poll is driven by hand: nothing reaches the live API.
  */
-import { act, render, screen } from "@/lib/testing";
+import { act, fireEvent, render, screen } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NeedsHuman, NeedsHumanRow } from "@/lib/api";
@@ -55,6 +55,17 @@ beforeEach(() => {
 });
 
 describe("Attention", () => {
+  it("keeps actions and the oldest wait visible when the source counts are folded", async () => {
+    stubs.getNeedsHuman = async () => answer([alert("recent"), { ...alert("oldest"), waiting_ms: 7200000 }]);
+    render(<NeedsHumanPanel />);
+    const summary = await screen.findByText("By source");
+    expect(screen.getByText("2h 00m")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Acknowledge" })).toHaveLength(2);
+    expect(screen.getByText("Paused deep runs")).not.toBeVisible();
+    fireEvent.click(summary);
+    expect(screen.getByText("Paused deep runs")).toBeVisible();
+  });
+
   it("says a refresh that failed, never 'Nothing needs a human' from the answer before it", async () => {
     const answers = [Promise.resolve(answer([])), Promise.reject(new Error("502 from the API"))];
     answers[1].catch(() => {});

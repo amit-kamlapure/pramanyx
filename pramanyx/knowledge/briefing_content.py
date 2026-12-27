@@ -1,4 +1,4 @@
-"""Wave S4 — the weekly digest over Pramanyx's own exhaust.
+"""Wave S4 — the weekly briefing over Pramanyx's own exhaust.
 
 Briefs dogfooded: the platform reports on itself using the same delivery path a customer
 brief uses, rather than a parallel reporting surface.
@@ -24,29 +24,29 @@ G3b's `llm_call` reader made), and the proposal inbox is `kinetic/inbox`, not
 receipts contain an abstention-shaped phrase, and matching headline text for "abstain" or
 "within normal variance" would produce a number that looks authoritative and is a regex
 opinion — the wolf-crying Wave N1 caught in the divergence detector and Wave N3 caught in
-its own first cut. A digest section that says "not yet measurable, and here is what would
+its own first cut. A briefing section that says "not yet measurable, and here is what would
 make it measurable" is worth more than a plausible 3.
 
-**Every number cites where it came from.** A digest is read fast and trusted by default, so
+**Every number cites where it came from.** A briefing is read fast and trusted by default, so
 each line names its source store. A figure a reader cannot trace is a figure they cannot
 act on — the same rule Q4's caveats follow.
 
 Deterministic and read-only: no model call, no writes. The narrative is assembled from
-counted facts rather than generated, because a digest whose prose a model wrote is a
-digest that can be confidently wrong about the platform's own behaviour.
+counted facts rather than generated, because a briefing whose prose a model wrote is a
+briefing that can be confidently wrong about the platform's own behaviour.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-#: The window a weekly digest covers.
+#: The window a weekly briefing covers.
 DEFAULT_WINDOW_DAYS = 7
 
 
 @dataclass
 class Section:
-    """One digest section: a headline number, its detail, and where it came from."""
+    """One briefing section: a headline number, its detail, and where it came from."""
 
     key: str
     title: str
@@ -69,7 +69,7 @@ class Section:
 
 @dataclass
 class BriefingContent:
-    """The workspace digest — counted facts, each citing its store."""
+    """The workspace briefing — counted facts, each citing its store."""
 
     connection_id: str
     window_days: int = DEFAULT_WINDOW_DAYS
@@ -81,13 +81,13 @@ class BriefingContent:
         return [s for s in self.sections if not s.measurable]
 
     def narrative(self) -> str:
-        """The digest as text. Assembled from counted facts, never generated.
+        """The briefing as text. Assembled from counted facts, never generated.
 
-        A digest whose prose a model wrote is a digest that can be confidently wrong about
+        A briefing whose prose a model wrote is a briefing that can be confidently wrong about
         the platform's own behaviour — and this one reports on the platform to the people
         who would have to notice.
         """
-        lines = [f"Workspace digest — last {self.window_days} days on "
+        lines = [f"Workspace briefing — last {self.window_days} days on "
                  f"`{self.connection_id}`", ""]
         lines += [f"  • {s.line()}" for s in self.sections if s.measurable]
         if self.unmeasurable:
@@ -177,7 +177,7 @@ def _health(connection_id: str) -> Section:
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
 
-        tolerate(exc, "digest health section is best-effort",
+        tolerate(exc, "briefing health section is best-effort",
                  counter="digest.health")
         return Section(key="health", title="Data quality", measurable=False,
                        detail="the quality store could not be read",
@@ -194,7 +194,7 @@ def _abstentions() -> Section:
     Only 3 of 795 receipts carry an abstention-shaped phrase, and there is NO structured
     field — matching headline prose for "abstain" or "within normal variance" would
     produce an authoritative-looking number that is really a regex opinion. Reported as
-    not-yet-measurable, with what would fix it, because a digest section that says so is
+    not-yet-measurable, with what would fix it, because a briefing section that says so is
     worth more than a plausible 3.
     """
     return Section(
@@ -206,7 +206,7 @@ def _abstentions() -> Section:
 
 
 def build_briefing_content(connection_id: str, *, window_days: int = DEFAULT_WINDOW_DAYS) -> BriefingContent:
-    """Assemble the digest. Every section is best-effort; one failure never sinks the rest."""
+    """Assemble the briefing. Every section is best-effort; one failure never sinks the rest."""
     from pramanyx.kernel.errors import tolerate
     from pramanyx.util.time import now_iso
 
@@ -224,7 +224,7 @@ def build_briefing_content(connection_id: str, *, window_days: int = DEFAULT_WIN
         try:
             sections.append(build())
         except Exception as exc:
-            tolerate(exc, f"digest section {key!r} is best-effort",
+            tolerate(exc, f"briefing section {key!r} is best-effort",
                      counter="digest.section")
             # A section that failed is reported as unmeasurable rather than dropped: a
             # missing section reads as "nothing to report", which is a different claim.

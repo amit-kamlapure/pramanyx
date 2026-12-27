@@ -12,6 +12,8 @@
  * (a DuckDB-backed scratch space) as new tables.
  */
 
+import CombineSources from "./CombineSources";
+import { ConnectorReadiness, useConnectionChecks } from "./ConnectorReadiness";
 import { pressable } from "@/lib/pressable";
 import { createUploadTarget, resolveUploadTarget, type UploadTarget } from "@/lib/uploadTarget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -66,8 +68,7 @@ const META: Record<string, { label: string; blurb: string; badge?: string }> = O
  * category missing from here is not a smaller list — it is a connector that exists, works,
  * and is never offered, which is the catalogue-that-lies failure DS-10 exists to end.
  * The two categories deliberately NOT here: `file` renders above as `FileTile`s, and
- * `federation` is filtered out entirely (a federated connection is composed from existing
- * ones, not added). `tests/unit/test_connector_categories.py` fails if the server starts
+ * `federation` has a separate guided join for existing connections. `tests/unit/test_connector_categories.py` fails if the server starts
  * emitting a category that is neither in this list nor one of those two — and equally if
  * this list names one the server never emits, which would render a heading with nothing
  * under it: "we support this and you have none" rather than "this does not exist".
@@ -83,7 +84,7 @@ const CATEGORY_ORDER: Array<{ id: string; label: string }> = [
   { id: "api",        label: "Applications" },
 ];
 
-const meta = (t: string) => META[t] ?? { label: t, blurb: "" };
+const meta = (t: string) => t === "federated" ? { label: "Combine existing sources", blurb: "Match rows and check totals across two sources", badge: "Preview" } : META[t] ?? { label: t, blurb: "" };
 
 const fmtBytes = (n: number) =>
   n < 1024 ? `${n} B` : n < 1_048_576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1_048_576).toFixed(1)} MB`;
@@ -729,6 +730,7 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
   onAdded: (connId?: string) => void | Promise<boolean>;
   workspaceId?: string;
 }) {
+  const checks = useConnectionChecks(workspaceId);
   const [types, setTypes]     = useState<ConnectorTypeInfo[]>([]);
   const [search, setSearch]   = useState("");
   const [picked, setPicked]   = useState<ConnectorTypeInfo | null>(null);
@@ -755,7 +757,7 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
 
   const q = search.toLowerCase();
   const visible = useMemo(
-    () => types.filter(t => t.type !== "federated" && (!q || meta(t.type).label.toLowerCase().includes(q) || t.type.includes(q))),
+    () => types.filter(t => (!q || meta(t.type).label.toLowerCase().includes(q) || t.type.includes(q))),
     [types, q],
   );
   const fileSources = visible.filter(t => t.category === "file");
@@ -764,6 +766,7 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
     [visible],
   );
 
+  const federation = visible.find(t => t.type === "federated");
   const isUpload = picked?.type === "local_upload";
 
   const pick = (info: ConnectorTypeInfo) => {
@@ -875,6 +878,10 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
               </div>
             )}
 
+            {federation &&
+              <div style={{ marginBottom: 24, maxWidth: 480 }}>
+                <ConnectorCard info={federation} onClick={() => pick(federation)} />
+              </div>}
             {/* Connectors */}
             {grouped.map(g => (
               <div key={g.id} style={{ marginBottom: 28 }}>
@@ -887,6 +894,8 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
 
             {visible.length === 0 && <p style={{ fontSize: 12, color: "var(--t3)" }}>No sources match.</p>}
           </>
+        ) : picked.type === "federated" ? (
+          <CombineSources key={workspaceId} connections={checks.connections} />
         ) : isUpload ? (
           <div style={{ maxWidth: 760 }}>
             <WorkspaceUploader onAdded={onAdded} workspaceId={workspaceId} />
@@ -901,6 +910,7 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
               </div>
             </div>
 
+            {CONNECTORS[picked.type] && <ConnectorReadiness connector={CONNECTORS[picked.type]} checks={checks} />}
             <div>
               <label style={L}>Connection name</label>
               <Input style={S} value={name} onChange={e => setName(e.target.value)} placeholder={meta(picked.type).label} required />

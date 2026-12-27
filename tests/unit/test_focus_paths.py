@@ -31,6 +31,18 @@ def test_a_filter_on_another_entitys_column_is_followed_across_a_to_one_link():
                        {"path": "status", "op": "=", "value": "Complete"}]
 
 
+def test_dashboard_focus_requires_the_selected_role_in_either_order():
+    links = [*TYPES[0]["links"], {"name": "payer", "to": "user", "cardinality": "N:1"}]
+    for order in (links, links[::-1]):
+        p = FP.Paths("c", types=[{**TYPES[0], "links": order}, *TYPES[1:]], tables=TABLES)
+        col = p.column_of("OrderItem", "payer.country")
+        assert col["via"] == "payer"
+        filters, held = FP.filters_for(p, "OrderItem", [{**col, "value": "DE"}])
+        assert not held and filters == [{"path": "payer.country", "op": "=", "value": "DE"}]
+        filters, held = FP.filters_for(p, "OrderItem", [{"table": "users", "column": "country", "value": "DE"}])
+        assert not filters and held[0]["requires_role"]
+
+
 def test_a_filter_no_to_one_walk_reaches_is_said_never_dropped():
     _, unfollowed = FP.filters_for(paths(), "Product", [{"table": "users", "column": "country", "value": "Brasil"}])
     assert unfollowed and "without counting a row twice" in unfollowed[0]["why"], "a to-many link is never walked"

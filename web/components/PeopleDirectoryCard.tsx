@@ -115,7 +115,7 @@ export function PeopleDirectoryCard({ canManage, onImported }: { canManage: bool
 
   return (
     <>
-      <Card label="People" testId="access-people" right={canManage
+      <Card id="access-people" label="People" testId="access-people" right={canManage
         ? <div style={ROW}><DepartureReview /><Button size="xs" variant="outline" onClick={() => setOpen(true)} aria-haspopup="dialog"><Icon name="upload" size={12} />Import a CSV</Button></div>
         : undefined}>
         {!canManage ? (

@@ -10,9 +10,9 @@ import { activityChannels, privateActivity, type MissionChannel } from "@/lib/re
 import { formatCount, formatTimestamp } from "@/lib/format";
 import styles from "./Channels.module.css";
 
-export type Feed = "Threads" | "Mentions" | "Sent";
+export type Feed = "Catch up" | "Search messages" | "Threads" | "Mentions" | "Sent";
 type Destination = Feed | "Unread" | "All channels";
-const choices = [["All channels", "inbox"], ["Unread", "bell"], ["Threads", "message"], ["Mentions", "user"], ["Sent", "send"]] as const;
+const choices = [["All channels", "inbox"], ["Catch up", "clock"], ["Search messages", "search"], ["Unread", "bell"], ["Threads", "message"], ["Mentions", "user"], ["Sent", "send"]] as const;
 const label = (c: MissionChannel) => c.private ? c.title : c.team ? c.name :
   c.name === "General" ? c.title : c.name + " · " + c.title;
 
@@ -54,12 +54,16 @@ export function ChannelRail({conn, active, feed, open, show, starred, close}: {
     return <details open>
       <summary>{title}</summary>
       {list.map(c => {
-        const fresh = unread(c.reader, c.id, c.incoming);
+        const fresh = unread(c.reader, c.id, c.incoming, c.read_through);
         return <Button key={c.id} variant="ghost" style={{ justifyContent: "flex-start" }} title={label(c)} aria-label={"Switch to " + label(c)}
           aria-current={!feed && current === c.id ? "page" : undefined}
           data-unread={fresh || undefined} onClick={() => open(c.id)}>
-          {c.agent ? <Icon name="agents" /> : c.private ? <Icon name="lock" /> : <span className={styles.hash}>#</span>}
-          <span className={styles.truncate}>{label(c)}</span>
+          {c.private ? <span aria-hidden className={styles.avatar} data-agent={!!c.agent}>
+            {c.agent ? <Icon name="agents" size={16} /> : label(c).slice(0,1).toUpperCase()}
+          </span> : <span className={styles.hash}>#</span>}
+          <span className={styles.roomLabel}><span className={styles.truncate}>{label(c)}</span>
+            {c.preview && <span className={styles.preview}>{c.preview}</span>}
+          </span>
           {fresh && <span className={styles.dot} aria-label="Unread" />}
         </Button>;
       })}

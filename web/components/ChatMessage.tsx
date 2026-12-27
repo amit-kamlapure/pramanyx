@@ -31,7 +31,7 @@ import { TeamReadings } from "@/components/chat/TeamReadings";
 import { CanvasChatDock } from "@/components/chat/CanvasChatDock";
 import { AnswerFeedback } from "@/components/AnswerFeedback";
 import { WhyThisNumber } from "@/components/WhyThisNumber";
-import { answerOfTurn, type AnswerEnvelope } from "@/lib/answerEnvelope";
+import { answerOfTurn, type AnswerEnvelope, type MetricSource } from "@/lib/answerEnvelope";
 import type { AnswerSource } from "@/lib/answerSources";
 import { OverviewReportView } from "@/components/OverviewReport";
 import { ThinkingTrace, latestThought, turnToTraceState } from "@/components/ThinkingTrace";
@@ -331,8 +331,9 @@ function SqlBlock({ sql }: { sql: string }) {
 // ── Source panel (a table + expandable SQL) — exported so ───────────────────
 // ChatPanel can render it as a top-level right-side drawer.             ────────
 export function SourcePanel({
-  columns, rows, sql, title, onClose, connectionId, foot,
+  columns, rows, sql, title, onClose, connectionId, foot, metricSource,
 }: {
+  metricSource?: MetricSource;
   columns: string[]; rows: unknown[][]; sql: string | null; title: string; onClose: () => void;
   /** Under the SQL, for a source opened from an answer's foot: why the number and how it was answered. */
   foot?: React.ReactNode;
@@ -340,6 +341,12 @@ export function SourcePanel({
   connectionId?: string;
 }) {
   const [copied,   setCopied]   = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    panel.current?.focus({ preventScroll: true });
+    return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true }); };
+  }, []);
   const { ready, allows } = useExperience();
   const objectColumns = useObjectKeyColumns(ready && allows("ontology") ? connectionId : undefined);
   const objectTitles = useObjectTitles(rows, columns, objectColumns, connectionId);
@@ -362,7 +369,15 @@ export function SourcePanel({
   }
 
   return (
-    <div className="flex flex-col h-full" style={{ background: "var(--bg-1)" }}>
+    <div ref={panel} role="region" aria-label="Answer source" tabIndex={-1}
+      onKeyDown={e => {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+      className="flex flex-col h-full" style={{ background: "var(--bg-1)" }}>
       {/* ── Header ── */}
       <div className="flex items-center justify-between px-3 pt-2 pb-2.5 flex-shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -388,6 +403,15 @@ export function SourcePanel({
           </Button>
         </div>
       </div>
+
+      {metricSource && metricSource.sql === sql?.trim() && (
+        <div className="px-3 pb-2 aug-fs-sm overflow-auto shrink-0" data-testid="metric-source"
+          style={{ maxHeight: "24%", overflowWrap: "anywhere" }}>
+          <div><strong>Source</strong> · {metricSource.tables.join(", ")}</div>
+          {metricSource.filters.length > 0 &&
+            <div><strong>Metric filters</strong> · {metricSource.filters.join(" AND ")}</div>}
+        </div>
+      )}
 
       {/* Data table — scrollable */}
       <div className="flex-1 overflow-auto min-h-0">

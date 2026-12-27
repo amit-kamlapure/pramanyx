@@ -8,22 +8,28 @@ from __future__ import annotations
 import threading
 import time as _time
 
+from pramanyx.org.context import current_org_id
+
 # ── Schema cache ──────────────────────────────────────────────────────────────
 _schema_cache: dict[str, tuple[float, str]] = {}
 _SCHEMA_CACHE_TTL = 300.0  # seconds
 
 
+def _schema_prefix(conn_id: str) -> str:
+    # Built-in IDs and local:// DSNs are shared by different organizations.
+    return f"{conn_id}\x00{current_org_id()!r}\x00"
+
+
 def _schema_cache_key(conn_id: str, db) -> str:
-    # Keyed on (conn_id, schema-SCOPE). Permission-independent still holds — the RBAC row policy
-    # filters ROWS not schema, and there is no column-level security — so this stays a raw shared
-    # key (unlike matcache, which caches post-RLS rows and folds in tenancy). But a schema-SCOPED
+    # This cache contains unfiltered samples. Filter with schema_as_read after lookup
+    # before exposing its contents to a reader. A schema-SCOPED
     # connection (open_connection_for_with_schema pins ._schema_name) returns a NARROWER
     # get_schema() than the full connection, so the scope IS part of the cached value's identity.
     # Keying on conn_id alone let a single-schema op (e.g. a canvas scoped to `main`) poison the
     # cache with a one-schema view that a later full-connection consumer (the overview tour)
     # inherited — silently dropping every other schema on a multi-schema connection.
     scope = getattr(db, "_schema_name", None) or getattr(db, "schema_name", None) or ""
-    return f"{conn_id}\x00{scope}"
+    return _schema_prefix(conn_id) + scope
 
 
 def get_schema_cached(conn_id: str, db) -> str:
@@ -43,8 +49,9 @@ def peek_schema_cached(conn_id: str) -> str | None:
     view binds every column a narrower one would."""
     best: tuple[int, str] | None = None
     now = _time.monotonic()
+    prefix = _schema_prefix(conn_id)
     for key, (at, text) in list(_schema_cache.items()):
-        if not key.startswith(f"{conn_id}\x00") or (now - at) >= _SCHEMA_CACHE_TTL:
+        if not key.startswith(prefix) or (now - at) >= _SCHEMA_CACHE_TTL:
             continue
         if best is None or len(text) > best[0]:
             best = (len(text), text)
@@ -52,9 +59,12 @@ def peek_schema_cached(conn_id: str) -> str | None:
 
 
 def invalidate_schema_cache(conn_id: str) -> None:
-    # Drop every schema-scope variant cached for this connection (keys are "conn_id\x00scope").
-    prefix = f"{conn_id}\x00"
-    for k in [k for k in _schema_cache if k.startswith(prefix)]:
+    from pramanyx.db import metadata
+    metadata.invalidate(conn_id)
+    prefix = _schema_prefix(conn_id)
+    for k in list(_schema_cache):
+        if not k.startswith(prefix):
+            continue
         _schema_cache.pop(k, None)
     # …and the kept list of its schemas and of their tables (R8): a file added or a manual refresh is seen at once.
     forget_schemas(conn_id)
@@ -594,7 +604,7 @@ def schemas_key(conn_id: str) -> tuple:
     from pramanyx.db.registry import get_dsn, get_meta
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
-    return (conn_id, conn_type, str(meta.get("schema_name") or ""), hashlib.sha256(dsn.encode()).hexdigest()[:16])
+    return (conn_id, current_org_id(), conn_type, str(meta.get("schema_name") or ""), hashlib.sha256(dsn.encode()).hexdigest()[:16])
 
 
 def forget_schemas(conn_id: str | None = None) -> None:

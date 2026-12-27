@@ -98,6 +98,7 @@ def render_manifest(*, name: str, description: str = "", agent_view: bool = True
             # URL, tunnel or webhook endpoint. This is what lets a self-hosted Pramanyx run
             # bots at all, and it is why there is no request_url anywhere in here.
             "socket_mode_enabled": True,
+            "interactivity": {"is_enabled": True},
             "org_deploy_enabled": False,
             "token_rotation_enabled": False,
         },

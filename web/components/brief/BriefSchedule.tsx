@@ -24,6 +24,16 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 
+import { ScheduleApproval } from "./ScheduleApproval";
+
+const approvalLabels = {
+  legacy: "Owner unknown",
+  unassigned: "Owner needed for publication",
+  pending: "Awaiting approval",
+  approved: "Approved",
+  reapproval_required: "Reapproval needed",
+};
+
 const CRON_PRESETS: { label: string; cron: string }[] = [
   { label: "Weekdays 8:00 UTC", cron: "0 8 * * 1-5" },
   { label: "Daily 8:00 UTC", cron: "0 8 * * *" },
@@ -157,7 +167,7 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
                     channel: channelEdit.channel.trim(),
                   });
                   setChannelEdit(null);
-                }, `Now goes to ${channelEdit.channel.trim()}.`)}>
+                }, s.approval ? "Channel saved. The owner must approve the new audience." : `Now goes to ${channelEdit.channel.trim()}.`)}>
                 Save channel
               </Button>
               <Button size="xs" variant="ghost" disabled={busy} onClick={() => setChannelEdit(null)}>Cancel</Button>
@@ -177,7 +187,7 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
             }), s.enabled ? "Paused." : "Resumed.")}>
             {s.enabled ? "Pause" : "Resume"}
           </Button>
-          <Button size="xs" variant="ghost" disabled={busy}
+          <Button size="xs" variant="ghost" disabled={busy || (!!s.approval && !["legacy", "approved"].includes(s.approval.state))}
             onClick={() => run(async () => {
               const result = await testBriefSubscription(s.id);
               if (result.status !== "ok") throw new Error(result.error || "The schedule failed.");
@@ -190,6 +200,12 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
             onClick={() => run(() => deleteBriefSubscription(s.id), "Removed.")}>
             Remove
           </Button>
+          {s.content === "briefing" && s.approval && <>
+            <span className="aug-fs-sm" style={{ overflowWrap: "anywhere" }}>
+              {approvalLabels[s.approval.state]}{s.approval.owner_id && " · " + s.approval.owner_id}
+            </span>
+            <ScheduleApproval key={s.approval.scope} id={s.id} onChange={load} />
+          </>}
         </div>
       ))}
 
@@ -234,7 +250,7 @@ export function BriefSchedule({ connId, daily = false, schema, group, team, cade
               ...(workspaceId ? { content: "briefing" as const, workspace_id: workspaceId, workspace_wide: true, briefing_group: group } : form.content === "briefing" ? { content: "briefing" as const, schema_name:schema, briefing_group:group } : {}),
               });
               setForm(f => ({ ...f, name: "" }));
-            }, workspaceId ? "Scheduled for the next run." : "Scheduled — the first delivery follows the cron.")}>
+            }, workspaceId || form.content === "briefing" ? "Scheduled. An administrator must appoint an owner, who must approve publication." : "Scheduled — the first delivery follows the cron.")}>
             Schedule it
           </Button>
         </div>

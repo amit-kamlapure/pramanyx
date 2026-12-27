@@ -31,9 +31,10 @@ import logging
 import os
 import sqlite3
 import threading
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrations
 from pramanyx.org.context import current_org_id
@@ -597,6 +598,14 @@ def _add_metric_lookup(conn):
                  "(org_id, conn_id, metric_key, created_at DESC, id DESC)")
 
 
+def _add_current_artifact_lookup(conn):
+    # With only artifacts_metric, SQLite can scan a tenant's entire history for
+    # every missing prefix while holding the shared ledger lock. Keep the range
+    # directly after org_id so callers with and without a kind can both seek.
+    conn.execute("CREATE INDEX IF NOT EXISTS artifacts_current_key ON artifacts "
+                 "(org_id, natural_key, kind) WHERE superseded_by IS NULL")
+
+
 _MIGRATIONS = [
     Migration(2, "per-run compute metering (jobs.metrics)",
               lambda c: add_column_if_missing(c, "jobs", "metrics", "TEXT")),
@@ -662,11 +671,16 @@ _MIGRATIONS = [
     Migration(13, "jobs: the authority a job runs on (Track C1)",
               lambda c: add_column_if_missing(c, "jobs", "auth", "TEXT")),
     Migration(14, "artifacts: index metric receipt history", _add_metric_lookup),
+    Migration(15, "artifacts: seek current key ranges within a tenant", _add_current_artifact_lookup),
 ]
 
 
 class ClaimExpired(RuntimeError):
     """Another worker can now own this operation. Discard this worker's output."""
+
+
+class ArtifactChanged(RuntimeError):
+    """An artifact checked by the caller is no longer current. Revalidate before writing."""
 
 
 class Ledger:
@@ -996,39 +1010,66 @@ class Ledger:
         created_by_job: Optional[str] = None,
         lineage: Optional[list[tuple[str, str, Optional[str]]]] = None,
         claim: Optional[tuple[str, str]] = None,
+        expected_versions: Optional[dict[str, int]] = None,
+        create_with: Optional[Callable[[Any], None]] = None,
     ) -> str:
         """Write a new VERSION of an artifact (id returned). The previous
         version (if any) gets `superseded_by` set — never deleted. ``lineage``
         is a list of (relation, ref, detail) provenance edges. ``org_id`` defaults
-        to the current tenant context so every receipt is tenant-keyed."""
+        to the current tenant context so every receipt is tenant-keyed. Each
+        natural key in ``expected_versions`` must still be at the checked version.
+        For a first version only, ``create_with`` inserts a companion row on the
+        same transaction. It must never commit or call back into the ledger."""
         import uuid as _uuid
         art_id = _uuid.uuid4().hex[:12]
         oid = org_id or current_org_id()
-        with self._lock, self._conn:
+        # Keep attached stores off the long-lived SQLite connection. A failed
+        # insert (including an occupied natural key) rolls both writes back.
+        from pramanyx.db.backend import connect_store
+        handle = (closing(connect_store(self.path, dedicated=True)) if create_with is not None
+                  else nullcontext(self._conn))
+        with self._lock, handle as conn, conn:
+            if create_with is not None:
+                if not isinstance(conn, sqlite3.Connection):
+                    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (oid + ":" + natural_key,))
+                create_with(conn)
             # Fence the write in the same transaction as the claim check, including
             # on Postgres where another process can take over an expired lease.
-            if claim and self._conn.execute(
+            if claim and conn.execute(
                 "UPDATE claims SET owner=owner WHERE scope=? AND owner=? AND lease_until>?",
                 (*claim, _now()),
             ).rowcount != 1:
                 raise ClaimExpired("Operation lease expired")
-            row = self._conn.execute(
+            # Superseding a version updates this very row. Take the write lock
+            # before inserting anything, in a consistent order across publishers.
+            for key, version in sorted((expected_versions or {}).items()):
+                if conn.execute(
+                    "UPDATE artifacts SET superseded_by=superseded_by "
+                    "WHERE org_id=? AND natural_key=? AND version=? AND superseded_by IS NULL",
+                    (oid, key, version),
+                ).rowcount != 1:
+                    raise ArtifactChanged("A checked version changed.")
+            row = conn.execute(
                 "SELECT id, version FROM artifacts WHERE natural_key=? AND org_id=? "
                 "ORDER BY version DESC LIMIT 1", (natural_key, oid)
             ).fetchone()
+            if create_with is not None and row:
+                raise ArtifactChanged("This artifact already exists.")
             prev_id, prev_ver = (row[0], row[1]) if row else (None, 0)
-            self._conn.execute(
+            inserted = conn.execute(
                 "INSERT INTO artifacts (id, kind, natural_key, version, conn_id, canvas_id, "
                 "org_id, payload, created_at, created_by_job, metric_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (art_id, kind, natural_key, prev_ver + 1, conn_id, canvas_id,
                  oid, json.dumps(payload, default=str), _now(), created_by_job, _metric_key(payload)),
             )
+            if create_with is not None and inserted.rowcount != 1:
+                raise RuntimeError("The first artifact version was not inserted.")
             if prev_id:
-                self._conn.execute(
+                conn.execute(
                     "UPDATE artifacts SET superseded_by=? WHERE id=?", (art_id, prev_id)
                 )
             for relation, ref, detail in (lineage or []):
-                self._conn.execute(
+                conn.execute(
                     "INSERT INTO lineage (artifact_id, relation, ref, detail, org_id) VALUES (?,?,?,?,?)",
                     (art_id, relation, ref, detail, oid),
                 )
@@ -1154,7 +1195,7 @@ class Ledger:
                                 org_id: Optional[str] = None, limit: int = 5000) -> list[dict]:
         """The current (non-superseded) artifacts whose natural key starts with ``prefix``, sorted by key — every
         claim one deep analysis booked (`record/deep_findings`, ``claim:finding:deep:<conn>:<inv>:``) without
-        knowing their keys. A RANGE on the ``artifacts_nk`` index (``natural_key >= p AND natural_key < p||U+FFFF``),
+        knowing their keys. A RANGE on the ``artifacts_current_key`` index (``natural_key >= p AND natural_key < p||U+FFFF``),
         never ``json_extract`` (Postgres lacks it) nor ``LIKE`` (a key holds ``_``, a wildcard there); the range is
         then held to the prefix exactly in Python, so a collation that sorts the bound loosely can add a row to read
         but never one to return. Scoped to the tenant."""
@@ -1551,6 +1592,23 @@ class Ledger:
             )
         self._events_maybe_prune()
         return seq
+
+    def last_connection_checks(self, org_id: str, connection_ids: set[str]) -> dict[str, str]:
+        """Latest successful observations for the caller's visible connections only."""
+        found = {}
+        if not connection_ids:
+            return found
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT conn_id, at, payload FROM events WHERE kind=? AND org_id=? ORDER BY seq DESC",
+                ("connection.checked", org_id),
+            )
+            for conn_id, at, payload in rows:
+                if conn_id in connection_ids and conn_id not in found and json.loads(payload or "{}").get("ok") is True:
+                    found[conn_id] = at
+                    if len(found) == len(connection_ids):
+                        break
+        return found
 
     def events(
         self,

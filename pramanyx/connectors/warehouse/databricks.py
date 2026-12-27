@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from pramanyx.connectors.declarations import declaration
 from pramanyx.connectors.warehouse.dbapi import DbApiWarehouse, literal
+from pramanyx.control_plane.contracts.execution import QueryResult
+from pramanyx.db.doors import statement_is_internal
+from pramanyx.trust.warehouse_receipt import WarehouseStatement
 
 _DECL = declaration("databricks")
 
@@ -30,6 +33,15 @@ class DatabricksConnection(DbApiWarehouse):
             server_hostname=meta.get("host", ""), http_path=meta.get("http_path", ""),
             access_token=meta.get("access_token", ""), catalog=meta.get("catalog") or None, schema=self._schema_name,
         )
+
+    def _statement_profile(self, cur, result: QueryResult) -> str | None:
+        from pramanyx.db.query_profile import driver_id, driver_profile
+        if statement_is_internal():
+            return None
+        query_id = driver_id(cur, "query_id")
+        # Both records must refer to the exact same execution, even with nested reads.
+        result._warehouse_statement = WarehouseStatement(self._connection_id, self.dialect, query_id)
+        return driver_profile(self._NAME, query_id)
 
     def _columns_sql(self) -> str:
         return ("SELECT table_name, column_name, full_data_type FROM INFORMATION_SCHEMA.COLUMNS "

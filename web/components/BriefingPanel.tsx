@@ -93,6 +93,7 @@ import { useVizConfigs } from "@/lib/useVizConfigs";
 import { toast } from "@/components/ui/toast";
 import { useRegisterCommands, type Command } from "@/lib/commandRegistry";
 import { GroundedNumber, withGroundedNumbers } from "@/components/brief/GroundedNumber";
+import { askAbout, paperSubject } from "@/lib/askSubject";
 import { openAskPanelOn } from "@/lib/askPanel";
 import { BriefingSections, HiddenSection } from "@/components/brief/BriefingSections";
 import { BriefingStrip } from "@/components/brief/BriefingStrip";
@@ -135,14 +136,14 @@ interface BriefingData {
    *  complete set, not the deduped six. */
   allSignals:    SynthesisSignal[];
   patterns:      Pattern[];
-  orgInsights:   OrgInsight[];
+  orgFindings:   OrgInsight[];
   domains:       DomainStat[];
   domainCount:   number;
-  totalInsights: number;
+  totalFindings: number;
   synthesizedAt: string;
   /** insight_id → {insight, domain} so a narrative citation can resolve to the full
    *  finding and offer the same actions a finding card has. */
-  insightById:   Map<string, SynthesisSignal>;
+  findingById:   Map<string, SynthesisSignal>;
 }
 
 // ── Inline citation renderer ───────────────────────────────────────────────────
@@ -228,7 +229,7 @@ function NarrativeText({
   const citationMap = Object.fromEntries(citations.map(c => [c.ref, c]));
   // Every cited finding — a synthesized number may have come from any of them, so we
   // ground against all (primary = nearest) rather than only the nearest citation.
-  const allInsightIds = Array.from(new Set(citations.map(c => c.insight_id).filter(Boolean)));
+  const allFindingIds = Array.from(new Set(citations.map(c => c.insight_id).filter(Boolean)));
   // Render-boundary backstop for float noise. Upstream (pramanyx/util/format.py) now rounds on
   // the way into the prompt AND at emit, so this is a no-op on fresh briefs — it exists to
   // correct prose synthesized before that landed, including anything still in the 2h cache.
@@ -270,7 +271,7 @@ function NarrativeText({
                 key={key}
                 token={tok}
                 resolve={async () => {
-                  const r = await groundBriefingNumber(connectionId, insightId, { text: tok, schema, insightIds: allInsightIds });
+                  const r = await groundBriefingNumber(connectionId, insightId, { text: tok, schema, insightIds: allFindingIds });
                   if (r.error) return { sql: r.sql, grounded: null, matchedCell: null, error: r.error };
                   const rec = r.numerals[0];
                   return {
@@ -291,9 +292,9 @@ function NarrativeText({
 // ── Narrative card ─────────────────────────────────────────────────────────────
 
 /** Shared context a narrative citation needs to open the same action menu a finding
- *  card has (resolve the cited insight, then Monitor/Promote/Share/Evidence/Dismiss). */
+ *  card has (resolve the cited finding, then Monitor/Promote/Share/Evidence/Dismiss). */
 interface CitationActionContext {
-  insightById:    Map<string, SynthesisSignal>;
+  findingById:    Map<string, SynthesisSignal>;
   connectionId:   string;
   canvasId?:      string;
   /** Shared schema scope — threaded into a citation's inline investigation. */
@@ -613,27 +614,27 @@ function dedupeSignals(list: SynthesisSignal[]): SynthesisSignal[] {
 function synthesize(
   domainData:  Record<string, DomainInsights>,
   patterns:    Pattern[],
-  orgInsights: OrgInsight[],
+  orgFindings: OrgInsight[],
 ): BriefingData {
   const allSignals: SynthesisSignal[] = [];
-  let totalInsights = 0;
+  let totalFindings = 0;
 
   // Index every insight by id (including degenerate ones) so a citation referencing
   // any finding can resolve to the full object for its action menu.
-  const insightById = new Map<string, SynthesisSignal>();
+  const findingById = new Map<string, SynthesisSignal>();
 
   // Never surface a degenerate "no data" finding — it must not win the headline or a
   // signal slot (the backend now drops these at the source; this also hides any that
   // were stored before that fix). Such findings stay visible only in the full Hub ledger.
   for (const [domain, data] of Object.entries(domainData)) {
     for (const ins of data.insights) {
-      insightById.set(ins.id, { insight: ins, domain });
+      findingById.set(ins.id, { insight: ins, domain });
       // Drop the impossible (e.g. inventory turnover 96,295×) from EVERY signal surface —
       // the headline, supporting signals AND the key-questions grid — using the same trust
       // gate as the AI synthesis. Confounds and everything else stay (ranked by impact below).
       if (isDegenerateFinding(ins) || ins.plausibility === "implausible") continue;
       allSignals.push({ insight: ins, domain });
-      totalInsights++;
+      totalFindings++;
     }
   }
 
@@ -691,12 +692,12 @@ function synthesize(
     signals,
     allSignals,
     patterns:      patterns.slice(0, 5),
-    orgInsights:   orgInsights.slice(0, 3),
+    orgFindings:   orgFindings.slice(0, 3),
     domains,
     domainCount:   domains.length,
-    totalInsights,
+    totalFindings,
     synthesizedAt: new Date().toISOString(),
-    insightById,
+    findingById,
   };
 }
 
@@ -890,8 +891,8 @@ export function reasonWords(reasons: [string, number][], top = 2): string {
 }
 
 /** The Briefing's own signal for a citation, when its list holds the cited finding. */
-function heldSignal(held: { insightById: Map<string, SynthesisSignal> } | null | undefined, citation: BriefingCitation): SynthesisSignal | undefined {
-  return held?.insightById.get(citation.insight_id);
+function heldSignal(held: { findingById: Map<string, SynthesisSignal> } | null | undefined, citation: BriefingCitation): SynthesisSignal | undefined {
+  return held?.findingById.get(citation.insight_id);
 }
 
 /** A finding's first sentence, for a one-line "In brief" — a decimal point is not a sentence end. */
@@ -1348,16 +1349,25 @@ export function DossierTrace({ dossier }: { dossier: FindingDossier }) {
 
 // Living dossier: re-run the finding's SQL against current data and re-ground the
 // claim. "as of" reflects the last check; the badge says whether it still holds.
-function RevalidateRow({ dossier, connectionId, insightId }: {
+export function RevalidateRow({ dossier, connectionId, insightId, onWithheld }: {
+  onWithheld?: () => void;
   dossier: FindingDossier; connectionId?: string; insightId: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<RevalidateResult | null>(null);
+  const token = dossier.data_version || "";
+  const evidence = result?.evidence ?? (token.startsWith("mixed:") ? "mixed" :
+    token.startsWith("fp:") ? "fingerprint" : "unavailable");
+  const label = {
+    pinned: "Pinned snapshot", fingerprint: "Fingerprint only", mixed: "Mixed inputs",
+    expired: "Snapshot expired", withheld: "Evidence withheld",
+    unavailable: !result && token.startsWith("dl:") ? "Snapshot recorded · Replay unchecked" : "Snapshot unavailable",
+  }[evidence];
   const asOf = (result?.revalidated_at ?? (dossier as { revalidated_at?: string }).revalidated_at ?? dossier.generated_at);
   const asOfText = asOf ? formatTimestamp(asOf) : "—";
   const badge =
-    result?.status === "confirmed" ? { c: "var(--grn4)", t: "Confirmed — still holds against current data" } :
-    result?.status === "drifted"   ? { c: "var(--amb4)", t: `Drifted — ${(result.ungrounded ?? []).join(", ") || "a value moved"}` } :
+    result?.status === "confirmed" ? { c: "var(--grn4)", t: result.checked === 0 ? "Recorded values match current data" : "Confirmed — still holds against current data" } :
+    result?.status === "drifted"   ? { c: "var(--amb4)", t: `Drifted — ${(result.ungrounded ?? []).join(", ") || "current results differ from the recorded values"}` } :
     result?.status === "error"     ? { c: "var(--red4, #d66)", t: `Could not re-run — ${result.error ?? "query failed"}` } : null;
 
   return (
@@ -1369,11 +1379,21 @@ function RevalidateRow({ dossier, connectionId, insightId }: {
           onClick={async () => {
             if (!connectionId) return;
             setBusy(true);
-            try { setResult(await revalidateInsight(connectionId, insightId)); }
+            try {
+              const check = await revalidateInsight(connectionId, insightId);
+              if (check.evidence === "withheld") onWithheld?.();
+              setResult(check);
+            } catch { setResult({status:"error", error:"Could not reach the service."}); }
             finally { setBusy(false); }
           }}
         >{busy ? "Re-validating…" : "Re-validate"}</Button>
         <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>as of {asOfText}</span>
+      </div>
+      <div role="status" className="aug-fs-xs" style={{ color: "var(--t2)" }}>
+        <strong>{label}</strong>
+        {result?.interpretation ? " · " + result.interpretation
+          : evidence === "fingerprint" ? " · Row counts can miss edits. Only current data can be checked."
+          : evidence === "mixed" ? " · Some inputs lack a snapshot. Only current data can be checked." : ""}
       </div>
       {badge && (
         <div style={{ fontSize: 11, color: badge.c, lineHeight: 1.5 }}>
@@ -1386,20 +1406,37 @@ function RevalidateRow({ dossier, connectionId, insightId }: {
 
 // Drill-through: the exact SQL + confidence/novelty/freshness behind a finding.
 
-export function EvidenceDrawer({ insight, domain, onClose, connectionId }: {
+type EvidenceDrawerProps = {
+  onWithheld?: () => void;
   insight: ExplorationInsight | null;
   domain:  string;
   onClose: () => void;
   connectionId?: string;
-}) {
+};
+
+export function EvidenceDrawer(props: EvidenceDrawerProps) {
+  if (!props.insight) return null;
+  return <EvidenceContent key={JSON.stringify([props.connectionId, props.insight.id])} {...props} />;
+}
+
+function EvidenceContent({ insight, domain, onClose, connectionId, onWithheld }: EvidenceDrawerProps) {
   const openInQuery = useOpenInQuery();
   // K3 Trust Receipt — provenance from the kernel ledger (job + lineage edges).
   const [receipt, setReceipt] = useState<InsightReceipt | null>(null);
+  const [access, setAccess] = useState<"pending" | "allowed" | "withheld">(connectionId ? "pending" : "allowed");
+  useEffect(() => {
+    if (access === "withheld") onWithheld?.();
+  }, [access, onWithheld]);
   useEffect(() => {
     setReceipt(null);
+    setAccess(connectionId ? "pending" : "allowed");
     if (!insight || !connectionId) return;
-    getInsightReceipt(connectionId, insight.id).then(r => setReceipt(r)).catch(() => {});
-  }, [insight, connectionId]);
+    let current = true;
+    getInsightReceipt(connectionId, insight.id)
+      .then(r => { if (current) { setReceipt(r); setAccess("allowed"); } })
+      .catch(() => { if (current) setAccess("withheld"); });
+    return () => { current = false; };
+  }, [insight?.id, connectionId]);
   if (!insight) return null;
   const fresh = insight.generated_at ? formatTimestamp(insight.generated_at) : "—";
   // The explorer's captured derivation, if this finding postdates dossier tracking.
@@ -1428,6 +1465,8 @@ export function EvidenceDrawer({ insight, domain, onClose, connectionId }: {
           <Button variant="ghost" size="icon-xs" className="aug-fs-h1" aria-label="Close" onClick={onClose} style={{ color: "var(--t3)", lineHeight: 1 }}>×</Button>
         </div>
         <div style={{ padding: "18px 20px", overflowY: "auto" as const, display: "flex", flexDirection: "column" as const, gap: 18 }}>
+          {access === "withheld" ? <p role="alert">Historical evidence unavailable. Check your access and try again.</p>
+            : access === "pending" ? <p role="status">Checking access…</p> : <>
           <div style={{ fontSize: 15, color: "var(--t1)", lineHeight: 1.6, fontWeight: 500 }}>{insight.finding}</div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14 }}>
@@ -1462,7 +1501,8 @@ export function EvidenceDrawer({ insight, domain, onClose, connectionId }: {
           )}
 
           {dossier && <DossierTrace dossier={dossier} />}
-          {dossier && <RevalidateRow dossier={dossier} connectionId={connectionId} insightId={insight.id} />}
+          {dossier && <RevalidateRow key={insight.id} dossier={dossier} connectionId={connectionId} insightId={insight.id}
+            onWithheld={() => { setReceipt(null); setAccess("withheld"); }} />}
 
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
@@ -1524,6 +1564,7 @@ export function EvidenceDrawer({ insight, domain, onClose, connectionId }: {
               </div>
             </div>
           )}
+          </>}
         </div>
       </div>
     </div>
@@ -1624,14 +1665,14 @@ interface MoverTile {
 }
 
 function VerdictHero({
-  narrative, headline, domainCount, totalInsights, synthesizedAt,
+  narrative, headline, domainCount, totalFindings, synthesizedAt,
   onInvestigate, controls, actions, scope, movers, figures, stats,
   connectionId, onEvidence, vizConfigFor, onVizConfigChange,
 }: {
   narrative:     BriefingNarrativeResponse | null;
   headline:      SynthesisSignal | null;
   domainCount:   number;
-  totalInsights: number;
+  totalFindings: number;
   synthesizedAt: string;
   /** WP-5 — the schema this briefing is for; shown in the footer so two scopes can't be
    *  confused (the flip used to swap a scoped verdict for an unscoped one with no signal). */
@@ -1719,7 +1760,7 @@ function VerdictHero({
               <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
                 <HeroStatPill value={domainCount} label={domainCount === 1 ? "domain" : "domains"} />
                 <HeroDivider />
-                <HeroStatPill value={totalInsights} label={totalInsights === 1 ? "finding" : "findings"} />
+                <HeroStatPill value={totalFindings} label={totalFindings === 1 ? "finding" : "findings"} />
                 <HeroDivider />
                 <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>{timeAgo(synthesizedAt)}</span>
               </span>
@@ -2706,14 +2747,14 @@ export function BriefingPanel({
     try {
       // Canvas scope: use the canvas's domain insights; patterns aren't computed per-canvas
       // (the canvas briefing endpoint derives them internally for the narrative).
-      const [domainRaw, patternsRes, orgInsights] = await Promise.all([
+      const [domainRaw, patternsRes, orgFindings] = await Promise.all([
         canvasId ? getCanvasDomainInsights(canvasId) : getDomainInsights(connectionId, schema),
         canvasId
           ? Promise.resolve({ patterns: [] as Pattern[], count: 0 })
           : getPatterns(connectionId, false, schema).catch(() => ({ patterns: [] as Pattern[], count: 0 })),
         getOrgIntelligence().catch(() => [] as OrgInsight[]),
       ]);
-      setBriefing(synthesize(domainRaw, patternsRes.patterns, orgInsights));
+      setBriefing(synthesize(domainRaw, patternsRes.patterns, orgFindings));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load briefing");
     } finally {
@@ -3132,7 +3173,7 @@ export function BriefingPanel({
   // (a read never builds), so the dateline names the days even while the story is being written.
   const [editionFor, setEditionFor]   = useState<{ key: string; block: BriefingRangeBlock } | null>(null);
   const [toolsOpen, setToolsOpen]     = useState(false);
-  const isEmpty        = !briefing || briefing.totalInsights === 0;
+  const isEmpty        = !briefing || briefing.totalFindings === 0;
 
   // BR-7's re-ask, as TILES. Under a range the hero showed the governed figures and nothing
   // else: these were suppressed by `!figures`, so a period read as a metrics table while the
@@ -3210,10 +3251,10 @@ export function BriefingPanel({
     return () => clearTimeout(done);
   }, [entering]);
 
-  const findingsTotal = briefing?.totalInsights ?? 0;
+  const findingsTotal = briefing?.totalFindings ?? 0;
   // One context for every citation on the page — the lead's and the story's.
   const citationCtx: CitationActionContext | null = briefing ? {
-    insightById: briefing.insightById, connectionId, canvasId, schema, triggers, onEvidence: openEvidence,
+    findingById: briefing.findingById, connectionId, canvasId, schema, triggers, onEvidence: openEvidence,
     onTriggersHint: showTriggersHint, onDismissed: load, onInvestigate,
   } : null;
   // ── The paper's numbers box, its desk's numbering and its sources (read by `paper()`).
@@ -3230,6 +3271,11 @@ export function BriefingPanel({
   // The front holds six beside the lead; the rest read under the desk, by area — so the desk never moves down.
   const arranged = rangeBlock ? arrange(numberRows, choiceFor(figuresPref, figScope)) : null;
   const editionBlock = rangeBlock ?? (editionFor && editionFor.key === rangeKey ? editionFor.block : null);
+  const askFromPaper = () => {
+    const subject = paperSubject(connectionId, schema, editionBlock);
+    if (subject) askAbout(subject);
+    else openAskPanelOn(connectionId);
+  };
   const numbersTitle = rangeBlock ? `The ${rangeBlock.period && rangeBlock.period !== "custom" ? rangeBlock.period : "range"} in numbers`
     : rangeSelected ? "In numbers" : "The record, in numbers";
   const numbersNote = rangeBlock?.unreachable
@@ -3506,7 +3552,7 @@ export function BriefingPanel({
           leftOut={narrative?.left_out?.said} />}
         {allFindings && <div style={{ padding: "14px 0" }}>{section("findings")}</div>}
         <PaperSources refs={paperRefs} />
-        <AskBar onOpen={() => openAskPanelOn(connectionId)} />
+        <AskBar onOpen={askFromPaper} />
       </>
     );
   }
@@ -3526,7 +3572,7 @@ export function BriefingPanel({
         narrative={hasNarrative ? narrative : null}
         headline={rangeBlock || rangePending ? null : briefing.headline}
         domainCount={briefing.domainCount}
-        totalInsights={briefing.totalInsights}
+        totalFindings={briefing.totalFindings}
         synthesizedAt={briefing.synthesizedAt}
         scope={schema}
         onInvestigate={onInvestigate}
@@ -3570,7 +3616,7 @@ export function BriefingPanel({
 
       {/* ── Ask this briefing ── opens the one Ask panel beside the page (2026-11-30), not a panel of its own */}
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <Button variant="default" onClick={() => openAskPanelOn(connectionId)}
+        <Button variant="default" onClick={askFromPaper}
           style={{ padding: "9px 16px", height: "auto" }}>
           Ask this briefing →
         </Button>
@@ -3595,7 +3641,7 @@ export function BriefingPanel({
                                      onStanding: () => setRange({ preset: "standing" }) } : null}
           // Nothing to scope when the brief spans a single domain.
           filter={briefing!.domains.length > 1
-            ? <ScopeChips domains={briefing!.domains} total={briefing!.totalInsights} active={scopeDomain} onChange={setScope} />
+            ? <ScopeChips domains={briefing!.domains} total={briefing!.totalFindings} active={scopeDomain} onChange={setScope} />
             : undefined}
           onInvestigate={onInvestigate} onEvidence={openEvidence} scrollRef={scrollRef}
           vizConfigFor={vizConfigFor} onVizConfigChange={saveVizConfigFor} />
@@ -3667,7 +3713,7 @@ export function BriefingPanel({
             suggestions={movers.slice(0, 3).map(m => ({ insightId: m.insightId, value: m.value, label: m.sublabel || m.domain }))}
             onPinned={() => setPinnedRefresh(n => n + 1)}
             onOpenSource={(iid) => onInvestigate("Investigate this finding", iid)}
-            onEvidence={(iid) => { const sig = briefing!.insightById.get(iid); if (sig) openEvidence(findingOf(sig), sig.domain); }} />
+            onEvidence={(iid) => { const sig = briefing!.findingById.get(iid); if (sig) openEvidence(findingOf(sig), sig.domain); }} />
         </div>
       )}
         </>

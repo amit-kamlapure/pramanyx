@@ -14,6 +14,9 @@ from pramanyx.db.metric_snapshot import source_fingerprint
 from pramanyx.evals.benchmark_history import Access
 from pramanyx.kernel.ledger import Ledger
 from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
+from pramanyx.util.time import now_iso_z
+
+SHARED = "agent_metric_publication"
 
 
 @dataclass
@@ -40,6 +43,10 @@ class Instances:
         return source_fingerprint([self.audience, self.reader.scope[2]])
 
     def _prefix(self, kind):
+        if kind == SHARED:
+            # Only a new, value-free reference can cross reader cache partitions.
+            org, workspace = self.reader.scope[:2]
+            return f"{kind}:" + source_fingerprint([org, workspace, self.agent.id, self.agent.connection_id]) + ":"
         return f"{kind}:{self.audience if kind == 'agent_publication' else self.owner}:"
 
     def _write(self, kind, data, relation, ref, key=""):
@@ -116,17 +123,67 @@ class Instances:
 
     def publish(self, session):
         row = self._session(session)
-        data = dict(self._result(row), revision=row["revision"], evidence=row["evidence"], measured=row["at"])
-        return self._write("agent_publication", data, "result_of", session, key=session)
+        # Never put an operator's original value, query, instance or notes in the
+        # shared payload. The server resolves both attribution and the metric.
+        metric = row["metric"]
+        data = dict(scope=self._prefix(SHARED), revision=self.agent.config_rev,
+                    metric=metric, evidence=row["evidence"] if metric else None,
+                    publication_owner=self.reader.scope[2])
+        return self._write(SHARED, data, "result_of", session, key=source_fingerprint([session]))
+
+    def _publication(self, row):
+        if row.get("scope") != self._prefix(SHARED) or row["revision"] != self.agent.config_rev:
+            return None
+        metric = row["metric"]
+        reference = dict(id=row["id"], metric=metric, publication_owner=row["publication_owner"],
+                         published_at=row["at"])
+        if not metric:
+            # The task is to count *my* eligible catalog. No warehouse read or
+            # original catalog membership needs to be shared.
+            return dict(reference, label="Approved metrics", calculation=dict(
+                value=len(self.catalog), unit="available approved metrics", calculated_at=now_iso_z()))
+        choices = [c for c in self.catalog if c["id"] == metric]
+        if len(choices) != 1 or not self._current(row):
+            return None
+        return dict(reference, label=choices[0]["label"])
+
+    def calculate(self, publication_id):
+        """The request supplied only the reference. Resolve today's reader revision here."""
+        row = self._read(Ledger.default().artifact_by_id(publication_id), SHARED)
+        ref = self._publication(row)
+        if ref is None:
+            raise HTTPException(404, "Publication unavailable.")
+        if "calculation" in ref:
+            return ref["calculation"]
+        choice = next(c for c in self.catalog if c["id"] == row["metric"])
+        token = activate_agent(self.agent)
+        try:
+            result = team_metrics.measure(self.agent.connection_id, choice["id"], choice["revision"])
+        except team_metrics.NoObservations as exc:
+            raise HTTPException(422, "No matching values for your access.") from exc
+        except ValueError as exc:
+            raise HTTPException(409, "Access or definition changed. Refresh the publication.") from exc
+        finally:
+            release_agent(token)
+        return dict(value=result["value"], unit=result["unit"], calculated_at=now_iso_z())
 
     def view(self):
         sessions, publications = [], []
         for row in self._rows("agent_metric_session"):
             item = {k: row[k] for k in ("id", "at", "instance", "revision")}
             sessions.append(dict(item, result=self._result(row) if self._current(row) else None))
+        for row in self._rows(SHARED):
+            reference = self._publication(row)
+            if reference is not None:
+                publications.append(reference)
+        # Old value-bearing snapshots stay under their original private key.
+        # Do not migrate them into a broader audience or imply a live reading.
         for row in self._rows("agent_publication"):
-            if self._current(row):
-                publications.append(dict(self._result(row), id=row["id"], measured=row["measured"]))
+            if self._current(row) and row.get("publication_owner") == self.reader.scope[2]:
+                publications.append(dict(id=row["id"], metric=row["metric"], label=row["metric"] or "Approved metrics",
+                                         publication_owner=row["publication_owner"], published_at=row["at"],
+                                         original=dict(self._result(row), measured=row["measured"])))
+        publications.sort(key=lambda item: item["published_at"], reverse=True)
         return dict(instances=self._rows("agent_instance"), sessions=sessions, publications=publications,
                     metrics=[{k: c[k] for k in ("id", "label", "revision")} for c in self.catalog],
                     traces=self.reader.traces)

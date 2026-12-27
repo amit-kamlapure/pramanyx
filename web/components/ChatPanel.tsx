@@ -70,6 +70,7 @@ const OVERVIEW_STARTER: Starter = {
 type Starter = { text: string; mode: "ask" | "investigate"; requestMode?: "investigate" | "explore"; purpose?: string; label?: string };
 
 interface Props {
+  startPage?: (composer: React.ReactNode, suggestions: string[], fill: (text:string)=>void)=>React.ReactNode;
   connectionId: string;
   canvasId?: string | null;
   quickReads?: React.ReactNode;
@@ -195,6 +196,7 @@ function MentionObjects({ connectionId, onObjects }: { connectionId: string; onO
 
 /* ── Input box — module-level so React never remounts it on parent re-render ── */
 interface InputBoxProps {
+  landing?: boolean;
   quickNext?: boolean;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   multiline?: boolean;
@@ -244,7 +246,7 @@ interface ComposerAssistSources {
   onWantObjects: () => void;
 }
 
-function InputBox({ textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, fileTypes, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
+function InputBox({ landing, textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, fileTypes, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
   const [focused, setFocused] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // what the composer offers at the caret, and where a walk through the questions already asked stands
@@ -255,6 +257,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
   const draftRoute = workRoute(input, priorReview);
   const found = assist ? assistAt(input, caret, assist.objects, assist.commands) : null;
   const offered = found && shut !== found.start ? found : null;
+  const compact = landing && !offered && !attachedFile && !subject && !input.includes("\n") && input.length<52 && draftRoute.route!=="teams" && draftRoute.route!=="candidate";
   const offeredKey = offered ? `${offered.kind}:${offered.start}:${offered.query}` : "";
   useEffect(() => { setPick(0); }, [offeredKey]);
   const wantsObjects = !!assist && /(^|\s)@/.test(input);
@@ -285,6 +288,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
 
   return (
     <div
+      data-landing={compact || undefined}
       className="flex flex-col overflow-hidden"
       style={{
         // The composer is a field: --bg-3 and a --b2 hairline, with no shadow. Focus is drawn on the frame,
@@ -349,7 +353,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
       {/* Textarea row */}
       <textarea aria-label="Your question"
         ref={textareaRef}
-        rows={multiline || assist ? 2 : 1}
+        rows={compact ? 1 : multiline || assist ? 2 : 1}
         value={input}
         onChange={(e) => { setInput(e.target.value); setCaret(e.target.selectionStart ?? 0); if (walk.at !== -1) setWalk({ at: -1, draft: "" }); }}
         onSelect={remembered}
@@ -397,7 +401,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
            in flight (useChat.ask aborts before it starts, and the backend stops the core
            at its next checkpoint). Disabling here made the product argue with the user
            about whose turn it was. */
-        placeholder={harness
+        placeholder={compact ? "Ask a question…" : harness
           ? `${sheet ? "Ask about this sheet, drop a file, or ask for a change" : newSheets ? "Drop a file and say what it is for, or ask anything" : changes ? "Ask anything, or describe a change" : "Ask anything"}${assist ? " · @ for objects, / for commands, ↑↓ for history" : ""}`
           : multiline ? "Ask anything about your data…" : "Ask your question…"}
         className="aug-focus-frame w-full bg-transparent text-zinc-100 placeholder:text-[var(--t3)] px-4 pt-3 pb-2 resize-none focus:outline-none disabled:opacity-50"
@@ -412,7 +416,9 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
         {/* Mode toggle — Quick answers, Agent runs a deep analysis. Agent is the default. The one conversation's composer has none:
             the conversation decides, and a typed /agent is said here until it is let go (the user, 2026-11-23 — it stayed on
             for the rest of the conversation with nothing on screen saying so). */}
-        {plain && !sheet && !agentId && !subject && !attachedFile && (draftRoute.route === "teams" ||
+        {compact ? <SelectField aria-label="Analysis mode" value={mode} onChange={e=>setMode(e.target.value as ChatMode)}>
+          <option value="ask">Auto</option><option value={DEEP_ANALYSIS_MODE}>Deep</option>
+        </SelectField> : plain && !sheet && !agentId && !subject && !attachedFile && (draftRoute.route === "teams" ||
           (!quickNext && mode !== DEEP_ANALYSIS_MODE && draftRoute.route === "candidate")) ? (
           <span className="aug-fs-xs" style={{color:"var(--t2)"}} title="The model receives your question and approved metric names. Use /agent to run a deep analysis with one agent.">
             {draftRoute.explicit ? "Team" : "May use a team"} · up to 7 calls
@@ -473,7 +479,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
               title={sheet || newSheets ? "Make a sheet from a file" : "Attach file"}
               style={{ color: attachedFile ? "var(--blue4)" : "var(--t3)" }}
             >
-              <Icon name="attach" size={15} label="Attach a file" />
+              <Icon name={compact?"plus":"attach"} size={compact?21:15} label="Attach a file" />
             </Button>
           </>}
 
@@ -696,11 +702,11 @@ function ClarifyCard({ turn, onClarify, onAnswerAnyway }: {
           style={{ fontSize: 12, fontWeight: 500, color: "var(--blue4)", padding: "6px 4px" }}>
           Send
         </Button>
-        <Button variant="ghost" size="xs" onClick={onAnswerAnyway} title="Answer with a best guess"
+        {c.source !== "metric_name" && <Button variant="ghost" size="xs" onClick={onAnswerAnyway} title="Answer with a best guess"
           className="h-auto font-normal hover:bg-transparent dark:hover:bg-transparent"
           style={{ fontSize: 12, color: "var(--t3)", padding: "6px 4px" }}>
           Answer anyway →
-        </Button>
+        </Button>}
       </div>
     </div>
   );
@@ -875,7 +881,7 @@ export function ChatPanel(props: Props) {
   return <Conversation key={JSON.stringify([scope, props.canvasId, allows("agentic-ops"), allows("semantic")])} {...props} />;
 }
 
-function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, differentPageSource, address, harness = true, oneConversation = true, onSession, onLocalWork, onNew, takesQueued = false }: Props) {
+function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, differentPageSource, address, harness = true, oneConversation = true, onSession, onLocalWork, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -926,6 +932,8 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   } = usePramanyxChat({
     connectionId,
     sessionId,
+    // A newly minted id has no stream. A late empty reconnect can race the first send.
+    resume: sessionId === resumeId,
     body: {
       ...(canvasId ? { canvas_id: canvasId } : {}),
       ...(beside ? { surface: "ask_panel" } : {}),
@@ -960,24 +968,30 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   // person is in, each question says who asked it, and what the others ask arrives while it is open and quiet.
   const [people, setPeople] = useState<People | null>(null);
   useEffect(() => {
-    let gone = false;
-    readThreadPeople(sessionId).then((p) => { if (!gone) setPeople(p); }).catch(() => { if (!gone) setPeople(null); });
-    return () => { gone = true; };
+    const read = new AbortController();
+    readThreadPeople(sessionId, read.signal).then((p) => { if (!read.signal.aborted) setPeople(p); })
+      .catch(() => { if (!read.signal.aborted) setPeople(null); });
+    return () => read.abort();
   }, [sessionId, messages.length]);
   const shared = isShared(people);
   const messageCount = useRef(0);
   messageCount.current = messages.length;
   useEffect(() => {
     if (!shared || busy) return;
+    const read = new AbortController();
+    let loading = false;
     const look = window.setInterval(() => {
-      fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(sessionId)}/messages`)
+      if (loading) return;
+      loading = true;
+      fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(sessionId)}/messages`, { signal: read.signal })
         .then((r) => (r.ok ? r.json() : null))
         .then((msgs: PramanyxUIMessage[] | null) => {
-          if (Array.isArray(msgs) && msgs.length !== messageCount.current) setMessages(msgs);
+          if (!read.signal.aborted && Array.isArray(msgs) && msgs.length !== messageCount.current) setMessages(msgs);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { loading = false; });
     }, 5_000);
-    return () => window.clearInterval(look);
+    return () => { window.clearInterval(look); read.abort(); };
   }, [shared, busy, sessionId, setMessages]);
 
   // ── messages → turns: the projection that replaced the reducer ─────────────
@@ -1033,9 +1047,9 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   const [agentId, setAgentId]       = useState<string>(initialAgentId ?? "");
   useEffect(() => {
     if (!agentId) return;
-    let active = true;
-    listUserAgents().then(rows => { if (active) setAgents(rows); }).catch(() => {});
-    return () => { active = false; };
+    const read = new AbortController();
+    listUserAgents(read.signal).then(rows => { if (!read.signal.aborted) setAgents(rows); }).catch(() => {});
+    return () => read.abort();
   }, [agentId]);
   /** The agent this chat is aimed at, if any — drives the landing block. */
   const activeAgent = useMemo(
@@ -1044,9 +1058,11 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   // answers over, and it need not be the one this chat happens to be pointed at.
   const [connNames, setConnNames] = useState<Record<string, string>>({});
   useEffect(() => {
-    getConnections()
-      .then(cs => setConnNames(Object.fromEntries(cs.map(c => [c.id, c.name]))))
-      .catch(() => setConnNames({}));
+    const read = new AbortController();
+    getConnections(read.signal)
+      .then(cs => { if (!read.signal.aborted) setConnNames(Object.fromEntries(cs.map(c => [c.id, c.name]))); })
+      .catch(() => { if (!read.signal.aborted) setConnNames({}); });
+    return () => read.abort();
   }, []);
   const agentConnectionName = activeAgent
     ? connNames[activeAgent.connection_id] ?? connNames[connectionId]
@@ -1136,35 +1152,45 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
       return;
     }
     setLoadingStarters(true);
-    // R5 — composer-open prewarm (a preload): warm the profile
-    // cache + entity-value samples before the first question. Fire-and-forget; the
-    // backend job is supervised, idempotent, and Curator-governance-gated.
-    fetch(`${getApiBase()}/connections/${encodeURIComponent(connectionId)}/prewarm`, { method: "POST" })
-      .catch(() => {});
-    fetch(`${getApiBase()}/suggestions?connection_id=${encodeURIComponent(connectionId)}`)
-      .then(r => r.json())
-      .then(data => {
-        setSuggestionsMissing(typeof data.unavailable === "string" ? data.unavailable : "");
-        const suggestions: Starter[] = (data.suggestions ?? []).map((s: { text: string; mode: string }) => ({
-          text: s.text,
-          mode: (s.mode === "investigate" ? "investigate" : "ask") as "ask" | "investigate",
-        }));
-        // R13 — named research-starter playbooks: lead the
-        // grid, styled as deep chips, carrying their declared route + purpose tag.
-        const library: Starter[] = (data.starters ?? []).map((s: { text: string; mode: string; purpose?: string; title?: string; source?: string }) => ({
-          text: s.text,
-          mode: "investigate" as const,
-          requestMode: (s.mode === "explore" ? "explore" : "investigate") as "investigate" | "explore",
-          purpose: s.purpose,
-          // a named starter's question is a brief of several lines; it is listed by its title (a curated one's title
-          // is its table's name, so it is listed by its question)
-          label: s.source === "curated" ? undefined : s.title || undefined,
-        }));
-        const merged = [...library, ...suggestions].slice(0, 9);
-        if (merged.length > 0) setStarters(merged);
-      })
-      .catch(() => {})
-      .finally(() => setLoadingStarters(false));
+    setSuggestionsMissing("");
+    const controller = new AbortController();
+    const { signal } = controller;
+    // A mount immediately cleaned up (including Strict Mode's probe) should
+    // never start an expensive remote connector or publish stale starters.
+    queueMicrotask(() => {
+      if (signal.aborted) return;
+      // R5 — composer-open prewarm (a preload): warm the profile
+      // cache + entity-value samples before the first question. Fire-and-forget; the
+      // backend job is supervised, idempotent, and Curator-governance-gated.
+      fetch(`${getApiBase()}/connections/${encodeURIComponent(connectionId)}/prewarm`, { method: "POST", signal })
+        .catch(() => {});
+      fetch(`${getApiBase()}/suggestions?connection_id=${encodeURIComponent(connectionId)}`, { signal })
+        .then(r => r.json())
+        .then(data => {
+          if (signal.aborted) return;
+          setSuggestionsMissing(typeof data.unavailable === "string" ? data.unavailable : "");
+          const suggestions: Starter[] = (data.suggestions ?? []).map((s: { text: string; mode: string }) => ({
+            text: s.text,
+            mode: (s.mode === "investigate" ? "investigate" : "ask") as "ask" | "investigate",
+          }));
+          // R13 — named research-starter playbooks: lead the
+          // grid, styled as deep chips, carrying their declared route + purpose tag.
+          const library: Starter[] = (data.starters ?? []).map((s: { text: string; mode: string; purpose?: string; title?: string; source?: string }) => ({
+            text: s.text,
+            mode: "investigate" as const,
+            requestMode: (s.mode === "explore" ? "explore" : "investigate") as "investigate" | "explore",
+            purpose: s.purpose,
+            // a named starter's question is a brief of several lines; it is listed by its title (a curated one's title
+            // is its table's name, so it is listed by its question)
+            label: s.source === "curated" ? undefined : s.title || undefined,
+          }));
+          const merged = [...library, ...suggestions].slice(0, 9);
+          if (merged.length > 0) setStarters(merged);
+        })
+        .catch(() => {})
+        .finally(() => { if (!signal.aborted) setLoadingStarters(false); });
+    });
+    return () => controller.abort();
   }, [connectionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A past run opened here (`initialMessages`): drawn at once, as a restored thread is.
@@ -1197,12 +1223,13 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     // every 3 s, for as long as the server says it is running (bounded at 15 minutes).
     let running = false;
     let afterEnd = 3;
+    const restore = new AbortController();
     const readThread = async (part: "messages" | "running") => {
       const scope = canvasId ? "?canvas_id=" + encodeURIComponent(canvasId) : "";
       const id = encodeURIComponent(resumeId);
       const response = await fetch(part === "messages"
         ? `${getApiBase()}/chat-sessions/${id}/messages${scope}`
-        : `${getApiBase()}/chat-sessions/${id}/running${scope}`);
+        : `${getApiBase()}/chat-sessions/${id}/running${scope}`, { signal: restore.signal });
       if (!cancelled && response.status === 409) {
         cancelled = true;
         dropChatFromAddress();
@@ -1249,7 +1276,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
         .catch(() => { if (!cancelled) setThreadRead(true); });
     };
     attempt(8);
-    return () => { cancelled = true; };
+    return () => { cancelled = true; restore.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1771,7 +1798,12 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
         </div>
       )}
 
-      {isEmpty ? (
+      {isEmpty && startPage && !activeAgent && !capabilities && threadRead ? startPage(
+        <>{reader}{owner}<InputBox {...inputBoxProps} landing multiline/>{forecast}</>,
+        // Coworker picks three after filtering for length and adding approved metrics.
+        Array.from(new Set([suggested,...starters.map(s=>s.text)].filter(q=>q && !access.blocked(q)))),
+        q=>{setInput(q);textareaRef.current?.focus();}
+      ) : isEmpty ? (
         /* ── Empty state ── */
         /* Empty state. `justify-center` alone CLIPS: once the content is taller than the
            pane there is nowhere for it to go and the top becomes unreachable. The scroller
@@ -2051,6 +2083,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                 columns={sourcePanel.columns}
                 rows={sourcePanel.rows}
                 sql={sourcePanel.sql}
+                metricSource={sourcePanel.turn?.envelope?.provenance.metricSource}
                 title={sourcePanel.title}
                 connectionId={connectionId}
                 onClose={() => setSourcePanel(null)}

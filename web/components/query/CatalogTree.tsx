@@ -388,7 +388,7 @@ export function CatalogTree({
                 const { bare } = placeOf(t);
                 const flip = () => toggle(openTables, t.name, active, setOpenTables);
                 return (
-                  <div key={t.name}>
+                  <div key={JSON.stringify([placeOf(t).schema,t.name])}>
                     <TreeRow depth={tableDepth} icon={<IcoTable active={active} />} label={bare}
                       className="group/tbl" testId="rail-table"
                       title={onSelectTable ? actionLabel(t.name, "table") : t.name}
@@ -424,7 +424,7 @@ export function CatalogTree({
                     )}
 
                     {tOpen && t.columns.map(c => (
-                      <TreeRow key={c.name} depth={tableDepth + 1}
+                      <TreeRow key={JSON.stringify([t.name,c.name])} depth={tableDepth + 1}
                         icon={<>{onColumnDragStart && <GrabDots />}<ColumnTypeIcon type={c.type} size={14} /></>}
                         label={c.name}
                         title={onSelectColumn

@@ -31,7 +31,7 @@ from pramanyx.metastore.models import catalog_securable, schema_securable, table
 from pramanyx.kernel.registries.exclusions import is_table_off
 from pramanyx.metastore import scoped_to_workspace
 from pramanyx.org.context import current_actor, current_org_id, current_user_id
-from pramanyx.pipeline import cdc, lakehouse, native_cdc, runner
+from pramanyx.pipeline import cdc, lakehouse, native_cdc, runner, schema_impact
 from pramanyx.pipeline.cdc import Held
 from pramanyx.pipeline.runner import store as _store
 from pramanyx.rbac.deps import gate_permission
@@ -51,6 +51,7 @@ router = APIRouter(
         404: {"description": "The connection, pipeline or output is unavailable in this scope."},
     },
 )
+router.include_router(schema_impact.router)
 _WRITE = [gate_permission(Permission.RESOURCE_WRITE)]
 _CONFLICT = {409: {"description": "Refresh to resolve a conflicting name, revision or automation change."}}
 FABRIC_ENGINES = ("duckdb", "postgres", "local_upload", "sqlite", *API_MIRROR_ENGINES)
@@ -65,7 +66,7 @@ class PipelineDefinition(BaseModel):
     table: str = Field(min_length=1, max_length=260)
     key: str = Field(min_length=1, max_length=128)
     measure: str = Field(min_length=1, max_length=128)
-    mode: Literal["append", "snapshot", "log", "sqlserver"] = "append"
+    mode: Literal["append", "snapshot", "log", "sqlserver"]
     capture: str | None = Field(default=None, max_length=100)
     format: lakehouse.Format | None = None
     entity: str | None = Field(default=None, min_length=1, max_length=128)
@@ -76,6 +77,10 @@ class PipelineBatch(BaseModel):
     revision: int = Field(ge=0, strict=True)
     size: int = Field(ge=1, le=500, strict=True)
     ceiling: Decimal | None = Field(default=None, ge=0, max_digits=30, decimal_places=10)
+
+
+class PipelineReconciliation(PipelineBatch):
+    acknowledge_gap: Literal[True]
 
 
 class PipelineStart(PipelineBatch):
@@ -111,6 +116,13 @@ class PipelineState(PipelineDefinition):
     updated_rows: int = 0
     deleted: int = 0
     total: str
+    reconciled_total: str | None = None
+    reconciliation_required: bool = False
+    handover: str | None = None
+    snapshot_owner: str | None = None
+    snapshot_lsn: str | None = None
+    snapshot_anchor: str | None = None
+    replayed: int = 0
     batches: int
     error: str
     size: int
@@ -122,6 +134,7 @@ class PipelineClock(BaseModel):
     available: bool
     enabled: bool
     generation: int
+    last_output: runner.LastOutput | None = None
     minutes: int
     poll_seconds: int | None = None
     retries: int = runner.DEFAULT_RETRIES
@@ -134,9 +147,15 @@ class PipelineClock(BaseModel):
 
 
 class PipelineAttempt(BaseModel):
+    handover: str | None = None
+    snapshot_owner: str | None = None
+    snapshot_anchor: str | None = None
+    replayed: int | None = None
+    reconciliation_required: bool = False
     revision: int
     updated: str
     automatic: bool = False
+    generation: int | None = None
     attempt: int = 1
     retry_in: int | None = None
     size: int
@@ -327,11 +346,12 @@ def lake_query(conn_id: str, request: Request, body: lakehouse.LakeQuery, owner:
             item = next((t for t in tables if t["table"] == body.table), None)
             if not item:
                 raise HTTPException(404, "This table is unavailable.")
-            sql = lakehouse.statement(body, item["types"])
-            lakehouse.verify(db, conn_id, body.table, body.format)
+            sql, version = lakehouse.bound_statement(db, body, item["types"])
             result = db.execute_bounded("lakehouse_sql", sql, body.limit + 1)
             if result.error:
-                raise HTTPException(422, "Trino refused this read. Check SQL, table access and active policies.")
+                if result.error_kind in (CONNECTION, TIMEOUT):
+                    raise TemporaryRead()
+                raise HTTPException(409, "Version unavailable for this query. Check retained files, columns and access. No other version was read.")
             if result.caveats or result.row_count != len(result.rows):
                 raise HTTPException(409, "The read was masked or shortened by policy. No rows shown.")
     except HTTPException:
@@ -340,7 +360,7 @@ def lake_query(conn_id: str, request: Request, body: lakehouse.LakeQuery, owner:
         raise HTTPException(503, "Trino read unavailable. Check the driver, connection and timeout.") from None
     if pipeline_scope(conn_id, get_principal(request)) != owner or not source_visible(conn_id, item):
         raise HTTPException(403, "Source access changed. No rows shown.")
-    return dict(catalog=catalog, table=body.table, format=body.format, sql=sql,
+    return dict(catalog=catalog, table=body.table, format=body.format, sql=sql, version=version,
                 columns=result.columns, rows=result.rows[:body.limit], limited=len(result.rows) > body.limit,
                 elapsed_ms=round((time.monotonic() - started) * 1000))
 
@@ -394,7 +414,11 @@ def _contract(sources, state):
             if source.get("capture"):
                 if state["mode"] != "sqlserver" or state.get("capture") != source["capture"]:
                     return None
-                return [source["capture_id"], *[source["types"][state[k]] for k in fields]]
+                identity = source.get("capture_id")
+                if (not isinstance(identity, list) or len(identity) != 2
+                        or any(not str(v or "").strip() or str(v).strip().upper() == "NULL" for v in identity)):
+                    return None
+                return [identity, *[source["types"][state[k]] for k in fields]]
             if state.get("capture") or state.get("mode") == "sqlserver":
                 return None
             if state.get("mode") == "log" and (
@@ -404,10 +428,24 @@ def _contract(sources, state):
     return None
 
 
+def _restore_state(encoded):
+    state = json.loads(encoded)
+    state.setdefault("mode", "append")
+    if state["mode"] == "sqlserver":
+        if state.get("cursor") and not state.get("handover"):
+            # Prior native pipelines only included changes in the retained window.
+            state.update(status="Blocked", reconciliation_required=True,
+                         error="This earlier checkpoint covers retained changes only. Reconcile the full table.")
+        if pending := state.get("_snapshot"):
+            # Older staged records can still carry the previous snapshot's metadata.
+            state.update(snapshot_lsn=None, snapshot_anchor=pending["anchor"], replayed=pending["replayed"])
+    return state
+
+
 @router.get("", operation_id="list_pipelines", response_model=list[PipelineState])
 def pipelines(conn_id: str, owner: str = Depends(_owner)):
     with _store() as db:
-        states = [json.loads(r[0]) for r in db.execute(
+        states = [_restore_state(r[0]) for r in db.execute(
             "SELECT state FROM incremental_state WHERE owner=?", (owner,)).fetchall()]
     return sorted([s for s in states if source_visible(conn_id, s)], key=lambda s: s["updated"], reverse=True)
 
@@ -441,7 +479,7 @@ def create(conn_id: str, body: PipelineDefinition, owner: str = Depends(_owner))
 
 def load_pipeline(db, owner, conn_id, identifier):
     row = db.execute("SELECT state FROM incremental_state WHERE owner=? AND id=?", (owner, identifier)).fetchone()
-    state = json.loads(row[0]) if row else None
+    state = _restore_state(row[0]) if row else None
     if not state or not source_visible(conn_id, state):
         raise HTTPException(404, "This pipeline or its source is unavailable.")
     return state
@@ -508,6 +546,54 @@ def read_source(db, conn_id, sql, limit, *, params=None):
     return result.rows
 
 
+def _verify_append(db, conn_id, owner, state, table, key, value, pending):
+    """Reconcile the closed key range against committed values, even on an idle poll.
+
+    Comparing counts or sums alone misses offsetting edits. Bound the working set
+    and use the existing attempt journal, including on pre-upgrade pipelines.
+    """
+    if not state["processed"]:
+        return
+    message = ("Previously read rows changed. The saved total is not current. "
+               "Use Snapshot CDC or a change log for editable data.")
+    revision = checked = 0
+    last = None
+
+    def committed():
+        nonlocal revision
+        while revision < state["revision"]:
+            with _store() as store:
+                attempts = store.execute(
+                    "SELECT revision, output FROM incremental_attempts "
+                    "WHERE owner=? AND id=? AND revision>? AND revision<=? ORDER BY revision LIMIT 32",
+                    (owner, state["id"], revision, state["revision"]),
+                ).fetchall()
+            if not attempts:
+                raise Held("Cannot verify the saved checkpoint. Review the batch history.")
+            for revision, output in attempts:
+                yield from json.loads(output)
+        yield from pending
+
+    from itertools import islice
+
+    history = committed()
+    while expected := list(islice(history, 5000)):
+        lower = "" if last is None else f"{key} > {last} AND "
+        last = int(expected[-1][0])
+        limit = len(expected) + 1
+        sql = (f"SELECT {key}, {value} FROM {table} WHERE {lower}{key} <= {last} "
+               f"ORDER BY {key} LIMIT {limit}")
+        actual = read_source(db, conn_id, sql, limit)
+        if len(actual) != len(expected):
+            raise Held(message)
+        for (token, original, _), (current, amount) in zip(expected, actual):
+            if cdc.integer(current) != token or cdc.amount(amount, token, state["measure"], None) != Decimal(original):
+                raise Held(message)
+        checked += len(expected)
+    if checked != state["processed"] or str(last) != state["cursor"]:
+        raise Held("Cannot verify the saved checkpoint. Review the batch history.")
+
+
 def _page(db, conn_id, state, batch, owner):
     if state.get("mode") == "sqlserver":
         return native_cdc.page(db, conn_id, state, batch, read_source)
@@ -540,6 +626,8 @@ def _page(db, conn_id, state, batch, owner):
             raise Held("The committed key range changed. Review the source and start a new pipeline.")
         state.update(target=int(count), upper=str(int(high)) if int(count) else None)
         if not int(pending):
+            if state["mode"] == "append":
+                _verify_append(db, conn_id, owner, state, table, key, value, [])
             return []
 
     # One lookahead catches duplicate keys straddling the boundary, before either is committed.
@@ -578,6 +666,8 @@ def _page(db, conn_id, state, batch, owner):
         return output  # Apply after-images to the durable index inside the commit transaction.
     state.update(cursor=output[-1][0], processed=state["processed"] + len(output),
                  total=str(total), batches=state["batches"] + 1)
+    if state["processed"] == state["target"]:
+        _verify_append(db, conn_id, owner, state, table, key, value, output)
     return output
 
 
@@ -594,6 +684,8 @@ def start(conn_id: str, identifier: str, body: PipelineStart, owner: str = Depen
             control = runner.status(db, owner, identifier)
         if state["revision"] != body.revision or control["generation"] != body.generation or control["enabled"]:
             raise HTTPException(409, _STALE)
+        if state.get("reconciliation_required"):
+            raise HTTPException(409, "Reconcile the missing history before resuming automation.")
         if not _matches(_sources(conn_id), state):
             raise HTTPException(409, "The source columns have changed. Create a pipeline with the current schema.")
         config = json.dumps(dict(auth=runner.authority(conn_id), size=body.size, minutes=body.minutes,
@@ -659,9 +751,45 @@ def _matches(sources, state):
     return types and types == state.get("types", types)
 
 
+class _CaptureChanged(native_cdc.MissingHistory):
+    def __init__(self, identity):
+        super().__init__("The capture instance was replaced. Review the new capture and reconcile from a snapshot.")
+        self.identity = identity
+
+
+def _batch_contract(catalog, state, *, reconcile):
+    types = _contract(catalog, state)
+    saved = state.get("types")
+    if state["mode"] == "sqlserver":
+        # Only the physical capture identity may change. _contract requires
+        # the same table, named capture, primary key and measure. Bind consent
+        # to the identity observed at the held revision, never a later one.
+        if not types or not saved or types[1:] != saved[1:]:
+            raise Held("The capture or source columns are unavailable or incompatible. Review the source schema.")
+        reviewed = state.get("_replacement")
+        if types[0] != saved[0] or reviewed is not None:
+            if not reconcile or types[0] != reviewed:
+                raise _CaptureChanged(types[0])
+    elif not types or types != state.get("types", types):
+        raise Held("The source table, key or value type changed. Review the schema before restarting.")
+    return types
+
+
 @router.post("/{identifier}/step", operation_id="run_pipeline_batch", response_model=PipelineStepResult,
              dependencies=_WRITE, responses=_CONFLICT)
 def step(request: Request, conn_id: str, identifier: str, body: PipelineBatch, owner: str = Depends(_owner)):
+    return _manual(request, conn_id, identifier, body, owner)
+
+
+@router.post("/{identifier}/reconcile", operation_id="reconcile_native_pipeline", response_model=PipelineStepResult,
+             dependencies=_WRITE, responses=_CONFLICT)
+def reconcile(request: Request, conn_id: str, identifier: str, body: PipelineReconciliation,
+              owner: str = Depends(_owner)):
+    """The pipeline owner accepts a missing interval and starts a new observation."""
+    return _manual(request, conn_id, identifier, body, owner, reconcile=True)
+
+
+def _manual(request, conn_id, identifier, body, owner, *, reconcile=False):
     with runner.exclusive(owner, identifier) as acquired:
         if not acquired:
             raise HTTPException(409, "A batch is already in progress. Refresh before retrying.")
@@ -671,24 +799,50 @@ def step(request: Request, conn_id: str, identifier: str, body: PipelineBatch, o
                 raise HTTPException(409, "Pause automation before running a manual batch.")
         if state["revision"] != body.revision:
             raise HTTPException(409, _STALE)
-        return execute_batch(conn_id, owner, state, body, get_principal(request))
+        if reconcile:
+            if state["mode"] != "sqlserver" or not state.get("reconciliation_required"):
+                raise HTTPException(409, "There is no missing log interval to reconcile.")
+        elif state.get("reconciliation_required"):
+            raise HTTPException(409, "Reconcile from a new snapshot before continuing.")
+        return execute_batch(conn_id, owner, state, body, get_principal(request), reconcile=reconcile)
 
 
 def execute_batch(conn_id, owner, state, body, principal, *, generation=None, interval=None,
-             authority=None, claim=None, attempt=1, retries=0):
+             authority=None, claim=None, attempt=1, retries=0, reconcile=False):
     identifier = state["id"]
     rows, error, retry_in = [], "", None
+    if state["status"] == "Caught up":
+        state["reconciled_total"] = state["total"]
     before = state.copy()
+    native = state["mode"] == "sqlserver"
+    actor = principal.user_id if principal else local_operator()
     try:
+        if native and state.get("reconciliation_required") and not reconcile:
+            raise native_cdc.MissingHistory("Reconcile from a new snapshot before continuing.")
         with open_source(conn_id) as source:
             catalog = source_catalog(source, conn_id)
-            if not _matches(catalog, state):
-                raise Held("The source table, key or value type changed. Review the schema before restarting.")
-            state["types"] = _contract(catalog, state)
-            rows = _page(source, conn_id, state, body, owner)
+            state["types"] = _batch_contract(catalog, state, reconcile=reconcile)
+            if native and (reconcile or (not state.get("handover") and not state["cursor"])):
+                rows = native_cdc.begin_snapshot(source, conn_id, state, body, read_source, actor)
+                state.pop("_replacement", None)
+            elif native and state.get("_snapshot"):
+                rows = native_cdc.continue_snapshot(source, conn_id, state, body, read_source, _store, owner)
+            else:
+                rows = _page(source, conn_id, state, body, owner)
+            if native:
+                current = _contract(source_catalog(source, conn_id), state)
+                if not current or current[1:] != state["types"][1:]:
+                    raise native_cdc.MissingHistory("The capture binding changed during the read. Review the source.")
+                if current[0] != state["types"][0]:
+                    raise _CaptureChanged(current[0])
     except Held as exc:
         state, rows = before.copy(), []
         error = str(exc)
+        if isinstance(exc, native_cdc.MissingHistory):
+            state.pop("_snapshot", None)
+            if isinstance(exc, _CaptureChanged):
+                state["_replacement"] = exc.identity
+            state.update(reconciliation_required=True, handover="gap", snapshot_owner=actor)
     except Exception as exc:
         state, rows = before.copy(), []
         if isinstance(exc, TemporaryRead) or classify_error(exc) in (CONNECTION, TIMEOUT):
@@ -714,13 +868,22 @@ def execute_batch(conn_id, owner, state, body, principal, *, generation=None, in
                 state["cursor"] = checkpoint
         caught_up = state["processed"] == state["target"]
         status = "Blocked" if error else "Caught up" if caught_up else "In progress"
+        if status == "Caught up":
+            state["reconciled_total"] = state["total"]
         state.update(error=error, status=status, size=body.size, revision=body.revision + 1,
                      ceiling=str(body.ceiling) if body.ceiling is not None else None, updated=now_iso_z())
         receipt = {k: state[k] for k in ("revision", "updated", "error", "size", "ceiling", "cursor", "upper")}
         receipt.update(automatic=generation is not None, count=len(rows), first=rows[0][0] if rows else None,
-                       attempt=attempt, retry_in=retry_in)
+                       generation=generation, attempt=attempt, retry_in=retry_in)
+        waiting = native and state.get("handover") == "waiting"
+        if native:
+            receipt.update(snapshot_owner=state.get("snapshot_owner"),
+                           reconciliation_required=state.get("reconciliation_required", False))
+            if state.get("handover") != "complete" or before.get("handover") != "complete":
+                receipt.update(handover=state.get("handover"), snapshot_anchor=state.get("snapshot_anchor"),
+                               replayed=state.get("replayed"))
         if generation is not None:
-            delay = retry_in if error else interval if caught_up else runner.PAGE_DELAY
+            delay = retry_in if error else interval if caught_up else 10 if waiting else runner.PAGE_DELAY
             due = time.time() + delay if delay is not None else None
             fenced = db.execute("""UPDATE incremental_clock SET tries=?, due=?, checked=?, error=?
                                    WHERE owner=? AND id=? AND generation=? AND due=?""",
@@ -728,6 +891,8 @@ def execute_batch(conn_id, owner, state, body, principal, *, generation=None, in
                                  owner, identifier, generation, claim))
             if fenced.rowcount != 1:
                 raise HTTPException(409, _STALE)
+            if waiting and not error and before.get("handover") == "waiting" and not before.get("error"):
+                return  # No new watermark. Avoid writing an identical snapshot on every poll.
             if not rows and not error and before["status"] == "Caught up" and before["cursor"] == state["cursor"]:
                 return  # An idle check only updates the clock. Keep history bounded while idle.
         elif not error:

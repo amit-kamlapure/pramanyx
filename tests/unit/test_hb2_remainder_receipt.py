@@ -55,7 +55,7 @@ def sent(monkeypatch):
     """The ONE stub: what would have left through the Action Hub."""
     out: list = []
 
-    def fake_fire(trigger, payload):
+    def fake_fire(trigger, payload, *, before_send=None):
         out.append((trigger, payload))
         return SimpleNamespace(status="ok", error=None, http_status=200, id="log1",
                                resource_ref="", to_dict=lambda: {"status": "ok"})

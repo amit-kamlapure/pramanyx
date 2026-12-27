@@ -1,4 +1,6 @@
 "use client";
+import { NEED_WORKSPACE, WorkspaceAccess } from "@/components/profiles/WorkspaceAccess";
+import CombineSources from "@/components/CombineSources";
 import { Topbar, Sidebar, NavIcon, VALID_TABS, type NavTab } from "@/components/shell/PlatformNavigation";
 import { CONNECTORS } from "@/lib/connectors.gen";
 import { ErrorState, Loading, ReadFailed } from "@/components/ui/states";
@@ -18,6 +20,7 @@ import { AuthControl } from "@/components/AuthControl";
 import { applyTheme, THEME_KEY } from "@/lib/themeSwitch";
 import { cleanLook, getLook, setLook } from "@/lib/look";
 import { useMe } from "@/lib/useMe";
+import settingsStyles from "@/components/settings/Settings.module.css";
 import { AppearancePanel } from "@/components/settings/AppearancePanel";
 import { installAuthFetch } from "@/lib/auth";
 import { getActiveWorkspace, installWorkspaceHeader, setActiveWorkspace, workspaceHolding } from "@/lib/workspace";
@@ -46,8 +49,6 @@ import { Workspace as WorkspaceShell, type WorkspaceLayer } from "@/components/W
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { NAVIGATE_EVENT, type NavigateRequest } from "@/lib/navigate";
 import { NAV_SECTION_IDS, destinationOf } from "@/lib/navDestinations";
-import { keepTabTitle, pageName, tabTitle } from "@/lib/tabTitle";
-import { usePageSubject } from "@/lib/askSubject";
 import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip } from "@/components/shell/PageChrome";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
 import { AskPanelHost, AskPushedPage } from "@/components/ask/AskPanel";
@@ -99,6 +100,8 @@ const CanvasWorkspace   = dynamic(() => import("@/components/CanvasWorkspace").t
 // SE-1: the workbench replaces the bare builder at the Data ▸ Query layer. Lazy with
 // ssr:false because CodeMirror touches `document` at construction, and because the
 // SQL parser worker it pulls is ~20 MB — neither belongs in the first-render path.
+const SavedQueries = dynamic(() => import("@/components/query/SavedQueries").then(m => m.SavedQueries), { ssr: false, loading });
+const QueryHistory = dynamic(() => import("@/components/query/QueryHistory").then(m => m.QueryHistory), { ssr: false, loading });
 const QueryWorkbench    = dynamic(() => import("@/components/query/QueryWorkbench").then(m => ({ default: m.QueryWorkbench })), { ssr: false, loading });
 const MetricsPanel      = dynamic(() => import("@/components/MetricsPanel").then(m => ({ default: m.MetricsPanel })),        { ssr: false, loading });
 const SemanticLayerPanel= dynamic(() => import("@/components/SemanticLayerPanel").then(m => ({ default: m.SemanticLayerPanel })), { ssr: false, loading });
@@ -150,7 +153,7 @@ import {
 import { costSummary, fmtCompact, fmtMs } from "@/lib/cost";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { Input } from "@/components/ui/input";
-import { ExperienceContext, primarySection, useExperience, useResolvedExperience, useProfileVisit, catalog } from "@/lib/profiles";
+import { ExperienceContext, primarySection, useExperience, useResolvedExperience, useProfileVisit, catalog, WORKSPACE_UNAVAILABLE } from "@/lib/profiles";
 const ProfilesPanel = dynamic(() => import("@/components/profiles/ProfilesPanel"), {ssr:false});
 import { Segmented } from "@/components/ui/segmented";
 import { HomeDesk } from "@/components/home/HomeDesk";
@@ -190,10 +193,12 @@ function freshnessLabel(ts: string | null): string | null {
 // visual and a SQL mode, rather than a visual composer with no text surface. The
 // legacy `builder` id keeps working as a deep link (LEGACY_DATA_LAYER below), so
 // every bookmark and stored link lands on the workbench's Visual mode.
-type DataLayer = "catalog" | "query" | "semantic";
+type DataLayer = "catalog" | "query" | "query-history" | "saved-queries" | "semantic";
 const DATA_LAYERS: WorkspaceLayer<DataLayer>[] = [
   { id: "catalog",  icon: "db",      label: "Catalog",       blurb: "Tables, schemas & profiles" },
   { id: "query",    icon: "builder", label: "SQL Editor",    blurb: "Write SQL, or compose visually" },
+  { id: "saved-queries", icon: "save", label: "Saved queries", blurb: "Preview and open a draft" },
+  { id: "query-history", icon: "history", label: "Query History", blurb: "Inspect past runs and operator profiles" },
   { id: "semantic", icon: "layers",  label: "Semantic Layer", blurb: "Metrics, entities & glossary" },
 ];
 
@@ -286,7 +291,9 @@ function HomeScreen({
   const pins = useHomePins(active);
   const chat = active && access.chat;
   const canvases = active && allows("canvases");
-  const briefing = active && profile.widgets.includes("briefing") && allows("intelligence");
+  const reader = !allows("builder") && allows("intelligence");
+  const briefing = active && (reader || profile.widgets.includes("briefing")) && allows("intelligence");
+  const widgetOrder=reader?["briefing","needs","pins"]:["needs","pins","briefing"];
   const recent = active && profile.widgets.includes("recent");
   const readRuns = chat && (recent || briefing);
   // Never render the previous person's answers while a new scope is loading.
@@ -325,32 +332,31 @@ function HomeScreen({
           {profile.perspective.trim() && profile.perspective.trim() !== profile.name.trim() &&
             <span className="aug-fs-chrome" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>{profile.perspective}</span>}
         </div>
+        {recent && <RecentWork key={scope} isPinned={pins.isPinned} runs={runs} workspaceId={workspaceId || undefined} onOpenRun={openAnswer} />}
         {allows("intelligence") && (!!briefConnections.length || briefing) &&
           <ProfileBriefing connections={briefConnections} onDraft={onSearch} />}
-        {(profile.onboarding || !readRuns || result?.runs) && (
+        {homeFirstRun(result?.runs ?? null) && (
           <Welcome firstRun={homeFirstRun(result?.runs ?? null)} onAddConnection={onAddConnection} onTryDemo={onTryDemo}
             demoLoading={demoLoading} onAsk={() => onSearch()} />
         )}
         <div style={{display:"flex",flexWrap:"wrap",gap:10}}>
           {chat && workspaceId && <AnswerLookup key={scope + workspaceId} workspaceId={workspaceId} onOpen={onOpenInvestigation}/>}
+          {allows("builder") && <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=query-history")}>Query History</Button>}
           {allows("conversations") && <>
             <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=conversations")}>Find a conversation</Button>
-            <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=recents")}>Browse all runs</Button>
+            <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=recents")}>Analysis runs</Button>
           </>}
           {allows("memory") && <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=memory")}>Review what Coworker learned</Button>}
         </div>
         {weekly && <ExpandTask title="What changed this week?">{weekly}</ExpandTask>}
         {/* Needs you is independent of run history, including on an empty install or a failed read. */}
         <div style={{ display: "flex", gap: "20px 28px", flexWrap: "wrap", alignItems: "flex-start", paddingTop: 4 }}>
-          {[...new Set([...profile.widgets, "needs"])].map(widget => {
+          {widgetOrder.filter(w=>w==="needs" || (reader && w==="briefing") || profile.widgets.includes(w)).map(widget => {
             if (widget === "needs") return (
               <div key={widget} style={{ flex: "1.2 1 420px", minWidth: 0 }}>
                 <NeedsYouList workspaceId={workspaceId || undefined} testId="home-needs" limit={4}
                   onOpenRun={chat ? openAnswer : undefined} />
               </div>
-            );
-            if (widget === "recent") return (
-              <RecentWork key={widget} isPinned={pins.isPinned} runs={runs} workspaceId={workspaceId || undefined} onOpenRun={openAnswer} />
             );
             if (widget === "pins") return (
               <Pinned key={widget} {...pins} />
@@ -410,33 +416,32 @@ function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setS
       {/* The sections — grouped settings instead of one long scroll — in the shell's toolbar row under the title
           (2026-11-10, ROADMAP §6 item 64). */}
       <ChromeToolbar>
-        <TabStrip label="Settings sections" value={sub} onChange={setSub} tabs={SUBS} className="aug-layer-tabs" />
+        <TabStrip label="Settings sections" value={sub} onChange={setSub} tabs={SUBS} className={`aug-layer-tabs ${settingsStyles.tabs}`} />
       </ChromeToolbar>
 
-      <div style={{ flex: 1, overflowY: "auto", padding: "18px 20px", display: "flex", flexDirection: "column", gap: 20 }}>
+      <div className={settingsStyles.screen} key={sub}>
+        <div data-settings-body={sub} className={`${settingsStyles.body} ${sub === "access" ? settingsStyles.access : settingsStyles.settings}`}>
+          {sub === "organization" && (
+            <>
+              <OrgSettingsPanel workspaceId={workspaceId} workspaceName={workspaceName} />
+              {/* CB-3 — owners the platform can reach: link a display name to a principal, once. */}
+              <OwnersPanel />
+            </>
+          )}
 
-        {sub === "organization" && (
-          <>
-            <OrgSettingsPanel workspaceId={workspaceId} workspaceName={workspaceName} />
-            {/* CB-3 — owners the platform can reach: link a display name to a principal, once. */}
-            <OwnersPanel />
-          </>
-        )}
+          {sub === "profiles" && <ProfilesPanel />}
 
-        {sub === "profiles" && <ProfilesPanel />}
+          {sub === "appearance" && <><AppearancePanel theme={theme} setTheme={setTheme} />{personal}</>}
 
-        {sub === "appearance" && <><AppearancePanel theme={theme} setTheme={setTheme} />{personal}</>}
+          {sub === "models" && <InferencePanel />}
 
-        {sub === "models" && <InferencePanel />}
+          {sub === "access" && <RolesPanel invite={<InviteColleague />} />}
 
-        {/* Invite a colleague (audit R9) above who holds which role: a link for a role, when sign-in is on */}
-        {sub === "access" && <><InviteColleague /><RolesPanel /></>}
+          {sub === "system" && <SystemPanel />}
+          {sub === "processing" && (deploymentAdmin ? processing : <p role="alert">Deployment administrator access required.</p>)}
 
-        {sub === "system" && <SystemPanel />}
-        {sub === "processing" && (deploymentAdmin ? processing : <p role="alert">Deployment administrator access required.</p>)}
-
-        {sub === "integrations" && <IntegrationsPanel />}
-
+          {sub === "integrations" && <IntegrationsPanel />}
+        </div>
       </div>
     </div>
   );
@@ -464,7 +469,9 @@ const CONN_FIELDS: Record<ConnType, Array<{ key: string; label: string; placehol
 function AddConnectionForm({
   onSave,
   onCancel,
+  connections,
 }: {
+  connections: Connection[];
   onSave: (name: string, type: string, dsn: string, schema?: string, meta?: Record<string, string>) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -485,6 +492,7 @@ function AddConnectionForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (type === "federated") return;
     setError("");
     setLoading(true);
     try {
@@ -525,7 +533,7 @@ function AddConnectionForm({
         </div>
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {/* Name */}
-          <div>
+          {type !== "federated" && <div>
             <div className="aug-label" style={{ marginBottom: 5 }}>Name</div>
             <Input aria-label="Name"
               value={name}
@@ -533,7 +541,7 @@ function AddConnectionForm({
               placeholder="My Data Source"
               required
             />
-          </div>
+          </div>}
 
           {/* Type selector */}
           <div>
@@ -563,16 +571,9 @@ function AddConnectionForm({
           </div>
 
           {/* Dynamic fields */}
-          {(type === "local_upload" || type === "federated") ? (
+          {type === "federated" ? <CombineSources connections={connections} /> : type === "local_upload" ? (
             <div style={{ padding: "12px", background: "var(--bg-2)", borderRadius: "var(--r2)", fontSize: 12, color: "var(--t3)", lineHeight: 1.5 }}>
-              {type === "local_upload"
-                ? <>Local Files: create the connection, then upload CSV/Parquet/Excel files to it via the Files tab.</>
-                // PX-6 (the PX-1 language law, applied late): this used to print a curl
-                // command at the person. A federated connection has no form yet — say
-                // that, and stop pretending an API string is a UI.
-                : <>A federated connection joins two sources in one question. There is no
-                    form for it yet; when there is, it lands here.</>
-              }
+              Create the connection, then upload CSV, Parquet or Excel files from the Files tab.
             </div>
           ) : (
             <>
@@ -602,9 +603,9 @@ function AddConnectionForm({
           {error && <ErrorState kind="Connection failed" what={error} means="Nothing was saved. Check the details above and save again." />}
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
             <Button type="button" onClick={onCancel} variant="ghost" size="sm">Cancel</Button>
-            <Button type="submit" disabled={loading || !name.trim()} variant="default" size="sm">
+            {type !== "federated" && <Button type="submit" disabled={loading || !name.trim()} variant="default" size="sm">
               {loading ? "Connecting…" : "Save Connection"}
-            </Button>
+            </Button>}
           </div>
         </form>
       </div>
@@ -700,6 +701,8 @@ const DATA_LAYER_FOR_TAB: Partial<Record<NavTab, DataLayer>> = {
   catalog:  "catalog",
   builder:  "query",   // SE-1 — the visual builder is now a MODE of the Query workbench
   query:    "query",
+  "query-history": "query-history",
+  "saved-queries": "saved-queries",
   semantic: "semantic",
   // PX-0 (§3.14) — "connections" was a tab with no render branch: the palette's two
   // entries and any old link navigated to a blank pane. Connections live in the
@@ -714,6 +717,8 @@ const DATA_LAYER_FOR_TAB: Partial<Record<NavTab, DataLayer>> = {
 const RAIL_TAB_FOR_DATA_LAYER: Record<DataLayer, NavTab> = {
   catalog:  "catalog",
   query:    "builder",
+  "query-history": "query-history",
+  "saved-queries": "saved-queries",
   semantic: "semantic",
 };
 
@@ -815,7 +820,9 @@ const LAYER_ALIASES: Record<string, string> = { kinetic: "actions" };
 
 function tabFromUrl(): NavTab | null {
   if (typeof window === "undefined") return null;
-  const raw = new URLSearchParams(window.location.search).get("tab");
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get("tab");
+  if (raw === "query" && params.get("run")) return "query-history";
   const t = (raw && (LINK_ALIASES[raw] ?? raw)) as NavTab | null;
   return t && VALID_TABS.has(t) ? t : null;
 }
@@ -861,12 +868,10 @@ export default function Home() {
   // The record a Ledger row opened in the Record workspace — an inquiry, a decision, a mission, a
   // claim — addressed as `?id=`, so a Reader is a link like any other screen.
   const [openId, setOpenId] = useState<string | null>(null);
-  // The Area Discover has open, by its name, for the tab (`lib/tabTitle.ts`); null on Discover itself.
-  const [discoverName, setDiscoverName] = useState<string | null>(null);
   const [theme, setThemeState] = useState<Theme>("dark");
   const [rawSelectedConn, setSelectedConn] = useState("");
 
-  const [builderImport, setBuilderImport] = useState<{ connId: string; sql: string; nonce: number; mode?: "visual" | "sql"; name?: string } | undefined>(undefined);
+  const [builderImport, setBuilderImport] = useState<{ connId: string; schemaName?: string; paramDefs?: Record<string, unknown>; sql: string; nonce: number; mode?: "visual" | "sql"; name?: string } | undefined>(undefined);
   const [requestedCanvas, setRequestedCanvas] = useState<string | null>(null);
   const [activeCanvas, setActiveCanvas] = useState<Canvas | null>(null);
   const [initialCanvasInvId, setInitialCanvasInvId] = useState<string | null>(null);
@@ -1118,11 +1123,13 @@ export default function Home() {
       return;
     }
     params.set("tab", writeTab);
+    if (writeTab !== "query-history" || (urlConn && rawSelectedConn && urlConn !== rawSelectedConn)) params.delete("run");
     if (tab !== "chat" && tab !== "canvas-workspace") params.delete("chat");
     params.delete("settings");   // the old way to name a Settings section; `layer` says it now
     if (tab !== "schedules" && ["pipelines","catalog"].includes(params.get("from") || "")) params.delete("from");
     if (wantId) params.set("id", wantId); else params.delete("id");
-    if (rawSelectedConn) params.set("conn", rawSelectedConn); else params.delete("conn");
+    if (rawSelectedConn) params.set("conn", rawSelectedConn);
+    else if (writeTab !== "query-history" || !params.has("run")) params.delete("conn");
     if (wantLayer) params.set("layer", wantLayer); else params.delete("layer");
     if (wantCanvas) params.set("canvas", wantCanvas); else params.delete("canvas");
     const next = `${window.location.pathname}?${params.toString()}`;
@@ -1135,18 +1142,6 @@ export default function Home() {
       window.history.pushState(null, "", next);
     }
   }, [tab, rawSelectedConn, intelLayer, opsLayer, evalsLayer, agentsLayer, recordLayer, settingsSection, dataLayer, activeCanvas, requestedCanvas, openId, showChecks]);
-  // The tab names what is open, and nothing else (`lib/tabTitle.ts`): the one thing the page shows, the open canvas, or
-  // the page — its layer where the rail names the layer (Health, Monitors…), else the page itself.
-  const onPage = usePageSubject();
-  useEffect(() => {
-    const layer = tab === "data" ? dataLayer
-      // an Intelligence layer by the rail row it is (audit R9: Profile and Actions said "Briefing" in the tab)
-      : tab === "intelligence" ? (RAIL_TAB_FOR_INTEL_LAYER[intelLayer] ?? intelLayer) : tab === "operations" ? opsLayer : tab === "evals" ? evalsLayer
-      : tab === "agentic-ops" ? agentsLayer : tab === "record" ? recordLayer : null;
-    const section = layer && pageName(String(layer)) !== "Pramanyx" ? String(layer) : tab;
-    const openName = tab === "canvas-workspace" ? activeCanvas?.name : tab === "discover" ? discoverName : null;
-    return keepTabTitle(tabTitle(section, onPage, openName));
-  }, [tab, dataLayer, intelLayer, opsLayer, evalsLayer, agentsLayer, recordLayer, onPage, activeCanvas, discoverName]);
   useEffect(() => {
     const onPop = () => {
       const t = tabFromUrl();
@@ -1212,6 +1207,14 @@ export default function Home() {
   // version of the other, is the split this closes. A nonce, because the catalog screen
   // stays mounted behind the other tabs (see CatalogScreen's prop comment).
   const [addDataNonce, setAddDataNonce] = useState(0);
+  // Data layers stay mounted while switching between them. Once the workspace
+  // closes, restore persisted drafts without replaying a previous New action.
+  useEffect(() => {
+    if (tab !== "data") {
+      setBuilderImport(undefined);
+      setAddDataNonce(0);
+    }
+  }, [tab]);
   const [pendingDeleteConn, setPendingDeleteConn] = useState<Connection | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -1331,12 +1334,13 @@ export default function Home() {
   // reads it, so a cold load says "finding your connections", never "no connection selected".
   const [connsLoaded, setConnsLoaded] = useState(false);
   const [wsLoaded, setWsLoaded] = useState(false);
+  const [workspaceIssue, setWorkspaceIssue] = useState("");
   const contextReady = connsLoaded && wsLoaded;
   const briefConnections = contextReady && activeWs
     ? wsConnections.filter(c => c.briefings_enabled !== false)
       .map(c => ({ id: c.id, name: c.name, schema_name: c.schema_name ?? null }))
     : [];
-  const experience = useResolvedExperience(selectedWorkspace, wsLoaded);
+  const experience = useResolvedExperience(selectedWorkspace, wsLoaded && !!selectedWorkspace && !workspaceIssue);
   const landingRequest = useRef(typeof window !== "undefined" && !new URLSearchParams(window.location.search).has("tab"));
   // The rail's counts are read once the workspace is known, not first without it and again with it.
   const navCounts = useNavCounts(selectedWorkspace || undefined, wsLoaded);
@@ -1373,11 +1377,14 @@ export default function Home() {
     }
   }, [selectedConn]);
 
-  // Load workspaces (top-level scope). The backend always guarantees a "Default"
-  // workspace containing every connection, so this never comes back empty.
+  // A signed reader can have no workspace grants, including Default.
   useEffect(() => {
     getWorkspaces()
       .then(ws => {
+        if (!ws.length) {
+          setWorkspaceIssue(NEED_WORKSPACE);
+          return;
+        }
         setWorkspaces(ws);
         const saved = typeof window !== "undefined" ? localStorage.getItem(LAST_WS_KEY) : null;
         const valid = saved && ws.find(w => w.id === saved);
@@ -1387,7 +1394,7 @@ export default function Home() {
         setSelectedWorkspace(wanted ? (workspaceHolding(ws, wanted, kept) ?? kept) : kept);
       })
       .catch(err => {
-        if (!(err instanceof SignInRequired)) toast.error(err instanceof Error ? err.message : "Could not load workspaces.");
+        setWorkspaceIssue(err instanceof SignInRequired ? "Sign in to open your workspace." : "Could not load workspaces.");
       })
       .finally(() => setWsLoaded(true));
   }, []);
@@ -1771,11 +1778,11 @@ export default function Home() {
   // Defaults the connection to the currently selected one (what the finding ran against).
   // A `mode: "sql"` request opens as a new SQL tab; any other lands in Visual mode, which
   // is where QueryBuilder handles importRequest (SE-1).
-  const handleOpenInQuery = ({ sql, connId, mode, name }: OpenInQueryRequest) => {
+  const handleOpenInQuery = ({ sql, connId, mode, name, schemaName, paramDefs }: OpenInQueryRequest) => {
     if (!experience.allows("builder")) { toast.info("Unavailable in this profile"); return; }
     const c = connId || selectedConn;
     if (c && c !== selectedConn) setSelectedConn(c);
-    setBuilderImport({ connId: c, sql, nonce: Date.now(), mode, name });
+    setBuilderImport({ connId: c, sql, schemaName, paramDefs, nonce: Date.now(), mode, name });
     // A caller that names a mode gets it; one that does not leaves the workbench on
     // its own default rather than being silently forced into the visual composer.
     if (mode) setQueryInitialMode(mode);
@@ -1921,6 +1928,19 @@ export default function Home() {
     ? { name: chosenConn.name }
     : null;
 
+  if (experience.error === WORKSPACE_UNAVAILABLE) {
+    return <WorkspaceAccess message={experience.error} retry={() => window.location.reload()} />;
+  }
+  if (workspaceIssue === NEED_WORKSPACE) return <WorkspaceAccess retry={() => window.location.reload()} />;
+  if (workspaceIssue) return <main className="aug-screen" style={{padding:24}}>
+    <div className="mx-auto flex max-w-md flex-col gap-4">
+      <div role="status">{workspaceIssue}</div>
+      <div className="flex flex-wrap items-center gap-3">
+        <AuthControl />
+        <Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>
+      </div>
+    </div>
+  </main>;
   if (!experience.ready) return <main className="aug-screen" style={{padding:24}}>
     {experience.error ? <div className="mx-auto flex max-w-md flex-col gap-4">
       <div role="alert">{/identity required|sign.in required|unauthenticated/i.test(experience.error)
@@ -1972,7 +1992,8 @@ export default function Home() {
       <div className="aug-body">
 
         {/* Sidebar */}
-        <Sidebar tab={railTab} onNavigate={handleNavigate} selectedConn={selectedConn} counts={navCounts} />
+        <Sidebar onData={()=>{handleNavigate("catalog");setAddDataNonce(n=>n+1);}} onCanvas={()=>setShowCanvasCreator(true)}
+          onQuery={()=>handleOpenInQuery({connId:selectedConn,mode:"sql",sql:""})} tab={railTab} onNavigate={handleNavigate} selectedConn={selectedConn} counts={navCounts} />
 
         {/* Content — beside the open Ask panel it keeps its width and moves left, scrolling sideways (`AskPushedPage`) */}
         <SchemaProvider connId={selectedConn}>
@@ -2314,7 +2335,7 @@ export default function Home() {
             {tab === "discover" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
                 {contextReady && <Discovery key={selectedWorkspace} conn={selectedConn || ""} openId={openId}
-                  onOpenArea={setOpenId} onName={setDiscoverName}
+                  onOpenArea={setOpenId}
                   connections={wsConnections.map(c => ({ id: c.id, name: c.name }))} />}
               </div>
             )}
@@ -2415,12 +2436,20 @@ export default function Home() {
                 hideTabs
                 renderIcon={(name, size, color) => <NavIcon name={name} size={size} color={color} />}
                 renderLayer={id => {
+                  if (id === "saved-queries") return (
+                    <SavedQueries active={dataLayer===id} key={experience.scope + ":" + selectedConn} conn={selectedConn ?? ""}
+                      connections={wsConnections} onConnectionChange={setSelectedConn} />
+                  );
+                  if (id === "query-history") return (
+                    <QueryHistory active={dataLayer===id} onReturnToEditor={() => handleNavigate("query")} key={experience.scope + ":" + selectedConn} conn={selectedConn ?? ""}
+                      connections={wsConnections} onConnectionChange={setSelectedConn} />
+                  );
                   if (id === "query") return (
                     <>
                     {experience.allows("memory") && <ExpandTask title="Review and approve trusted queries">
                       <TrustedQueries key={experience.scope} connId={selectedConn} queriesOnly />
                     </ExpandTask>}
-                    <QueryWorkbench initialConnId={selectedConn} onConnectionChange={setSelectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
+                    <QueryWorkbench onHistory={() => handleNavigate("query-history")} initialConnId={selectedConn} onConnectionChange={setSelectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
                     </>
                   );
                   if (id === "semantic") return (
@@ -2474,7 +2503,7 @@ export default function Home() {
             {tab === "settings" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
                 <SettingsScreen theme={theme} setTheme={setTheme} workspaceId={selectedWorkspace} workspaceName={activeWs?.name}
-                  personal={experience.allows("memory") && <Feedback key={experience.scope} conns={wsConnections} onChanged={() => {}} />}
+                  personal={experience.allows("memory") && <Feedback inSettings key={experience.scope} conns={wsConnections} onChanged={() => {}} />}
                   processing={jobPanel("processing")}
                   sub={settingsSection} setSub={section => { setOpenId(null); setSettingsSection(section); }} />
               </div>
@@ -2530,7 +2559,7 @@ export default function Home() {
       />
       {/* An invite link opened (`?invite=`, audit R9): redeemed for the person signed in */}
       <InviteArrival />
-      <CommandPalette
+      <CommandPalette onAskAgent={(id,conn) => { goToAgentChat(id,conn); setShowSearch(false); }} connectionName={wsConnections.find(c=>c.id===selectedConn)?.name}
         open={showSearch}
         initialQuery={searchDraft}
         workspaceId={selectedWorkspace}
@@ -2550,6 +2579,8 @@ export default function Home() {
       {/* ── Add connection modal ── */}
       {experience.allows("catalog") && showAddConn && (
         <AddConnectionForm
+          key={selectedWorkspace}
+          connections={connections}
           onSave={handleAddConn}
           onCancel={() => setShowAddConn(false)}
         />

@@ -134,7 +134,7 @@ const SUBHEAD: React.CSSProperties = { margin: "12px 0 0", color: "var(--t2)", f
 import { CorrectionReview } from "./CorrectionReview";
 import { useExperience } from "@/lib/profiles";
 
-export function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: () => void }) {
+export function YoursSection({ conns, onChanged, inSettings }: { conns: Connection[]; onChanged: () => void; inSettings?: boolean }) {
   const access = useExperience();
   const [mine, setMine] = useState<MyFeedback | null>(null);
   const [err, setErr] = useState("");
@@ -234,8 +234,8 @@ export function YoursSection({ conns, onChanged }: { conns: Connection[]; onChan
   );
 
   return (
-    <article aria-label="Yours" style={{ ...CARD, padding: "16px 20px" }}>
-      <Section title="Yours" testId="memory-yours" meta={meta}
+    <article aria-label="Yours" style={inSettings ? undefined : { ...CARD, padding: "16px 20px" }}>
+      <Section title={inSettings ? "Personal preferences and feedback" : "Yours"} testId="memory-yours" meta={meta}
         right={mine && (mine.memories.length + mine.readings.length) > 0 ? (
           <Button variant="ghost" size="xs" data-testid="memory-forget-all" onClick={() => { void forgetAll(); }}
             title="Erase every memory and meaning of yours — asks first, cannot be undone">

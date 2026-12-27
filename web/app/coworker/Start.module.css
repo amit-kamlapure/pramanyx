@@ -1,0 +1,54 @@
+.page {
+  flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column;
+  padding:clamp(26px,8vh,108px) clamp(16px,4vw,48px) 48px; background:var(--bg-1);
+}
+.center {
+  margin:clamp(0px,calc(12vh - 80px),68px) auto 0; width:100%; max-width:732px;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:22px;
+}
+.center > svg, .center > :first-child { justify-self:center; }
+.center h2 { text-align:center; margin:4px 0 7px; font-size:clamp(26px,3.3vw,36px);
+  color:var(--t1); font-weight:500; line-height:1.22; letter-spacing:-.035em; }
+.center [data-landing] {
+  display:flex; flex-direction:row; align-items:center; gap:6px;
+  min-height:52px; position:relative; padding:6px 10px;
+  border-radius:var(--r-pill)!important; border:1px solid var(--b2)!important;
+  background:color-mix(in srgb,var(--bg-1) 93%,var(--t1))!important;
+  box-shadow:0 3px 8px var(--gray-a3);
+}
+.center [data-landing]:focus-within { border-color:var(--mark-ink)!important; }
+.center [data-landing] textarea { flex:1; min-width:0; padding:5px 4px 5px 12px; color:var(--t1); }
+.center [data-landing]:has(input[type=file]) textarea { padding-left:40px; }
+.center [data-landing] > div { padding:0; gap:6px; }
+.center [data-landing] button[title="Attach file"] { position:absolute; left:10px; top:50%; transform:translateY(-50%); }
+.center [data-landing] button[disabled] { background:transparent!important; }
+.center [data-landing] [role="combobox"] { background:transparent; border:0; box-shadow:none; color:var(--t2); }
+.suggest { display:grid; gap:2px; padding:0 4px; }
+.suggest > button, .item, .pin {
+  display:flex; align-items:center; justify-content:flex-start; gap:13px;
+  text-align:left; height:auto; min-width:0; width:100%; white-space:normal;
+  padding:9px 12px; border-radius:var(--r2); text-decoration:none!important; font-size:14px; font-weight:400;
+}
+.suggest > button, .pin, .cards p { color:var(--t2); }
+.suggest > button:hover, .item:hover, .pin:hover { background:var(--bg-hover); color:var(--t1); }
+.suggest span { white-space:normal; overflow-wrap:anywhere; line-height:1.45; }
+.cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.cards section { border:1px solid var(--divide); border-radius:var(--r3); padding:10px; min-height:180px; }
+.cards h3 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; padding:0 4px 4px; min-height:38px; }
+.cards svg, .suggest svg { color:var(--t2); flex:none; }
+.cards h3 button { margin-left:auto; }
+.item { color:var(--t1); align-items:flex-start; gap:8px; padding:8px; font-weight:550; }
+.item > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.item small,.cards p { font-size:13px; color:var(--t2); display:block; margin-top:3px; font-weight:400; }
+.cards p { padding:6px; }
+.item[aria-pressed=true] svg { color:var(--mark-ink); }
+.pin + .pin { margin-top:6px; }
+.pins { max-height:208px; overflow-y:auto; }
+@media(max-width:700px) {
+  .cards { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .cards section { min-height:unset; }
+  .page { padding-top:36px; }
+  .center { margin-top:0; gap:16px; }
+  .suggest span { white-space:normal; }
+  .center [data-landing] textarea { font-size:16px!important; }
+}

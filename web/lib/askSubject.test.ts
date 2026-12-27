@@ -8,7 +8,7 @@ import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  askAbout, askSubject, changeable, dashboardOf, dashboardSubject, focusOf, nounOf, setAskSubject, subjectWords, useOnPage,
+  askAbout, askSubject, paperSubject, subjectBody, changeable, dashboardOf, dashboardSubject, focusOf, nounOf, setAskSubject, subjectWords, useOnPage,
   usePageSubject,
   type AskSubject,
 } from "@/lib/askSubject";
@@ -150,4 +150,12 @@ describe("where a change can be asked", () => {
     expect(changeable({ kind: "table", connectionId: "sheets", noun: ["row", "rows"], table: "main.t" })).toBe(false);
     expect(changeable(null)).toBe(false);
   });
+});
+
+it("sends the paper's saved range and schema only for a dated edition", () => {
+  const key = "range:week:2026-12-14..2026-12-20";
+  const subject = paperSubject("c1", "sales", { key, covers: "Last week" });
+  expect(subject?.connectionId).toBe("c1");
+  expect(subjectBody(subject!)).toEqual({ surface: "briefing", brief_period: key, schema: "sales" });
+  expect(paperSubject("c1", "sales", null)).toBeNull();
 });

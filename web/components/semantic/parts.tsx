@@ -67,9 +67,9 @@ export function Sql({ children, testId }: { children: ReactNode; testId?: string
 
 /** The heading over a group of rows inside a card: its name, then how many. Sentence case, so it reads below the
  *  card's own label and above the rows. */
-export function GroupHead({ name, count, right, first }: { name: ReactNode; count: number; right?: ReactNode; first?: boolean }) {
+export function GroupHead({ name, count, right, first, size }: { size?: "sm" | "chrome"; name: ReactNode; count: number; right?: ReactNode; first?: boolean }) {
   return (
-    <div className="aug-fs-sm" style={{ display: "flex", alignItems: "baseline", gap: 8, padding: first ? "4px 0 6px" : "16px 0 6px",
+    <div className={size === "chrome" ? "aug-fs-chrome" : "aug-fs-sm"} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: first ? "4px 0 6px" : "16px 0 6px",
       color: "var(--t2)", fontWeight: 600 }}>
       {name}
       <span style={{ ...MUTED, ...NUM, fontWeight: 400 }}>{count}</span>

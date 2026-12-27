@@ -8,6 +8,24 @@ and get both answers, with evidence, from Coworker, Ask or Data Canvas.
 See the [OpenWorkspace design review](OPENWORKSPACE_REVIEW.md) for a proposed
 retail workflow linking a Page citation to a mission decision.
 
+## Stock transfer preview
+
+1. In **Catalog → Business Fabric**, create a private object or open a review. Choose **Stock transfer**.
+2. Save the receiving store first. Give it a unique ID, SKU, inventory unit, balance, transfer eligibility, cost per unit and currency. Enter commitments in allocation order, such as `C=9`. The pilot models one SKU per location ID. IDs and location types are stable.
+3. Register the sending warehouse with the same SKU and unit. Choose the store in **Replenishes**. The source sets the cost and currency. Allow preview at both ends. For example, with 25 boxes and commitments `A=12, B=10`, sending ten boxes leaves 15 and makes B short by seven. A receiving store with three boxes can now cover all nine promised boxes.
+4. Select **Preview transfer**. The calculation allocates available units in priority order at each location. Only commitments whose shortage changes are listed. Insufficient physical stock blocks the preview. A shortage against a future promise remains visible for review.
+5. **Recheck and pin preview** checks permissions and the review revision again, recomputes the scenario and stores a private receipt. Open it later or use the revision picker. A new location receipt or changed evidence requires a new preview. No stock, deliveries or approvals change.
+
+Manual balances are scenario inputs. A linked balance uses the latest resolved whole-unit field in the review. Refresh linked fields before simulating. Missing, disputed or expired values block the preview. This action does not poll an inventory system. Eligibility is a scenario constraint and grants no inventory-write permission. A real movement would require a separately authorized execution path.
+
+## Explaining a historical decision
+
+In Catalog → Business Fabric, open a private customer review. Use **Record invoice** to retain an invoice ID, source record, event time, amount and currency. This adds a receipt to the encrypted review journal without changing approval of the decision fields. It does not fetch a company's historical invoices.
+
+Choose **Why did the flag change?** Set **As known at** to the original revision, then **Use links through** to the revision containing a correction. Compare the original rule inputs with the same inputs under the corrected links. **Today** uses fresh evaluation of the latest retained evidence, which may have expired. Open **Source links** and the invoice evidence to inspect effective intervals, recorded revisions, missing links and reasons for the reassignment. Withdrawn reviews are unavailable.
+
+**Event time** assigns each invoice before grouping. The start of a link is inclusive and the end exclusive. **Month end** uses the last instant of the UTC month. An unfinished month stays unresolved. **Current** uses the decision clock for the two historical columns and the present clock for today. Reconciliation compares only the same historical invoices, separately for each month and currency. These receipts remain private and do not feed shared metrics, schedules or prompts.
+
 ## Local P0 workflows
 
 | Where | What to try | Boundary |

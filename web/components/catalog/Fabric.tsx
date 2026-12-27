@@ -11,6 +11,7 @@ import { SelectField } from "@/components/ui/select";
 import type { CatalogTree } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
+import { StockTransfer, type Inventory } from "./StockTransfer";
 
 const mirrorNames = { hubspot: "HubSpot", stripe: "Stripe", frappe: "Frappe" };
 type Source = {
@@ -40,6 +41,9 @@ type Wake = {
   reason: string;
 };
 type Receipt = {
+  amount?: string;
+  currency?: string;
+  external_id?: string;
   mirror_minutes?: number;
   verified?: string;
   automatic?: boolean;
@@ -87,7 +91,7 @@ type BackgroundStatus = {
   repeats: number;
   error: string;
 };
-type Review = Item & {
+type Review = Item & Inventory & {
   background?: Record<string, BackgroundStatus>;
   scheduler_available?: boolean;
   agents: Record<string, { name: string; expected: string; revision: number }>;
@@ -524,7 +528,8 @@ export function Fabric({
       changed?.postMessage("refresh");
       changed?.close();
       setItem(data);
-      if (op !== "refresh" || data.held.some((h) => h.token === listen)) reset();
+      if (op === "pin_transfer" || op === "stock_location") setMode("stock");
+      else if (op !== "refresh" || data.held.some((h) => h.token === listen)) reset();
     } catch (e) {
       setListen("");
       setError((e as Error).message);
@@ -714,6 +719,9 @@ export function Fabric({
                   <Button variant="secondary" onClick={() => toggle("report")}>
                     Report event
                   </Button>
+                  <Button variant="secondary" disabled={!Object.keys(item.records).length} onClick={() => toggle("invoice")}>
+                    Record invoice
+                  </Button>
                   <Button variant="secondary" disabled={!linked?.length} onClick={() => toggle("rule")}>
                     Review rule
                   </Button>
@@ -724,8 +732,14 @@ export function Fabric({
               )}
               {!inspect && (
                 <div className={row}>
+                  <Button variant="secondary" onClick={() => toggle("decision")}>
+                    {mode === "decision" ? "Close explanation" : "Why did the flag change?"}
+                  </Button>
                   <Button variant="link" onClick={() => toggle("twin")}>
                     {mode === "twin" ? "Close twin" : "Workspace twin"}
+                  </Button>
+                  <Button variant="link" onClick={() => toggle("stock")}>
+                    {mode === "stock" ? "Close stock transfer" : "Stock transfer"}
                   </Button>
                   {item.timeline.filter((e) => e.kind === "Rule").length >= 2 && (
                     <Button variant="link" onClick={() => toggle("replay")}>
@@ -747,6 +761,8 @@ export function Fabric({
                 </div>
               )}
               {mode === "twin" && <Twin item={item} through={past || item.revision} />}
+              {mode === "stock" && !inspect && <StockTransfer key={item.id+":"+item.revision+":"+past}
+                item={item} writable={!past && !readOnly && !busy} send={send} request={request}/>}
               {mode === "replay" && <Replay item={item} through={past || item.revision} />}
               {mode === "agents" && (
                 <Agents item={item} through={past || item.revision} send={send} writable={!readOnly && !past} />
@@ -770,6 +786,8 @@ export function Fabric({
                   reported={mode === "report"}
                 />
               )}
+              {!inspect && mode === "decision" && <Decision key={item.id + ":" + item.revision + ":" + past} item={item} past={past} />}
+              {mode === "invoice" && !past && !readOnly && <Invoice item={item} send={send} />}
               {mode === "rule" && <Rules item={item} send={send} />}
               {item.held.map((h) => (
                 <div key={h.token} role="alert">
@@ -950,6 +968,7 @@ export function Fabric({
                           #{e.revision} · {e.kind}
                         </Button>
                         {e.source ? describe(e.source) : e.relation || e.field}
+                        {e.kind === "Invoice" && <span>{e.external_id} · {e.amount} {e.currency} · {e.effective}</span>}
                         {e.disproof && (
                           <span>
                             Test the alternative · {e.disproof} · Simulated result without #{e.citation} · {e.without}
@@ -1539,4 +1558,104 @@ function Replay({ item, through }: { item: Review; through: number }) {
       )}
     </section>
   );
+}
+
+function Invoice({ item, send }: { item: Review; send: Send }) {
+  return <form className={group} onSubmit={e => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    send("invoice", { ...Object.fromEntries(data), effective: new Date(String(data.get("effective"))).toISOString() });
+  }}>
+    <label className={fields}>Billed record
+      <SelectField name="record">{Object.entries(item.records).map(([id, {source}]) =>
+        <option key={id} value={id}>{source.table} · {source.external_id}</option>)}</SelectField>
+    </label>
+    <label className={fields}>Invoice ID<Input required name="external_id" maxLength={100} /></label>
+    <label className={fields}>Event time (local)<Input required type="datetime-local" step="1" name="effective" /></label>
+    <label className={fields}>Amount<Input required name="amount" inputMode="decimal" /></label>
+    <label className={fields}>Currency<Input required name="currency" placeholder="USD" pattern="[A-Z]{3}" /></label>
+    <Button type="submit">Save private event</Button>
+  </form>;
+}
+
+type LinkCut = {relation: string; reason: string; revision: number; effective: string; until?: string; recorded: string; late: boolean};
+type DecisionCut = { status: string; rule?: number; links: Record<string, LinkCut | null>;
+  fields: Record<string, { expected: string; actual: string | null; reason: string; revision?: number }> };
+type Attribution = {invoice: string; revision: number; group: string; amount: string; currency: string; event: string; record: string; edge: LinkCut | null};
+type Explanation = { original: DecisionCut; restated: DecisionCut; today: DecisionCut; decision: string;
+  latest_links: DecisionCut; current_with_original_rule: DecisionCut | null; received: string; as_of: string;
+  reconciled: boolean; changes: (Attribution & { after: string; corrected_edge: LinkCut | null })[];
+  totals: {month: string; currency: string; group: string; original: string; restated: string; today: string}[];
+  missing: string[]; original_invoices: Attribution[]; restated_invoices: Attribution[]; today_invoices: Attribution[] };
+
+function Decision({item, past}: {item: Review; past: number}) {
+  const lastCorrection = item.timeline.findLast(e => e.kind === "Relationship");
+  const [base, setBase] = useState(String(past || Math.max(1, (lastCorrection?.revision || item.revision + 1) - 1)));
+  const [cut, setCut] = useState(String(item.revision));
+  const [mode, setMode] = useState("event");
+  const path = "/reviews/" + item.id + "/decision?through=" + base + "&corrected=" + cut + "&mode=" + mode;
+  const [answer, setAnswer] = useState<{path: string; data?: Explanation; error?: string}>();
+  useEffect(() => {
+    let active = true;
+    request<Explanation>(path).then(data => { if (active) setAnswer({path, data}); },
+      err => { if (active) setAnswer({path, error: err.message}); });
+    return () => { active = false; };
+  }, [path]);
+  const result = answer?.path === path ? answer : undefined;
+  const d = result?.data;
+  const options = item.timeline.map(e => [String(e.revision), "#" + e.revision + " · " + e.kind + " · " + formatDateTime(e.received)] as [string,string]);
+  const label = (id: string) => {
+    const s = item.records[id]?.source || item.timeline.find(e => e.source?.record === id)?.source;
+    return s ? s.table + " · " + s.external_id : id;
+  };
+  const evidence = (e?: LinkCut | null) => e ? "#" + e.revision + " · " + e.relation + " · " + e.reason +
+    " · From " + e.effective + (e.until ? " until " + e.until + " (exclusive)" : "") +
+    " · Recorded " + e.recorded + (e.late ? " · Backdated" : "") : "No retained link";
+  return <section className={line + " grid gap-4"} aria-label="Decision explanation">
+    <div className={group}>
+      <Pick name="As known at" value={base} set={s => { setBase(s); if (+s > +cut) setCut(s); }} options={options} />
+      <Pick name="Use links through" value={cut} set={setCut} options={options.filter(([s]) => +s >= +base)} />
+      <Pick name="Assign invoices by" value={mode} set={setMode} options={[["event","Event time"],["period_end","Month end (UTC)"],["current","Current at each assessment"]]} />
+    </div>
+    {result?.error && <p role="alert">{result.error}</p>}
+    {!result && <p role="status">Checking retained evidence…</p>}
+    {d && <>
+      <p>At {formatDateTime(d.received)} the recorded assessment was <strong>{d.decision}</strong>.
+        {" "}{!d.original.rule ? "" : d.original.status === d.restated.status ? "The selected mapping change alone leaves the assessment unchanged." :
+          "Changing only the links moves the assessment from " + d.original.status + " to " + d.restated.status + "."}</p>
+      {Object.entries(d.original.links).map(([id, before]) => {
+        const after = d.restated.links[id];
+        if (before?.revision === after?.revision) return null;
+        return <p key={id}><strong>{label(id)}</strong> · {before?.relation || "Unlinked"} → {after?.relation || "Unlinked"}.
+          {after && <> {after.reason} (revision #{after.revision}, effective {formatDateTime(after.effective)})</>}</p>;
+      })}
+      {Object.entries(d.original.fields).map(([key, before]) => {
+        const after = d.restated.fields[key];
+        if (!after || (before.actual === after.actual && before.revision === after.revision)) return null;
+        return <p key={key}>Rule #{d.original.rule} needs <strong>{key} = {before.expected}</strong>.
+          {" "}The original evidence gave {before.actual ?? "no value"}{before.revision && " at #" + before.revision}.
+          {" "}With the revised links the value is {after.actual ?? "unknown"}. {after.reason}</p>;
+      })}
+      {d.missing.map(text => <p key={text} role="alert">{text}</p>)}
+      <div className={group}>{([["As known", d.original],["Restated", d.restated],["Today", d.today]] as const).map(([name, state]) =>
+        <article key={name} className="grid content-start gap-2 rounded-[var(--r3)] bg-[var(--bg-1)] p-3">
+          <h4 className="font-semibold">{name} · {state.status}</h4>
+          {state.rule && <p className={muted}>Rule #{state.rule}</p>}
+          {Object.entries(state.fields).map(([key, f]) => <div key={key}>{key} · {f.actual ?? "Unknown"} (expected {f.expected})
+            <p className={muted}>{f.reason} {f.revision && " · #" + f.revision}</p></div>)}
+          <details><summary>Source links</summary>{Object.entries(state.links).map(([id,e]) =>
+            <p className={muted + " py-1 break-words"} key={id}>{label(id)} · {evidence(e)}</p>)}</details>
+        </article>)}</div>
+      <p className={muted}>All later links on original evidence · {d.latest_links.status}. Current evidence and freshness with original rule · {d.current_with_original_rule?.status || "No retained rule"}. Current rule · {d.today.status}. Checked {formatDateTime(d.as_of)}.</p>
+      {d.changes.map(r => <details key={r.revision}><summary>{r.invoice} · {r.amount} {r.currency} · {r.group} → {r.after}</summary>
+        <p>{label(r.record)} · {r.event}</p><p>{evidence(r.edge)}</p><p>{evidence(r.corrected_edge)}</p></details>)}
+      {!!d.totals.length && <div className="overflow-auto"><h4 className="font-semibold">{d.changes.length} moved · {d.reconciled ? "Totals reconcile by month and currency" : "Reconciliation unavailable"}</h4>
+        <table className="w-full text-left tabular-nums"><thead><tr>{["Month (UTC)", "Currency", "Link", "As known", "Restated", "Today"].map(s => <th key={s} className="p-2">{s}</th>)}</tr></thead>
+          <tbody>{d.totals.map(t => <tr key={t.month+t.currency+t.group}>{[t.month,t.currency,t.group,t.original,t.restated,t.today].map((v,i) => <td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table>
+        {([["Original",d.original_invoices],["Restated",d.restated_invoices],["Today",d.today_invoices]] as const).map(([title,rows]) =>
+          <details key={title}><summary>{title} invoice evidence ({rows.length})</summary>{rows.map(r =>
+            <p key={r.revision} className={line}>{r.invoice} · {label(r.record)} · {r.event} · {r.amount} {r.currency} · {r.group} · {evidence(r.edge)}</p>)}</details>)}
+      </div>}
+    </>}
+  </section>;
 }

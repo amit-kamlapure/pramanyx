@@ -324,6 +324,20 @@ def test_a_spent_refresh_token_ends_the_session_and_says_why(monkeypatch):
     assert P.read_config()["chatgpt_plan"]["client_id"] == "oaiapp_test"
 
 
+def test_unreadable_refresh_token_preserves_sign_in_until_key_returns(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    _signed_in(expires_in=-60)
+    saved = P.read_config()["chatgpt_plan"]
+    with monkeypatch.context() as patch:
+        patch.setenv("PRAMANYX_SECRET_KEY", Fernet.generate_key().decode())
+        patch.setattr(CP.httpx, "post", lambda *a, **kw: pytest.fail("unexpected refresh"))
+        with pytest.raises(RuntimeError, match="unreadable"):
+            CP.access_token()
+        assert P.read_config()["chatgpt_plan"] == saved
+    assert CP._secret(CP._read(), "refresh_token") == "RT-1"
+
+
 def test_a_refresh_that_does_not_land_keeps_the_session(monkeypatch):
     _signed_in(expires_in=120)                    # still valid, inside the refresh margin
     monkeypatch.setattr(CP.httpx, "post", lambda url, data=None, timeout=None: httpx.Response(

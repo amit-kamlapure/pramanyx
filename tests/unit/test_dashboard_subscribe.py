@@ -35,12 +35,12 @@ def _sub(**kw) -> BriefSubscription:
 def published(monkeypatch):
     import pramanyx.briefing.ranges as ranges
     import pramanyx.cards.store as store
-    monkeypatch.setattr(sharing, "read_shared", lambda *_a, **_k: {"read": {"spec": SPEC, "version": 4}})
+    monkeypatch.setattr(sharing, "read_shared", lambda *_a, **_k: {"cockpit": {"spec": SPEC, "version": 4}})
     monkeypatch.setattr(ranges, "resolve_for", lambda *_a, **_k: (SimpleNamespace(start=date(2026, 10, 1)), ""))
     monkeypatch.setattr(ranges, "phrases", lambda _s: {"covers": COVERS})
-    monkeypatch.setattr(store, "get_card", lambda cid: SimpleNamespace(title="Orders by channel") if cid == "list" else None)
-    monkeypatch.setattr(S, "_read_card", lambda cid, *_a: RUNS[cid])
-    monkeypatch.setattr(S.build_departure, "__kwdefaults__", {"read": lambda cid, *_a: RUNS[cid]})
+    monkeypatch.setattr(store, "get_card", lambda cid: SimpleNamespace(
+        id=cid, title="Orders by channel", connection_id="c", scope="user", scope_ref="ana"))
+    monkeypatch.setattr(S, "_read_card", lambda card, *_a: RUNS[card.id])
 
 
 def test_each_figure_is_said_with_the_period_it_was_read_for(published):
@@ -105,6 +105,7 @@ def test_to_slack_the_words_are_posted_and_the_file_follows_in_their_thread(publ
     import pramanyx.slackbots.store as B
     _gate(monkeypatch)
     monkeypatch.setattr(B, "get_bot_decrypted", lambda _b: SimpleNamespace(bot_token="t", enabled=True, name="Bot"))
+    monkeypatch.setattr("pramanyx.notifications.delivery_access.review_bot", B.get_bot_decrypted)
     monkeypatch.setattr(P, "post_as_bot", lambda *a, **k: (True, {"channel": "C1", "ts": "1.2"}))
     uploaded = {}
     monkeypatch.setattr(P, "upload_file", lambda token, channel, **k: uploaded.update(channel=channel, **k) or (True, {}))

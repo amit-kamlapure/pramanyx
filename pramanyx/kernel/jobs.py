@@ -35,6 +35,7 @@ import logging
 import re
 import threading
 import uuid
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
@@ -578,7 +579,7 @@ class JobKernel:
             from pramanyx.kernel.errors import tolerate
             tolerate(_b_exc, "in-context budget arm is best-effort; the heartbeat still "
                              "enforces", counter="metering")
-        _model_token = self._set_run_model(job_id)   # per-agent LLM model override (best-effort)
+        _model_token = None
         # Correlate background work (explorer, briefs, monitors, birth) — those
         # never pass an ask door, so nothing else would bind them a trace and their
         # spans would land uncorrelated. Only when none is bound: a deep /ask
@@ -605,7 +606,22 @@ class JobKernel:
             _run_cm = None
             from pramanyx.kernel.errors import tolerate
             tolerate(_r_exc, "job run binding is best-effort; the run proceeds", counter="obs.job_trace")
+        _user_token = None
         try:
+            from pramanyx.kernel.job_auth import require_job_identity
+            from pramanyx.org.context import reset_user_id, set_user_id
+            require_job_identity(_row.get("auth"), _row.get("org_id") or DEFAULT_ORG_ID)
+            if _person and "identity_binding" in _row["auth"]:
+                _user_token = set_user_id(_person)
+            from pramanyx.kernel.agents import RESPONDER_ID
+            if _agent_id == RESPONDER_ID and _row.get("conn_id"):
+                from pramanyx.evals.deployment import verify_job_release
+                active = await asyncio.to_thread(verify_job_release, _row["conn_id"])
+                if active is not None:
+                    from pramanyx.llm.provider import set_run_model
+                    _model_token = set_run_model(active.model)
+            if _model_token is None:
+                _model_token = self._set_run_model(job_id)
             await coro_factory()
             final = JobState.SUCCEEDED
             self._transition(job_id, JobState.SUCCEEDED)
@@ -667,6 +683,8 @@ class JobKernel:
                 except Exception as _t_exc:
                     from pramanyx.kernel.errors import tolerate
                     tolerate(_t_exc, "job trace unbind", counter="obs.job_trace")
+            if _user_token is not None:
+                reset_user_id(_user_token)
             _current_job.reset(_token)
             if _charter_token is not None:
                 _current_charter.reset(_charter_token)
@@ -881,17 +899,40 @@ def kernel() -> JobKernel:
 # startup captures it (and in tests) — callers must treat None as "no loop, run
 # inline" (WP-7).
 _main_loop: Optional[asyncio.AbstractEventLoop] = None
+_closing_loop: Optional[asyncio.AbstractEventLoop] = None
+_pending_ticks: dict[tuple, Future] = {}
+_tick_lock = threading.Lock()
 
 
 def set_main_loop(loop: "asyncio.AbstractEventLoop") -> None:
     """Record the app's running loop (called once from the lifespan startup)."""
-    global _main_loop
-    _main_loop = loop
+    global _main_loop, _closing_loop
+    with _tick_lock:
+        _main_loop = loop
+        _closing_loop = None
 
 
 def main_loop() -> Optional["asyncio.AbstractEventLoop"]:
     """The captured main loop, or None (no app loop — e.g. a unit test)."""
     return _main_loop
+
+
+async def drain_background_ticks(timeout: float = 20.0) -> None:
+    """Stop local admission and let this worker's deferred checks settle before teardown."""
+    global _closing_loop
+    loop = asyncio.get_running_loop()
+    with _tick_lock:
+        if loop is not _main_loop:
+            return
+        _closing_loop = loop
+        ticks = [f for key, f in _pending_ticks.items() if key[0] is loop]
+    if ticks:
+        # A timeout must never cancel a delivery or steal another worker's lease.
+        settled = asyncio.gather(*(asyncio.wrap_future(f) for f in ticks), return_exceptions=True)
+        _, pending = await asyncio.wait([settled], timeout=timeout)
+        if pending:
+            logger.warning("Shutdown grace expired with %d background checks outstanding",
+                           sum(not f.done() for f in ticks))
 
 
 def submit_background_tick(
@@ -902,7 +943,8 @@ def submit_background_tick(
     org_id: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     timeout: float = 10.0,
-) -> Optional[str]:
+    defer: bool = False,
+) -> str | Future | None:
     """Submit a scheduled background tick (monitor/brief) as a supervised, METERED kernel
     job FROM A SCHEDULER THREAD (WP-7). ``work_fn`` is the synchronous unit of work
     (open → run → persist); it runs inside the context-propagating executor, so the kernel
@@ -912,23 +954,73 @@ def submit_background_tick(
     Returns the job id, or ``None`` when there is no captured main loop (a unit test, or
     before startup) — the caller then runs ``work_fn`` inline (the legacy path). Only the
     *submit* is awaited (it is fast); the work itself runs asynchronously on the loop, so an
-    idempotency key prevents a slow tick from piling up on the next cron fire."""
+    idempotency key prevents a slow tick from piling up on the next cron fire.
+
+    With defer=True return a future immediately and track local execution through
+    shutdown. Coalesce repeated offers on this loop. Never retry an
+    unacknowledged submission inline: it may already be executing.
+    """
     # No live loop (pre-startup, a unit test, or mid reload/shutdown) → decline so the caller
     # runs work_fn inline. `is_running()` guards against a stale global pointing at a dead loop,
     # which would otherwise make run_coroutine_threadsafe raise and drop the tick entirely.
     loop = main_loop()
+    def declined():
+        # A scheduler thread already iterating during shutdown must neither run
+        # inline nor emit an error for work the next heartbeat will pick up.
+        result = Future()
+        result.cancel()
+        return result
+
+    if loop is not None and defer and loop is _closing_loop:
+        return declined()
     if loop is None or not loop.is_running():
         return None
 
     async def _coro() -> None:
         await asyncio.get_running_loop().run_in_executor(None, work_fn)
 
-    fut = asyncio.run_coroutine_threadsafe(
-        kernel().submit(kind, _coro, conn_id=conn_id, org_id=org_id or None,
-                        idempotency_key=idempotency_key),
-        loop,
-    )
-    return fut.result(timeout=timeout)
+    async def submit():
+        owner = kernel()
+        job_id = await owner.submit(kind, _coro, conn_id=conn_id, org_id=org_id or None,
+                                    idempotency_key=idempotency_key)
+        if defer:
+            task = owner._tasks.get(job_id)
+            if task is not None and task.get_loop() is loop:
+                await asyncio.wait([task])
+        return job_id
+
+    def offer():
+        submission = submit()
+        try:
+            return asyncio.run_coroutine_threadsafe(submission, loop)
+        except Exception:
+            submission.close()
+            raise
+
+    if not defer:
+        return offer().result(timeout=timeout)
+    if not idempotency_key:
+        raise ValueError("Deferred ticks require an idempotency key")
+    key = (loop, org_id, conn_id, kind, idempotency_key)
+    with _tick_lock:
+        if loop is _closing_loop:
+            return declined()
+        existing = _pending_ticks.get(key)
+        if existing is not None:
+            return existing
+        future = _pending_ticks[key] = offer()
+
+    def finished(done):
+        with _tick_lock:
+            _pending_ticks.pop(key, None)
+        try:
+            done.result()
+        except Exception as exc:
+            logger.exception("Background submission %s failed (%s)", idempotency_key, type(exc).__name__)
+
+    # add_done_callback may invoke the callback synchronously on a fast loop.
+    future.add_done_callback(finished)
+    return future
 
 
 def _live_or_flushed_metrics(job_id: str, ledger: Ledger) -> Optional[metering.RunMetrics]:

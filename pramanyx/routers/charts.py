@@ -25,6 +25,7 @@ import logging
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from pramanyx.security.authz import connection_owner_guard
@@ -63,6 +64,26 @@ class ChartSvgRequest(BaseModel):
     connection_id: str = ""
 
 
+def _currency(req: ChartSvgRequest) -> str:
+    if req.money_symbol or not req.connection_id:
+        return req.money_symbol
+    from pramanyx.routers.investigations import resolve_currency_symbol
+    return resolve_currency_symbol(req.connection_id, None)
+
+
+@router.post("/charts/slack")
+def render_chart_slack_route(req: ChartSvgRequest) -> Response:
+    """Return only complete native Slack charts. A 204 requests Vega fallback."""
+    from pramanyx.export.echarts import slack_visualization
+
+    if not req.columns or not req.rows or len(req.rows) > 240:
+        return Response(status_code=204)
+    chart = req.model_dump(exclude={"money_symbol", "connection_id"})
+    chart["exhibit"] = req.chart_config.get("exhibit")
+    block = slack_visualization(chart, money_symbol=_currency(req))
+    return JSONResponse(block) if block else Response(status_code=204)
+
+
 @router.post("/charts/svg")
 def render_chart_svg_route(req: ChartSvgRequest) -> Response:
     """Render one grid to SVG. 204 when the data has no honest chart, or when
@@ -84,10 +105,7 @@ def render_chart_svg_route(req: ChartSvgRequest) -> Response:
     # Same resolution the export door does, for the same reason its comment
     # gives: the router resolves the effective currency and injects it, so the
     # renderer never reaches for settings itself. An explicit symbol wins.
-    money = req.money_symbol
-    if not money and req.connection_id:
-        from pramanyx.routers.investigations import resolve_currency_symbol
-        money = resolve_currency_symbol(req.connection_id, None)
+    money = _currency(req)
 
     svg = render_charts_svg([{
         "columns": req.columns,

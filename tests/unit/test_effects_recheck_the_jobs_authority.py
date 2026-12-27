@@ -66,7 +66,9 @@ def test_a_role_revoked_while_the_job_waited_holds_the_send_and_says_why(signed_
     assert v.state == D.HELD and v.guards["authority"] == D.HOLDS
     assert any("no longer holds resource.export" in r and "held analyst when the job was submitted" in r
                for r in v.reasons), v.reasons
-    row = get_departure(v.record_id)
+    assert get_departure(v.record_id) is None
+    with using_org(org):
+        row = get_departure(v.record_id)
     assert row and row["state"] == D.HELD                                       # the hold is a ledger row
 
 

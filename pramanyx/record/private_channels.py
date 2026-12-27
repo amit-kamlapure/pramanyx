@@ -76,11 +76,14 @@ class PrivateChannel(ChannelLog):
         self._post(change)
 
     def summary(self, with_activity=False):
-        posts = self.discussion()["posts"]
+        discussion = self.discussion()
+        posts = discussion["posts"]
+        state = discussion["channels"][0]
         last = posts[-1] if posts else {}
         incoming = next((p["at"] + "/" + p["id"] for p in reversed(posts) if p["sender"] != self.who), "")
         return dict(**({"activity": activity(posts, self.who)} if with_activity else {}),
                     private=True, id=self.subject, mission=self.subject, name="General", title=self.title,
+                    read_through=state["read_through"], muted=state["muted"],
                     connections=[self.connection], members=self.members, reader=self.reader, incoming=incoming,
                     at=last.get("at", ""), sender=last.get("sender", ""), preview=last.get("text", "")[:160])
 
@@ -154,6 +157,8 @@ class _Inbox(ChannelLog):
         # make a partly delivered conversation available.
         if self.who != members[0] and not self.ledger.artifact_latest(self._key(members[0], log.subject)):
             return None
+        if len(members) > 2:
+            log.group_owner = entry["by"]
         return log
 
     def start(self, body):
@@ -228,8 +233,8 @@ def start_private_channel(connection_id: str, request: Request, response: Respon
 
 
 @router.get("/{private_id}")
-def private_discussion(log=Depends(private_session)):
-    return log.discussion()
+def private_discussion(log=Depends(private_session), target: str = ""):
+    return log.discussion(target=target)
 
 
 @router.post("/{private_id}", dependencies=_WRITE)

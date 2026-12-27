@@ -38,8 +38,9 @@ import json
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
+from pramanyx.cards.models import StoredCard
 from pramanyx.dashboards import validate as _validate
-from pramanyx.dashboards.home import Home, prefix
+from pramanyx.dashboards.home import NOBODY_IN_PARTICULAR, Home, owner_of, prefix
 from pramanyx.kernel import lifecycle
 from pramanyx.kernel.errors import tolerate
 
@@ -165,6 +166,26 @@ def _app_said(app: Optional[dict], *, with_html: bool) -> Optional[dict]:
     return out
 
 
+def publication_owner(owner: str, published_by: str) -> str:
+    """Use the signed owner's home or, for the local default home, the original publisher.
+    A worker or a later editor cannot supply missing historical attribution."""
+    name = owner.strip()
+    if name == NOBODY_IN_PARTICULAR:
+        name = published_by.strip().removeprefix("user:").strip()
+        if name in ("person", "local operator", NOBODY_IN_PARTICULAR):
+            return ""
+    return "" if name == "anonymous" else name
+
+
+def _recorded_owner(row: dict) -> str:
+    p = row["payload"]
+    if p.get("publication_owner") or not p.get("published_to"):
+        return p.get("publication_owner") or ""
+    # Earlier versions already carried the home key and the publisher's stamp.
+    owner = owner_of(row["natural_key"], row["conn_id"])
+    return publication_owner(owner, p.get("published_by") or "")
+
+
 def _entry(row: dict, *, with_spec: bool) -> dict[str, Any]:
     p = row["payload"]
     out = {
@@ -184,6 +205,7 @@ def _entry(row: dict, *, with_spec: bool) -> dict[str, Any]:
         # Who this version reaches beyond its owner, and who published it (the canvas, B5).
         "published_to": list(p.get("published_to") or []),
         "published_by": p.get("published_by") or "",
+        "publication_owner": _recorded_owner(row),
         # Arc OC-4 — the ontology release a version holding pieces was composed against.
         **({"ontology_release": p["ontology_release"]} if p.get("ontology_release") else {}),
         # Arc ED-4 — draft, published or archived: whether this version is one an App's readers read.
@@ -221,6 +243,7 @@ def latest(home: Home) -> Optional[dict]:
     reached = not out["retired"] and bool(out["published_to"])
     read = published(home.key) if reached else None
     out["published_version"] = read["version"] if read else None
+    out["published_title"] = title_of_payload(read) if read else ""
     return out
 
 
@@ -381,15 +404,33 @@ def _provenance_missing(approved_by: str, source: str) -> Optional[Kept]:
 
 
 def _write(key: str, connection_id: Optional[str], payload: dict, prior: Optional[dict], why: str,
-           *, canvas_id: Optional[str] = None, also: Iterable[tuple[str, str, str]] = ()) -> Kept:
-    from pramanyx.kernel.ledger import Ledger
+           *, canvas_id: Optional[str] = None, also: Iterable[tuple[str, str, str]] = (),
+           expected_versions: Optional[dict[str, int]] = None, new_card: Optional[StoredCard] = None) -> Kept:
+    from pramanyx.kernel.ledger import ArtifactChanged, Ledger
+    # Keep attribution through edits and withdrawal, independently of the live audience.
+    if (prior and not canvas_id and "publication_owner" not in payload
+            and (payload.get("published_to") or publication_of(payload) == "archived")):
+        payload = {**payload, "publication_owner": _recorded_owner(prior)}
     try:
+        companion = {}
+        if new_card is not None:
+            from pramanyx.cards.store import insert_with_dashboard
+            companion["create_with"] = lambda conn: insert_with_dashboard(conn, new_card)
         art_id = Ledger.default().artifact_write(
             KIND, key, payload, conn_id=connection_id or None, canvas_id=canvas_id,
+            expected_versions=expected_versions, **companion,
             lineage=[*([("supersedes", prior["id"], why)] if prior else []), *also] or None)
+    except ArtifactChanged:
+        if new_card is not None:
+            return Kept(REFUSED, sentences=("That dashboard already exists. Start a new dashboard.",))
+        return Kept(REFUSED, sentences=("The app or a linked sheet changed. Review the current link before publishing.",))
     except Exception as exc:
         tolerate(exc, f"a dashboard's version ({key}) could not be written; the caller is told it FAILED",
                  counter="cockpit.version.write", conn_id=connection_id or None, canvas_id=canvas_id)
+        if new_card is not None:
+            return Kept(FAILED, sentences=("Could not save the private chart and dashboard. Check your drafts before retrying.",))
+        if expected_versions:
+            return Kept(FAILED, sentences=("The app release could not be verified. Refresh before publishing.",))
         return Kept(FAILED, sentences=(
             f"The dashboard could not be kept: {type(exc).__name__}: {exc}. Nothing was changed.",))
     return Kept(KEPT, version=int((prior or {}).get("version") or 0) + 1, artifact_id=art_id)
@@ -456,7 +497,7 @@ def stamp_notes(spec: Any, before: Any, approved_by: str, *, now: Optional[str] 
 def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = "",
          also_known: Iterable[str] = (), written_by_model: bool = True,
          came_from: Iterable[tuple[str, str, str]] = (), stamps_are_ours: bool = False,
-         repin: bool = False) -> Kept:
+         repin: bool = False, new_card: Optional[StoredCard] = None) -> Kept:
     """Keep ``spec`` as this person's dashboard: the next version, or nothing at all.
 
     ``approved_by`` is the person who approved it; ``source`` is where it came from.
@@ -473,6 +514,13 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
 
     prior = _latest_row(home.key)
     before = (prior or {}).get("payload") or {}
+    if new_card is not None:
+        if prior:
+            return Kept(REFUSED, sentences=("That dashboard already exists. Start a new dashboard.",))
+        if not new_card.id or (new_card.connection_id, new_card.scope, new_card.scope_ref) != (
+                home.connection_id, "user", home.owner):
+            return Kept(REFUSED, sentences=("The chart must be your own on this connection.",))
+        also_known = (new_card.id,)
     if kind_of(before) == CUSTOM_APP and not before.get("retired"):
         return Kept(REFUSED, sentences=("This is a custom app, not a dashboard: a dashboard's spec does not replace its "
                                         "page. Start a dashboard under an id of its own.",))
@@ -484,6 +532,8 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
         return Kept(NOT_CHECKED, sentences=verdict.sentences)
     if not verdict.accepted:
         return Kept(REFUSED, sentences=verdict.sentences)
+    if new_card is not None and tuple(verdict.cards) != (new_card.id,):
+        return Kept(REFUSED, sentences=("The new dashboard must contain the new chart.",))
 
     from pramanyx.dashboards import images
     not_held = images.not_held(home.connection_id, spec)
@@ -495,12 +545,12 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
     unresolved = pieces.apps_not_held(home.connection_id, home.owner, spec) + pieces.queries_not_resolved(spec) \
         + pieces.not_resolved(home.connection_id, spec, wiring=wired) \
         + wiring.not_resolved(home.connection_id, spec, wiring=wired) \
-        + variables.not_resolved(home.connection_id, spec, wiring=wired) + variables.unheld(spec, verdict.cards) \
+        + variables.not_resolved(home.connection_id, spec, wiring=wired) + variables.unheld(spec, verdict.cards, new_card=new_card) \
         + questions.not_resolved(home.connection_id, spec) \
         + (variables.unread(spec, verdict.cards) if written_by_model else [])
     if unresolved:
         return Kept(REFUSED, sentences=tuple(unresolved))
-    copies = twin_cards(verdict.cards, before.get("cards") or [])
+    copies = [] if new_card is not None else twin_cards(verdict.cards, before.get("cards") or [])
     if copies:
         return Kept(REFUSED, sentences=tuple(copies))
     pin = pieces.pin_for(home.connection_id, before, spec, repin=repin)
@@ -523,7 +573,7 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
         **({"ontology_release": pin} if pin else {}),
     }
     payload = _stamped(payload, "draft", approved_by)
-    kept = _write(home.key, home.connection_id, payload, prior, "the spec changed", also=came_from)
+    kept = _write(home.key, home.connection_id, payload, prior, "the spec changed", also=came_from, new_card=new_card)
     if kept.status == KEPT:
         # PENDING 54 — a question taken off stops being asked; one put back (or kept again after a retire) is asked again
         from pramanyx.dashboards import questions
@@ -546,14 +596,28 @@ def publish(home: Home, to: list[dict], *, approved_by: str) -> Kept:
     if before.get("retired") or not (before.get("app") if custom else before.get("spec")):
         return Kept(REFUSED, sentences=("A retired app is not published. Bring it back first.",))
     targets = [{"kind": str(t["kind"]), "id": str(t["id"]), "name": str(t.get("name") or t["id"])} for t in to]
-    if nothing_to_publish(before.get("published_to"), publication_of(before), targets):
+    owner = publication_owner(home.owner, approved_by)
+    if targets and not owner:
+        return Kept(REFUSED, sentences=("Publishing requires a named dashboard owner.",))
+    if nothing_to_publish(before.get("published_to"), publication_of(before), targets) and (
+        not targets or _recorded_owner(prior)
+    ):
         return Kept(UNCHANGED, version=prior.get("version"), artifact_id=prior.get("id") or "")
+    checked: dict[str, int] = {}
     if targets and custom:
         # Arc CA — a page reaches its readers only once it was tested as it stands, and passed (the user, 2026-12-02:
         # "provided we test it first")
         unproven = untested(before.get("app") or {})
         if unproven:
             return Kept(REFUSED, sentences=(unproven,))
+        # The page hash covers the link, but its sheet can change or disappear
+        # after a passing test. Resolve it again as the publishing actor.
+        from pramanyx.apps.release import sheet_check
+        finding = sheet_check(before["app"]["html"], expected_versions=checked)["finding"]
+        if finding:
+            return Kept(REFUSED, sentences=(finding,))
+        if checked:
+            checked[home.key] = prior["version"]
     elif targets:
         # a control its readers would move to no effect does not reach them; unpublishing is never refused
         from pramanyx.dashboards import variables
@@ -569,10 +633,12 @@ def publish(home: Home, to: list[dict], *, approved_by: str) -> Kept:
         "changes": {"added": [], "removed": [], "changed": []},
         "published_to": targets,
         "published_by": approved_by.strip() if targets else "",
+        "publication_owner": owner if targets else _recorded_owner(prior),
     }
     # Arc ED-4 — publishing makes the dashboard as it stands what its readers read; unpublishing reaches nobody
     payload = _stamped(payload, "published" if targets else "archived", approved_by)
-    return _write(home.key, home.connection_id, payload, prior, "published" if targets else "unpublished")
+    return _write(home.key, home.connection_id, payload, prior, "published" if targets else "unpublished",
+                  expected_versions=checked or None)
 
 
 def restore(home: Home, number: int, *, approved_by: str) -> Kept:

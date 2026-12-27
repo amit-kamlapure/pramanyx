@@ -79,11 +79,11 @@ def test_a_ratio_of_metrics_is_each_grouped_then_divided(graph, db):
     assert E.dimensions(AVERAGE, graph, resolve) == E.dimensions(REVENUE, graph), "what both its metrics reach"
 
 
-def test_its_parts_are_joined_on_plain_equality_which_bigquery_takes(graph):
-    # live on theLook, 2026-11-26: BigQuery refused a FULL JOIN on `IS NOT DISTINCT FROM`
+def test_bigquery_aligns_typed_keys_without_a_non_equality_full_join(graph):
+    # BigQuery refused a FULL JOIN on IS NOT DISTINCT FROM. LEFT joins avoid that restriction.
     sql = E.compile_metric(AVERAGE, graph, dialect="bigquery", resolve=resolve, by=[_status_path(graph)]).sql
-    assert "IS NOT DISTINCT" not in sql.upper() and "FULL OUTER JOIN" in sql.upper()
-    assert "m0._group_key = m1._group_key" in sql
+    assert "FULL OUTER JOIN" not in sql.upper() and "_group_key" not in sql
+    assert "UNION DISTINCT" in sql and sql.count("IS NOT DISTINCT FROM") == 2
 
 
 def test_its_statement_reads_each_metrics_own_so_every_reader_runs_the_same_figure(db):
@@ -171,6 +171,12 @@ def _by_period(db, c):
     return {str(r[0])[:7]: (None if r[1] in (None, "NULL") else round(float(r[1]), 2)) for r in _rows(db, c.sql)}
 
 
+def _prior_december(db):
+    # January is the first displayed bucket. Its calendar predecessor is still in the source.
+    return float(_rows(db, "SELECT SUM(total_amount) FROM ecommerce.orders WHERE status <> 'cancelled' "
+                           "AND order_date >= '2023-12-01' AND order_date < '2024-01-01'")[0][0])
+
+
 def test_a_running_total_and_the_last_n_periods(graph, db):
     months = _monthly(db)
     running, total = {}, 0.0
@@ -179,13 +185,13 @@ def test_a_running_total_and_the_last_n_periods(graph, db):
         running[m] = round(total, 2)
     got = _by_period(db, E.compile_metric(ORDERS, graph, window={"kind": "cumulative"}, **MONTHS))
     assert got == running and len(got) == 6
-    last2 = {m: round(v + (months[i - 1][1] if i else 0), 2) for i, (m, v) in enumerate(months)}
+    last2 = {m: round(v + (months[i - 1][1] if i else _prior_december(db)), 2) for i, (m, v) in enumerate(months)}
     assert _by_period(db, E.compile_metric(ORDERS, graph, window={"kind": "trailing", "n": 2}, **MONTHS)) == last2
 
 
 def test_the_figure_n_periods_before(graph, db):
     months = _monthly(db)
-    want = {m: (round(months[i - 1][1], 2) if i else None) for i, (m, _) in enumerate(months)}
+    want = {m: round(months[i - 1][1] if i else _prior_december(db), 2) for i, (m, _) in enumerate(months)}
     assert _by_period(db, E.compile_metric(ORDERS, graph, window={"kind": "offset", "n": 1}, **MONTHS)) == want
 
 

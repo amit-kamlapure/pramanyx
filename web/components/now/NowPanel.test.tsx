@@ -45,7 +45,7 @@ function answer(url: string): unknown {
   const p = u.pathname;
   if (p === "/departures") return u.searchParams.get("awaiting") ? { departures: [] } : routes.departures;
   if (p === "/attention/held") return { week_start: WEEK, held: routes.held ?? [] };
-  if (p === "/attention/budget") return { addressee: u.searchParams.get("addressee"), week_start: WEEK, slots: 10, used: 2, left: 8, held: [], held_count: 0, note: "" };
+  if (p === "/attention/budget") return { addressee: u.searchParams.get("addressee"), week_start: WEEK, slots: 10, used: 2, left: 8, held: [], held_count: 0, note: "", ...(routes.budget ?? {}) };
   if (p === "/record/decisions") return routes.decisions;
   if (p === "/record/inquiries" || p === "/record/missions") return [];
   if (p.endsWith("/needs-human")) return { count: 0, sources: {}, rows: [] };
@@ -109,6 +109,42 @@ beforeEach(() => {
 });
 
 describe("Now", () => {
+  it("shows a hold without an edit button or a guessed limit for a reader", async () => {
+    routes.budget = { on_hold: true, can_set: false, slots: 0, left: 0, note: "Unattended delivery is on hold." };
+    mount();
+    const place = await screen.findByTestId("now-place");
+    expect(place).toHaveTextContent("Unattended delivery is on hold.");
+    expect(place).not.toHaveTextContent("of 0");
+    expect(within(place).queryByRole("button")).toBeNull();
+    expect(screen.queryByText("No delivery limits set")).toBeNull();
+  });
+
+  it("requires an explicit value and submits the admin's review for the held target", async () => {
+    routes.departures = { departures: [] };
+    routes.held = [{ departure_id: "held", at: now, kind: "notify", target: "reports", addressed_to: "",
+      text: "Weekly summary", why: "Delivery on hold", triage: "" }];
+    routes.budget = { on_hold: true, can_set: true, review: "fixture-review", slots: 0, left: 0,
+      note: "Confirm a limit for this organization." };
+    const request = vi.spyOn(globalThis, "fetch");
+    try {
+      mount();
+      fireEvent.click(await screen.findByRole("button", { name: "Review limit" }));
+      const field = screen.getByLabelText("Slots a week for reports");
+      expect(field).toHaveValue("");
+      fireEvent.click(screen.getByRole("button", { name: "Confirm limit" }));
+      expect(screen.getByText("Slots are a whole number, 0 or more.")).toBeInTheDocument();
+      fireEvent.change(field, { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Confirm limit" }));
+      const writes = request.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(writes).toHaveLength(1);
+      expect(writes[0][1]?.headers).toMatchObject({ "X-Pramanyx-Budget-Review": "fixture-review" });
+      expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ addressee: "reports", slots: 0 });
+      await waitFor(() => expect(screen.queryByLabelText("Slots a week for reports")).toBeNull());
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it("opens on four figures — sent, waiting, held, corrected — each with one muted line", async () => {
     mount();
     const figures = await screen.findByTestId("now-figures");

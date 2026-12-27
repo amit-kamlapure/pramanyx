@@ -547,7 +547,8 @@ Reserve two calls to compose and correct the edition."""
                                               kicker="Also outside its usual range"))
     used = {sid for b in composed["blocks"] for sid in P.sources_of(b)}
     from pramanyx.org.context import current_org_id
-    entry = {"scope": [current_org_id(), conn_id, scope_key], "edition": True, "composed": True, "spec_version": P.VERSION,
+    entry = {**versions.generation(),
+             "scope": [current_org_id(), conn_id, scope_key], "edition": True, "composed": True, "spec_version": P.VERSION,
              "blocks": [b.model_dump(mode="json") for b in composed["blocks"]],
              "sources": {sid: src.model_dump(mode="json") for sid, src in sources.items()
                          if sid in used or src.kind not in ("check", *S.KNOWN) or sid in started},
@@ -560,7 +561,8 @@ Reserve two calls to compose and correct the edition."""
              "drawn_by_code": composed.get("drawn_by_code", ""),
              "reader": {"group_id": reader.group_id, "name": reader.name},
              "remit": {"checks": reader.check_ids, "watches": reader.watches}, "continuity": history,
-             "guide": {"version": rev.version if rev else None, "state": rev.state if rev else None},
+             "guide": {"version": rev.version if rev else None, "state": rev.state if rev else None,
+                       "published_by": (rev.by or None) if published else None},
              "period": {**block, "measured": figures}, "not_read": measured["not_read"], "floor": measured["floor"],
              "generated_at": datetime.now(timezone.utc).isoformat(), "currency_code": currency,
              "model_steps": counts["steps"] + counts["compose"], "queries": counts["queries"],
@@ -570,6 +572,8 @@ Reserve two calls to compose and correct the edition."""
              "drill_columns": columns}
     if not persist:
         return entry
+    from pramanyx.briefing.approval import recheck
+    recheck()
     keep_entry(E.cache_key(scope_key, spec, reader.group_id), entry)
     entry["version"] = versions.record(conn_id, entry, scope_key=scope_key, range_key=spec.key,
                                        recipe=f"edition@{reader.group_id or '_organisation'}")

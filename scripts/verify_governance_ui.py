@@ -303,16 +303,13 @@ def overview(page, table, label, total=None):
 
 
 def preview_denied(reader):
-    expect(button(reader, "Retry").first).to_be_visible()
     body = reader.locator("body")
-    expect(body).to_contain_text("Could not read the sample — [OBJECT POLICY] refused")
-    expect(body).to_contain_text(
-        "OrderItem.sale_price is confidential — masked for user:" + READER
-    )
-    expect(button(reader, "Read again")).to_have_count(0)
-    expect(reader.get_by_test_id("sample-caveats")).to_have_count(0)
+    expect(body).to_contain_text("No rows are visible with your access.")
+    expect(body).to_contain_text("Restricted columns were withheld")
+    expect(button(reader, "Read again")).to_be_visible()
     expect(body).not_to_contain_text("60 rows · 10 columns")
     expect(reader.get_by_text("Returned", exact=True).first).not_to_be_visible()
+    expect(reader.get_by_text("sale_price", exact=True)).not_to_be_visible()
 
 
 def verify(browser, ticket):
@@ -379,7 +376,7 @@ def verify(browser, ticket):
     preview_denied(reader)
     capture(reader, "reader-denied")
     member(owner, READER, True)
-    button(reader, "Retry").first.click()
+    button(reader, "Read again").click()
     expect(reader.locator("body")).to_contain_text("60 rows · 10 columns")
     expect(reader.get_by_test_id("sample-caveats")).to_contain_text(
         "only the OrderItem objects user:" + READER + " may see are shown"

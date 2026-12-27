@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { TableColumnsType } from "antd";
 import { EvalResult, EvalRun, EvalSuite, getEvalRun, getEvalRuns, getEvalSuite, getEvalSuites } from "@/lib/api";
 import { subscribeKernelEvents } from "@/lib/events";
+import { OwnerReview } from "@/components/evals/OwnerReview";
 import { AugTable } from "@/components/AugTable";
 import { TableActions } from "@/components/TableActions";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ const RUN_LIMIT = 200;
 
 const REMOVED = "Suite no longer listed";
 
-export function EvalRunPanel({ }: Props) {
+export function EvalRunPanel({ workspaceId, connId }: Props) {
   const [runs, setRuns] = useState<EvalRun[]>([]);
   const [suites, setSuites] = useState<Record<string, EvalSuite>>({});
   const [loading, setLoading] = useState(false);
@@ -103,6 +104,7 @@ export function EvalRunPanel({ }: Props) {
         : <Overview runs={runs} groups={groups} nameOf={nameOf} suites={suites} openRows={openRows} onOpen={open}
             onToggle={k => setOpenRows(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; })}
             onRefresh={load} />)}
+      <OwnerReview key={JSON.stringify([workspaceId, connId])} />
     </Page>
   );
 }

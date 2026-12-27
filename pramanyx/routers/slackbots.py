@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from pramanyx.slackbots import store
+from pramanyx.slackbots import continuity, weekly
 from pramanyx.slackbots.manifest import render_manifest
 from pramanyx.slackbots.models import SECRET_FIELDS, SlackBot, merge_secrets
 from pramanyx.security.authz import connection_owner_guard
@@ -382,6 +383,47 @@ def _refuse_without_a_front_door(request: Request) -> None:
                "PRAMANYX_API_KEY works too, if this deployment already sets one). Posting "
                "from automations is unaffected — only the socket supervisor reads this "
                "route.")
+
+
+@router.post("/slack-bots/{bot_id}/weekly", status_code=202)
+async def weekly_event(bot_id: str, body: weekly.Event, request: Request):
+    """Only the authenticated Socket Mode supervisor can attest to a DM or interaction."""
+    if not store.supervisor_key_matches(request.headers.get(RUNTIME_KEY_HEADER, "")):
+        raise HTTPException(403, "A Slack supervisor is required.")
+    return await weekly.queue(bot_id, body)
+
+
+@router.post("/slack-bots/{bot_id}/offer")
+def offer_continuation(bot_id: str, body: continuity.Offer, request: Request):
+    if not store.supervisor_key_matches(request.headers.get(RUNTIME_KEY_HEADER, "")):
+        raise HTTPException(403, "A Slack supervisor is required.")
+    return continuity.offer(bot_id, body)
+
+
+@router.post("/slack-bots/{bot_id}/continue")
+def slack_continue(bot_id: str, body: continuity.Click, request: Request):
+    if not store.supervisor_key_matches(request.headers.get(RUNTIME_KEY_HEADER, "")):
+        raise HTTPException(403, "A Slack supervisor is required.")
+    return continuity.approve(bot_id, body)
+
+
+@router.post("/me/collab-shares/{connection_id}")
+def share_collab(connection_id: str, body: continuity.Share, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return continuity.share(connection_id, body, request, response)
+
+
+@router.post("/me/slack-continuations/{token}")
+def resume_slack(token: str, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return continuity.resume(token, request, response)
+
+
+@router.get("/me/weekly/{card}")
+def private_weekly(card: str, revision: int):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(weekly.open_card(card, revision),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/slack-bots/runtime")

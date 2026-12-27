@@ -156,7 +156,7 @@ export function AdminRecovery() {
 
   const health = inventory?.health;
   return (
-    <Card label="Backup and recovery" testId="admin-recovery"
+    <Card id="access-recovery" label="Backup and recovery" testId="admin-recovery"
       right={<Button size="xs" variant="ghost" disabled={!!busy} onClick={() => { setResult(undefined); void refresh(); }}>
         Refresh
       </Button>}>

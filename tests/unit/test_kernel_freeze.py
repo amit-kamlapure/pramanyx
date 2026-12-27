@@ -42,6 +42,8 @@ def _storage(monkeypatch, *, token, as_of=False):
     monkeypatch.setattr("pramanyx.db.connection.open_connection_for", lambda c: _Conn())
     monkeypatch.setattr("pramanyx.db.snapshot.data_version", lambda conn, tables: token)
     monkeypatch.setattr("pramanyx.db.snapshot.as_of_supported", lambda conn: as_of)
+    monkeypatch.setattr("pramanyx.db.snapshot.snapshot_status",
+                        lambda conn, pin, tables: "pinned" if as_of else "unavailable")
 
 
 def _saved(body=None):

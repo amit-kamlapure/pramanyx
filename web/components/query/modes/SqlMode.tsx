@@ -109,7 +109,7 @@ export function SqlMode({
   engine,
   schema,
   joins,
-  defaultSchema,
+  defaultSchema, scopeSchema, savedSql, savedParams, onModified, onHistory,
   onInsertReady,
   onSavedBinding,
   onSavableChange,
@@ -119,7 +119,7 @@ export function SqlMode({
   pendingInsert,
   pendingOpen,
   connectionName,
-  saved,
+  saved, savedSource,
   onOpenSaved,
   startTables,
   tablesLoading,
@@ -137,6 +137,11 @@ export function SqlMode({
   /** Detected relationships, for the ⌥⏎ "Join …" intention. */
   joins?: JoinHint[];
   defaultSchema?: string;
+  scopeSchema?: string;
+  savedSql?: string;
+  savedParams?: Record<string, unknown>;
+  onModified?: (value:boolean)=>void;
+  onHistory?: () => void;
   /** Hands the workbench's catalog rail a way to insert at this editor's cursor. */
   onInsertReady?: (insert: (text: string) => void) => void;
   /** Published ONCE; reads through refs so a keystroke never re-renders the workbench. */
@@ -151,6 +156,7 @@ export function SqlMode({
   connectionName?: string;
   /** The Saved menu's list; undefined while it is read, null when the read failed. */
   saved?: SavedQuery[] | null;
+  savedSource?: SavedQuery | null;
   /** Open a saved query the way the Saved menu does. */
   onOpenSaved?: (q: SavedQuery) => void;
   /** This connection's tables, for the start page's catalog: its schemas, columns, rows and largest tables. */
@@ -169,7 +175,7 @@ export function SqlMode({
   /** A query handed over from elsewhere (a finding's evidence, a chat answer), opened as a
    *  NEW tab so the tab in progress is never overwritten. Same ordering contract as
    *  `pendingInsert`: the workbench switches the connection in the same render. */
-  pendingOpen?: { sql: string; name?: string; nonce: number; /** run it once open: Preview data */ run?: boolean };
+  pendingOpen?: { sql: string; name?: string; nonce: number; paramDefs?: Record<string, unknown>; /** run it once open: Preview data */ run?: boolean };
   /** A table's `»` and its card's Preview data, handed to the workbench's catalog rail once. */
   onTableActionsReady?: (actions: TableActions) => void;
   /** Controls the WORKBENCH owns (connection, saved state, panel toggle). They ride
@@ -191,7 +197,7 @@ export function SqlMode({
   const activeIdRef = useRef("");
   activeIdRef.current = activeId;
   useEffect(() => { onTabChange?.(activeId); }, [activeId, onTabChange]);
-  const { run: batch, execute, cancel, closeRun, appendRows, appendResult, setResultIdx } = useSqlRun(connId, activeId);
+  const { run: batch, execute, cancel, closeRun, appendRows, appendResult, setResultIdx } = useSqlRun(connId, activeId, defaultSchema);
   const results = batch?.results ?? EMPTY_RESULTS;
   const resultIdx = batch?.index ?? 0;
   const startedAt = batch?.startedAt ?? 0;
@@ -279,6 +285,15 @@ export function SqlMode({
   const edited = !!batch && batch.document !== sqlText;
   const wholeStatement = statementCount === 1 && source?.from === statements[0].from && source.to === statements[0].to;
   const showStatements = !!batch && (!wholeStatement || !!batch.stopped || edited || results.length > 1);
+  // Never attribute a selection, a related result or a different tab's SQL to a saved source.
+  const savedRun = useMemo(() => {
+    if (edited || !wholeStatement || resultIdx !== 0 || !batch || batch.statements.length !== 1) return;
+    const matches = (q: SavedQuery) => q.connection_id === connId && q.sql.trim() === batch.document.trim()
+      && (!q.schema_name || !scopeSchema || q.schema_name === scopeSchema);
+    const same = saved?.filter(matches) ?? [];
+    if (same.length === 1) return same[0];
+    if (savedSource && matches(savedSource) && (!same.length || savedSource.name === chosenName)) return savedSource;
+  }, [batch, chosenName, connId, edited, resultIdx, saved, savedSource, scopeSchema, wholeStatement]);
   const paramValues = active?.params ?? EMPTY_PARAMS;
   const paramDefs = active?.paramDefs ?? EMPTY_DEFS;
   // Only the names still present in the SQL, so a value left behind by a deleted
@@ -379,8 +394,8 @@ export function SqlMode({
   // is appended to the tabs the restore just installed for this connection.
   useEffect(() => {
     const sql = pendingOpen?.sql;
-    if (!sql?.trim()) return;
-    const t = opening({ ...newTab(pendingOpen?.name), sql });
+    if (sql == null) return;
+    const t = opening({ ...newTab(pendingOpen?.name), sql, paramDefs: pendingOpen?.paramDefs as Record<string, ParamDef> | undefined });
     setTabs(prev => [...prev, t]);
     setActiveId(t.id);
     if (pendingOpen?.run) setPreviewRun({ sql });
@@ -401,9 +416,25 @@ export function SqlMode({
 
   // Debounced persist — the editor fires onChange per keystroke. An EMPTY set is never written from here (on a mount or
   // a connection switch the state holds no tabs for a moment); closing the last tab writes it, at once (`closeTab`).
+  const pendingWrite = useRef<(() => void) | null>(null);
   useEffect(() => {
+    const flush = () => pendingWrite.current?.();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [connId]);
+  useEffect(() => {
+    pendingWrite.current = null;
     if (!connId || !tabs.length) return;
-    const t = setTimeout(() => writeTabs(connId, tabs, activeId), 400);
+    const save = () => {
+      if (pendingWrite.current !== save) return;
+      pendingWrite.current = null;
+      writeTabs(connId, tabs, activeId);
+    };
+    pendingWrite.current = save;
+    const t = setTimeout(save, 400);
     return () => clearTimeout(t);
   }, [connId, tabs, activeId]);
 
@@ -434,6 +465,7 @@ export function SqlMode({
       if (id === activeId) setActiveId(next[next.length - 1].id);
       return;
     }
+    pendingWrite.current = null;
     if (connId) writeTabs(connId, [], "");
     setTabs([]);
     setActiveId("");
@@ -544,6 +576,16 @@ export function SqlMode({
   }), []);
   useEffect(() => { onSavedBinding?.(savedBinding); }, [onSavedBinding, savedBinding]);
 
+  const openSchedule = () => {
+    const sql = target.length === 1 ? target[0].text : "";
+    const issue = !sql ? "Select a single SQL statement to schedule."
+      : findParams(sql).length ? "Replace query parameters with fixed values before scheduling." : "";
+    setSchedule({ sql, name: nameRef.current(), connection: connId, issue });
+  };
+  useEffect(() => {
+    onModified?.(savedSql !== undefined && (sqlText !== savedSql ||
+      JSON.stringify(paramDefs) !== JSON.stringify(savedParams ?? {})));
+  }, [onModified, savedSql, savedParams, sqlText, paramDefs]);
   const savable = !!sqlText.trim();
   useEffect(() => { onSavableChange?.(savable); }, [savable, onSavableChange]);
 
@@ -567,15 +609,6 @@ export function SqlMode({
         shortcuts: () => setShowShortcuts(true),
       },
     }),
-    {
-      label: "Schedule query…", title: "Schedule the selection or current statement", hidden: !connId || !savable || running,
-      onSelect: () => {
-        const sql = target.length === 1 ? target[0].text : "";
-        const issue = !sql ? "Select a single SQL statement to schedule."
-          : findParams(sql).length ? "Replace query parameters with fixed values before scheduling." : "";
-        setSchedule({ sql, name: nameRef.current(), connection: connId, issue });
-      },
-    },
     ...(sharedTools ?? []),
   ];
   // Document diagnostics cannot certify a fragment or each query in a script.
@@ -615,7 +648,8 @@ export function SqlMode({
           onNew={() => openInNewTab("")}
           onClose={closeTab}
           onRename={(id, name) => setTabs(prev => prev.map(t => t.id === id ? { ...t, name } : t))}
-          trailing={toolbar}
+          trailing={<>{toolbar}<Button size="xs" variant="soft" disabled={!connId || !savable || running}
+            title="Schedule the selection or current statement" onClick={openSchedule}>Schedule</Button></>}
           startLabel="New tab"
         />
 
@@ -648,6 +682,9 @@ export function SqlMode({
             padding: "8px 12px 6px", flexShrink: 0, flexWrap: "wrap",
           }}
         >
+          <span className="aug-fs-sm" style={{color:"var(--t2)",overflowWrap:"anywhere"}}>
+            {connectionName || connId || "No connection"} · {scopeSchema || defaultSchema || "Default schema"}
+          </span>
           {/* Run and Cancel side by side, as the mockup draws them (the user, 2026-11-10: "both always" — this
               reverses SE-3's one control in two states). Cancel is greyed until a statement runs, then stops it —
               the engine is interrupted, not just the wait — with the time it has run on it. */}
@@ -728,7 +765,7 @@ export function SqlMode({
           </Button>
           <div style={{ flex: 1, minWidth: 0 }} />
           {/* The guard battery's own verdict, as a chip: green only when every guard ran and passed. */}
-          {verdictView && (!edStatus.problems || verdictView.tone !== "up") && (
+          {verdictView && verdictView.text !== "Not all checked" && (!edStatus.problems || verdictView.tone !== "up") && (
             <Chip tone={verdictView.tone} title={verdictView.title} testId="sql-verdict">{verdictView.text}</Chip>
           )}
           {/* The two side panes, as the mockup's toggles: the catalog at the left, the recent runs at the right. */}
@@ -897,6 +934,7 @@ export function SqlMode({
               <ResultsPanel
                 key={`${activeId}:${resultIdx}:${batch && batch.statements.length > 1 ? batch.key : ""}`}
                 hidePager={showStatements}
+                savedSource={savedRun}
                 queryTitle={saved?.find(q => q.sql.trim().replace(/;$/, "") === results[resultIdx]?.sql.trim().replace(/;$/, ""))?.name || chosenName}
                 results={results}
                 resultIdx={resultIdx}
@@ -913,7 +951,7 @@ export function SqlMode({
                 verdict={!edited && wholeStatement && verdictView ? { text: verdictView.text, title: verdictView.title } : null}
                 onAppendRows={appendRows}
                 onAppendResult={running ? undefined : appendResult}
-                failedSql={failedSql}
+                failedSql={failedSql} failedId={stopped?.runId}
                 onApplyFix={!edited && source && sqlText.slice(source.from, source.to) === failedSql ? fixed => {
                   const replacement = fixed.replace(/\r\n?/g, "\n").trim().replace(/;\s*$/, "");
                   if (!replacement) return;
@@ -956,7 +994,7 @@ export function SqlMode({
       style={{ flex: 1, minWidth: 0, minHeight: 0 }}
       left={editorPane}
       right={
-        <HistoryRail
+        <HistoryRail onHistory={onHistory}
           connId={connId}
           refreshKey={historyKey}
           onRestore={sql => openInNewTab(sql, "History")}

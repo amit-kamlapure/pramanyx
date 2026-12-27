@@ -121,15 +121,19 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate: startAnalys
   // reads the workspace's Catalog selections, independent of the last picker value.
   const [schemas, setSchemas] = useState<string[]>([]);
   const [selectedSchema, setSelectedSchema] = useState<string | null>(null);
-  const [schemaResolved, setSchemaResolved] = useState(false);
+  const [resolvedScope, setResolvedScope] = useState<string | null>(null);
   const metaSchema = connections?.find(c => c.id === connectionId)?.schema_name ?? null;
   const needsPicker = layer !== "briefing";
+  // A late catalog response used to replace an already interactive Profile and
+  // close the selected finding. Mount it only for the current resolved scope.
+  const scope = JSON.stringify([workspaceId, connectionId, canvasId, metaSchema]);
+  const schemaResolved = resolvedScope === scope;
   useEffect(() => {
     if (!needsPicker) return;
-    if (canvasId) { setSchemas([]); setSelectedSchema(null); setSchemaResolved(true); return; }
-    if (!connectionId) { setSchemas([]); setSelectedSchema(null); setSchemaResolved(false); return; }
+    if (canvasId) { setSchemas([]); setSelectedSchema(null); setResolvedScope(scope); return; }
+    if (!connectionId) { setSchemas([]); setSelectedSchema(null); setResolvedScope(null); return; }
     if (metaSchema) {
-      setSchemas([metaSchema]); setSelectedSchema(metaSchema); setSchemaResolved(true);
+      setSchemas([metaSchema]); setSelectedSchema(metaSchema); setResolvedScope(scope);
       // The registry names one schema, and an ontology may be built on another the connection holds (the explorer's
       // `ecommerce` beside DuckDB's `main`). Those join the picker behind the instant answer; the selection stays.
       let live = true;
@@ -139,7 +143,6 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate: startAnalys
       return () => { live = false; };
     }
     let alive = true;
-    setSchemaResolved(false);   // re-gate while this connection's schemas resolve
     getCatalogTree()
       .then(tree => {
         if (!alive) return;
@@ -150,11 +153,11 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate: startAnalys
         // so default to the first concrete schema rather than the all-schemas (null) scope —
         // or to the one this person last chose here or in the Semantic Layer.
         setSelectedSchema(defaultSchema(connectionId, names) || (names[0] ?? null));
-        setSchemaResolved(true);   // same callback as setSelectedSchema → one batched render
+        setResolvedScope(scope);   // same callback as setSelectedSchema → one batched render
       })
-      .catch(() => { if (alive) { setSchemas([]); setSchemaResolved(true); } });
+      .catch(() => { if (alive) { setSchemas([]); setSelectedSchema(null); setResolvedScope(scope); } });
     return () => { alive = false; };
-  }, [connectionId, canvasId, metaSchema, needsPicker]);
+  }, [connectionId, canvasId, metaSchema, needsPicker, scope]);
   const schema = selectedSchema ?? undefined;
   // A question handed to the Agent as a deep analysis — the Evidence layer's door and the metric drawer's.
   const askAgent = (q: string, source?: string) => startAnalysis(q, "investigate", undefined, undefined, source);
@@ -184,7 +187,7 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate: startAnalys
   const shownLayer: IntelLayer = layer === "graph" ? "ontology" : layer;
 
   const showConnPicker = needsPicker && !canvasId && !!onConnectionChange && (connections?.length ?? 0) > 1;
-  const showSchema = needsPicker && !canvasId && schemas.length > 1;
+  const showSchema = needsPicker && schemaResolved && !canvasId && schemas.length > 1;
   // The exploration principles: the scope's maturity, beside the picker that chose it.
   // not on the dashboards, whose room is the dashboard's (the user, 2026-11-18); the Catalog says a dataset's maturity in full
   const showMaturity = !canvasId && !!connectionId && schemaResolved && layer === "hub";
@@ -253,7 +256,11 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate: startAnalys
         );
         if (id === "ontology") return <OntologyPanel connectionId={connectionId} onInvestigate={q => startAnalysis(q)} schema={schema}
           relationships={graphAsk} />;
-        if (id === "hub")      return <ProfileLayer connectionId={connectionId} canvasId={canvasId} schema={schema} workspaceId={workspaceId} />;
+        if (id === "hub") {
+          if (!canvasId && !connectionId && contextReady) return <SharedEmptyState icon="brief" title="Choose a connection" />;
+          if (!contextReady || !schemaResolved) return <SharedEmptyState icon="brief" title="Finding your data…" />;
+          return <ProfileLayer key={scope} connectionId={connectionId} canvasId={canvasId} schema={schema} workspaceId={workspaceId} />;
+        }
         if (id === "evidence") return <EvidencePanel connectionId={connectionId} canvasId={canvasId} onInvestigate={askAgent} />;
         if (id === "memory")   return <MemoryPanel connId={connectionId} />;
         return <DeclaredActionsPanel connectionId={connectionId} />; // "actions"

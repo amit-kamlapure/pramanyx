@@ -101,6 +101,7 @@ export function stripMention(text: string, userName: string = BOT_USERNAME): str
 }
 
 export function buildBot({
+  weekly,
   ask,
   renderChart,
   renderTable,
@@ -116,6 +117,7 @@ export function buildBot({
   rehearse = false,
 }: {
   ask: AskStream;
+  weekly?: import("./weekly.js").Weekly;
   /** Absent in tests that only care about the text half. */
   renderChart?: ChartRenderer;
   /** CP-5 — the table, formatted by the platform; absent in tests of the text half. */
@@ -144,6 +146,9 @@ export function buildBot({
     userName: BOT_USERNAME,
     adapters,
     state,
+    // Each follow-up needs the previous turn. The SDK's default drops busy
+    // messages and its queue coalesces them. One slot per thread keeps each turn.
+    concurrency: { strategy: "concurrent", maxConcurrent: 1 },
     // debug shows every incoming envelope — the difference between "Slack never
     // sent the event" and "it arrived and nothing matched" is invisible at info.
     logger: (process.env.LOG_LEVEL as "debug" | "info" | undefined) ?? "info",
@@ -289,8 +294,10 @@ export function buildBot({
     for (const k of keys) rehearsals.set(k, held);
   };
 
+  weekly?.listen(bot);
   const onMention = async (thread: Thread, message: Message) => {
     const question = stripMention(message.text ?? "");
+    if (weekly && await weekly.command(thread, message, question)) return;
     if (!question) {
       await thread.post(USAGE);
       return;
@@ -441,6 +448,7 @@ export function buildBot({
     // message is the one remembered by id and the answer itself resolves by its thread.
     const exhibit = await postExhibitsSaid(thread, turn, { renderChart, renderTable });
     remember(thread.id, turn, exhibit?.id);
+    if (weekly && thread.isDM && turn) await weekly.offer(thread, message, turn);
     // Follow the thread, so a reply that names no one still arrives — it is how "that's
     // wrong" under an answer becomes a correction. Best-effort: a transport that cannot
     // follow a thread still answered the question.
@@ -668,7 +676,7 @@ export async function* withoutTables(
 const MAX_CAVEATS = 2;
 
 async function postExhibits(
-  thread: Pick<Thread, "post">,
+  thread: Pick<Thread, "post" | "id">,
   turn: TurnArtifacts | null,
   { renderChart, renderTable }: { renderChart?: ChartRenderer; renderTable?: TableRenderer },
 ): Promise<SentMessage | null> {
@@ -691,7 +699,7 @@ async function postExhibits(
         chart_type: chartType,
         chart_config: chartConfig,
         title: turn.question,
-      })
+      }, thread.id)
     : null;
   if (png) files.push({ data: png, filename: "chart.png", mimeType: "image/png" });
   if (table?.csv) {

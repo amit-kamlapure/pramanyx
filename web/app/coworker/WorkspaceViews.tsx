@@ -31,10 +31,10 @@ function Skills({conn, schema}: {conn: string; schema?: string}) {
   const [failed, fail] = useState(false);
   const [query, search] = useState("");
   useEffect(() => {
-    let live = true;
-    getLearnedSkills(conn, schema).then(list => { if (live) set(list); })
-      .catch(() => { if (live) fail(true); });
-    return () => { live = false; };
+    const read = new AbortController();
+    getLearnedSkills(conn, schema, read.signal).then(list => { if (!read.signal.aborted) set(list); })
+      .catch(() => { if (!read.signal.aborted) fail(true); });
+    return () => read.abort();
   }, [conn, schema]);
   const matches = rows?.filter(s => [s.display_name, s.description, s.source_table]
     .some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
@@ -54,11 +54,11 @@ function SkillsByDataset({conn, connections}: Props) {
   const [selected, select] = useState("");
   const [failed, fail] = useState(false);
   useEffect(() => {
-    let live = true;
-    getDatasets(conn).then(result => {
-      if (live) setNames(result.schemas.filter(s => !s.off).map(s => s.name));
-    }).catch(() => { if (live) fail(true); });
-    return () => { live = false; };
+    const read = new AbortController();
+    getDatasets(conn, read.signal).then(result => {
+      if (!read.signal.aborted) setNames(result.schemas.filter(s => !s.off).map(s => s.name));
+    }).catch(() => { if (!read.signal.aborted) fail(true); });
+    return () => read.abort();
   }, [conn]);
   if (failed) return <p className={styles.content} role="alert">Couldn’t load datasets.</p>;
   if (!names) return <Loading className={styles.content} what="datasets" />;

@@ -33,6 +33,7 @@ raw ``qdrant_client`` Filter objects for compatibility.
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import logging
@@ -147,6 +148,18 @@ _embedded: dict[str, _Serialized] = {}
 _embedded_guard = threading.Lock()
 
 
+def _close_embedded() -> None:
+    """Release local index locks while the interpreter can still import modules."""
+    with _embedded_guard:
+        clients = list(_embedded.values())
+        _embedded.clear()
+    for client in clients:
+        try:
+            client.close()
+        except Exception:
+            logger.warning("Could not close embedded semantic index", exc_info=True)
+
+
 def _client():
     try:
         from qdrant_client import QdrantClient
@@ -173,6 +186,8 @@ def _client():
                     "run through the API, or point PRAMANYX_QDRANT_PATH at a throwaway "
                     "directory, or pin PRAMANYX_QDRANT_URL at a server."
                 ) from exc
+            if not _embedded:
+                atexit.register(_close_embedded)
             client = _embedded[path] = _Serialized(inner, threading.RLock())
     return client
 

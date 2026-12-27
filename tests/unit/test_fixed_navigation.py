@@ -16,7 +16,8 @@ def test_legacy_layout_and_pins_respect_reader_permissions():
     draft.labels = {"builder": "Query"}
     reader = draft.for_reader(TOOLS - {"security"})
     assert reader.sections == [Section(label="", items=["home", "inbox"]),
-                               Section(label="Analytics", items=["dashboards", "builder"])]
+                               Section(label="Data & SQL", items=["builder"]),
+                               Section(label="Analytics", items=["dashboards"])]
     assert reader.labels == {}
     draft.validate_layout()
     assert draft.labels == {} and draft.sections[-1].label == "Admin"

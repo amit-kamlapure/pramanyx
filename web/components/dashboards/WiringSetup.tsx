@@ -25,7 +25,7 @@ import {
 import { dropWire, freshWireName, putSet, putValue, renameValue, type DashboardSpec } from "@/lib/dashboards/edit";
 import { lineOf, setTitles, wireWords } from "@/lib/dashboards/names";
 import { choicesOf, doorConditions, isRefused, readSet, readersOf, segmentId, segmentRule } from "@/lib/dashboards/sets";
-import { typedValue, valueFits, valueWords } from "@/lib/dashboards/values";
+import { listItems, listText, typedValue, valueFits, valueWords } from "@/lib/dashboards/values";
 import { formatCount, formatSeconds } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { cachedObjectCatalog, queryObjects } from "@/lib/objects";
@@ -716,7 +716,7 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
   const queryCards = [...placedCards, ...Object.entries((spec as { queries?: Record<string, { label?: string }> | null }).queries ?? {})
     .map(([id, q]) => ({ id, title: `${q.label || id} · the canvas's query` }))];
   const v = spec.values?.[name];
-  const boxed = Array.isArray(v?.value) ? v.value.join(", ") : typeof v?.value === "boolean" ? (v.value ? "yes" : "no") : String(v?.value ?? "");
+  const boxed = Array.isArray(v?.value) ? listText(v.value) : typeof v?.value === "boolean" ? (v.value ? "yes" : "no") : String(v?.value ?? "");
   const [text, setText] = useState(boxed);
   const [shown, setShown] = useState(boxed);
   if (shown !== boxed) { setShown(boxed); setText(boxed); }
@@ -724,9 +724,10 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
   const [shownLabel, setShownLabel] = useState(v?.label ?? "");
   if (shownLabel !== (v?.label ?? "")) { setShownLabel(v?.label ?? ""); setLabel(v?.label ?? ""); }
   const options = v?.from?.by === "reader" ? v.from.options ?? [] : [];
-  const [choicesText, setChoicesText] = useState(options.join(", "));
-  const [shownChoices, setShownChoices] = useState(options.join(", "));
-  if (shownChoices !== options.join(", ")) { setShownChoices(options.join(", ")); setChoicesText(options.join(", ")); }
+  const choices = v?.kind === "list" ? listText(options) : options.join(", ");
+  const [choicesText, setChoicesText] = useState(choices);
+  const [shownChoices, setShownChoices] = useState(choices);
+  if (shownChoices !== choices) { setShownChoices(choices); setChoicesText(choices); }
   const [said, setSaid] = useState("");
   const chosen = [...choicesOf(spec).values()].filter(c => c.kind === "chosen");
   const chosenEntity = v?.from?.by === "chosen" ? chosen.find(c => c.name === (v.from as { choice: string }).choice)?.entity ?? "" : "";
@@ -760,12 +761,9 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
   };
   const commitChoices = () => {
     // a list's choices are its items: each a number or words
-    const itemKind = v.kind === "list" ? "list" : v.kind;
-    const list = choicesText.split(",").map(x => x.trim()).filter(Boolean).map(x => {
-      const t = typedValue(itemKind, x);
-      return itemKind === "list" ? (Array.isArray(t) ? t[0] : null) : t;
-    });
-    if (list.some(x => x === null)) { setSaid(`Each choice is ${v.kind === "list" ? "a number or words" : kindLabel(v.kind).toLowerCase()}.`); setChoicesText(options.join(", ")); return; }
+    const list = v.kind === "list" ? listItems(choicesText)
+      : choicesText.split(",").map(x => x.trim()).filter(Boolean).map(x => typedValue(v.kind, x));
+    if (!list || list.some(x => x === null)) { setSaid(`Each choice is ${v.kind === "list" ? "a number or words" : kindLabel(v.kind).toLowerCase()}.`); setChoicesText(choices); return; }
     const unique = [...new Set(list as (string | number)[])].slice(0, MAX_VALUE_OPTIONS);
     setSaid("");
     if (JSON.stringify(unique) === JSON.stringify(options)) return;

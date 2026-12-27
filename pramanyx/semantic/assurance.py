@@ -1,4 +1,4 @@
-"""Release checks for explicitly protected governed scalar answers.
+"""Release checks for explicitly protected governed scalar and grouped answers.
 
 A protection is an encrypted copy of the original, policy-scoped evidence. It
 outlives the comparison cache. No client supplies a baseline or a pass result.
@@ -55,6 +55,7 @@ def _open(entry, conn):
     except Exception as exc:
         raise ReleaseRefused("The protected snapshot could not be decrypted.") from exc
     if (not case or case.get("agent_id", "") != entry.get("agent_id", "")
+            or entry.get("dependencies", []) != [d["metric"] for d in case["plan"].get("dependencies", [])]
             or case["id"] != entry["id"] or case["scope"] != entry["scope"] or case["connection"] != conn
             or case["metric"] != entry["metric"] or case["schema"] != entry["schema"]):
         raise ReleaseRefused("Answer protection integrity check failed.")
@@ -166,7 +167,14 @@ def _run(case, candidate=None, graph=None, *, agent=None):
     result = {"id": case["id"], "expected": case["expected"]}
     try:
         _receipt(case["connection"], case["id"])
-        metric = candidate if candidate is not None else _current(case)
+        metric = candidate if candidate is not None and candidate.name == case["metric"] else _current(case)
+        if "relations" in case["source"]:
+            from pramanyx.semantic.grouped_assurance import replay
+            if agent:
+                raise ReleaseRefused("Agent framing is available only for scalar checks.")
+            result.update(replay(case, metric, candidate, graph))
+            result["status"] = "changed" if result["reason"] else "verified"
+            return result
         if agent is not None:
             from pramanyx.custom_agents.quality import frame_protected_question
             if (agent.connection_id != case["connection"]
@@ -177,10 +185,12 @@ def _run(case, candidate=None, graph=None, *, agent=None):
         else:
             result.update(_execute(case, metric, graph))
     except ReleaseRefused as exc:
+        result["status"] = "unverified"
         result["reason"] = str(exc)
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "protected answer replay unavailable", counter="assurance.replay")
+        result["status"] = "unverified"
         result["reason"] = ("Agent could not frame the protected question. Check model access and instructions."
                             if agent is not None else "Could not compile or reproduce the answer. Check the schema and formula.")
     return result
@@ -193,7 +203,12 @@ def _report(conn, event, rows, *, enforce=False, record=True, revision=""):
         ledger = Ledger.default()
         key = snapshots.source_fingerprint([_key(conn), _scope()])
         history = ledger.kv_get(HISTORY, key, [])
-        ledger.kv_put(HISTORY, key, [report, *history[:29]])
+        if any("changed_groups" in row for row in rows):
+            from pramanyx.secretvault import encrypt_secret
+            stored = {"sealed": encrypt_secret(json.dumps(report))}
+        else:
+            stored = report
+        ledger.kv_put(HISTORY, key, [stored, *history[:29]])
     if enforce and blocked:
         why = next(r["reason"] for r in rows if r["reason"])
         raise ReleaseRefused(f"Release blocked by {blocked} of {len(rows)} protected answers. {why} Inspect the protected answer to review the failed checks.")
@@ -214,9 +229,16 @@ def protect(conn, receipt):
     evidence = ledger.kv_get("answer_values_" + owner, receipt, {})
     value = evidence.get("groups", {}).get("[]")
     source = snapshots.load(owner, evidence.get("version"))
-    if (not source or value is None or evidence.get("partial") or evidence.get("count") != 1
-            or plan.get("owner_scope") != conn or plan.get("connection_id") != conn or plan.get("dependencies")
-            or plan.get("links") or plan.get("sql") != payload.get("sql")):
+    grouped = bool(source and "relations" in source and evidence.get("grouped"))
+    if (not source or evidence.get("partial") or plan.get("owner_scope") != conn
+            or plan.get("connection_id") != conn or plan.get("sql") != payload.get("sql")):
+        raise ReleaseRefused("Choose a complete, verified metric answer with an accessible frozen source.")
+    if grouped:
+        if "selected_paths" not in plan or not plan.get("logical_plan") or any(
+                dep["owner_scope"] != conn for dep in plan["dependencies"]):
+            raise ReleaseRefused("The grouped answer needs scoped metric and relationship bindings.")
+        value = f"{len(source['expected']['groups'])} groups"
+    elif value is None or evidence.get("count") != 1 or plan.get("dependencies") or plan.get("links"):
         raise ReleaseRefused("Choose a current, single-table metric with a verified numeric result and snapshot.")
     key = snapshots.source_fingerprint([plan["metric"], plan["schema"], plan["cut"], _scope()])
     from pramanyx.ontology import release_journal
@@ -233,15 +255,28 @@ def protect(conn, receipt):
     metric = _current(case)
     if not metric or metric.status != "approved" or definition_digest(metric) != plan["definition_digest"]:
         raise ReleaseRefused("The definition changed. Run the approved metric again.")
+    if grouped:
+        from pramanyx.semantic.metrics import approved_dependency
+        from pramanyx.ontology.store import load_latest_ontology
+        from pramanyx.semantic.grouped_assurance import field_contract
+        graph = load_latest_ontology(conn, None if plan["schema"] == "*" else plan["schema"])
+        if not graph:
+            raise ReleaseRefused("The ontology is unavailable.")
+        case["group_fields"] = field_contract(graph, source)
+        for dep in plan["dependencies"]:
+            current = approved_dependency(dep["metric"], conn, plan["schema"])
+            if not current or definition_digest(current) != dep["definition_digest"]:
+                raise ReleaseRefused("A dependency changed. Run the approved metric again.")
     result = _run(case)
     if result["reason"]:
         raise ReleaseRefused(result["reason"])
-    if plan.get("ontology") is not None or plan["cut"].get("filters") or plan["cut"].get("limit"):
+    if not grouped and (plan.get("ontology") is not None or plan["cut"].get("filters") or plan["cut"].get("limit")):
         from pramanyx.ontology.store import load_latest_ontology
         graph = load_latest_ontology(conn, plan["schema"] if plan["schema"] != "*" else None)
         case["fields"] = _columns(metric, graph, _parts(plan["sql"], plan)[3])
     sealed = encrypt_secret(json.dumps(case))
-    ledger.kv_put(STORE, _key(conn), [*entries, {**meta, "sealed": sealed}])
+    dependencies = [d["metric"] for d in plan["dependencies"]]
+    ledger.kv_put(STORE, _key(conn), [*entries, {**meta, "dependencies": dependencies, "sealed": sealed}])
     return _report(conn, "Protection added", [result])
 
 
@@ -258,6 +293,50 @@ def retire(conn, receipt, reason):
     return {"removed": True}
 
 
+def _impact(conn, schema, metric, case):
+    """Only explicit references visible to the current reviewer. No scheduled or agent work is run."""
+    from pramanyx.automations.schedules_view import metric_impact
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home
+    from pramanyx.kernel.ledger import RECEIPT_KINDS
+    from pramanyx.security.authz import caller
+    out = {"dashboards": [], "schedules": [], "questions": [], "incomplete": False}
+    if case.get("agent_question"):
+        out["questions"].append(case["agent_question"])
+    try:
+        links = metric_impact({"connection": conn, "metric": metric, "schema": schema}, {})
+        out["schedules"] = [x["name"] for x in links["items"]]
+        out["incomplete"] = bool(links["not_read"])
+        owner = caller()
+        for item in versions.of_person(conn, owner, summary=True):
+            if item["retired"]:
+                continue
+            dashboard = versions.latest(Home(conn, owner, item["cockpit_id"])) or {}
+            for element in ((dashboard.get("spec") or {}).get("elements") or {}).values():
+                props = element.get("props") or {}
+                if props.get("schema_name") not in (None, "", schema):
+                    continue
+                if (props.get("metric") == metric or metric in (props.get("pinned") or [])
+                        or metric in (props.get("metrics") or [])):
+                    out["dashboards"].append(item["title"])
+                    break
+        visible = visibility()
+        recent = Ledger.default().artifacts_of_kind(list(RECEIPT_KINDS), conn_id=conn, limit=250, include_history=True)
+        out["incomplete"] |= len(recent) >= 250
+        for row in recent:
+            if visible(row):
+                p = row["payload"]
+                plan = p.get("semantic_plan") or {}
+                if (p.get("answer_surface") in ("Agent", "Coworker", "Ask") and plan.get("metric") == metric
+                        and plan.get("schema") == schema and p.get("question") and p["question"] not in out["questions"]):
+                    out["questions"].append(p["question"])
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "incomplete answer impact", counter="assurance.impact")
+        out["incomplete"] = True
+    return out
+
+
 def dashboard(conn):
     from pramanyx.semantic.execution_plan import definition_digest
     items = []
@@ -265,17 +344,27 @@ def dashboard(conn):
         if e["scope"] != _scope():
             continue
         case = _open(e, conn)
+        if "relations" in case["source"]:
+            from pramanyx.semantic.grouped_assurance import authorized
+            if not authorized(case["source"]):
+                continue
         _receipt(conn, e["id"])
         m = _current(case)
         items.append({k: case[k] for k in ("metric", "schema", "expected", "id", "surface",
                                            "question", "created")} | {
+            "grouped": "relations" in case["source"],
+            "paired": "counterpart" in case["source"],
+            "impact": _impact(conn, case["schema"], case["metric"], case),
+            "predicates": m.filters if m and m.source else None,
             "versionId": case["version"], "cut": case["plan"]["cut"], "unit": case["plan"].get("unit"),
             "agent_id": case.get("agent_id"), "agent_question": case.get("agent_question"),
             "measure": m.measure if m else None, "label": m.label if m else "",
             "definition_digest": definition_digest(m) if m else "", "dataset": case["plan"]["dataset"]})
     visible = {item["id"] for item in items}
     history = Ledger.default().kv_get(HISTORY, snapshots.source_fingerprint([_key(conn), _scope()]), [])
-    return {"items": items, "history": [r for r in history if all(x["id"] in visible for x in r["rows"])]}
+    from pramanyx.secretvault import decrypt_secret
+    reports = [json.loads(decrypt_secret(r["sealed"])) if "sealed" in r else r for r in history]
+    return {"items": items, "history": [r for r in reports if all(x["id"] in visible for x in r["rows"])]}
 
 
 @serialized
@@ -290,14 +379,15 @@ def check(conn, event, *, candidate=None, name=None, dataset=None, schema=None, 
         with viewing("published"):
             apply_overrides(graph, conn, schema)
     for entry in entries:
-        if name and entry["metric"] != name:
+        if name and entry["metric"] != name and name not in entry.get("dependencies", []):
             continue
         if schema and entry["schema"].lower() not in ("*", schema.lower()):
             continue
         if not enforce and entry["scope"] != _scope():
             continue
         case = _open(entry, conn)
-        if dataset and case["plan"]["dataset"].lower() != dataset.lower():
+        target = next((d for d in case["plan"]["dependencies"] if d["metric"] == name), case["plan"])
+        if dataset and target["dataset"].lower() != dataset.lower():
             continue
         if removed:
             results.append({"id": entry["id"], "expected": case["expected"],

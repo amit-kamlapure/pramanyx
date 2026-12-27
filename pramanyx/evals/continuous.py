@@ -78,7 +78,7 @@ def check(reader, conn, settings, *, active=None):
                            floor=settings.floor, allowance=settings.allowance)
 
 
-def promote(reader, conn, aid, run_id, stamp, paid):
+def promote(reader, conn, aid, run_id, stamp, paid, review_id=""):
     from pramanyx.llm.provider import SIGN_IN_BACKENDS
 
     candidate = production.evidence(reader, conn, aid, run_id)
@@ -105,7 +105,7 @@ def promote(reader, conn, aid, run_id, stamp, paid):
                    for r in (run, baseline["run"]))
             or production.regression(baseline, candidate, gate["floor"], gate["allowance"]) != gate):
         raise HTTPException(409, "Run a fresh baseline and candidate within 24 hours before promotion.")
-    return deployment.change(reader, conn, stamp, target=target, report_id=run_id)
+    return deployment.change(reader, conn, stamp, target=target, report_id=run_id, gate=gate, review_id=review_id)
 
 
 def availability(reader, conn, request):

@@ -29,7 +29,8 @@ interface Limits { warning?: number | null; critical?: number | null; direction?
 export function cardValue(cs: CardState): number | null {
   const { run, failed } = cs;
   if (failed || !run || run.error) return null;
-  const v = run.scoped && !run.scoped.standing ? run.value : run.refresh?.last_value;
+  // A published card always shows the reader's calculation, even without a date filter.
+  const v = cs.card.publication || (run.scoped && !run.scoped.standing) ? run.value : run.refresh?.last_value;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 

@@ -91,6 +91,7 @@ class _ChainContext:
     """
     trace_id: str = ""
     depth: int = 0
+    scheduled: bool = False
     dispatch: Optional[Dispatch] = None
     sleeper: Optional[Callable[[float], None]] = None
     rng: Optional[Callable[[], float]] = None
@@ -1033,9 +1034,8 @@ def acting_agent_ref(effect: Effect, automation: Automation) -> str:
 def _gate_departure(effect: Effect, automation: Automation, *, kind: str,
                     text: str, target: str, about: Optional[str] = None,
                     basis: Optional[dict] = None):
-    """HB-2 — ask the departure gate about one outbound message. Returns its verdict,
-    or None when the gate itself failed (the transport must not die of a gate defect;
-    the failure is tolerated and counted, and the send proceeds as before the wave).
+    """Ask the departure gate about one outbound message. An unavailable gate
+    holds the message because the current reader cannot be verified.
 
     The measurement the words depart on is the analysis the send read when it read one
     (its rows are what the prose may cite), else the stamp of the promise it is about,
@@ -1078,9 +1078,11 @@ def _gate_departure(effect: Effect, automation: Automation, *, kind: str,
             measurement=measurement, disagreement=basis.get("disagreement"))
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "departure gate unavailable — send proceeds ungated",
+        from pramanyx.govern.departure import DepartureVerdict, HELD, HOLDS
+        tolerate(exc, "departure gate unavailable — delivery held",
                  counter="departures.gate_failed")
-        return None
+        return DepartureVerdict(state=HELD, guards={"authority": HOLDS},
+                                reasons=["Delivery permissions could not be verified. No message was sent."])
 
 
 def _hold_for_owner(effect: Effect, automation: Automation, context: dict) -> Optional[EffectOutcome]:
@@ -1157,7 +1159,7 @@ def _ranked_magnitudes(columns: list, rows: list) -> bool:
 
 
 def _attach_chart(effect: Effect, automation: Automation, bot, info: dict,
-                  channel: str) -> None:
+                  channel: str, *, before_send=None) -> None:
     """RC-2 — draw the send's grid and put it in the thread the send just opened.
 
     Best-effort at every seam, and deliberately so. `render_charts_svg` already fails
@@ -1221,7 +1223,7 @@ def _attach_chart(effect: Effect, automation: Automation, bot, info: dict,
             ok, up = upload_file(bot.bot_token, channel_id, data=png,
                                  filename="table.png" if p["as"] == "table" else "chart.png",
                                  title=p["note"] or p["title"] or automation.name or "chart",
-                                 thread_ts=thread_ts or None)
+                                 thread_ts=thread_ts or None, before_send=before_send)
             if not ok:
                 logger.warning("slack chart upload failed for %s: %s",
                                automation.id, up.get("error"))
@@ -1321,6 +1323,47 @@ def _my_slack_dm(automation: Automation) -> tuple[str, str]:
     return mine[0], ""
 
 
+# One map per step, including a routed step's separate recipients. It never
+# enters the effect, persisted run, or logs (bindings can contain secrets).
+_NOTIFICATION_TARGETS: ContextVar[tuple[int, dict] | None] = ContextVar("notification_targets", default=None)
+
+
+def _same_notification_target(principal: str, binding: tuple) -> bool:
+    from copy import deepcopy
+
+    scope = _NOTIFICATION_TARGETS.get()
+    if scope is None:
+        return True
+    attempt, original = scope
+    if attempt == 1:
+        original.setdefault(principal, deepcopy(binding))
+    return original.get(principal) == binding
+
+
+def _notification_current(automation: Automation):
+    """A persisted schedule can be withdrawn while its message is being prepared."""
+    from pramanyx.automations.store import get_automation
+    from pramanyx.automations.versions import automation_definition
+    from pramanyx.kernel.jobs import current_job_id
+
+    try:
+        # Direct, ad hoc executions can have no stored automation. A clock job cannot.
+        required = _CHAIN.get().scheduled or bool(current_job_id()) or get_automation(automation.id) is not None
+    except Exception:
+        return lambda: False
+
+    def current():
+        if not required:
+            return True
+        live = get_automation(automation.id)
+        return (live is not None and not _gated(live, datetime.now(timezone.utc))
+                and live.workspace_id == automation.workspace_id and live.declared_by == automation.declared_by
+                and live.probation == automation.probation
+                and automation_definition(live) == automation_definition(automation))
+
+    return current
+
+
 def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcome:
     """RC-5.4 — post into a channel AS the bot, so the message can be replied to.
 
@@ -1333,7 +1376,9 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
     """
     from pramanyx.slackbots.post import post_as_bot, refusal_said
     from pramanyx.slackbots.store import get_bot_decrypted
+    from pramanyx.notifications import delivery_access
 
+    current = _notification_current(automation)
     bot_id = str(effect.config.get("bot_id", ""))
     channel = str(effect.config.get("channel", ""))
     # 2026-11-26 — `@me`: the person this automation is for, in their own Slack DM, at the Slack account they linked
@@ -1359,6 +1404,7 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
         rehearsing = bool(_bot and getattr(_bot, "rehearse", False))
     except Exception as exc:                            # noqa: BLE001 — a hold is said below
         logger.debug("rehearse read for bot %s failed: %s", bot_id, exc)
+    grant = None
     if bool(effect.config.get("require_approval")) or rehearsing:
         from pramanyx.actions import grants
         grant = grants.matching_send_grant(automation.id, channel, connection_id=automation.conn_id)
@@ -1371,13 +1417,13 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
                 message=(f"{why} to {channel or '(unnamed channel)'} waits "
                          f"for a person — accept it in the inbox, or accept with 'always "
                          f"allow' to let this chain post there unattended from now on"))
-        grants.bump_use(grant.id)
 
     # HB-2 — the departure gate: content customs on the unattended path, judged on the
     # exact text that would post (the bound message). A hold is a verdict — the same
     # message holds identically next attempt — so it maps to the terminal "held", never
     # retried. The inbox's accepted-proposal send is deliberately ungated: a person
     # reviewed that text and pressed send, and the person is the gate there.
+    bot = get_bot_decrypted(bot_id)
     message_text = _slack_message_text(effect, automation)
     verdict = _gate_departure(effect, automation, kind="slack_post",
                               text=message_text, target=f"{bot_id}:{channel}")
@@ -1385,7 +1431,6 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
         return EffectOutcome(kind=effect.kind, target=f"{bot_id}:{channel}", status="held",
                              message=f"held at departure — {verdict.reason_sentence()}")
 
-    bot = get_bot_decrypted(bot_id)
     if bot is None:
         return EffectOutcome(kind=effect.kind, target=bot_id, status="dispatch_error",
                              message=f"unknown Slack bot: {bot_id} — this step posts as a bot that is not in "
@@ -1403,12 +1448,30 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
     # The way back into the app, under the words the gate judged (2026-12-08: the daily report had none). A link,
     # never a receipt: the 2026-09-22 rule above stands.
     _link = str(effect.config.get(OPEN_LINK_KEY) or "")
-    ok, info = post_as_bot(
-        bot.bot_token, channel, f"{message_text}\n\n<{_link}|Open in Pramanyx>" if _link else message_text,
-        thread_ts=str(effect.config.get("thread_ts") or "") or None,
-        delivery_key=str(effect.config.get(DELIVERY_KEY_KEY) or ""),     # Track C3
-        departure_id=getattr(verdict, "record_id", "") or "",
-    )
+    same_target = _same_notification_target(
+        "", (bot_id, delivery_access.bot_binding(bot), channel, grant.id if grant else None))
+
+    def eligible():
+        if not same_target or not current():
+            return False
+        if str(effect.config.get("channel", "")).strip().lower() == TO_ME and _my_slack_dm(automation)[0] != channel:
+            return False
+        return grant is not None or not getattr(bot, "rehearse", False)
+
+    authorize = delivery_access.before_attempt(conn_id=automation.conn_id, eligible=eligible, bot_id=bot_id,
+                                               bot=bot, grant=grant)
+    record_id = getattr(verdict, "record_id", "") or ""
+    try:
+        ok, info = post_as_bot(
+            bot.bot_token, channel, f"{message_text}\n\n<{_link}|Open in Pramanyx>" if _link else message_text,
+            thread_ts=str(effect.config.get("thread_ts") or "") or None,
+            delivery_key=str(effect.config.get(DELIVERY_KEY_KEY) or ""),     # Track C3
+            departure_id=record_id, before_send=authorize,
+        )
+    except delivery_access.Held as exc:
+        delivery_access.record_hold(record_id, exc)
+        return EffectOutcome(kind=effect.kind, target=f"{bot_id}:{channel}", status="held", message=str(exc))
+    delivery_access.record_replay(record_id, info.get("error") if info.get("uncertain") else info.get("not_sent_again"))
     if ok and info.get("not_sent_again"):
         # Track C3 — this send's key already posted: that post is the answer, and its picture and
         # filing were made with it. Doing either again would be the duplicate the key prevents.
@@ -1420,7 +1483,7 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
         # RC-2 — the picture, into the thread the message just opened. After the post and
         # never instead of it: the numbers are the answer, and a renderer that is slow,
         # absent or honestly out of chartable material must not cost the send.
-        _attach_chart(effect, automation, bot, info, channel)
+        _attach_chart(effect, automation, bot, info, channel, before_send=authorize)
         # HB-3 — a post that declares what it is `about` is filed on that object as a
         # thread the moment it exists (everything lands on the map).
         _thread_ref = f"{info.get('channel', '') or channel}:{info.get('ts', '')}"
@@ -1561,7 +1624,7 @@ def _dispatch_notify_routed(effect: Effect, automation: Automation,
         one = effect.model_copy(update={"config": {
             **effect.config, "trigger_id": d.channel_trigger_id, "route_about": "",
             ROUTED_ABOUT_KEY: securable}})
-        outcomes.append((d.principal, _dispatch_notify(one, automation)))
+        outcomes.append((d.principal, _dispatch_notify(one, automation, routed_to=d.principal)))
 
     executed = [p for p, o in outcomes if o.status == "executed"]
     worst = next((o for _p, o in outcomes if o.status != "executed"), None)
@@ -1576,7 +1639,8 @@ def _dispatch_notify_routed(effect: Effect, automation: Automation,
                                 "target": o.target} for p, o in outcomes]})
 
 
-def _dispatch_notify(effect: Effect, automation: Automation) -> EffectOutcome:
+def _dispatch_notify(effect: Effect, automation: Automation, *, routed_to: str = "") -> EffectOutcome:
+    from pramanyx.notifications import delivery_access
     from pramanyx.notifications.executor import fire_action
     from pramanyx.notifications.models import ActionPayload
     from pramanyx.notifications.store import get_trigger
@@ -1588,6 +1652,7 @@ def _dispatch_notify(effect: Effect, automation: Automation) -> EffectOutcome:
     if _route_ref:
         return _dispatch_notify_routed(effect, automation, _route_ref)
 
+    current = _notification_current(automation)
     trigger_id = str(effect.config.get("trigger_id", ""))
     trigger = get_trigger(trigger_id)
     if trigger is None:
@@ -1599,18 +1664,31 @@ def _dispatch_notify(effect: Effect, automation: Automation) -> EffectOutcome:
     # trigger-bound standing grant. Drafting still never sets this on notify (a
     # preconfigured webhook a person stood up posts unattended, propose.py's rule);
     # only an authored chain asks for it.
+    grant = None
     if bool(effect.config.get("require_approval")):
         from pramanyx.actions import grants
-        _grant = grants.matching_notify_grant(automation.id, trigger_id,
+        grant = grants.matching_notify_grant(automation.id, trigger_id,
                                               connection_id=automation.conn_id)
-        if _grant is None:
+        if grant is None:
             return EffectOutcome(
                 kind=effect.kind, target=trigger_id, status="approval_required",
                 message=(f"a proposed send to trigger '{trigger.name}' waits for a "
                          f"person — accept it in the inbox, or accept with 'always "
                          f"allow' to let this chain fire it unattended from now on"))
-        grants.bump_use(_grant.id)
 
+    same_target = _same_notification_target(routed_to, (trigger, grant.id if grant else None))
+
+    def eligible():
+        if not same_target or not current():
+            return False
+        if routed_to:
+            routes = route_destinations(effect.config[ROUTED_ABOUT_KEY], automation)
+            if not any(d.principal == routed_to and d.channel_trigger_id == trigger_id for d in routes):
+                return False
+        return True
+
+    authorize = delivery_access.before_attempt(conn_id=automation.conn_id, eligible=eligible,
+                                               trigger=trigger, grant=grant)
     # HB-2 — same departure gate as slack_post: notify is the other unattended transport.
     _notify_text = str(effect.config.get("message") or f"Automation '{automation.name}' fired")
     _verdict = _gate_departure(effect, automation, kind="notify",
@@ -1620,7 +1698,7 @@ def _dispatch_notify(effect: Effect, automation: Automation) -> EffectOutcome:
                              message=f"held at departure — {_verdict.reason_sentence()}")
     # ActionPayload has no defaults — every field is supplied. `investigation_id` carries the
     # automation id so a webhook receiver can trace the notification back to what sent it.
-    log = fire_action(trigger, ActionPayload(
+    payload = ActionPayload(
         investigation_id=f"automation:{automation.id}",
         rec_index=0,
         recommendation=_notify_text,
@@ -1637,7 +1715,13 @@ def _dispatch_notify(effect: Effect, automation: Automation) -> EffectOutcome:
         # HB-2 law 8 — the receipt rides the payload's context (a receiver routes on it; the
         # Slack and Jira renderings print its sentence).
         context=_receipt_context(_verdict),
-    ))
+    )
+    try:
+        log = fire_action(trigger, payload, before_send=authorize)
+    except delivery_access.Held as exc:
+        delivery_access.record_hold(getattr(_verdict, "record_id", ""), exc)
+        return EffectOutcome(kind=effect.kind, target=trigger_id, status="held", message=str(exc))
+    delivery_access.record_trigger_replay(getattr(_verdict, "record_id", ""), log)
     _status = getattr(log, "status", "")
     if _status == "timeout":
         # It may have arrived. Saying "failed" would license a retry, and a retried
@@ -1723,7 +1807,7 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
     # recorded as failed, never as "no alert".
     health = health_alert(monitor, run)
     if health is not None:
-        append_alert(health)
+        append_alert(health, monitor=monitor)
     if run.failed:
         return EffectOutcome(kind=effect.kind, target=monitor_id, status="failed",
                              message=f"the monitor's query could not run: {run.failed[:200]}")
@@ -1733,7 +1817,7 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
         from pramanyx.monitors.runner import stopped_alert
         from pramanyx.monitors.store import set_monitor_enabled
         notice = stopped_alert(monitor, run.stopped)
-        append_alert(notice)
+        append_alert(notice, monitor=monitor)
         set_monitor_enabled(monitor.id, False, reason=f"its source stopped at {run.stopped.edge}",
                             source_stopped_at=run.stopped.edge)
         return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
@@ -1757,7 +1841,7 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
         # What it read, said with the verdict (the Olist study, Gap 36): "no alert · read 848,860.1 (warning below 900,000)".
         return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
                              message="no alert" + (f" · {read}" if read else ""), data={"said": "no alert", "read": read})
-    append_alert(alert)
+    append_alert(alert, monitor=monitor)
     return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
                          message=f"{alert.severity}: {alert.message[:120]}",
                          data={"alert_id": alert.id, "read": read, "raised": True})
@@ -2423,13 +2507,20 @@ def _run_effect(effect: Effect, automation: Automation, dispatch: Dispatch, *,
     """
     attempts = 0
     outcome: EffectOutcome
+    targets = {}
     while True:
         attempts += 1
+        token = None
+        if effect.kind in ("notify", "slack_post"):
+            token = _NOTIFICATION_TARGETS.set((attempts, targets))
         try:
             outcome = dispatch(effect, automation)
         except Exception as exc:
             outcome = EffectOutcome(kind=effect.kind, target=effect.target(), status="failed",
                                     message=f"{type(exc).__name__}: {exc}")
+        finally:
+            if token is not None:
+                _NOTIFICATION_TARGETS.reset(token)
         outcome = outcome.model_copy(update={"attempts": attempts})
         retriable = outcome.status == "failed"
         if not retriable or attempts > automation.max_retries:
@@ -3353,7 +3444,8 @@ def run_automation(
     token = _CHAIN.set(_ChainContext(
         # A top-level run's trace IS its run id (VA-4d); a nested one keeps its parent's.
         trace_id=parent.trace_id or run_id,
-        depth=parent.depth, dispatch=dispatch, sleeper=sleeper, rng=rng))
+        depth=parent.depth, scheduled=persist and not manual,
+        dispatch=dispatch, sleeper=sleeper, rng=rng))
     # Arc TC, TC-2 — the run every edit and action audit row under this chain names: its own id, even when nested (the
     # trace is the parent's), and `monitor` for an adopted monitor. A contextvar, so no step threads it.
     from pramanyx.automations.adopt import MONITOR_PREFIX

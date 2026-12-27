@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { SelectField } from "@/components/ui/select";
 import { dashboardFilterValues, type FilterValues } from "@/lib/api";
+import { usePublishedRead, VisualSource } from "./PublishedVisuals";
 import { MAX_GLOBAL_FILTERS } from "@/lib/dashboards/catalog";
 import { DAY_PRESETS, DATE_PRESETS, PRESET_WORDS, type DatePreset } from "@/lib/dashboards/datePresets";
 import type { DashboardFocus, FocusOn, FocusValue } from "@/lib/dashboards/focus";
@@ -32,19 +33,20 @@ const MOST_VALUES = 200;
 
 /** The values a filter lists: read once per column, and again when the filters it is linked to change. */
 function useValues(connectionId: string, table: string, column: string, narrow: FocusOn[]) {
+  const checked = usePublishedRead();
   const [got, setGot] = useState<FilterValues | null>(null);
   const [problem, setProblem] = useState("");
   const linked = JSON.stringify(narrow);
   useEffect(() => {
     let live = true;
     setProblem("");
-    const ask = () => dashboardFilterValues(connectionId, { table, column, read: "values", ...(narrow.length ? { focus: narrow } : {}) })
+    const ask = () => checked(() => dashboardFilterValues(connectionId, { table, column, read: "values", ...(narrow.length ? { focus: narrow } : {}) }))
       .then(v => { if (live) setGot(v); }).catch(e => { if (live) setProblem((e as Error).message); });
     // a run of quick choices reads the list once
     const timer = narrow.length ? setTimeout(ask, 250) : null;
     if (!timer) void ask();
     return () => { live = false; if (timer) clearTimeout(timer); };
-  }, [connectionId, table, column, linked]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on what it asks
+  }, [connectionId, table, column, linked, checked]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on what it asks
   return { got, problem };
 }
 
@@ -207,15 +209,16 @@ function TextEntry({ p, held, choose }: Control) {
 function RangeSlider({ p, connectionId, held, choose, clear, narrow }: Control & { clear: () => void }) {
   const linked = JSON.stringify(narrow);
   const [bounds, setBounds] = useState<{ low: number; high: number } | null>(null);
+  const checked = usePublishedRead();
   const [problem, setProblem] = useState("");
   const [moving, setMoving] = useState<number[] | null>(null);
   useEffect(() => {
     let live = true;
-    dashboardFilterValues(connectionId, { table: String(p.table), column: String(p.column), read: "range", ...(narrow.length ? { focus: narrow } : {}) }).then(r => {
+    checked(() => dashboardFilterValues(connectionId, { table: String(p.table), column: String(p.column), read: "range", ...(narrow.length ? { focus: narrow } : {}) })).then(r => {
       if (live) setBounds(r.low == null || r.high == null ? null : { low: Number(r.low), high: Number(r.high) });
     }).catch(e => { if (live) setProblem((e as Error).message); });
     return () => { live = false; };
-  }, [connectionId, p.table, p.column, linked]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on what it asks
+  }, [connectionId, p.table, p.column, linked, checked]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on what it asks
   if (problem) return <Note>{problem}</Note>;
   if (!bounds) return <Note>Reading…</Note>;
   if (bounds.low === bounds.high) return <Note>Every row holds {formatCount(bounds.low)}.</Note>;
@@ -411,6 +414,7 @@ export function GlobalFiltersColumn({ filters, connectionId, focus, onFocus, bui
           <FiltersHideButton />
         </span>
       </div>}
+      {!bare && <VisualSource source="Live filters" />}
       {shown.map(({ key, props: p }) => {
         const ready = !!p.table && !!p.column && !!connectionId;
         const chosen = selected === key;

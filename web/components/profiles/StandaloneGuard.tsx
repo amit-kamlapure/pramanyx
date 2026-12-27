@@ -1,18 +1,19 @@
 "use client";
+import { NEED_WORKSPACE, WorkspaceAccess } from "@/components/profiles/WorkspaceAccess";
 
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { needsPlatformNavigation, routeOwners } from "@/components/shell/routeOwner";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { PendingDiscoverSwitch, type DiscoverSwitch } from "@/components/discover/host";
+import { PendingCoworkerSwitch, type CoworkerSwitch } from "./coworkerSwitch";
 import { AuthControl } from "@/components/AuthControl";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/states";
 import { getWorkspaces, SignInRequired, type Workspace } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
-import { ExperienceContext, useResolvedExperience } from "@/lib/profiles";
+import { ExperienceContext, useResolvedExperience, WORKSPACE_UNAVAILABLE } from "@/lib/profiles";
 import {
   getActiveWorkspace, installWorkspaceHeader, setActiveWorkspace, workspaceHolding, WORKSPACE_EVENT,
 } from "@/lib/workspace";
@@ -39,15 +40,15 @@ export function StandaloneGuard({ children }: Children) {
 
 function StandaloneRoute({ route, owner, children }: Children & { route: string; owner: Owner }) {
   const query = useSearchParams();
-  const pending = useRef<DiscoverSwitch | null>(null);
+  const pending = useRef<CoworkerSwitch | null>(null);
   const conn = query.get("conn") || "";
-  const requested = route === "pipelines" ? query.get("workspace_id") : null;
+  const requested = route === "pipelines" || route === "coworker" ? query.get("workspace_id") : null;
   const privateSearch = route === "coworker-chat" && query.get("private") === "1";
   if (query.getAll("conn").length > 1) return <Notice>Choose one connection to open this page.</Notice>;
   // A client-side navigation must never mount the next page under the previous scope.
   return (
     <WorkspaceGate key={JSON.stringify([route, conn, requested])} route={route} requested={requested} conn={conn} owner={owner} privateSearch={privateSearch}>
-      {route === "coworker" ? <PendingDiscoverSwitch.Provider value={pending}>{children}</PendingDiscoverSwitch.Provider> : children}
+      {route === "coworker" ? <PendingCoworkerSwitch.Provider value={pending}>{children}</PendingCoworkerSwitch.Provider> : children}
     </WorkspaceGate>
   );
 }
@@ -55,7 +56,7 @@ function StandaloneRoute({ route, owner, children }: Children & { route: string;
 type GateProps = Children & { route: string; conn: string; owner: Owner; privateSearch: boolean };
 
 function WorkspaceGate({ requested, ...props }: GateProps & { requested: string | null }) {
-  const { owner, conn } = props;
+  const { owner, conn, route } = props;
   const [spaces, setSpaces] = useState<Workspace[]>([]);
   const [workspace, select] = useState<string>();
   const [failure, fail] = useState("");
@@ -74,12 +75,18 @@ function WorkspaceGate({ requested, ...props }: GateProps & { requested: string 
       }
       select(id);
     };
-    getWorkspaces().then((spaces) => {
+    const controller = new AbortController();
+    getWorkspaces(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])).then((spaces) => {
       if (!live) return;
+      if (!spaces.length) {
+        setActiveWorkspace(null);
+        fail(NEED_WORKSPACE);
+        return;
+      }
       let saved = getActiveWorkspace();
       try { saved ||= localStorage.getItem("pramanyx_last_workspace") || ""; } catch { /* private mode */ }
       const preferred = spaces.find(w => w.id === (requested || saved)) ?? spaces.find(w => w.is_default) ?? spaces[0];
-      // Empty means the backend's actual default. Never invent a workspace called "default".
+      // A saved or linked workspace must still be permitted.
       const id = conn ? workspaceHolding(spaces, conn, preferred?.id ?? "") : preferred?.id ?? "";
       if (id === null || (requested && requested !== id)) {
         fail("This connection is unavailable in your workspaces.");
@@ -94,11 +101,14 @@ function WorkspaceGate({ requested, ...props }: GateProps & { requested: string 
     });
     return () => {
       live = false;
+      controller.abort();
       window.removeEventListener(WORKSPACE_EVENT, changed);
       setActiveWorkspace(null);
     };
   }, [attempt, conn, owner, requested]);
 
+  if (failure === NEED_WORKSPACE) return <WorkspaceAccess coworker={route === "coworker" || route === "coworker-chat"}
+    retry={() => { fail(""); retry(n => n + 1); }} />;
   if (failure) return <Notice retry={() => { fail(""); retry(n => n + 1); }}>{failure}</Notice>;
   return workspace === undefined ? loading : <ProfileGate spaces={spaces} key={workspace} workspace={workspace} {...props} />;
 }
@@ -111,6 +121,9 @@ function ProfileGate({ workspace, spaces, owner, route, conn, privateSearch, chi
   useEffect(() => {
     if (!workspace && value.ready && value.workspace) setActiveWorkspace(value.workspace);
   }, [workspace, value.ready, value.workspace]);
+  if (value.error === WORKSPACE_UNAVAILABLE) {
+    return <WorkspaceAccess coworker={owner === "coworker"} message={value.error} retry={() => window.location.reload()} />;
+  }
   if (value.error) return <Notice retry={value.refresh}>Couldn’t load your profile.</Notice>;
   if (!value.ready || (!workspace && value.workspace)) return loading;
   if (!value.allows(owner) || (privateSearch && !value.allows("discover"))) {

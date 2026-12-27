@@ -1,0 +1,47 @@
+/* Coworker conversations share the navigation type scale. Keep the platform rail independent. */
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  margin: 10px 8px 2px 12px;
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 400;
+}
+.heading > span { flex: 1; margin-left: 6px; }
+.heading button { margin: 0; color: inherit; }
+.heading button[aria-pressed="true"], .heading button[aria-expanded="true"] { color: var(--blue4); background: var(--bg-3); }
+.row { display: flex; align-items: center; min-height: 33px; }
+.row:hover, .row:focus-within { background: var(--bg-hover); }
+.row .open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  color: var(--t1);
+  font-size: var(--coworker-nav-size, 14px);
+  line-height: 20px;
+  font-weight: 400;
+  text-align: left;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: inherit;
+  height: auto;
+  background: transparent;
+}
+.title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.age { flex: none; font-variant-numeric: tabular-nums; color: var(--t2); }
+.actions { display: flex; gap: 2px; padding-right: 6px; }
+.actions button { margin: 0; }
+@media (hover: hover) {
+  .row:not(:hover, :focus-within) .actions {
+    position: absolute;
+    right: 0;
+    pointer-events: none;
+    opacity: 0;
+  }
+  .row:is(:hover, :focus-within) .age { display: none; }
+}

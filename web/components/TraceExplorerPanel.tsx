@@ -38,6 +38,7 @@ import { fmtMs } from "@/lib/cost";
 import { compactNumber, relTime } from "@/lib/format";
 import { EvaluationPage, TraceEvaluation } from "@/components/agentops/TraceEvaluation";
 import { SelectField } from "@/components/ui/select";
+import styles from "./agentops/Ops.module.css";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ReadFailed } from "@/components/ui/states";
@@ -163,8 +164,11 @@ export function TraceExplorerPanel({ focusAnalysisId, focusTraceId }: {
       <div style={{ height: "100%",
                     display: "flex", flexDirection: "column", overflow: "hidden" }}>
 
-        <div style={{ padding: "10px 10px 12px",
-                      display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className={styles.traceFilters}>
+          <div className={styles.tools}>
+            <h2 className={styles.heading}>Traces</h2>
+            <span role="status">{listBusy ? "Loading…" : listError ? "Unavailable" : total}</span>
+          </div>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <Input
               style={{ flex: 1, minWidth: 0 }}
@@ -196,7 +200,7 @@ export function TraceExplorerPanel({ focusAnalysisId, focusTraceId }: {
               ))}
           </div>
           <details>
-            <summary className="aug-fs-xs" style={{ cursor: "pointer", color: "var(--t2)" }}>
+            <summary className="aug-fs-sm" style={{ cursor: "pointer", color: "var(--t2)" }}>
               More filters{(filters.until || filters.user_id || filters.min_duration_ms || filters.min_tokens) ? " · active" : ""}
             </summary>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
@@ -248,7 +252,7 @@ export function TraceExplorerPanel({ focusAnalysisId, focusTraceId }: {
           </div>
         )}
 
-        <div style={{ flex: 1, overflowY: "auto", padding: 10 }}>
+        <div className={styles.traceList}>
           {listError && <ReadFailed what="the traces" error={listError} onRetry={loadList} style={{ padding: "8px 6px" }} />}
           {listError && traces.length === 0 ? null : traces.length === 0 ? (
             <div className="aug-fs-sm" style={{ padding: 16, color: "var(--t3)" }}>
@@ -261,6 +265,7 @@ export function TraceExplorerPanel({ focusAnalysisId, focusTraceId }: {
             </div>
           ) : traces.map(t => (
             <Button key={t.trace_id} variant="plain" size="sm"
+              aria-current={selected === t.trace_id ? "true" : undefined} title={t.question || t.trace_id}
               onClick={() => setSelected(t.trace_id)}
               style={{
                 display: "block", width: "100%", height: "auto", textAlign: "left",

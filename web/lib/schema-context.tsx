@@ -51,7 +51,7 @@ export function useRichSchema(connId: string | null | undefined, schemaName?: st
 
   const { data, isLoading, isError } = useQuery({
     queryKey: schemaName ? [...richSchemaKey(connId), schemaName] : richSchemaKey(connId),
-    queryFn: () => schemaName ? getSchemaRich(connId as string, schemaName) : getSchemaRich(connId as string),
+    queryFn: ({ signal }) => getSchemaRich(connId as string, schemaName, signal),
     enabled,
   });
 

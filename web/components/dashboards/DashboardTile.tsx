@@ -52,6 +52,7 @@ import { isOtherKind, queryChartSpec, queryGrid, queryLookOf } from "@/lib/dashb
 import { cellText } from "@/lib/dashboards/objectView";
 import { SPAN, type Size } from "@/lib/dashboards/catalog";
 import { cardValue } from "@/lib/dashboards/hostStatus";
+import { usePublication, usePublishedRead } from "./PublishedVisuals";
 import type { CardStatus } from "@/lib/dashboards/hostState";
 import { fmtDate, formatCount, formatDateAs, formatMetricValue, type DateFormat } from "@/lib/format";
 import { SqlResultTable } from "@/components/AugTable";
@@ -320,6 +321,7 @@ function useChartHeight(offGrid: number): [(el: HTMLDivElement | null) => void, 
  *  its trend"). Read once per card and range; nothing is re-measured, and the figure above it is
  *  the card's own run, untouched. */
 function MetricTrendStrip({ card, place, sym }: { card: DashboardCard; place: TilePlace; sym: string }) {
+  const checked = usePublishedRead();
   const metric = card.provenance.metric || "";
   const rangeKey = JSON.stringify(place.range ?? null);
   const [got, setGot] = useState<{ key: string; trend: SeriesTrend | null; labels: string[] } | null>(null);
@@ -327,7 +329,8 @@ function MetricTrendStrip({ card, place, sym }: { card: DashboardCard; place: Ti
     if (!metric || !place.range) { setGot(null); return; }
     let alive = true;
     const key = `${card.id}:${rangeKey}:${place.schema ?? ""}`;
-    readMetricTrend(card.connection_id, metric, place.range, place.schema).then(t => {
+    const range = place.range;
+    checked(() => readMetricTrend(card.connection_id, metric, range, place.schema)).then(t => {
       if (!alive) return;
       const pts = t.series.filter(p => p.value !== null);
       const trend: SeriesTrend | null = pts.length >= 2
@@ -337,7 +340,7 @@ function MetricTrendStrip({ card, place, sym }: { card: DashboardCard; place: Ti
     }).catch(() => { if (alive) setGot({ key, trend: null, labels: [] }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the range is read through its key
-  }, [card.id, card.connection_id, metric, rangeKey, place.schema]);
+  }, [card.id, card.connection_id, metric, rangeKey, place.schema, checked]);
   const spec = useMemo(() => (got?.trend ? trendSpec(got.trend, card, sym, got.labels) : null), [got, card, sym]);
   const [room, height] = useChartHeight(SPAN[place.size].h === 2 ? 220 : 110);
   if (!spec) return null;
@@ -495,7 +498,8 @@ function TrendTile({ cs, trend, status, sym, doors, place }: { cs: CardState & {
 
 function RowsTile({ cs, doors, place, focus }: { cs: CardState & { card: DashboardCard }; doors: TileDoors; place: TilePlace; focus?: TileFocus }) {
   const { card, run } = cs;
-  const persistViz = usePersistViz(card);
+  const saveViz = usePersistViz(card);
+  const persistViz = usePublication() ? undefined : saveViz;
   const source = sourceOf(card);
   const render = (card.render || {}) as {
     chartType?: string; chartConfig?: Record<string, unknown>; custom?: ChartCustom; showDataLabels?: boolean; viz?: VizConfig;
@@ -601,7 +605,8 @@ function QueryTile({ cs, doors, place, focus }: { cs: CardState & { card: Dashbo
   const shaped = run?.shown ?? null;
   const setup = (card.render as { shown?: QueryShown }).shown;
   const viz = (card.render as { viz?: VizConfig }).viz;
-  const persistViz = usePersistViz(card);
+  const saveViz = usePersistViz(card);
+  const persistViz = usePublication() ? undefined : saveViz;
   const [room, height] = useChartHeight(SPAN[place.size].h === 2 ? 400 : 200);
   // the board study — any kind an answer's chart draws, when one beyond the query's own six is asked for
   const anyKind = !!shaped && shaped.as !== "figure" && shaped.as !== "table" && isOtherKind(viz?.type);

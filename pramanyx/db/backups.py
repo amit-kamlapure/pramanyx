@@ -44,8 +44,8 @@ copies before a migration share the folder (`<file>.<date>.v<old>-before-v<new>.
 **Restore** (`pramanyx restore <stamp>`): refused while the API serves;
 every stored file is checked against the manifest and staged before anything live moves; every removal recorded after
 the backup that it would bring back is listed — tombstones, audited removals, connections, files — and the person is
-asked; a labelled copy of the present is taken; then the live files move aside, the staged ones take their place and
-are checked again, and on any failure the originals go back. Two records are never restored OVER, because they are the
+asked; a labelled copy of the present is taken if there is state to save; then the live files move aside and the
+staged ones take their place. On failure the originals go back. Two records are never restored OVER, because they are the
 account of what happened: `audit.db` (the SQL audit log) stays as it is, and the model-call log (`session_events`, in
 `system.db`) is carried from the present into the restored ledger. Where the present has none — a state folder lost
 with its disk — the backup's is the only account left, and it is put back (Track B4, 2026-11-08: restored into an empty
@@ -124,6 +124,7 @@ _SV1_RX = re.compile(r"^(?P<store>.+)\.\d{4}-\d{2}-\d{2}\.v(?P<old>\d+)-before-v
 #: Entries at the top of the state directory that are never copied. The reasons are written for the person reading a
 #: manifest or `pramanyx backups`, so they say what the thing is, not where in the code it lives.
 _NOT_COPIED_TOP: dict[str, str] = {
+    ".hosted-recovery": "local restore approval and session generation",
     "recovery": "encrypted copies of existing backups",
     "checkpoints.db": "resume points for runs in flight; a run restored to an old point would resume into a state that "
                       "has moved on (decided 2026-10-27)",
@@ -1092,7 +1093,7 @@ def _stage(backup: Backup, manifest: dict, root: Path, staging: Path) -> tuple[l
                 with gzip.open(stored, "rb") as fi, dst.open("wb") as fo:
                     shutil.copyfileobj(fi, fo, 1024 * 1024)
                 os.chmod(dst, stored.stat().st_mode & 0o777)
-                carried = CARRIED_FORWARD.get(rel, {})
+                carried = CARRIED_FORWARD.get(rel, {}) if (root / rel).exists() else {}
                 if carried:
                     try:
                         _carry(dst, root / rel, carried)
@@ -1146,6 +1147,9 @@ def restore(name: str, *, confirm: Callable[[dict], bool], root: Optional[Path] 
         return RestoreOutcome("refused", f"the backup {backup.name} is incomplete ({failed}) — choose another",
                               backup=backup.name)
 
+    if not manifest.get("sources"):
+        return RestoreOutcome("refused", "the backup has no recoverable entries", backup=backup.name)
+
     bdir = backups_dir(root)
     when = _stamp(_now())
     staging = bdir / f".restoring-{when}"
@@ -1168,8 +1172,8 @@ def restore(name: str, *, confirm: Callable[[dict], bool], root: Optional[Path] 
         extra = sorted(r for r in present if r not in manifest["sources"] and r not in NEVER_RESTORED)
         out.restored, out.set_aside = restorable, extra
         out.kept = [f"{rel} — {why}" for rel, why in NEVER_RESTORED.items() if (root / rel).exists()]
-        out.kept += [f"{rel}: {t} — {why}" for rel, tables in CARRIED_FORWARD.items() if rel in restorable
-                     for t, why in tables.items()]
+        out.kept += [f"{rel}: {t} — {why}" for rel, tables in CARRIED_FORWARD.items()
+                     if rel in restorable and (root / rel).exists() for t, why in tables.items()]
         out.warnings = [f"{rel}: {why}" for rel, why in keep.items()]
         plan = {"backup": backup.name, "taken_at": manifest.get("taken_at"), "restored": restorable,
                 "removals": _removals(root, staging, manifest, present), "set_aside": _group(extra),
@@ -1177,6 +1181,14 @@ def restore(name: str, *, confirm: Callable[[dict], bool], root: Optional[Path] 
         if not confirm(plan):
             out.status, out.reason = "declined", "nothing was changed"
             return out
+        # A staged archive on a fresh disk is the only recovery point. An empty
+        # before-restore copy would become the newest point and fail scheduled checks.
+        if not present:
+            # Check again after confirmation. Empty directories can remain from
+            # a failed swap. An unreadable directory, however, is not empty.
+            current, excluded = scan(root)
+            if not current and all(item["path"] == BACKUP_DIR for item in excluded):
+                return _swap(root, staging, aside, manifest, restorable, extra, out)
         present_copy = take(label=BEFORE_RESTORE, reason=f"before restoring {backup.name}", force=True, root=root,
                             do_prune=False)
         finished = present_copy.folder is not None and (present_copy.folder / MANIFEST).is_file()
@@ -1199,13 +1211,27 @@ def restore(name: str, *, confirm: Callable[[dict], bool], root: Optional[Path] 
 
 def _swap(root: Path, staging: Path, aside: Path, manifest: dict, restorable: list[str], extra: list[str],
           out: RestoreOutcome, *, keep: set[str] = frozenset()) -> RestoreOutcome:
+    from pramanyx.cloud import recovery_gate
+
+    try:
+        with recovery_gate.restore_lock(root, manifest):
+            return _swap_locked(root, staging, aside, manifest, restorable, extra, out, keep=keep)
+    except BlockingIOError:
+        out.status, out.reason = "refused", "another recovery operation is running"
+        return out
+
+
+def _swap_locked(root, staging, aside, manifest, restorable, extra, out, *, keep):
     """Move the live files aside, put the staged ones in place, check them there; on any failure, put the originals
     back. The originals are removed only once the restore checks — the labelled backup holds them — except those in
     ``keep``, which it does not hold, and which stay under ``aside``."""
     moved: list[tuple[Path, Path]] = []
     placed: list[Path] = []
+    from pramanyx.cloud import recovery_gate
+
     sources = manifest["sources"]
     try:
+        review = recovery_gate.begin(root, manifest)
         for rel in restorable:
             live = root / rel
             _move_aside(live, (aside / rel).parent, moved)
@@ -1215,14 +1241,17 @@ def _swap(root: Path, staging: Path, aside: Path, manifest: dict, restorable: li
         for rel in extra:
             _move_aside(root / rel, (aside / rel).parent, moved)
         problems: list[str] = []
+        replaced = {live for live, _ in moved}
         for rel in restorable:
             entry = sources[rel]
             if entry["kind"] == "sqlite":
-                problems += [f"{rel}: {p}" for p in _check_store(root / rel, entry, set(CARRIED_FORWARD.get(rel, {})))]
+                carried = set(CARRIED_FORWARD.get(rel, {})) if root / rel in replaced else set()
+                problems += [f"{rel}: {p}" for p in _check_store(root / rel, entry, carried)]
             elif _sha256(root / rel) != entry["sha256"]:
                 problems.append(f"{rel}: in place, its contents differ from the backup's")
         if problems:
             raise BackupCheckFailed("; ".join(problems[:5]))
+        recovery_gate.staged(root, review)
     except Exception as exc:                  # noqa: BLE001 — every failure takes the same way back
         for live in placed:
             for p in [live] + [Path(f"{live}{s}") for s in _SIDECARS]:
@@ -1232,8 +1261,9 @@ def _swap(root: Path, staging: Path, aside: Path, manifest: dict, restorable: li
             os.replace(target, live)
         shutil.rmtree(aside, ignore_errors=True)
         out.status = "failed"
-        out.reason = (f"the restore did not check in place ({type(exc).__name__}: {exc}) — the originals are back, "
-                      f"and the copy of them is the backup {out.before_restore}")
+        rollback = (f"the originals are back, and their copy is the backup {out.before_restore}"
+                    if out.before_restore else "the staged files were removed")
+        out.reason = f"the restore did not check in place ({type(exc).__name__}: {exc}) — {rollback}"
         return out
     kept_any = False
     for live, target in moved:
@@ -1247,8 +1277,14 @@ def _swap(root: Path, staging: Path, aside: Path, manifest: dict, restorable: li
         out.kept_aside = str(aside)
     else:
         shutil.rmtree(aside, ignore_errors=True)
+    if review:
+        out.warnings.append(recovery_gate.BLOCKED)
     out.status = "restored"
-    out.reason = (f"{len(restorable)} restored from {out.backup}, {len(extra)} set aside; the state before it is the "
-                  f"backup {out.before_restore}"
-                  + (f"; what it could not hold is kept at {aside}" if kept_any else ""))
+    out.reason = f"{len(restorable)} restored from {out.backup}, {len(extra)} set aside"
+    if out.before_restore:
+        out.reason += f"; the state before it is the backup {out.before_restore}"
+        if kept_any:
+            out.reason += f"; what it could not hold is kept at {aside}"
+    else:
+        out.reason += "; the destination had no prior state to back up"
     return out

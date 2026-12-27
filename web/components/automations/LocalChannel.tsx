@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "../agentops/Ops.module.css";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -79,7 +80,7 @@ export function LocalChannel() {
   }, []);
   const ready = !!recipient.trim() && !!text.trim();
   return <section aria-label="Disposable channel" className="grid gap-4 max-w-4xl">
-    <div><h2 className="text-lg font-semibold">Disposable channel</h2>
+    <div><h2 className={styles.heading}>Disposable channel</h2>
       <p className="text-sm">Browser only · Leaving this view deletes its messages and decisions. Nothing leaves this tab.</p></div>
     <div className="flex flex-wrap gap-3 items-end">
       <label>Local inbox<Input value={recipient} maxLength={48} onChange={e => setRecipient(e.target.value)} /></label>
@@ -105,7 +106,7 @@ export function LocalChannel() {
     {proposals.map(p => <div key={p.revision} className="flex gap-3 items-center">
       <Button variant="outline" size="sm" onClick={() => channel.current?.approve(p)}>Approve v{p.revision}</Button>
       {p.recipient} · {p.text}</div>)}
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className={styles.testLists}>
       <div><h3 className="font-semibold">Local deliveries · {inbox.length}</h3>
         <ul aria-label="Received messages">{inbox.map((e, i) => <li key={i}>{e.recipient} · {e.text}</li>)}</ul></div>
       <div><h3 className="font-semibold">Channel audit</h3>

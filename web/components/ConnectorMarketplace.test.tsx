@@ -3,6 +3,7 @@ import { Theme } from "@radix-ui/themes";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { choose } from "@/lib/testing";
 import { ConnectorMarketplace } from "./ConnectorMarketplace";
 
 vi.mock("@/lib/config", () => ({ getApiBase: () => "" }));
@@ -18,6 +19,18 @@ const catalog = { releases: [manifest], installed: [], withheld: [] };
 const response = (data: unknown) => ({ ok: true, json: async () => data });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("inspects the selected template before offering installation", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(response(catalog))
+    .mockResolvedValueOnce(response({ manifest, fingerprint: "preview" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<Theme><ConnectorMarketplace /></Theme>);
+  await choose(await screen.findByLabelText("Connector template"), manifest.package);
+  expect(await screen.findByText("Edit manifest")).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1][0]).toBe("/marketplace/inspect");
+  expect(JSON.parse(JSON.parse(fetch.mock.calls[1][1].body).document)).toEqual(manifest);
+});
 
 it("invalidates the preview on edit and only submits the inspected release", async () => {
   const upgraded = { ...manifest, version: 2, column: "city", field: "City" };

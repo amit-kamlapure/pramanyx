@@ -7,6 +7,7 @@ import os
 import sqlite3
 import threading
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -119,6 +120,7 @@ GOLDEN_STATUSES = ("certified", "candidate")
 GOLDEN_SOURCES = ("person", "use", "synthetic")
 
 _legacy_checked = False
+_SCHEMA_LOCK = threading.Lock()
 
 
 def _maybe_adopt_legacy_db(target: Path) -> None:
@@ -157,13 +159,18 @@ def _db_path() -> str:
 
 
 def _connect() -> sqlite3.Connection:
-    from pramanyx.db.backend import connect_store
-    conn = connect_store(_db_path())
-    conn.row_factory = sqlite3.Row
-    conn.execute(_SCHEMA)
-    conn.execute(_GOLDENS_SCHEMA)
-    run_migrations(conn, _MIGRATIONS, store="user_agents")
-    return conn
+    from pramanyx.db.backend import connect_store, is_postgres
+
+    # Concurrent directory reads can both see a missing column before either
+    # ALTER runs. Serialize SQLite's first open (including WAL setup) through
+    # the last version stamp, then release before the caller's transaction.
+    with nullcontext() if is_postgres() else _SCHEMA_LOCK:
+        conn = connect_store(_db_path())
+        conn.row_factory = sqlite3.Row
+        conn.execute(_SCHEMA)
+        conn.execute(_GOLDENS_SCHEMA)
+        run_migrations(conn, _MIGRATIONS, store="user_agents")
+        return conn
 
 
 def _row_to_agent(row: sqlite3.Row) -> UserAgent:

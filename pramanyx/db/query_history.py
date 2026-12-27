@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from pramanyx.db.signing import is_signed, postgres_asker_hint
+
 #: How far back a history read looks, and how many statements it keeps — bounded on every engine.
 DEFAULT_HOURS = 24 * 14
 DEFAULT_LIMIT = 2000
@@ -36,6 +38,7 @@ class HistoryRow:
     sql: str
     user: str = ""     # the engine's user or principal, when it carries one — never a row's value
     calls: int = 1     # how many runs this row stands for: 1 from a log, the call count from an aggregate
+    withheld: bool = False  # ambiguous aggregate, excluded from both mining and platform counts
 
 
 #: How many runs one aggregated statement may count for when the miner weighs it — a statement run ten thousand
@@ -58,8 +61,8 @@ class QueryHistory:
 
     def _theirs(self) -> list[HistoryRow]:
         """The rows that are not the platform's own (Arc NV-7: every statement the platform sends is signed)."""
-        from pramanyx.db.signing import is_signed
-        return [r for r in self.rows if r.sql and r.sql.strip() and not is_signed(r.sql)]
+        return [r for r in self.rows if not r.withheld and r.sql and r.sql.strip()
+                and not is_signed(r.sql, postgres=self.engine == "postgres")]
 
     @property
     def statements(self) -> list[str]:
@@ -73,8 +76,7 @@ class QueryHistory:
     def ours(self) -> dict:
         """What the platform's own statements amounted to in this history — said, so a reader knows the history was
         larger than what was mined and why."""
-        from pramanyx.db.signing import is_signed
-        mine = [r for r in self.rows if r.sql and r.sql.strip() and is_signed(r.sql)]
+        mine = [r for r in self.rows if not r.withheld and is_signed(r.sql, postgres=self.engine == "postgres")]
         return {"statements": len(mine), "calls": sum(max(1, r.calls) for r in mine)}
 
     def weighted_statements(self, cap: int = CALLS_CAP) -> list[str]:
@@ -107,12 +109,13 @@ def unsupported(engine: str, why: str = "") -> QueryHistory:
 
 def rows_from_result(result: Any, engine: str, *, source: str, hours: int, limit: int,
                      aggregate_note: str = "") -> QueryHistory:
-    """A connection's `QueryResult` of ``(ended_at, sql[, user[, calls]])`` rows → a `QueryHistory`; the engine's
-    error kept. ``aggregate_note`` is what a source that counts runs rather than logging them says of itself."""
+    """Convert ``(ended_at, sql[, user[, calls]])`` rows and preserve the engine's error and aggregate note.
+    PostgreSQL additionally reports whether the aggregate belongs to the reader's current role."""
     if getattr(result, "error", None):
         return QueryHistory(engine=engine, supported=True, hours=hours, limit=limit, source=source,
                             error=str(result.error), note=f"the history read on {source} failed")
     out: list[HistoryRow] = []
+    pg_stats = engine == "postgres" and source.rsplit(".", 1)[-1] == "pg_stat_statements"
     for row in getattr(result, "rows", None) or []:
         if not row or len(row) < 2:
             continue
@@ -125,12 +128,27 @@ def rows_from_result(result: Any, engine: str, *, source: str, hours: int, limit
                 calls = max(1, int(float(row[3])))
             except (TypeError, ValueError):
                 calls = 1
+        withheld = False
+        if pg_stats:
+            # pg_stat_statements groups by database, role and fingerprint, ignoring comments.
+            # Either caller can supply the representative text. Never assign the entire bucket
+            # to one side when the reader's login may be shared or a platform marker survives.
+            marked = is_signed(sql, postgres=True)
+            same_role = len(row) > 4 and str(row[4]) != "0"
+            withheld = ((calls > 1 and (marked or same_role))
+                        or (not marked and postgres_asker_hint(sql)))
         out.append(HistoryRow(ended_at=str(row[0] or ""), sql=sql,
-                              user=str(row[2]) if len(row) > 2 and row[2] not in (None, "NULL") else "", calls=calls))
+                              user=str(row[2]) if len(row) > 2 and row[2] not in (None, "NULL") else "",
+                              calls=calls, withheld=withheld))
     if not out:
         note = f"no finished SELECT statements in the last {hours} hours on {source}"
     else:
         note = aggregate_note
+        uncertain = [r for r in out if r.withheld]
+        if uncertain:
+            n, total = len(uncertain), sum(r.calls for r in uncertain)
+            counts = f"{n} statement{'s' if n != 1 else ''}, {total} call{'s' if total != 1 else ''}"
+            note = (note + ". " if note else "") + f"Uncertain origin ({counts}) excluded from mining and platform counts."
     return QueryHistory(engine=engine, supported=True, rows=out, hours=hours, limit=limit, source=source, note=note)
 
 
@@ -250,7 +268,6 @@ def check_query_history(conn: Any) -> Readiness:
 def not_platform_statement(sql: str) -> bool:
     """Whether a statement is somebody's question rather than a catalog read: the platform's own metadata and history
     reads, and an engine's system views, teach the miner nothing about how the business is queried."""
-    from pramanyx.db.signing import is_signed
     if is_signed(sql):
         return False
     low = sql.lower()

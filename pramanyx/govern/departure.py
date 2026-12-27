@@ -338,7 +338,7 @@ def gate_departure(*, kind: str, org_id: str, conn_id: str, text: str,
 
     if state == DEPARTED:
         found["repeat"] = _guarded(
-            "repeat", lambda: _repeat(kind, origin, text, target, automation_id or source_id))
+            "repeat", lambda: _repeat(kind, origin, text, target, automation_id or source_id, org_id=org_id))
         if found["repeat"].outcome == HOLDS:
             state = HELD
     else:
@@ -352,9 +352,19 @@ def gate_departure(*, kind: str, org_id: str, conn_id: str, text: str,
     # Phase 2 of the 2027 study — the attention budget, last: it decides only whether a CLEAN
     # unattended departure has a slot this week; every hold above outranks it, and a held
     # departure is listed with its score, never silenced.
-    found["attention"] = _guarded(
-        "attention", lambda: _attention(state, origin, kind, target, addressed_to, found["repeat"], triage,
-                                        conn_id=conn_id, text=text, about=about))
+    # A worker may be running outside the request that scheduled it. Resolve
+    # missions, slot overrides and both charges in the org recorded on this row.
+    from pramanyx.org.context import using_org
+    from pramanyx.security.authz import require_identity_enabled
+    if (not org_id and require_identity_enabled() and state == DEPARTED and origin != PERSON
+            and kind not in ATTENTION_POLICY and (addressed_to or target)):
+        found["attention"] = _Check(HOLDS, "organization unavailable",
+                                    "Cannot check the delivery budget without an organization.")
+    else:
+        with using_org(org_id):
+            found["attention"] = _guarded(
+                "attention", lambda: _attention(state, origin, kind, target, addressed_to, found["repeat"], triage,
+                                                conn_id=conn_id, text=text, about=about))
     if found["attention"].outcome == HOLDS:
         state = HELD_BUDGET
 
@@ -389,15 +399,18 @@ def gate_departure(*, kind: str, org_id: str, conn_id: str, text: str,
     }
     # The exact sentence that travels, stored with the row — readable where it was recorded.
     receipt["line"] = receipt_line(receipt)
+    # A signed report is calculated under one recipient's row filters.
+    # Never put those figures in the shared receipt feed.
+    private_report = source_kind == "dashboard" and require_identity_enabled()
     written = _record(
         id=record_id, kind=kind, org_id=org_id, conn_id=conn_id, state=state,
         automation_id=automation_id, automation_name=automation_name or source_name,
         actor=actor, target=target, addressed_to=addressed_to,
         reasons=json.dumps(reasons), checks=json.dumps(checks),
-        text_preview=text[:500], investigation_id=investigation_id,
+        text_preview="" if private_report else text[:500], investigation_id=investigation_id,
         source_kind=source_kind, source_id=source_id, origin=origin, about=about,
         guards=json.dumps(guards), receipt=json.dumps(receipt),
-        fingerprint=message_shape_key(text), numerals=json.dumps(significant_values(text)),
+        fingerprint=message_shape_key(text), numerals="[]" if private_report else json.dumps(significant_values(text)),
         as_of=as_of, question=json.dumps(_question_record(disagreement)))
     if not written:
         receipt = {**receipt, "departure_id": "", "link": ""}
@@ -530,7 +543,12 @@ def _authority(org_id: str) -> _Check:
         return _Check(EXEMPT, "sign-in is off: one operator owns this install and every job runs for them")
     try:
         from pramanyx.kernel.ledger import Ledger
+        from pramanyx.kernel.job_auth import require_job_identity
         auth = (Ledger.default().job_get(job_id) or {}).get("auth")
+        try:
+            require_job_identity(auth, org_id)
+        except PermissionError as exc:
+            return _Check(HOLDS, "directory authority changed or unavailable", str(exc))
         if not isinstance(auth, dict):
             return _Check(NOT_APPLICABLE, f"job {job_id} was submitted before jobs recorded their authority")
         person = str(auth.get("person") or "")
@@ -569,6 +587,13 @@ def _guarded(name: str, run: Callable[[], _Check]) -> _Check:
     except Exception as exc:
         tolerate(exc, f"departure gate: the {name} guard failed and is recorded unavailable",
                  counter="departures.guard_failed")
+        if name == "authority":
+            return _Check(HOLDS, "authority unavailable", "Delivery permissions could not be verified.")
+        if name == "attention":
+            from pramanyx.govern.attention import HOLD_MESSAGE
+            from pramanyx.security.authz import require_identity_enabled
+            if require_identity_enabled():
+                return _Check(HOLDS, HOLD_MESSAGE, HOLD_MESSAGE)
         return _Check(UNAVAILABLE, f"{GUARD_LABELS.get(name, name)} unavailable "
                                    f"({type(exc).__name__})")
 
@@ -965,7 +990,7 @@ def _disagreement(disagreement: Optional[dict], conn_id: str, declared_by: str) 
                   f"answered", detail={"owner": owner})
 
 
-def _repeat(kind: str, origin: str, text: str, target: str, source: str) -> _Check:
+def _repeat(kind: str, origin: str, text: str, target: str, source: str, *, org_id: str) -> _Check:
     """Law 7 — never the same message twice to the same place; a repeat inside the noise
     band is noise."""
     if origin == PERSON:
@@ -977,7 +1002,7 @@ def _repeat(kind: str, origin: str, text: str, target: str, source: str) -> _Che
     from pramanyx.govern.departure_store import last_departed
     since = (datetime.now(timezone.utc) - timedelta(hours=REPEAT_WINDOW_HOURS)
              ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    prior = last_departed(source=source, target=target, fingerprint=message_shape_key(text),
+    prior = last_departed(org_id=org_id, source=source, target=target, fingerprint=message_shape_key(text),
                           since=since)
     if prior is None:
         return _Check(PASSED, f"not sent to this place in the last {REPEAT_WINDOW_HOURS // 24} days")

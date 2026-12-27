@@ -220,12 +220,12 @@ describe("DE-5d — Load more", () => {
 });
 
 describe("CLARITY — the result opens on its figures", () => {
-  it("says the count and the outcome first, and rows · time · the cut on one line at the grid's foot", () => {
+  it("says the count and the outcome first, and rows and time on one line at the grid's foot", () => {
     mount(result({ duration_ms: 768.9 }), { onAppendRows: () => {} });
     const line = screen.getByTestId("results-figures");
     expect(screen.getByTestId("results-rows")).toHaveTextContent("3 rows");
     expect(line).toHaveTextContent("769 ms");
-    expect(line).toHaveTextContent("cut at 3 rows — more exist beyond this limit");
+    expect(line).not.toHaveTextContent("cut at 3 rows — more exist beyond this limit");
     // The SQL Editor mockup's order (2026-11-10): the views row — "Results 3" and how the run went — comes before the
     // grid; the figures line is the grid's foot.
     const grid = screen.getByTestId("grid-rownum-header");
@@ -249,7 +249,14 @@ describe("CLARITY — the result opens on its figures", () => {
     expect(screen.queryByText("No rows returned.")).toBeNull();
   });
 
-  it("every caveat is said, each once", () => {
+  it("keeps definition notes off the grid and paging controls available at the user limit", () => {
+    mount(result({ truncated: true, cut_by: "limit", caveats: ["declared filter: excludes cancelled", "No ORDER BY."] }), { onAppendRows: () => {} });
+    expect(screen.queryByTestId("cut-note")).toBeNull();
+    expect(screen.getByTestId("load-more")).toBeInTheDocument();
+    expect(screen.getByTestId("results-caveats")).toHaveTextContent(/^No ORDER BY\.$/);
+  });
+
+  it("every other caveat is said, each once", () => {
     mount(result({ truncated: false, cut_by: null, caveats: ["Revenue is declared with status = 'Complete'.", "No ORDER BY."] }));
     const box = screen.getByTestId("results-caveats");
     expect(box).toHaveTextContent("Revenue is declared with status = 'Complete'.");
@@ -458,6 +465,14 @@ describe("the ▾ at each column's head (2026-11-09) — a spreadsheet's AutoFil
 });
 
 describe("one run seen five ways (2026-11-10, the SQL Editor mockup)", () => {
+  it("dates worksheet exports separately from the time SQL was run", () => {
+    mount(result({ sheet_snapshot_at: "2026-11-09T18:10:00Z" }), { readAt: "2026-11-09T19:40:24Z" });
+    expect(screen.getByText("Sheets snapshot · Mon 9 Nov at 18:10 UTC")).toBeVisible();
+    expect(screen.queryByText(/Live · read/)).toBeNull();
+    fireEvent.click(screen.getByTestId("results-view-execution"));
+    expect(document.body).not.toHaveTextContent("Run on the warehouse");
+  });
+
   it("offers Results, Chart, Profile, Execution and Logs, and says how the run went", () => {
     mount(result({ receipt_id: "4c2e2a494780" }), { verdict: { text: "Guards clean" }, readAt: "2026-11-09T19:40:24Z" });
     expect(screen.getByTestId("results-views")).toHaveTextContent("Results 3");

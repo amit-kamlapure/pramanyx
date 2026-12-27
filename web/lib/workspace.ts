@@ -1,3 +1,5 @@
+import { isApiTarget } from "./apiTarget";
+
 /**
  * The active workspace, as the transport sees it.
  *
@@ -14,8 +16,8 @@
  * Deliberately NOT persisted here. `page.tsx` already stores the last workspace for its
  * own restore, and a second copy in storage could disagree with the one the UI is showing
  * — the header must say what the user is actually looking at, not what they looked at
- * last. Unset, the header is omitted and the server stays unscoped: exactly today's
- * behaviour, so nothing breaks before the app has chosen.
+ * last. Until a choice is available, the server can list permitted workspaces
+ * but refuses signed catalog reads without one.
  */
 import { getApiBase } from "./config";
 
@@ -59,11 +61,7 @@ export function installWorkspaceHeader(): void {
           : (input as Request).url;
     } catch { return original(input, init); }
 
-    // Only our own API. A relative URL is same-origin and safe; anything else could be a
-    // third party, and a workspace id is not theirs to receive.
-    const base = getApiBase();
-    const ours = url.startsWith(base) || url.startsWith("/");
-    if (!ours) return original(input, init);
+    if (!isApiTarget(url, getApiBase(), true)) return original(input, init);
 
     // A caller that set the header itself wins — never overwrite an explicit choice.
     const headers = new Headers(

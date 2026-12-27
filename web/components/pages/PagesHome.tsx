@@ -105,6 +105,14 @@ function Tree({connection, id, select, mode, setMode}: {
   const [pending, lock] = useState(false);
   const [failure, fail] = useState("");
   const index = useMemo(() => new Map(library?.pages.map(p => [p.id, p])), [library]);
+  const [createRequested,requestCreate]=useState(false);
+  useFromAddress(["newPage"], ({newPage})=>{ if(newPage==="1" && mode==="read") requestCreate(true); });
+  useEffect(()=>{
+    if(library && createRequested){
+      requestCreate(false);
+      if(library.can_write && mode==="read"){setNewPage(true);change("");setMode("write");fail("");}
+    }
+  },[library,createRequested,mode,setMode]);
   if (error) return <p role="alert">{error} <Button onClick={retry}>Try again</Button></p>;
   if (!library) return <Loading className={styles.empty} what="pages" />;
   const {pages, me, can_write} = library;

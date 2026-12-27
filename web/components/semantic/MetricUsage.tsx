@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { createMonitor, getBriefSubscriptions, getDashboard, getMetrics, getMonitors,
   keepDashboard, listDashboards, updateMonitor, type Metric } from "@/lib/api";
+import detail from "./MetricDetail.module.css";
+import { countNoun } from "@/lib/format";
 import { getApiBase } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -86,20 +88,24 @@ export function MetricUsage({ metric }: { metric: Metric }) {
     if (!result.kept) throw new Error(result.sentences.join(" "));
   }
 
-  return <section aria-label="Metric usage" className="grid gap-2 aug-fs-sm">
-    <p>Check your ledger pins and scheduled monitors on this connection. After a rename, look up the previous name to repair references.</p>
-    <form className="flex gap-2" onSubmit={e => {
+  return <section aria-label="Metric usage" className={detail.panel}>
+    <label htmlFor="metric-reference"><strong>Metric ID</strong> <span className={detail.muted}>· Search a previous ID to repair renamed references.</span></label>
+    <form className={detail.line} onSubmit={e => {
       e.preventDefault();
       setReference(String(new FormData(e.currentTarget).get("reference")).trim());
       setTarget("");
       refresh(x => x + 1);
     }}>
-      <Input name="reference" aria-label="Referenced metric" defaultValue={name} required />
-      <Button size="xs" disabled={busy} type="submit">Check usage</Button>
+      <Input id="metric-reference" name="reference" aria-label="Referenced metric" defaultValue={name} required />
+      <Button size="sm" disabled={busy} type="submit">Check usage</Button>
     </form>
-    {error && <p role="alert">{error}</p>}
+    {!usage && !error && <span role="status" className={detail.muted}>Checking usage…</span>}
+    {error && <p className={detail.failure} role="alert">{error}</p>}
     {usage && <>
-      <strong>{reference} · {usage.apps.length} ledger pins · {usage.monitors.length} monitors · {usage.grants.length} direct grants</strong>
+      <div className={detail.section}>
+        <strong>{reference}</strong>
+        <p>{countNoun(usage.apps.length, "ledger pin")} · {countNoun(usage.monitors.length, "monitor")} · {countNoun(usage.grants.length, "direct grant")}</p>
+      </div>
       <details><summary>Connection subscriptions · {usage.subscriptions.length}</summary>
         {usage.subscriptions.map(s => <p key={s.id}>{s.name} · {s.send_cron} · {s.enabled ? "active" : "paused"} · {s.id}</p>)}
       </details>
@@ -109,16 +115,16 @@ export function MetricUsage({ metric }: { metric: Metric }) {
         {usage.choices.filter(m => m.name !== reference).map(m =>
           <option key={m.name} value={m.name}>{m.label} · {m.name}</option>)}
       </SelectField>}
-      {usage.apps.map(d => <div key={d.cockpit_id}>{d.title} · v{d.version} · {reference}
-        <Button size="xs" disabled={!target || busy || !!d.published_version}
+      {usage.apps.map(d => <div className={detail.line} key={d.cockpit_id}>{d.title} · v{d.version} · {reference}
+        <Button size="xs" title={d.published_version ? "Published dashboards cannot be changed here." : undefined} disabled={!target || busy || !!d.published_version}
           onClick={() => change(() => repair(d.cockpit_id, d.version))}>Replace pin</Button>
       </div>)}
-      {usage.monitors.map(m => <div key={m.id}>{m.name} · {m.enabled ? "active" : "paused"} · {m.check_cron} · {reference}
-        <Button size="xs" disabled={!target || busy || m.enabled}
+      {usage.monitors.map(m => <div className={detail.line} key={m.id}>{m.name} · {m.enabled ? "active" : "paused"} · {m.check_cron} · {reference}
+        <Button size="xs" title={m.enabled ? "Pause this monitor before replacing its metric." : undefined} disabled={!target || busy || m.enabled}
           onClick={() => change(() => updateMonitor(m.id, { metric_name: target }))}>Replace on paused monitor</Button>
       </div>)}
-      {metric.status === "approved" && reference === name && <div className="flex gap-2">
-        <Input aria-label="New dashboard or monitor name" value={title} onChange={e => setTitle(e.target.value)} />
+      {metric.status === "approved" && reference === name && <div className={`${detail.line} ${detail.section}`}>
+        <Input placeholder="Dashboard or monitor name" aria-label="New dashboard or monitor name" value={title} onChange={e => setTitle(e.target.value)} />
         <Button size="xs" disabled={busy || !title.trim()} onClick={() => change(pin)}>Pin in new dashboard</Button>
         <Button size="xs" disabled={busy || !title.trim()} onClick={() => change(() => createMonitor({
           conn_id: conn, name: title.trim(), metric_name: name, enabled: false, alert_on: "any_change", check_cron: "0 9 * * *",

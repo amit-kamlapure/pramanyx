@@ -19,14 +19,14 @@ import { useVisiblePoll } from "@/lib/useVisiblePoll";
 
 import { Button } from "@/components/ui/button";
 import { ProposalCardById } from "@/components/ProposalCard";
-import { MiniStat, MiniStatRow } from "@/components/ui/MiniStat";
+import styles from "./agentops/Ops.module.css";
 import { AgentAlertRulesPanel } from "@/components/agentops/AgentAlertRulesPanel";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
 import {
   acknowledgeAgentAlert, getNeedsHuman,
   type NeedsHuman, type NeedsHumanRow,
 } from "@/lib/api";
-import { relTime } from "@/lib/format";
+import { countNoun, relTime } from "@/lib/format";
 import { approverName } from "@/lib/auth";
 import { Loading, ReadFailed } from "@/components/ui/states";
 
@@ -132,14 +132,14 @@ export function NeedsHumanPanel({ onOpenInvestigation, onOpenAutomations }: {
   // Rows arrive sorted by waiting_ms desc, so the head is the oldest — but read it from
   // the max rather than position 0, so a change of sort order upstream cannot silently
   // turn this into "the age of whichever row happens to be first".
-  const oldest = data.rows.length
-    ? Math.max(...data.rows.map(r => r.waiting_ms ?? 0)) : null;
+  const ages = data.rows.flatMap(r => r.waiting_ms == null ? [] : [r.waiting_ms]);
+  const oldest = ages.length ? Math.max(...ages) : null;
   // A source whose read failed is not empty: its count is "—" and it is named, never folded into "nothing waits".
   const unread = data.unread ?? [];
   const n = (key: keyof NeedsHuman["sources"]) => (unread.includes(key) ? "—" : data.sources[key] ?? 0);
 
   return (
-    <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+    <div className={styles.review}>
       {/* The rules come first: what is waiting on a person is downstream of what somebody
           decided was worth being told about, and an empty Attention page with no rules
           reads as "all clear" when it means "nothing is watching". */}
@@ -148,23 +148,23 @@ export function NeedsHumanPanel({ onOpenInvestigation, onOpenAutomations }: {
         error={error} onRetry={load} style={{ marginBottom: 12 }} />}
       {actionError && <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)", marginBottom: 12 }}>
         Not done — {actionError}</div>}
-      <MiniStatRow>
-        <MiniStat value={data.count} label="Waiting on a human"
-          tone={data.count > 0 ? "var(--amb4)" : "var(--t1)"} />
-        {/* `?? 0` (in `n`) because a source can be newer than the API: one that predates VA-6 omits the key, and
-            rendering `undefined` where a count belongs is a worse answer than zero. */}
-        {SOURCES.map(({ key, label }) => (
-          <MiniStat key={key} value={n(key)} label={label}
-            tone={key === "broken_automations" && (data.sources.broken_automations ?? 0) > 0 && !unread.includes(key)
-              ? "var(--red4)" : undefined} />
-        ))}
-        {/* The leading indicator. A count says how many are waiting; the OLDEST says
-            whether anything has been abandoned — three items waiting a minute and three
-            waiting since Tuesday are the same count and a different situation. */}
-        <MiniStat label="Oldest waiting"
-          value={oldest == null ? "—" : humanAge(oldest)}
-          tone={oldest != null && oldest > 3_600_000 ? "var(--red4)" : undefined} />
-      </MiniStatRow>
+      <div className={styles.tools}>
+        <h2 className={styles.heading}>Review queue</h2>
+        <span>{countNoun(data.count, "item")}{data.count > data.rows.length && ` · ${data.rows.length} shown`}</span>
+        {oldest != null && <span>Oldest waiting <strong style={{ color: oldest > 3_600_000 ? "var(--red4)" : "var(--t1)" }}>
+          {humanAge(oldest)}</strong></span>}
+      </div>
+      <details className={styles.breakdown}>
+        <summary>
+          <span>By source</span>
+          {SOURCES.filter(({key}) => (data.sources[key] ?? 0) > 0 && !unread.includes(key)).map(({key,label}) =>
+            <span key={key}>{label} <strong>{n(key)}</strong></span>)}
+        </summary>
+        <dl>{SOURCES.map(({ key, label }) => (
+          <div key={key}><dt>{label}</dt><dd style={{ color: key === "broken_automations" && !unread.includes(key)
+            && (data.sources[key] ?? 0) > 0 ? "var(--red4)" : undefined }}>{n(key)}</dd></div>
+        ))}</dl>
+      </details>
 
       {unread.length > 0 && (
         <div role="alert" data-testid="needs-unread" className="aug-fs-sm" style={{ color: "var(--amb4)", marginBottom: 12 }}>
@@ -180,7 +180,7 @@ export function NeedsHumanPanel({ onOpenInvestigation, onOpenAutomations }: {
             : "Nothing needs a human. Every source is empty right now."}
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div>
           {data.rows.map(row => {
             const chip = chipFor(row);
             // SP-9 — a row that IS a staged proposal renders the full approval card:
@@ -192,13 +192,10 @@ export function NeedsHumanPanel({ onOpenInvestigation, onOpenAutomations }: {
               : row.source === "automation_approval" ? (row.resolve?.proposal_id ?? "") : "";
             return (
               <div key={`${row.source}:${row.id}`}
-                style={{ display: "flex", alignItems: "flex-start", gap: 12,
-                  background: "var(--bg-2)",
-                  borderRadius: "var(--r3)", padding: "10px 14px" }}>
+                className={styles.reviewRow}>
                 <StatusChip hue={chip.hue} strength="soft">{chip.label}</StatusChip>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="aug-fs-chrome" style={{ overflow: "hidden", textOverflow: "ellipsis",
-                    whiteSpace: "nowrap" }} title={row.title}>{needsYouTitle(row.title).display}</div>
+                  <div className={styles.reviewTitle} title={row.title}>{needsYouTitle(row.title).display}</div>
                   <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 2 }}>
                     waiting {relTime(row.since)}
                     {row.since_basis === "started_at" && " (since start — pause event aged out)"}

@@ -30,6 +30,7 @@ import secrets
 import time
 from typing import Optional
 
+from pramanyx.cloud.recovery_gate import generation
 from pramanyx.security.authz import Principal
 
 HEADER = "X-Pramanyx-Delegation"
@@ -59,7 +60,7 @@ def mint(user_id: str, org_id: str, audience: str = AUDIENCE) -> tuple[str, int]
     secret = secrets.token_urlsafe(32)
     now = int(time.time())
     _ledger().kv_put(STORE, _key(secret), {"user_id": user, "org_id": org, "aud": audience,
-                                           "exp": now + TTL_S, "issued_at": now})
+                                           "exp": now + TTL_S, "issued_at": now, "generation": generation()})
     return secret, now + TTL_S
 
 
@@ -71,7 +72,7 @@ def resolve(secret: Optional[str], audience: str = AUDIENCE) -> Optional[Princip
         return None
     led = _ledger()
     row = led.kv_get(STORE, _key(secret))
-    if not row or row.get("aud") != audience:
+    if not row or row.get("aud") != audience or row.get("generation", "") != generation():
         return None
     if int(row.get("exp") or 0) <= int(time.time()):
         led.kv_delete(STORE, _key(secret))

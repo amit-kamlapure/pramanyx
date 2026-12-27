@@ -83,7 +83,7 @@ async function readWeek(): Promise<Week> {
   const weekStart = heldView.week_start;
   const all = rows ?? [];
   const sent = all.filter(d => d.state === "departed" && d.ts.slice(0, 10) >= weekStart);
-  const places = [...new Set([...sent.map(d => d.target), ...heldView.held.map(h => h.target)].filter(Boolean))];
+  const places = [...new Set([...sent, ...heldView.held].map(d => d.addressed_to || d.target).filter(Boolean))];
   const budgets = await Promise.all(places.map(p => getAttentionBudget(p)));
   const capped = all.length >= DEPARTURES_READ && (all[all.length - 1]?.ts ?? "").slice(0, 10) >= weekStart;
   return { weekStart, sent, budgets, held: heldView.held, capped, noLedger: rows === null };
@@ -186,6 +186,7 @@ export function NowPanel({ connections, contextReady, doors, workspaceId, compac
 
   const used = week.data?.budgets.reduce((n, b) => n + b.used, 0) ?? 0;
   const slots = week.data?.budgets.reduce((n, b) => n + b.slots, 0) ?? 0;
+  const limitsOnHold = week.data?.budgets.some(b => b.on_hold);
   const sinceWords = since ? `since your last visit, ${dayWords(since)}` : "in the last seven days";
 
   return (
@@ -198,7 +199,8 @@ export function NowPanel({ connections, contextReady, doors, workspaceId, compac
               sub={readState(week, "the ledger") ?? (week.data!.noLedger
                 ? <Chip tone="amber">this API serves no departures ledger</Chip>
                 : <>
-                    <span style={NUM}>{slots ? `${used} of ${slots} slots used` : "No delivery limits set"}</span>
+                    <span style={NUM}>{limitsOnHold ? "Delivery limits on hold" : week.data!.budgets.length
+                      ? `${used} of ${slots} slots used` : "No delivery limits set"}</span>
                     {week.data!.capped && <Chip tone="amber" title={`The newest ${DEPARTURES_READ} departures are all this week's — more may have left`}>a floor</Chip>}
                   </>)} />
             {!compact && <Figure testId="now-fig-waiting" label="Needs you"
@@ -210,7 +212,7 @@ export function NowPanel({ connections, contextReady, doors, workspaceId, compac
             <Figure testId="now-fig-held" label="Held this week"
               title="What competed for a place's slot and lost — listed below with its score when there is any, never dropped silently"
               value={week.data ? formatCount(week.data.held.length) : "—"}
-              sub={readState(week, "the holds") ?? (week.data!.held.length ? "Deferred by priority" : "")} />
+              sub={readState(week, "the holds") ?? (week.data!.held.length ? "Held by delivery limits" : "")} />
             <Figure testId="now-fig-corrected" label="Corrected" value={restated ? formatCount(restated.shown.length) : "—"}
               title="Restated, refuted, missed or outside its band — what you were told that changed"
               sub={readState(corrections, "the corrections") ?? sinceWords} />
@@ -366,20 +368,21 @@ function Slots({ week, onChanged }: { week: Week; onChanged: () => void }) {
   }
   return (
     <div>
-      {week.budgets.map((b, i) => <Place key={b.addressee} budget={b} first={i === 0} onChanged={onChanged} />)}
+      {week.budgets.map((b, i) => <Place key={JSON.stringify([b.addressee, b.review, b.can_set])}
+        budget={b} first={i === 0} onChanged={onChanged} />)}
     </div>
   );
 }
 
 function Place({ budget, first, onChanged }: { budget: AttentionBudget; first: boolean; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
-  const [slots, setSlots] = useState(String(budget.slots));
+  const [slots, setSlots] = useState("");
   const [error, setError] = useState("");
   const save = async () => {
     const n = Number(slots);
-    if (!Number.isInteger(n) || n < 0) { setError("Slots are a whole number, 0 or more."); return; }
+    if (!slots.trim() || !Number.isSafeInteger(n) || n < 0) { setError("Slots are a whole number, 0 or more."); return; }
     try {
-      await setAttentionSlots(budget.addressee, n);
+      await setAttentionSlots(budget.addressee, n, budget.review);
       setEditing(false);
       setError("");
       onChanged();
@@ -394,23 +397,26 @@ function Place({ budget, first, onChanged }: { budget: AttentionBudget; first: b
         <span className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={budget.addressee}>
           {destinationLabel(budget.addressee).label}
         </span>
-        <Bar value={budget.used} max={budget.slots} color={full ? "var(--amb3)" : "var(--chart-1)"} />
+        {budget.on_hold ? <Chip tone="amber">On hold</Chip> :
+          <Bar value={budget.used} max={budget.slots} color={full ? "var(--amb3)" : "var(--chart-1)"} />}
         <span className="aug-fs-chrome" style={{ ...NUM, color: full ? "var(--amb4)" : "var(--t2)", whiteSpace: "nowrap" }}>
-          {budget.used} of {budget.slots}
+          {!budget.on_hold && `${budget.used} of ${budget.slots}`}
           {budget.held_count > 0 && <span style={MUTED}> · {budget.held_count} held</span>}
         </span>
-        {editing ? (
+        {budget.can_set === false ? null : editing ? (
           <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
             <Input aria-label={`Slots a week for ${budget.addressee}`} value={slots} inputMode="numeric"
               onChange={e => setSlots(e.target.value)} style={{ width: 64 }} />
-            <Button size="xs" onClick={() => void save()}>Save</Button>
+            <Button size="xs" onClick={() => void save()}>{budget.review ? "Confirm limit" : "Save"}</Button>
             <Button size="xs" variant="ghost" onClick={() => { setEditing(false); setError(""); }}>Cancel</Button>
           </span>
         ) : (
-          <Button size="xs" variant="ghost" onClick={() => setEditing(true)}
-            title="How many sends a week this place takes; 0 holds everything unattended">Set slots</Button>
+          <Button size="xs" variant="ghost" onClick={() => {
+            setSlots(budget.review ? "" : String(budget.slots)); setEditing(true);
+          }} title="Enter 0 to hold all unattended delivery">{budget.review ? "Review limit" : "Set slots"}</Button>
         )}
       </div>
+      {budget.on_hold && <p className="aug-fs-sm" style={MUTED}>{budget.note}</p>}
       {error && <p className="aug-fs-sm" role="alert" style={{ color: "var(--red4)", margin: "4px 0 0" }}>{error}</p>}
     </div>
   );

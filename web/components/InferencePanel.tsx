@@ -22,7 +22,7 @@ import {
   type CacheProbeResult, type LlmAddedProvider, type LlmCapability, type LlmConfig, type LlmModelCatalog,
   type LlmTestReport, type UsageReport,
 } from "@/lib/api";
-import { Card, Chip, Figure, Figures, MUTED, NeedsRow, ONE_LINE, ROW, RULE, ToActOn, type Tone } from "@/components/clarity/kit";
+import { Card, Chip, Figure, MUTED, NeedsRow, ONE_LINE, ROW, RULE, type Tone } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { formatCount } from "@/lib/format";
@@ -34,14 +34,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 
-import { FIELDS, Field, Note, Pair, Stack, ToolsMenu, goTo, plural } from "./settings/parts";
+import { SectionJump, FIELDS, Field, Note, Pair, Stack, Status, Setup, ToolsMenu, goTo, plural } from "./settings/parts";
 
 const ROLES = ["coder", "narrator", "fast"] as const;
 const ROLE_NAME: Record<string, string> = { coder: "Coder", narrator: "Narrator", fast: "Fast" };
 const ROLE_USE: Record<string, string> = {
   coder: "SQL & reasoning",
   narrator: "report prose",
-  fast: "per-phase interprets",
+  fast: "quick interpretation",
 };
 
 // Where context goes (PLATFORM_ARCHITECTURE.md §5b.4) — the governance-relevant axis.
@@ -136,7 +136,8 @@ function CapabilityRow({ chips, lead }: { chips: ChipSpec[]; lead?: string }) {
  *  weekly and a closed dropdown that has gone stale means "you cannot use the
  *  model you are paying for" — the list should help, never gate. "Keep" pins a
  *  typed id into the list for next time. */
-function ModelField({ value, onChange, placeholder, catalog, listId, onKeep, busy, id }: {
+function ModelField({ context, value, onChange, placeholder, catalog, listId, onKeep, busy, id }: {
+  context: string;
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
@@ -169,13 +170,59 @@ function ModelField({ value, onChange, placeholder, catalog, listId, onKeep, bus
           size="xs"
           disabled={busy}
           onClick={() => onKeep(trimmed)}
+          aria-label={`Keep ${context} model ${trimmed} in the list`}
           title="Keep this model in the list for next time"
           style={{ whiteSpace: "nowrap" }}
         >
-          + Keep
+          Keep
         </Button>
       )}
     </div>
+  );
+}
+
+/** The fallback has its own catalogue and write target. Switching providers
+ * remounts this field, so a delayed response cannot populate another list. */
+function FallbackField({ backend, name, value, change }: {
+  backend: string; name: string; value: string; change: (model: string) => void;
+}) {
+  const [showPaid, setShowPaid] = useState(false);
+  const [catalog, setCatalog] = useState<LlmModelCatalog | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    getLlmModels(backend).then(c => { if (current) setCatalog(c); })
+      .catch(() => { if (current) setError("Model list unavailable. Enter a model ID directly."); })
+      .finally(() => { if (current) setBusy(false); });
+    return () => { current = false; };
+  }, [backend]);
+  const keep = async (id: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await addLlmModel(backend, id);
+      setCatalog(await getLlmModels(backend));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update the model list.");
+    } finally { setBusy(false); }
+  };
+  const listId = `llm-fallback-models-${backend}`;
+  return (
+    <>
+      <ModelField context="fallback" id="llm-fallback-model" value={value} onChange={change}
+        placeholder={`Enter a model ID from ${name}`} catalog={catalog} listId={listId} onKeep={keep} busy={busy} />
+      <datalist id={listId}>
+        {catalog?.models.filter(m => backend !== "openrouter" || showPaid || m.free)
+          .map(m => <option key={m.id} value={m.id}>{m.label ?? m.id}{backend === "openrouter" && !m.free ? " · paid" : ""}</option>)}
+      </datalist>
+      {backend === "openrouter" && catalog?.models.some(m => !m.free) && (
+        <Button variant="ghost" size="xs" style={{ alignSelf: "flex-start" }} onClick={() => setShowPaid(v => !v)}>
+          {showPaid ? "Hide paid suggestions" : "Show paid suggestions"}
+        </Button>
+      )}
+      {error && <span role="alert" className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{error}</span>}
+    </>
   );
 }
 
@@ -475,7 +522,6 @@ export function InferencePanel() {
   // order, "none" = no fallback, else the one chosen backend.
   const [fallbackBackend, setFallbackBackend] = useState("");
   const [fallbackModel, setFallbackModel] = useState("");
-  const [fallbackCatalog, setFallbackCatalog] = useState<LlmModelCatalog | null>(null);
   // What the ledger says each model cost — read only to name a bound model with no price. A failed read is said
   // ("prices not checked"), never taken as "every model is priced".
   const [usage, setUsage] = useState<UsageReport | null>(null);
@@ -545,18 +591,6 @@ export function InferencePanel() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-
-  // The fallback's catalogue is a SECOND provider's list — never the primary's. Showing
-  // OpenRouter ids while the fallback is Gemini would suggest models that 404 on the one
-  // backend they would actually be dispatched to.
-  useEffect(() => {
-    if (!fallbackBackend || fallbackBackend === "none") { setFallbackCatalog(null); return; }
-    let ignore = false;
-    getLlmModels(fallbackBackend)
-      .then((c) => { if (!ignore) setFallbackCatalog(c); })
-      .catch(() => { if (!ignore) setFallbackCatalog(null); });
-    return () => { ignore = true; };
-  }, [fallbackBackend]);
 
   // Refetch when the provider changes — a catalogue belongs to its backend, and
   // showing Anthropic's models while OpenRouter is selected would be worse than
@@ -657,7 +691,6 @@ export function InferencePanel() {
   };
   // Always {} since 2026-08-15 — no backend ships a default model. Kept because the
   // payload still carries the key; it must never again put a model id in this form.
-  const defaults = cfg.default_models[backend] || {};
   // Does this backend honour a JSON-mode pin? The server says so; the UI does not guess,
   // because offering a control that silently does nothing is worse than omitting it.
   const jsonPinnable = (cfg.json_mode_backends ?? []).includes(backend);
@@ -848,7 +881,7 @@ export function InferencePanel() {
     noPrice.length > 0 && (
       <NeedsRow key="price" testId="needs-price"
         title={noPrice.length === 1 ? `${noPrice[0].model} has no price` : `${noPrice.length} bound models have no price`}
-        detail={`${noPrice.map(p => `${p.model} · ${plural(p.calls, "call")} unpriced`).join("  ·  ")} — its spend is unknown, not zero`}
+        detail={`${noPrice.map(p => `${noPrice.length > 1 ? p.model + " · " : ""}${plural(p.calls, "call")} unpriced`).join(" · ")}. Spend is unknown for these calls.`}
         actions={<Button size="xs" variant="ghost" onClick={() => requestTab("spend")}>Open Spend</Button>} />
     ),
   ].filter(Boolean);
@@ -917,7 +950,8 @@ export function InferencePanel() {
 
   return (
     <Stack testId="models-panel">
-      <Figures testId="models-figures">
+      <Card label="Model overview" right={<SectionJump />}>
+      <Status testId="models-figures">
         <Figure label="Provider" value={label(live)} testId="fig-provider"
           sub={<>
             {liveAdded ? <span style={{ ...ONE_LINE, ...MONO }} title={liveAdded.base_url}>{hostOf(liveAdded.base_url)}</span>
@@ -948,11 +982,12 @@ export function InferencePanel() {
           sub={keysUnreadable.length
             ? <Chip tone="amber">{plural(keysUnreadable.length, "key")} unreadable</Chip>
             : "providers with a usable key"} />
-      </Figures>
+      </Status>
+      </Card>
 
       {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
           here they are with the buttons that settle them (audit R9). What could not be checked is still said. */}
-      <ToActOn testId="models-to-set-right" title="To set right">{needs}</ToActOn>
+      <Setup testId="models-to-set-right" title="Setup issues">{needs}</Setup>
       {usageFailed && (
         <div className="aug-fs-sm" data-testid="models-prices-unchecked" style={MUTED}>
           Prices not checked · the usage ledger could not be read
@@ -961,7 +996,7 @@ export function InferencePanel() {
 
       <Pair min={380}>
         <div id="models-provider" style={{ minWidth: 0 }}>
-          <Card label="Provider">
+          <Card label="Primary provider">
             <div style={FIELDS}>
               <Field label="Provider">
                 <SelectField value={backend} onChange={(e) => onBackend(e.target.value)} aria-label="Provider">
@@ -1085,7 +1120,7 @@ export function InferencePanel() {
                 <Field key={role} htmlFor={`llm-model-${role}`}
                   label={<><span style={{ color: "var(--t2)" }}>{ROLE_NAME[role]}</span><span>· {ROLE_USE[role]}</span></>}>
                   <ModelField
-                    id={`llm-model-${role}`}
+                    context={ROLE_NAME[role]} id={`llm-model-${role}`}
                     value={models[role] ?? ""}
                     onChange={(v) => setModels({ ...models, [role]: v })}
                     placeholder={roleDefault(role) || "pick a model"}
@@ -1160,25 +1195,17 @@ export function InferencePanel() {
 
               {fallbackBackend && fallbackBackend !== "none" && (
                 <Field label="Model" htmlFor="llm-fallback-model">
-                  <ModelField
-                    id="llm-fallback-model"
-                    value={fallbackModel}
-                    onChange={setFallbackModel}
-                    placeholder={`paste a model id from ${label(fallbackBackend)}`}
-                    catalog={fallbackCatalog}
-                    listId={`llm-fallback-models-${fallbackBackend}`}
-                    onKeep={() => {}}
-                    busy={false}
-                  />
+                  <FallbackField key={fallbackBackend} backend={fallbackBackend} name={label(fallbackBackend)}
+                    value={fallbackModel} change={setFallbackModel} />
                 </Field>
               )}
             </div>
             {fallbackBackend && fallbackBackend !== "none" && (
-              <Note>One model for every role; without one this link is skipped.</Note>
+              <Note>All roles use this fallback model. Leave it blank to skip this provider.</Note>
             )}
             <Note>
-              {chain.length ? null : <>No fallback — a failing primary fails the call. </>}
-              Agents in Agent Ops inherit this: an unpinned agent whose call fails over answers on it.
+              {chain.length ? null : <>Calls fail if the primary provider fails. </>}
+              Agents without a pinned model inherit these fallback settings.
             </Note>
             {fb?.env_pinned && (
               <Note tone="amber" testId="fallback-env-pinned">

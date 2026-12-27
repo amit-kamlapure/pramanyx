@@ -71,6 +71,8 @@ it("keeps maintenance out of schedules and gates processing on server authority"
   checks.unmount();
   const admin = render(<WorkersPanel {...common} view="processing" />);
   await screen.findByText("Worker maintenance");
+  expect(screen.getByTestId("worker-status")).toHaveTextContent("Workers online");
+  expect(screen.getByTestId("worker-status")).toHaveTextContent("0 of 80");
   expect(screen.getByText("Start local workers")).toBeVisible();
   expect(screen.queryByText("Queue job")).toBeNull();
   admin.unmount();
@@ -78,6 +80,15 @@ it("keeps maintenance out of schedules and gates processing on server authority"
   render(<WorkersPanel {...common} view="processing" />);
   await screen.findByText("Deployment administrator access required.");
   expect(screen.queryByText("Start local workers")).toBeNull();
+});
+
+it("explains an unsupported selection without switching connections", () => {
+  const onChange = vi.fn();
+  render(<WorkersPanel view="processing" connectionId="unsupported" onChange={onChange}
+    connections={[...common.connections, { id: "unsupported", name: "Warehouse", conn_type: "bigquery" }]} />);
+  expect(screen.getByText("Warehouse does not support background processing.")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Connection" })).toBeEnabled();
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 it("never opens a different workflow when a linked check is missing or withheld", async () => {

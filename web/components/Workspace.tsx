@@ -21,6 +21,8 @@ type WorkspaceProps<L extends string> = {
   onLayerChange: (l: L) => void;
   /** `aria-label` for the layer switcher's `role="tablist"`. */
   ariaLabel: string;
+  className?: string;
+  tabsClassName?: string;
   /** Render a layer's switcher icon at a given size/colour — kept injectable so the
    *  primitive owns no icon set (each workspace brings its own). */
   renderIcon: (icon: string, size: number, color: string) => React.ReactNode;
@@ -62,7 +64,7 @@ type WorkspaceProps<L extends string> = {
  */
 export function Workspace<L extends string>({
   layers, layer, onLayerChange, ariaLabel, headerControls, toolbar,
-  renderLayer, badges, hideTabs, help,
+  renderLayer, badges, hideTabs, help, className, tabsClassName,
 }: WorkspaceProps<L>) {
   // Mount a layer the first time it becomes active, then keep it mounted.
   const [visited, setVisited] = useState<Set<L>>(() => new Set([layer]));
@@ -74,7 +76,7 @@ export function Workspace<L extends string>({
   const more = layers.filter(l => l.secondary && l.id !== layer);
   const pending = more.reduce((sum, item) => sum + (badges?.[item.id] ?? 0), 0);
   const tabRow = !hideTabs && (
-    <TabStrip label={ariaLabel} value={layer} onChange={onLayerChange} className="aug-layer-tabs"
+    <TabStrip label={ariaLabel} value={layer} onChange={onLayerChange} className={`aug-layer-tabs ${tabsClassName ?? ""}`}
       tabs={layers.filter(l => !l.secondary || l.id === layer).map(l => ({ id: l.id, label: l.label, title: l.blurb, badge: badges?.[l.id] }))}
       trailing={<>
         {more.length > 0 && (
@@ -101,7 +103,7 @@ export function Workspace<L extends string>({
   );
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
+    <div className={className} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
       {/* The region stack (docs/UI_UX_STUDY_2026-09-25.md §4.3):
           context bar 36 — what scopes the view (a connection, a schema), when there is one;
           layer tabs 36 — the perspectives, underlined, in a row that scrolls rather than clips;

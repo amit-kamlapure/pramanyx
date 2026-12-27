@@ -17,6 +17,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import { DashboardArrange } from "@/components/dashboards/DashboardArrange";
 import { DashboardTile } from "@/components/dashboards/DashboardTile";
+import { openPublication, PublicationContext } from "./PublishedVisuals";
 import { ComposedDashboard, type DashboardDoors } from "@/components/dashboards/ComposedDashboard";
 import type { ImageStamp } from "@/components/dashboards/StaticTile";
 import { readMetricTrend, type CardRunResult, type DashboardCard, type StoredCard, type MetricTrend } from "@/lib/api";
@@ -72,6 +73,22 @@ function host(range: RangeStatus, rate: CardStatus, net: CardStatus = "within"):
 const cellOf = (card: string) => screen.getAllByTestId("dashboard-card").find(c => c.dataset.card === card) as HTMLElement;
 
 describe("a note and an image, drawn", () => {
+  it("identifies the current reader and separates refreshed figures from fixed notes and images", () => {
+    const publication = openPublication({ connection: "thelook", owner: "publisher", dashboard: "sales", version: 2 },
+      { reader: "north@example.invalid", scope: "north" }, async () => true, vi.fn());
+    render(<PublicationContext.Provider value={publication}>
+      <ComposedDashboard spec={canvas()} cards={CARDS} host={host("final", "within")} doors={READER}
+        images={{ ab12cd34ef56: PROMO }} />
+    </PublicationContext.Provider>);
+    const live = within(cellOf("c91b2002")).getByTestId("visual-source");
+    expect(live).toHaveTextContent("Live data · north@example.invalid · v2");
+    expect(live).toHaveAttribute("title", "Live data · Runs as north@example.invalid · v2");
+    for (const kind of ["note", "image"]) {
+      const cell = screen.getByTestId(`dashboard-${kind}-cell`);
+      expect(within(cell).getByTestId("visual-source")).toHaveTextContent("Fixed at publication · Viewed by north@example.invalid · v2");
+    }
+  });
+
   it("a note is the person's words with their stamp; an image its bytes with its stamp", () => {
     render(<ComposedDashboard spec={canvas()} cards={CARDS} host={host("final", "within")} doors={READER} images={{ ab12cd34ef56: PROMO }} />);
     const note = screen.getByTestId("dashboard-note");

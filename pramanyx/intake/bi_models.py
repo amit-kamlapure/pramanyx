@@ -324,6 +324,29 @@ _REF = re.compile(r"\$\{([A-Za-z0-9_.]+)\}")
 _LIQUID = re.compile(r"\{%|\{\{")
 
 
+def _lookml_holds(project: list[list]) -> dict[str, str]:
+    """Until full project resolution, withhold ambiguous or restricted views before merging."""
+    holds = {}
+    seen = set()
+    restricted = {"sql_always_where", "sql_always_having", "always_filter", "conditionally_filter",
+                  "access_filter", "access_filters", "required_access_grants", "always_join", "extends"}
+    for parsed in project:
+        for _, name, body in _named(parsed, "view"):
+            view = name.lstrip("+").lower()
+            if name.startswith("+") or view in seen:
+                holds[view] = "its view has refinements or multiple definitions"
+            if any(k in restricted or k == "extension" for k, _, _ in body):
+                holds[view] = "its view has unresolved inheritance or access conditions"
+            seen.add(view)
+        for _, name, body in _named(parsed, "explore"):
+            base = _first(body, "from") or _first(body, "view_name") or name.lstrip("+")
+            views = {base, *(_first(join, "from") or joined for _, joined, join in _named(body, "join"))}
+            if name.startswith("+") or any(k in restricted for k, _, _ in body):
+                for view in views:
+                    holds[view.lower()] = f"Explore {name} has unresolved scope, filters or access conditions"
+    return holds
+
+
 def map_lookml(text: str) -> tuple[dict, list[str]]:
     """A ``.lkml`` file → ``(sections, not_translated)``.
 
@@ -336,6 +359,10 @@ def map_lookml(text: str) -> tuple[dict, list[str]]:
         parsed = parse_lookml(text)
     except LookMLError as exc:
         raise ValueError(f"the LookML could not be read: {exc}") from exc
+    return _map_lookml(parsed, _lookml_holds([parsed]))
+
+
+def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
     metrics: list[dict] = []
     definitions: list[dict] = []
     joins: list[dict] = []
@@ -413,6 +440,8 @@ def map_lookml(text: str) -> tuple[dict, list[str]]:
                 m = re.fullmatch(r'\s*([A-Za-z0-9_.]+)\s*:\s*"([^"]*)"\s*', str(f))
                 if not m:
                     return "", f"a filter it does not translate ({f})"
+                if "." in m.group(1) and m.group(1).split(".")[0] != view:
+                    return "", "a filter on another view"
                 field, value = m.group(1).split(".")[-1], m.group(2)
                 if field not in fields:
                     return "", f"a filter on another view's field ({f})"
@@ -447,9 +476,13 @@ def map_lookml(text: str) -> tuple[dict, list[str]]:
                     columns[m.group(1).lower()] = {"description": description}
                 continue
             mtype = str(_first(b, "type", "count") or "").lower()
-            why = ""
-            if not table:
+            why = holds.get(view.lstrip("+").lower(), "")
+            if not table or derived:
                 why = "its view is a derived table" if derived else "its view names no table"
+            elif "@{" in table or _LIQUID.search(table) or _REF.search(table):
+                why = "its table depends on an unresolved constant or expression"
+            elif _first(b, "required_access_grants") is not None:
+                why = "its measure has unresolved access conditions"
             agg, where = ("", "")
             if not why:
                 agg, why = aggregate(name)
@@ -472,8 +505,8 @@ def map_lookml(text: str) -> tuple[dict, list[str]]:
                     metric["unit"] = fmt[:3].upper()
                 elif fmt.startswith("percent"):
                     metric["unit"] = "%"
-                if description:
-                    metric["caveats"] = description
+                metric["caveats"] = (description + " " if description else "") + (
+                    f"LookML view {view} only. Review the model and Explore scope before approval.")
                 metrics.append(metric)
                 if description:
                     definitions.append(_definition(label, description, aliases=[name]))
@@ -676,7 +709,7 @@ def _merge(into: dict, sections: dict) -> None:
                 seen[k] = row
 
 
-def map_project_zip(data: bytes) -> tuple[dict, list[str]]:
+def map_project_zip(data: bytes, *, graph=None) -> tuple[dict, list[str]]:
     """A project archive → ``(sections, notes)``: a LookML project (its ``.lkml`` files), a Power BI project (``.tmdl``
     files, or a ``model.bim``) or a dbt ``manifest.json``, each file read by its own mapper and the results merged.
     Each note names its file. A file none of them reads is named too."""
@@ -696,7 +729,28 @@ def map_project_zip(data: bytes) -> tuple[dict, list[str]]:
         raise ValueError(f"the archive unpacks to more than {MAX_TOTAL // (1024 * 1024)} MB")
     sections: dict = {}
     notes: list[str] = []
+    # Resolve hazards across files before merging. ZIP ordering must never select a source.
+    lookml = {}
+    for member in members:
+        if member.filename.lower().endswith(".lkml") and member.file_size <= MAX_FILE:
+            try:
+                lookml[member] = parse_lookml(archive.read(member).decode("utf-8-sig", errors="replace"))
+            except LookMLError as exc:
+                notes.append(f"{member.filename}: the LookML could not be read: {exc}")
+    holds = _lookml_holds(list(lookml.values()))
+    files = {m.filename: parsed for m, parsed in lookml.items()}
+    if any(m.filename.endswith((".model.lkml", "manifest.lkml")) and m not in lookml for m in members):
+        raise ValueError("a model or manifest could not be read. Review its scope before import")
+    if len(files) != len(lookml):
+        raise ValueError("duplicate LookML file paths")
+    scoped = any(name.endswith(".model.lkml") and any(k == "include" for k, _, _ in body)
+                 for name, body in files.items())
     read = skipped = 0
+    if scoped:
+        from pramanyx.intake.lookml_project import resolve_project
+        sections, messages = resolve_project(files, graph)
+        notes.extend(messages)
+        read = len(files)
     for m in sorted(members, key=lambda m: m.filename):
         name, lower = m.filename, m.filename.lower()
         if not lower.endswith((".lkml", ".tmdl", ".bim", ".json")):
@@ -705,10 +759,12 @@ def map_project_zip(data: bytes) -> tuple[dict, list[str]]:
         if m.file_size > MAX_FILE:
             notes.append(f"{name}: larger than {MAX_FILE // (1024 * 1024)} MB, not read")
             continue
-        text = archive.read(m).decode("utf-8-sig", errors="replace")
+        text = "" if lower.endswith(".lkml") else archive.read(m).decode("utf-8-sig", errors="replace")
         try:
             if lower.endswith(".lkml"):
-                got, said = map_lookml(text)
+                if scoped or m not in lookml:
+                    continue
+                got, said = _map_lookml(lookml[m], holds)
             elif lower.endswith(".tmdl"):
                 got, said = map_tmdl(text)
             else:

@@ -125,7 +125,7 @@ def test_the_post_ends_on_the_link_and_the_gate_still_judges_the_words_alone(mon
     posted: list[str] = []
     judged: list[str] = []
 
-    def fake_post(token, channel, text, thread_ts=None, *, delivery_key="", departure_id=""):
+    def fake_post(token, channel, text, thread_ts=None, *, delivery_key="", departure_id="", before_send):
         posted.append(text)
         return True, {"ts": "1.0", "channel": channel}
     monkeypatch.setattr("pramanyx.slackbots.post.post_as_bot", fake_post)

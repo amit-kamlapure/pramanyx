@@ -122,8 +122,8 @@ def test_the_index_persists_across_clients_on_one_path(embedded, monkeypatch, tm
     Simulated by evicting the cache rather than a second process — the lock forbids
     two live clients, which is exactly why the cache exists."""
     _seed()
-    with V._embedded_guard:
-        V._embedded.clear()
+    V._close_embedded()
+    V._close_embedded()  # shutdown is idempotent
     assert V.collection_count("t_embed") == 3
 
 

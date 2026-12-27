@@ -1178,7 +1178,7 @@ TRIGGER_ALIAS = "trigger"
 TRIGGER_PUBLISHED: dict[str, tuple[str, ...]] = {
     "promise_breached": ("process", "promise", "stage", "breached", "reached",
                          "breach_rate", "as_of", "segment", "owner", "about",
-                         "process_securable"),
+                         "process_securable", "breach_message"),
     "finding_created": ("finding_id", "finding", "domain", "confidence",
                         "generated_at", "count_new", "about"),
     # Arc FA, FA-5 — `admitted` is the keys that entered, a list a step may run once per

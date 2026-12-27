@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -30,7 +31,11 @@ def access(conn_id: str, request: Request, response: Response):
         raise HTTPException(403, "Production controls require a local operator or a verified sign-in.")
     if not has_capability(Capability.EVAL_SUITE, conn_id=conn_id):
         raise HTTPException(403, "Production evaluations are unavailable for this connection.")
-    return benchmark_history.access(request)
+    reader = benchmark_history.access(request)
+    personal = (require_identity_enabled() and not is_agent_request(request)
+                and not delegation.presented(request) and not service_principals.headers_present(request)
+                and not reader.scope[2].startswith("user:" + service_principals.PREFIX))
+    return replace(reader, personal_release=personal)
 
 
 def admin(conn_id: str, reader=Depends(access)):
@@ -124,11 +129,15 @@ def stop_schedule(conn_id: str, schedule_id: str, agent_id: str = "", reader=Dep
     return {"stopped": True}
 
 
-class Change(BaseModel):
+class Confirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stamp: str = Field(pattern=r"^[0-9a-f]{64}$")
     workspace_id: str = Field(min_length=1)
     confirmed: Literal[True]
+
+
+class Change(Confirmation):
+    review_id: str = Field(default="", pattern=r"^[0-9a-f]{32}$|^$")
 
 
 class Promote(Change):
@@ -141,7 +150,7 @@ class Promote(Change):
 def promote(conn_id: str, body: Promote, reader=Depends(admin)):
     if body.workspace_id != reader.scope[1]:
         raise HTTPException(409, "Refresh after switching workspace.")
-    return continuous.promote(reader, conn_id, body.agent_id, body.report, body.stamp, body.allow_paid)
+    return continuous.promote(reader, conn_id, body.agent_id, body.report, body.stamp, body.allow_paid, body.review_id)
 
 
 @router.post("/rollback", dependencies=ADMIN)
@@ -149,4 +158,28 @@ def rollback(conn_id: str, body: Change, reader=Depends(admin)):
     if body.workspace_id != reader.scope[1]:
         raise HTTPException(409, "Refresh after switching workspace.")
     agent_choices(conn_id, "")
-    return deployment.change(reader, conn_id, body.stamp)
+    return deployment.change(reader, conn_id, body.stamp, review_id=body.review_id)
+
+
+class ModelReview(Confirmation):
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    approve: bool
+    cancel: bool = False
+
+
+@router.post("/model-review", dependencies=ADMIN)
+def model_review(conn_id: str, body: ModelReview, request: Request, reader=Depends(admin)):
+    from pramanyx.evals import release_review
+
+    if (not require_identity_enabled() or is_agent_request(request) or delegation.presented(request)
+            or service_principals.headers_present(request)):
+        raise HTTPException(403, "ML review requires an independent signed-in person.")
+    agent_choices(conn_id, "")
+    if (body.workspace_id != reader.scope[1] or deployment.routing_stamp(reader, conn_id) != body.stamp
+            or deployment._scope(body.workspace_id, conn_id)):
+        raise HTTPException(409, "Refresh and review the current workspace.")
+    if body.cancel:
+        if body.approve:
+            raise HTTPException(422, "Choose one release action.")
+        return release_review.cancel(reader, conn_id, body.stamp, body.request_id)
+    return release_review.decide(reader, conn_id, body.stamp, body.request_id, body.approve)

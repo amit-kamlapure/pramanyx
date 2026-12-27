@@ -33,7 +33,7 @@ import re
 from typing import Any, Iterable
 
 __all__ = [
-    "find_params", "render_for_engine", "render_for_guards", "expand_list_params",
+    "dashboard_sql", "find_params", "render_for_engine", "render_for_guards", "expand_list_params",
     "ParamRenderError",
 ]
 
@@ -100,6 +100,31 @@ def _scan(sql: str) -> Iterable[tuple[int, int, str]]:
             continue
 
         i += 1
+
+
+def dashboard_sql(sql: str, values: dict[str, dict[str, Any]]) -> str:
+    """Move real editor binds into dashboard slots, never interpolating values."""
+    if "{{" in sql:
+        raise ValueError("Remove existing dashboard placeholders before importing this query.")
+    seen, scalar, lists = set(), set(), set()
+    out, last = [], 0
+    for start, end, name in _scan(sql):
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", name):
+            raise ValueError("Use lowercase parameter names starting with a letter (up to 40 characters).")
+        seen.add(name)
+        slot = "{{" + name + "}}"
+        if values.get(name, {}).get("kind") == "list":
+            lists.add(name)
+            slot = "(" + slot + ")"
+        else:
+            scalar.add(name)
+        out.extend([sql[last:start], slot])
+        last = end
+    if set(values) != seen:
+        raise ValueError("Run the whole saved query again with all its parameters.")
+    if any(re.fullmatch(re.escape(key) + r"_\d+", other) for key in lists for other in scalar):
+        raise ValueError("Rename numbered parameters that overlap a list parameter.")
+    return "".join(out) + sql[last:]
 
 
 def find_params(sql: str) -> list[str]:

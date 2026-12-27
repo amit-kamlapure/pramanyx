@@ -4,7 +4,10 @@ import { useState } from "react";
 import { getDecision, type DecisionDetail } from "@/lib/record";
 import { Button } from "@/components/ui/button";
 import { formatTimestamp } from "@/lib/format";
+import { useReaderWorkspace } from "@/lib/useReaderWorkspace";
 import { FormDialog } from "@/components/ui/dialog";
+import { DecisionLineage } from "./DecisionLineage";
+import { OutcomeEvidence } from "./OutcomeEvidence";
 
 // Portable references contain no evidence or access tokens. Compare the stable
 // business record only. Invite addresses and reader-specific integrations vary.
@@ -27,6 +30,10 @@ export function DecisionReview({ decision: d, source, band }: {
   const option = d.options.find(o => o.id === d.chosen || o.description === d.chosen);
   const approvals = Array.isArray(d.extra.approvals) ? d.extra.approvals : [];
   const changes = Array.isArray(d.extra.amendments) ? d.extra.amendments : [];
+  const workspace = useReaderWorkspace();
+  const corrected = d.outcome && Array.isArray(d.extra.reopened)
+    && d.extra.reopened.some(event => event?.outcome === d.outcome);
+  const scope = JSON.stringify([d.id, workspace]);
   async function save() {
     setBusy(true);
     try {
@@ -56,15 +63,22 @@ export function DecisionReview({ decision: d, source, band }: {
   }
   return <>
     <Button variant="outline" size="xs" onClick={() => { setStatus(""); setOpen(true); }}>Review evidence</Button>
+    {!open && corrected && d.reopened_by && !d.superseded_by && workspace !== null &&
+      <OutcomeEvidence key={scope} id={d.id} compact />}
     <FormDialog title="Review evidence" width={640} open={open} onOpenChange={setOpen}>
       <section aria-label="Decision evidence" className="grid gap-3 aug-fs-sm" style={{ overflowWrap: "anywhere" }}>
         <div>{source} · v{d.version} · {formatTimestamp(d.recorded_at)}</div>
         <strong>{d.question}</strong>
         <div>{option?.description || d.chosen}</div>
         <div>Expected · {band || "No target recorded"}</div>
-        <div>Actual · {d.outcome_record?.actual ?? "No value recorded"} {d.expectation?.statement.unit}</div>
-        {d.outcome_record?.why && <div>{d.outcome_record.why}</div>}
+        {corrected ? open && (workspace === null
+          ? <span role="alert">Sign in again to compare outcomes.</span>
+          : <OutcomeEvidence key={scope} id={d.id} />) : <>
+          <div>Actual · {d.outcome_record?.actual ?? "No value recorded"} {d.expectation?.statement.unit}</div>
+          {d.outcome_record?.why && <div>{d.outcome_record.why}</div>}
+        </>}
         {d.dissent.map((s,i) => <div key={i}>Challenge · {s.why}</div>)}
+        {open && d.connection_id && <DecisionLineage key={d.id} id={d.id} />}
         <details>
           <summary>Record history</summary>
           <div className="grid gap-2 mt-2">

@@ -259,6 +259,36 @@ def _promise_fingerprint(row: dict) -> str:
     return f"breached={row.get('breached')}|rate={row.get('breach_rate')}"
 
 
+def _breach_message(row: dict, about: str, conn_id: str) -> str:
+    """Render this observation once. Replays keep the original text and receipt together."""
+    from pramanyx.db.registry import list_connections
+
+    def label(value: str) -> str:
+        # Display only plain labels. In particular, a name cannot mention a Slack group.
+        return re.sub(r"[^\w .:/+-]", " ", value).strip()[:160]
+
+    source = next((c["name"] for c in list_connections() if c["id"] == conn_id), conn_id)
+    promise = label(row["name"].replace("_", " ")).capitalize()
+    grain = row.get("grain") or "record"
+    unit = "order lines" if grain == "order_item" else f"records ({label(grain)})"
+    breached, reached = int(row["breached"]), row.get("reached")
+    if reached and reached >= breached:
+        # Use the eligible population for this promise, never the parent process total.
+        rate = row.get("breach_rate")
+        if rate is None or abs(rate - breached / reached) > 0.000001:
+            rate = breached / reached
+        count = f"{breached:,} of {reached:,} {unit} ({rate:.2%})"
+    else:
+        count = f"{breached:,} {unit} (eligible total unavailable)"
+    lines = [f"⚠ {promise} promise breached",
+             f"{count} missed the declared window.",
+             f"Source · {label(source)} · As of {label(row.get('as_of') or 'unknown')}"]
+    if row.get("segment"):
+        lines.append(f"Segment · {label(row['segment'])}")
+    lines.append(f"Receipt · GET /links?object_ref={about}")
+    return "\n".join(lines)
+
+
 def evaluate_promise_condition(cond: Condition, automation: Automation
                                ) -> tuple[bool, str, dict]:
     """(fired, detail, payload) — fires on a promise measured BROKEN beyond its last
@@ -309,6 +339,7 @@ def evaluate_promise_condition(cond: Condition, automation: Automation
         "about": thing_securable("promise", f"{fired_row['process']}.{fired_row['name']}"),
         "process_securable": thing_securable("process", fired_row["process"]),
     }
+    payload["breach_message"] = _breach_message(fired_row, payload["about"], automation.conn_id)
     return True, "; ".join(details), payload
 
 

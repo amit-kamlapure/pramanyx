@@ -5,7 +5,7 @@
  * skipped, and a bound model the ledger saw with no price — each with what resolves it — and the page says so when the
  * prices could not be checked. The one "Needs you" list says what waits; the page never says it again (audit R9). Three roles describing the same model say it once.
  */
-import { render, screen, waitFor, within } from "@/lib/testing";
+import { fireEvent, render, screen, waitFor, within } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -75,13 +75,34 @@ describe("Settings ▸ Models", () => {
     }));
     render(<InferencePanel />);
     const key = await screen.findByTestId("needs-key");
-    expect(within(screen.getByTestId("models-to-set-right")).getByText("To set right")).toBeInTheDocument();
+    expect(within(screen.getByTestId("models-to-set-right")).getByText("Setup issues")).toBeInTheDocument();
     expect(key).toHaveTextContent("Anthropic has no API key");
     expect(within(key).getByRole("button", { name: "Paste a key" })).toBeInTheDocument();
     expect(screen.getByTestId("needs-roles")).toHaveTextContent("1 role has no model · Narrator");
     expect(screen.getByTestId("needs-fallback-model")).toHaveTextContent("The fallback, OpenRouter, has no model");
     expect(screen.getByTestId("fig-provider")).toHaveTextContent("no key");
     expect(value("fig-roles")).toHaveTextContent("2 of 3");
+  });
+
+  it("keeps a typed fallback model in its own provider catalogue without saving bindings", async () => {
+    const model = "deepseek/deepseek-v4.1-flash";
+    const custom: string[] = [];
+    api.getLlmModels.mockImplementation(async (backend: string) => ({
+      backend, live: true, custom: [...custom], models: custom.map(id => ({ id, free: false })),
+    }));
+    api.addLlmModel.mockImplementation(async () => { custom.push(model); return { backend: "openrouter", custom }; });
+    render(<InferencePanel />);
+    const keep = await screen.findByRole("button", { name: /Keep fallback model/ });
+    await waitFor(() => expect(keep).toBeEnabled());
+    fireEvent.click(keep);
+    const toggle = await screen.findByRole("button", { name: "Show paid suggestions" });
+    expect(api.addLlmModel).toHaveBeenCalledWith("openrouter", model);
+    expect(keep).not.toBeInTheDocument();
+    const input = document.getElementById("llm-fallback-model") as HTMLInputElement;
+    expect(input.list?.options).toHaveLength(0);
+    fireEvent.click(toggle);
+    expect(input.list?.options[0].value).toBe(model);
+    expect(api.setLlmConfig).not.toHaveBeenCalled();
   });
 
   it("lists a bound model the ledger saw with no price — its spend is unknown, not zero", async () => {

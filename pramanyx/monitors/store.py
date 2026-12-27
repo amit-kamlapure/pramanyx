@@ -303,7 +303,7 @@ def _row_to_alert(row: sqlite3.Row) -> MonitorAlert:
     }})
 
 
-def append_alert(alert: MonitorAlert) -> MonitorAlert:
+def append_alert(alert: MonitorAlert, *, monitor: Monitor | None = None) -> MonitorAlert:
     """Persist a new alert, then fan it out. Idempotent — silent no-op on duplicate id.
 
     Every path that fires a monitor funnels through here (the scheduler's test trigger
@@ -351,7 +351,8 @@ def append_alert(alert: MonitorAlert) -> MonitorAlert:
     # OA·N8-0 — deliver outward when the monitor names an Action Hub trigger. No-op
     # for in_app monitors (the default), and fail-open: the alert is already committed.
     from pramanyx.monitors.notify import dispatch_alert
-    dispatch_alert(alert)
+    # A check can outlive a channel edit. Keep its original monitor until dispatch.
+    dispatch_alert(alert, monitor=monitor, scheduled=True)
     return alert
 
 

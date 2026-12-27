@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+from pramanyx.org.context import current_org_id
+
 from pramanyx.connectors.declarations import BY_TYPE, ENGINES, METADATA_FACTS
 
 KEY_FACTS = ("primary_keys", "foreign_keys")
@@ -220,7 +222,8 @@ def read_declared_metadata(conn, *, cache_key: Optional[str] = None, ttl: float 
     """The typed read for one connection. Never raises: a recipe that fails turns the facts it
     was to supply into ``unknown`` with the error as the detail."""
     if cache_key:
-        hit = _CACHE.get(cache_key)
+        key = (current_org_id(), cache_key)
+        hit = _CACHE.get(key)
         if hit and (time.monotonic() - hit[0]) < ttl:
             return hit[1]
     etype = engine_type_of(conn)
@@ -248,18 +251,24 @@ def read_declared_metadata(conn, *, cache_key: Optional[str] = None, ttl: float 
                     read.facts[f] = "unknown"
                     read.detail[f] = f"read failed: {type(exc).__name__}: {str(exc)[:160]}"
     if cache_key:
-        _CACHE[cache_key] = (time.monotonic(), read)
+        _CACHE[key] = (time.monotonic(), read)
     return read
 
 
-_CACHE: dict[str, tuple[float, MetadataRead]] = {}
+_CACHE: dict[tuple[str, str], tuple[float, MetadataRead]] = {}
 
 
 def invalidate(cache_key: str) -> bool:
     """Forget what was read for ``cache_key`` (a connection id). True when there was something to
     forget — the delete cascade (`db/purge.py`) counts it, so a deleted connection's declared keys
     and comments are not handed to a connection that later takes its id."""
-    return _CACHE.pop(cache_key, None) is not None
+    org = current_org_id()
+    removed = False
+    for key in list(_CACHE):
+        tenant, name = key
+        if tenant == org and (name == cache_key or name.startswith(cache_key + "|")):
+            removed |= _CACHE.pop(key, None) is not None
+    return removed
 
 
 def declared_join_candidates(read: MetadataRead, table_cols: dict[str, list[str]]) -> list[dict]:

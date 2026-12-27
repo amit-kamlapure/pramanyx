@@ -62,6 +62,10 @@ class DbApiWarehouse(Connector):
         """Up to ``max_rows`` rows: the cross-source reads and key measurements read past MAX_ROWS."""
         return through_door(self, sql, sql_dialect, lambda statement: self._execute(hypothesis_id, statement, max(1, max_rows)), internal=internal)
 
+    def _statement_profile(self, cur, result: QueryResult) -> str | None:
+        """Read optional statement evidence while this invocation still owns the cursor."""
+        return None
+
     def _execute(self, hypothesis_id: str, sql: str, max_rows: int) -> QueryResult:
         from pramanyx.db.connection import enforce_row_policy, offer_typed_rows, security_post, security_pre
 
@@ -73,6 +77,7 @@ class DbApiWarehouse(Connector):
             return policy
 
         started = time.monotonic()
+        profile = None
         cur = None
         try:
             self._before_statement()
@@ -88,12 +93,14 @@ class DbApiWarehouse(Connector):
                 rows=[[str(v) if v is not None else "NULL" for v in row] for row in rows_raw[:max_rows]],
                 row_count=len(rows_raw),
             )
+            profile = self._statement_profile(cur, result)
         except Exception as exc:  # noqa: BLE001 — an engine error is the result's error, never a raise
             result = QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[], row_count=0,
                                  error=str(exc), error_kind=classify_error(exc))
         finally:
             self._close_cursor(cur)
-        return security_post(self._connection_id, hypothesis_id, sql, result, (time.monotonic() - started) * 1000)
+        elapsed = (time.monotonic() - started) * 1000
+        return security_post(self._connection_id, hypothesis_id, sql, result, elapsed, profile=profile)
 
     def _bind_execute(self, sql: str, params: dict) -> tuple[list[str], list]:
         """The base class's bound run stops here. A subclass whose driver binds says how in `param_style`."""

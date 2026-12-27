@@ -1371,24 +1371,25 @@ def _row_sample(conn: "DatabaseConnection", table: str, columns: list, row_count
         return []
     names = [c for c, _ in columns]
     selects = ", ".join(f'CAST({_q(c)} AS VARCHAR) AS "s{i}"' for i, c in enumerate(names))
-    large = row_count > _LARGE_TABLE_THRESHOLD
-    if large:
+    dialect = getattr(conn, "dialect", "")
+    prefix = f"SELECT {selects} FROM {_qt(table)} LIMIT {_PAIR_SAMPLE_ROWS}"
+    if row_count > _LARGE_TABLE_THRESHOLD and dialect in _TABLE_SAMPLE_DIALECTS:
         # Match the file's existing large-table idiom rather than reservoir-sampling a
         # warehouse fact: a percentage sample is cheap, and 300 of those rows is plenty —
         # drawn at random from it. LIMIT alone returns 300 CONSECUTIVE rows of one sampled
         # block: on BTS's flights, one carrier's two-letter codes then read as US states, and
         # `carrier_id` came out `geo.region` in 2 rebuilds of 10 (0 of 10 with the shuffle).
-        shuffle = " ORDER BY random()" if getattr(conn, "dialect", "") in _TABLE_SAMPLE_DIALECTS else ""
-        sql = f"SELECT {selects} FROM {_sampled_table(_qt(table), large)}{shuffle} LIMIT {_PAIR_SAMPLE_ROWS}"
-    else:
+        sql = f"SELECT {selects} FROM {_sampled_table(_qt(table), True)} ORDER BY random() LIMIT {_PAIR_SAMPLE_ROWS}"
+    elif dialect in ("", "duckdb"):
         sql = f"SELECT {selects} FROM {_qt(table)} USING SAMPLE {_PAIR_SAMPLE_ROWS} ROWS"
+    else:
+        # A fixed-size DuckDB sample translates to RESERVOIR, rejected by
+        # PostgreSQL and other warehouses. Use the same bounded, biased prefix
+        # as the fallback directly, without first sending a failed statement.
+        sql = prefix
     r = conn.execute("__profiler__", sql, sql_dialect="duckdb", internal=True)
-    if r.error or not r.rows:
-        # `USING SAMPLE … ROWS` is DuckDB's spelling, and not every engine takes a table
-        # sample. Where one is refused, take the cheap prefix and accept that it is a
-        # prefix — a biased sample still answers "do these two columns hold the same
-        # value", and a failed probe must not look like a true negative.
-        r = conn.execute("__profiler__", f"SELECT {selects} FROM {_qt(table)} LIMIT {_PAIR_SAMPLE_ROWS}", sql_dialect="duckdb", internal=True)
+    if sql != prefix and (r.error or not r.rows):
+        r = conn.execute("__profiler__", prefix, sql_dialect="duckdb", internal=True)
     if r.error or not r.rows:
         return []
     return [

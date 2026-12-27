@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -53,43 +55,86 @@ def list_remote(prefix: str) -> dict[str, dict]:
     """Remote objects under ``prefix`` as {relative_path: {url, size}}."""
     if not available():
         return {}
+    # Blob prefixes match strings. Always include the directory boundary, also
+    # when deciding which objects are strays to delete after an upload.
+    directory = prefix.rstrip("/") + "/"
     out: dict[str, dict] = {}
     cursor = None
+    seen = set()
     with _client() as c:
         while True:
-            params = {"prefix": prefix, "limit": "1000"}
+            params = {"prefix": directory, "limit": "1000"}
             if cursor:
                 params["cursor"] = cursor
             r = c.get(_BLOB_API, params=params, headers=_headers())
             r.raise_for_status()
             body = r.json()
-            for b in body.get("blobs", []):
-                rel = b["pathname"][len(prefix):].lstrip("/")
-                if rel:
-                    out[rel] = {"url": b["url"], "size": int(b.get("size", -1))}
+            if not isinstance(body.get("blobs"), list):
+                raise ValueError("Incomplete upload listing")
+            for b in body["blobs"]:
+                key = b["pathname"]
+                if not key.startswith(directory):
+                    continue
+                rel = key[len(directory):]
+                if not rel or rel.endswith("/"):
+                    continue
+                if any(part in ("", ".", "..") for part in rel.split("/")) or rel in out:
+                    raise ValueError("Invalid upload path")
+                out[rel] = {"url": b["url"], "size": int(b.get("size", -1))}
             cursor = body.get("cursor")
             if not body.get("hasMore"):
                 break
+            if not cursor or cursor in seen:
+                raise ValueError("Incomplete upload listing")
+            seen.add(cursor)
     return out
 
 
+def _download(client, meta):
+    result = client.get(meta["url"], headers=_headers())
+    result.raise_for_status()
+    if result.status_code != 200 or (meta["size"] >= 0 and len(result.content) != meta["size"]):
+        raise ValueError("Incomplete upload download")
+    return result.content
+
+
 def mirror_down(local_root: Path, prefix: str) -> int:
-    """Fetch remote objects missing (or size-differing) under ``local_root``.
-    Returns the number of files written. No-op without a configured store."""
+    """Stage a full read before changing local files or their schema sidecars."""
     if not available():
         return 0
     remote = list_remote(prefix)
-    n = 0
-    with _client() as c:
+    if not remote:
+        return 0
+    local_root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=local_root.parent, prefix=".pull-") as tmp, _client() as c:
+        updates = []
         for rel, meta in remote.items():
             dest = local_root / rel
-            if dest.exists() and dest.stat().st_size == meta["size"]:
+            if not dest.resolve().is_relative_to(local_root.resolve()) or dest.is_symlink():
+                raise ValueError("Invalid upload destination")
+            content = _download(c, meta)
+            if dest.is_file() and dest.stat().st_size == len(content) and dest.read_bytes() == content:
                 continue
-            r = c.get(meta["url"], headers=_headers())
-            r.raise_for_status()
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(r.content)
-            n += 1
+            staged = Path(tmp) / str(len(updates))
+            staged.write_bytes(content)
+            updates.append((staged, dest))
+        published = []
+        try:
+            for staged, dest in updates:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                backup = staged.with_suffix(".old")
+                if dest.exists():
+                    backup.hardlink_to(dest)
+                staged.replace(dest)
+                published.append((dest, backup))
+        except BaseException:
+            for dest, backup in reversed(published):
+                if backup.exists():
+                    backup.replace(dest)
+                else:
+                    dest.unlink(missing_ok=True)
+            raise
+    n = len(updates)
     if n:
         logger.info("object_store: materialized %d object(s) under %s", n, local_root)
     return n
@@ -101,19 +146,22 @@ def mirror_up(local_root: Path, prefix: str) -> int:
     if not available():
         return 0
     remote = list_remote(prefix)
-    local: dict[str, Path] = {
-        p.relative_to(local_root).as_posix(): p
-        for p in local_root.rglob("*") if p.is_file()
-    }
+    local: dict[str, Path] = {}
+    for p in local_root.rglob("*"):
+        if p.is_symlink():
+            raise ValueError("Upload storage cannot mirror symbolic links")
+        if p.is_file():
+            local[p.relative_to(local_root).as_posix()] = p
     n = 0
     with _client() as c:
         for rel, path in local.items():
             meta = remote.get(rel)
-            if meta is not None and meta["size"] == path.stat().st_size:
+            data = path.read_bytes()
+            if meta is not None and meta["size"] == len(data) and _download(c, meta) == data:
                 continue
             r = c.put(
-                f"{_BLOB_API}/{prefix}/{rel}",
-                content=path.read_bytes(),
+                f"{_BLOB_API}/{quote(prefix.rstrip('/'))}/{quote(rel)}",
+                content=data,
                 headers={**_headers(),
                          "x-add-random-suffix": "0",
                          "x-allow-overwrite": "1",

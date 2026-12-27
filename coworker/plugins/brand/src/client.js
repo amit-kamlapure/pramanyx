@@ -17,7 +17,7 @@ import { MARK_BOX, NAME_BAR_STOPS } from "../../../../web/components/ui/brandArt
 import { Mark, Name } from "./logo.js";
 import { COMPOSER_TEXT, RAIL_LABEL, SENT_QUESTION } from "@/lib/typeRoles";
 import { narrowTheSidebar } from "./sidebar.js";
-import { whatIsOpen } from "./tab.js";
+import { nameTheTab } from "./tab.js";
 
 const NAME = "Pramanyx";
 const SHELL_NAME = "DeepSeek Harness";
@@ -167,34 +167,6 @@ function wearLook() {
   }
   style.textContent = LOOK;
   return () => style.remove();
-}
-
-/**
- * The tab's words: what is open, and nothing else (the user, 2026-11-23: "we need to be mindful of what appears as tab
- * text based on whats running in the coworker", and of the choices put to them — "'Whats Open' only.. I will add a new
- * logo to Coworker later which make the distinction very clear"). The shell writes "<conversation> — DeepSeek Harness",
- * or its own name alone when no conversation is open; the tab says the conversation, or the page the sidebar marks as
- * open (Agents, Schedules…), or "Coworker" on the first screen. Its name for itself is a literal in its layout, so this
- * reads what it writes and writes the tab again; what the shell last wrote is kept apart from what this wrote.
- */
-function nameTheTab() {
-  let shellSaid = document.title, wrote = "";
-  const page = () => {
-    const open = document.querySelector('[class*="_sidebarCol"] [aria-current]:not([class*="_sessionRow"])');
-    return open ? open.textContent.trim() : "";
-  };
-  const fix = () => {
-    if (document.title !== wrote) shellSaid = document.title;
-    const next = whatIsOpen(shellSaid, page());
-    if (document.title !== next) { wrote = next; document.title = next; }
-  };
-  fix();
-  const title = document.querySelector("title");
-  const watch = new MutationObserver(fix);
-  if (title) watch.observe(title, { childList: true, characterData: true, subtree: true });
-  // a page opened from the sidebar changes no title the shell writes: its mark moving is the sign
-  watch.observe(document.body, { attributes: true, subtree: true, attributeFilter: ["aria-current"] });
-  return () => watch.disconnect();
 }
 
 /**

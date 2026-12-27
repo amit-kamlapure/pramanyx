@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterator
@@ -26,9 +26,18 @@ from typing import Any, Iterator
 from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrations
 from pramanyx.db.sqlite_util import resolve_db_path
 from pramanyx.db.backend import connect_store, is_postgres
-from pramanyx.db.store_pool import ensure_once
+from pramanyx.db.store_pool import ensure_once, hold_cursor
 
 _DB_PATH = resolve_db_path("PRAMANYX_AUDIT_DB", Path("data/audit.db"))
+
+
+def _index_recent_checks(c):
+    # The inbox reads the newest checks and the rare blocked subset separately.
+    # A backward SQLite scan also resolves same-second ties by descending rowid.
+    c.execute("CREATE INDEX IF NOT EXISTS idx_audit_conn_ts ON audit_log(connection_id, ts)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_audit_blocked_ts ON audit_log(connection_id, ts) "
+              "WHERE verdict='blocked'")
+
 
 # Schema evolution (DATA-05). The `audit_log` base table is v1; changes are Migration(v>=2).
 _MIGRATIONS = [
@@ -61,20 +70,24 @@ _MIGRATIONS = [
     # job, and on every row before this one.
     Migration(6, "who a statement was run by or for: actor on audit_log",
               lambda c: add_column_if_missing(c, "audit_log", "actor", "TEXT NOT NULL DEFAULT ''")),
+    Migration(7, "audit_log: newest checks and blocked checks per connection", _index_recent_checks),
 ]
 
 #: The statement as written, for the audit rows of the run that executes it — set by `as_written`.
+_SCOPE = ContextVar("editor_scope", default=None)
 _WRITTEN: ContextVar[str] = ContextVar("audit_sql_written", default="")
 
 
 @contextmanager
-def as_written(sql: str) -> Iterator[None]:
+def as_written(sql: str, *, schema_name="", bound=False, engine="", facts=None) -> Iterator[None]:
     """Audit rows written inside this block keep ``sql`` as the statement as written (`sql_written`), beside what ran."""
     token = _WRITTEN.set(sql)
+    scope = _SCOPE.set((schema_name, bound, engine, facts))
     try:
         yield
     finally:
         _WRITTEN.reset(token)
+        _SCOPE.reset(scope)
 
 #: The words a guard receipt's `action` takes (`emit_guard_receipt`'s callers) — what the
 #: hook wrote into `phase` before migration 4 moved it. Declared beside the migration so
@@ -130,6 +143,20 @@ def _ensure_schema(c: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_audit_conn ON audit_log (connection_id);
         CREATE INDEX IF NOT EXISTS idx_audit_ts   ON audit_log (ts);
+        CREATE TABLE IF NOT EXISTS query_profiles (
+            audit_id TEXT PRIMARY KEY REFERENCES audit_log(id) ON DELETE CASCADE,
+            workspace_id TEXT NOT NULL, policy TEXT NOT NULL, telemetry TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS query_context (
+            audit_id TEXT PRIMARY KEY REFERENCES query_profiles(audit_id) ON DELETE CASCADE,
+            schema_name TEXT, bound INTEGER NOT NULL, engine TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS query_calculations (
+            audit_id TEXT PRIMARY KEY REFERENCES query_profiles(audit_id) ON DELETE CASCADE,
+            facts TEXT NOT NULL
+        );
 
         -- MI-1: the guard verdict, kept. Guards were computed on every execution and
         -- discarded at birth -- `run_trust_checks` returned E1 issues and the rewrite
@@ -181,6 +208,7 @@ def _ensure_schema(c: sqlite3.Connection) -> None:
         PRAGMA journal_mode=WAL;
     """)
     run_migrations(c, _MIGRATIONS, store="audit")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_audit_reader ON audit_log(org_id,connection_id,actor,ts)")
     c.commit()
 
 
@@ -263,6 +291,8 @@ class AuditLogger:
         error: str | None = None,
         org_id: str | None = None,
         trace_id: str | None = None,
+        profile: str | None = None,
+        single_source: bool = True,
     ) -> str:
         """Write one audit record. Returns the new record ID. ``org_id`` defaults to
         the current tenant context so every audited query is tenant-keyed, and
@@ -270,7 +300,7 @@ class AuditLogger:
         without any caller threading it through."""
         from pramanyx.org.context import current_actor, current_org_id
         record_id = str(uuid.uuid4())
-        digest = sql[:120].replace("\n", " ").strip()
+        sql_preview = sql[:120].replace("\n", " ").strip()
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         oid = org_id or current_org_id()
         if trace_id is None:
@@ -279,6 +309,20 @@ class AuditLogger:
                 trace_id = current_trace_id()
             except Exception:
                 trace_id = ""
+        capture = connection_id and single_source and not pii_redacted and verdict in ("safe", "blocked")
+        if capture:
+            from pramanyx.db.connection import result_cache_tenancy
+            from pramanyx.workspace.context import current_workspace_id
+            # Policy lookup opens other stores. Resolve it before borrowing the
+            # audit socket so pool eviction cannot abort the audit transaction.
+            try:
+                workspace = current_workspace_id() or ""
+                policy = result_cache_tenancy() or ""
+            except Exception as exc:
+                # A missing scope must never create an unrestricted replay.
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "Query history unavailable", counter="profile.unavailable")
+                capture = False
         c = _connect()
         try:
             c.execute(
@@ -286,14 +330,115 @@ class AuditLogger:
                    (id, ts, connection_id, hypothesis_id, sql_digest, sql_full,
                     verdict, row_count, duration_ms, pii_redacted, error, org_id, trace_id, sql_written, actor)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (record_id, ts, connection_id, hypothesis_id, digest, sql,
+                (record_id, ts, connection_id, hypothesis_id, sql_preview, sql,
                  verdict, row_count, round(duration_ms, 2), pii_redacted, error, oid,
                  trace_id or "", _WRITTEN.get(), current_actor()),
             )
+            if capture:
+                payload = profile if verdict == "safe" and not error else None
+                # Optional telemetry must never roll back the audit receipt.
+                c.execute("SAVEPOINT history_capture")
+                try:
+                    c.execute("INSERT INTO query_profiles(audit_id,workspace_id,policy,telemetry) VALUES(?,?,?,?)",
+                              (record_id, workspace, policy,
+                               payload if payload and len(payload) <= 300_000 else None))
+                    if _SCOPE.get():
+                        schema, bound, engine, facts = _SCOPE.get()
+                        c.execute("INSERT INTO query_context VALUES(?,?,?,?)", (record_id, schema, bound, engine))
+                        if facts and not error and verdict == "safe":
+                            c.execute("INSERT INTO query_calculations VALUES(?,?)", (record_id, facts))
+                except Exception as exc:
+                    c.execute("ROLLBACK TO SAVEPOINT history_capture")
+                    from pramanyx.kernel.errors import tolerate
+                    tolerate(exc, "Query history unavailable", counter="profile.unavailable")
+                finally:
+                    c.execute("RELEASE SAVEPOINT history_capture")
             c.commit()
         finally:
             c.close()
         return record_id
+
+    @classmethod
+    def query_history(cls, conn_id, *, run_id="", offset=0, search="", source="", status="",
+                      start="", end="", minimum=0, maximum=None, slow=False, after="", recent=False):
+        """Keyset over the reader's own runs. Only authorized rows consume page slots."""
+        import json
+
+        from pramanyx.db.connection import result_cache_tenancy, result_replay_allowed
+        from pramanyx.org.context import current_actor, current_org_id
+        from pramanyx.workspace.context import current_workspace_id
+
+        tenancy = result_cache_tenancy()
+        values = [current_org_id(), current_actor(), conn_id, current_workspace_id() or "", tenancy or ""]
+        where = ""
+        if recent:
+            source = "query_workbench"
+        for key, value in (("a.id=?", run_id), ("a.ts>=?", start), ("a.ts<?", end),
+                           ("a.duration_ms>=?", minimum), ("a.duration_ms<=?", maximum),
+                           ("a.hypothesis_id=?", source)):
+            if value is not None and value != "":
+                where += " AND " + key
+                values.append(value)
+        order = ("a.duration_ms DESC," if slow else "") + "a.ts DESC,a.rowid DESC"
+        if after:
+            # The cursor contains only a visible run ID. Keep the anchor in the same tenant.
+            fields = ("duration_ms," if slow else "") + "ts,rowid"
+            left = ",".join("a." + key for key in fields.split(","))
+            where += (f" AND ({left}) < (SELECT {fields} FROM audit_log WHERE id=?"
+                      " AND org_id=a.org_id AND actor=a.actor AND connection_id=a.connection_id"
+                      " AND EXISTS (SELECT 1 FROM query_profiles z WHERE z.audit_id=?"
+                      " AND z.workspace_id=p.workspace_id AND z.policy=p.policy))")
+            values.extend([after, after])
+        select = "p.telemetry, q.facts" if run_id else "NULL AS telemetry, NULL AS facts"
+        items = []
+        needle = search.strip().casefold()
+        # The driver ID is private telemetry. Match the complete ID only, inside
+        # the already scoped query, without returning entire plans on list pages.
+        native_match = "0"
+        native = search.strip()
+        if native and native.isascii() and native.replace("_", "").replace("-", "").isalnum():
+            native_match = """CASE WHEN p.telemetry LIKE ? ESCAPE '!' THEN 1 ELSE 0 END"""
+            values.insert(0, '%"native_id": "' + native.replace("_", "!_") + '"%')
+        labels = {"query_workbench": "SQL Editor", "query_builder": "Visual builder"}
+        # Re-authorizing each row can evict the pooled audit connection.
+        # Own this cursor through the last check, even with a one-slot pool.
+        with closing(_connect()) as c, hold_cursor(c):
+            rows = c.execute(f"""SELECT a.id,a.ts,a.hypothesis_id,a.duration_ms,a.row_count,
+                       a.verdict,a.sql_full,a.sql_written,a.error IS NOT NULL AND a.error<>'' AS failed,
+                       p.telemetry IS NOT NULL AS available, x.schema_name,x.bound,x.engine,{select},
+                       {native_match} AS matches_native
+                FROM audit_log a JOIN query_profiles p ON a.id=p.audit_id
+                LEFT JOIN query_context x ON x.audit_id=p.audit_id
+                LEFT JOIN query_calculations q ON q.audit_id=p.audit_id
+                WHERE a.org_id=? AND a.actor=? AND a.connection_id=? AND p.workspace_id=? AND p.policy=?{where}
+                  AND a.verdict IN ('safe','blocked') AND a.pii_redacted=0
+                ORDER BY {order}""", values)
+            for r in rows:
+                state = "Blocked" if r["verdict"] != "safe" else ("Failed" if r["failed"] else "Finished")
+                if status and status != state:
+                    continue
+                sql = r["sql_full"] if state != "Blocked" else ""
+                origin = r["hypothesis_id"] or ""
+                if needle and not r["matches_native"] and not any(needle in part.casefold() for part in
+                                      (sql, r["id"], origin, labels.get(origin, ""))):
+                    continue
+                if not result_replay_allowed(conn_id, r["sql_full"], tenancy):
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                if len(items) == 100:
+                    return dict(items=items, more=True, after=items[-1]["id"], withheld=False)
+                written = r["sql_written"] if (run_id or recent) and sql else ""
+                if written and written != sql and not result_replay_allowed(conn_id, written, tenancy):
+                    written = ""
+                items.append(dict(id=r["id"], finished=r["ts"], source=origin, status=state,
+                                  ms=r["duration_ms"], rows=r["row_count"], available=bool(r["available"]),
+                                  sql=sql if run_id or recent else sql[:240], written=written,
+                                  calculation=json.loads(r["facts"]) if r["facts"] and written else None,
+                                  schema_name=r["schema_name"], bound=r["bound"], engine=r["engine"],
+                                  profile=json.loads(r["telemetry"]) if r["telemetry"] else None))
+        return dict(items=items, more=False, after="", withheld=False)
 
     @classmethod
     def reads_by_month(

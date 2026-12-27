@@ -73,7 +73,7 @@ class _Client:
 
     def __init__(self):
         from pramanyx.mcp.client import PramanyxClient
-        self.inner = PramanyxClient.__new__(PramanyxClient)
+        self.inner = PramanyxClient(base_url="http://test", workspace="")
         self.asked: list[tuple[str, dict]] = []
 
         async def _get(path, params=None):

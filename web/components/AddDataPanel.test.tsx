@@ -82,3 +82,15 @@ describe("where an upload lands", () => {
     expect(api.addConnection).not.toHaveBeenCalled();
   });
 });
+
+it("offers a guided combination using existing sources without saving a new connection", async () => {
+  api.getConnectorTypes.mockResolvedValue([{ ...UPLOAD_TYPE, type: "federated", category: "federation" }]);
+  api.getConnections.mockResolvedValue([conn("orders", "duckdb"), conn("places", "postgres")]);
+  render(<Theme><AddDataPanel onClose={() => {}} onAdded={() => {}} /></Theme>);
+  fireEvent.click(await screen.findByText("Combine existing sources"));
+  expect(await screen.findByLabelText("Input source")).toBeVisible();
+  expect(screen.getByLabelText("Lookup source")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Estimate rows" })).toBeDisabled();
+  expect(screen.queryByText("Connection name")).toBeNull();
+  expect(api.addConnection).not.toHaveBeenCalled();
+});

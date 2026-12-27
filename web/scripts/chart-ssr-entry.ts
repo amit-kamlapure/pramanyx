@@ -18,6 +18,7 @@
 import * as vega from "vega";
 import * as vl from "vega-lite";
 import { resolveVegaSpec } from "../components/charts/vega/resolveSpec";
+import { slackBlock } from "../components/charts/vega/slack";
 import { resolveTier3Spec, TIER3_TYPES } from "../components/charts/vega/tier3";
 import { inferChartType } from "../components/charts/chartTypeInference";
 import { buildVegaConfig, buildVegaRuntimeConfig, printVegaTokens } from "../components/charts/vega/config";
@@ -62,7 +63,7 @@ function wrapTitle<T>(spec: T, width: number): T {
   return { ...spec, title: kept } as T;
 }
 
-async function renderOne(req: ChartRequest): Promise<string | null> {
+async function renderOne(req: ChartRequest, slack: boolean) {
   const columns = req.columns ?? [];
   const rows = req.rows ?? [];
   let chartType = String(req.chart_type ?? "auto");
@@ -108,6 +109,7 @@ async function renderOne(req: ChartRequest): Promise<string | null> {
   // Tier 3 first — hand-authored Vega, parsed as written.
   const t3 = resolveTier3Spec({ columns, rows, chartType, title: req.title ?? null });
   if (t3) {
+    if (slack) return null;
     const height = req.height && req.height > 0 ? req.height : Math.min(Math.max(t3.defaultH, 200), 560);
     const runtime = vega.parse({ ...t3.spec, width, height } as Parameters<typeof vega.parse>[0],
                                VEGA_CONFIG as Parameters<typeof vega.parse>[1]);
@@ -126,6 +128,7 @@ async function renderOne(req: ChartRequest): Promise<string | null> {
     title: req.title ?? null,
   });
   if (!resolved) return null;
+  if (slack) return slackBlock(resolved, req.title ?? "", rows.length);
 
   const height = req.height && req.height > 0 ? req.height : Math.min(Math.max(resolved.defaultH, 200), 560);
   const compiled = vl.compile({ ...wrapTitle(resolved.spec, width), width, height } as Parameters<typeof vl.compile>[0],
@@ -159,18 +162,19 @@ async function main(): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
   const payload = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as
-    { charts?: ChartRequest[]; money_symbol?: string };
+    { charts?: ChartRequest[]; money_symbol?: string; surface?: string };
   applyMoneySymbol(payload.money_symbol);
-  const svgs: (string | null)[] = [];
+  const slack = payload.surface === "slack";
+  const results = [];
   for (const req of payload.charts ?? []) {
     try {
-      svgs.push(await renderOne(req));
+      results.push(await renderOne(req, slack));
     } catch (e) {
       process.stderr.write(`chart-ssr: ${String(e)}\n`);
-      svgs.push(null);
+      results.push(null);
     }
   }
-  process.stdout.write(JSON.stringify({ svgs }));
+  process.stdout.write(JSON.stringify(slack ? { blocks: results } : { svgs: results }));
 }
 
 void main();

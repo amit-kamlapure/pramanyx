@@ -93,3 +93,22 @@ describe("caveats", () => {
       .toEqual(["Two stores reported late"]);
   });
 });
+
+describe("recorded metric source", () => {
+  const sql = "SELECT SUM(amount) FROM orders WHERE status <> 'Cancelled'";
+  const plan = { sql, tables: ["orders"], filters: ["status <> 'Cancelled'"], policy: "private" };
+  const receipt = { guard: "semantic_plan", action: "passed", semantic_plan: plan };
+  const read = (...receipts: unknown[]) => readEnvelope({
+    headline: "Net revenue", provenance: { sql: [sql], guard_receipts: receipts },
+  })?.provenance.metricSource;
+
+  it("projects only the source and rules for the executed SQL", () => {
+    expect(read(receipt)).toEqual({ sql, tables: ["orders"], filters: ["status <> 'Cancelled'"] });
+  });
+  it("skips missing, ambiguous, failed and mismatched plans", () => {
+    expect(read()).toBeUndefined();
+    expect(read(receipt, receipt)).toBeUndefined();
+    expect(read({ ...receipt, action: "blocked" })).toBeUndefined();
+    expect(read({ ...receipt, semantic_plan: { ...plan, sql: "SELECT 1" } })).toBeUndefined();
+  });
+});

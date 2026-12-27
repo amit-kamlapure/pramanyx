@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from sqlglot import exp
 
 from pramanyx.cloud.releases import production, refusal
-from pramanyx.cloud_workers.queue import content_hash, reserve_read
+from pramanyx.cloud_workers.queue import LEASE, content_hash, reserve_read
 from pramanyx.db.admission import governed_read
 from pramanyx.db.connection import (
     connection_traits, open_connection_for_with_schema, result_cache_tenancy, result_replay_allowed,
@@ -235,7 +235,7 @@ def _source(connection, plan, lease):
         yield db
 
 
-@governed_read
+@governed_read(active_lease=LEASE)
 def _read(connection, job, lease, principal):
     lease.check()
     auth = job["auth"]

@@ -17,6 +17,7 @@
  */
 import { useState, type ReactNode } from "react";
 
+import styles from "./Ops.module.css";
 import { Card, Empty, MUTED, NUM, ONE_LINE, RULE } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -94,13 +95,12 @@ export function UsageLists({ data, error, onRetry, onOpenEvents }: {
   })).sort(byValue);
 
   return (
-    <div data-testid="ao-usage" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-      gap: 14 }}>
-      <Short label="Where the tokens went · models" testId="ao-usage-models" rows={models}
+    <div data-testid="ao-usage" className={styles.usage}>
+      <Short label="Token totals by model" testId="ao-usage-models" rows={models}
         empty="No model calls in this range." />
-      <Short label="… by role" testId="ao-usage-roles" rows={roles}
+      <Short label="Tokens by role" testId="ao-usage-roles" rows={roles}
         empty="No call in this range recorded a role." />
-      <Short label="… by where in the code" testId="ao-usage-sites" rows={sites} mono unit="prompt tokens"
+      <Short label="Tokens by caller" testId="ao-usage-sites" rows={sites} mono unit="prompt tokens"
         empty="No call in this range named where it was made." />
     </div>
   );

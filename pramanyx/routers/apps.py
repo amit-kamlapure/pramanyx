@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from pramanyx.ontology.security import acting_agent_from_request
@@ -121,6 +121,46 @@ def keep_app_edits(request: Request, app_id: str, body: EditsBody) -> dict:
             "The page with these changes did not pass its test, so nothing was kept."], "findings": verdict.get("findings") or []})
     return _kept(request, home, {**app, "html": html, "test": verdict}, source="edited by hand",
                  note=body.note or "changed by hand in Edit")
+
+
+@router.get("/apps/custom/{app_id}/release")
+def app_release(request: Request, response: Response, app_id: str, connection_id: str, version: int,
+                compare_version: Optional[int] = None) -> dict:
+    """Inspect the saved app against an earlier publication in the caller's own history."""
+    from pramanyx.apps.release import changes, sheet_check
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home, person_of, valid_id
+    from pramanyx.metastore.sync import require_visible
+    from pramanyx.security.authz import acting_person, get_principal
+
+    response.headers["Cache-Control"] = "private, no-store"
+    if not connection_id or not valid_id(app_id):
+        raise HTTPException(404, "No such custom app")
+    require_visible(connection_id)
+    home = Home(connection_id, person_of(request), app_id)
+    kept = versions.latest(home)
+    if not kept or kept["kind"] != versions.CUSTOM_APP or kept["retired"] or not kept.get("app"):
+        raise HTTPException(404, "No such custom app")
+    if kept["version"] != version:
+        raise HTTPException(409, "The app changed. Read it again before comparing versions.")
+    actor = acting_person(get_principal(request))
+    earlier = None
+    if compare_version is not None:
+        earlier = versions.version(home, compare_version)
+        if (not earlier or compare_version >= version or earlier["kind"] != versions.CUSTOM_APP
+                or earlier["state"] != "published" or not earlier.get("app")):
+            raise HTTPException(404, "No such earlier publication")
+    return {
+        "owner": kept["publication_owner"] or versions.publication_owner(home.owner, ""),
+        "version": version,
+        "published_version": kept["published_version"],
+        "sheet": sheet_check(kept["app"]["html"], actor=actor, person=home.owner),
+        "comparison": {
+            "version": compare_version,
+            "sheet": sheet_check(earlier["app"]["html"], actor=actor),
+            "changes": changes(earlier, kept),
+        } if earlier else None,
+    }
 
 
 class TestBody(BaseModel):

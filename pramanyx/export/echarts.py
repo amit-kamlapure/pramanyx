@@ -33,6 +33,15 @@ def render_charts_svg(charts: list[dict[str, Any]], *,
     ``{columns, rows, chart_type, chart_config, exhibit, column_units, title,
     labels, width, height}``; the result aligns index-for-index, ``None`` where
     no honest chart exists (or rendering failed)."""
+    return _render(charts, money_symbol, "svg")
+
+
+def slack_visualization(chart: dict, *, money_symbol: str = "") -> dict | None:
+    """Slack-native representation of the resolved Vega chart, if lossless."""
+    return _render([chart], money_symbol, "slack")[0]
+
+
+def _render(charts: list[dict], money_symbol: str, surface: str) -> list[Any]:
     if not charts:
         return []
     node = _node_bin()
@@ -41,12 +50,15 @@ def render_charts_svg(charts: list[dict[str, Any]], *,
     try:
         proc = subprocess.run(
             [node, str(_BUNDLE)],
-            input=json.dumps({"charts": charts, "money_symbol": money_symbol}).encode("utf-8"),
+            input=json.dumps({"charts": charts, "money_symbol": money_symbol, "surface": surface}).encode("utf-8"),
             capture_output=True, timeout=_TIMEOUT_S,
         )
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.decode("utf-8", "replace")[:500] or "non-zero exit")
         out = json.loads(proc.stdout.decode("utf-8"))
+        if surface == "slack":
+            block = (out.get("blocks") or [None])[0]
+            return [block if isinstance(block, dict) and block.get("type") == "data_visualization" else None]
         svgs = out.get("svgs") or []
         return [(s if isinstance(s, str) and s.strip() else None) for s in svgs] + \
             [None] * max(0, len(charts) - len(svgs))

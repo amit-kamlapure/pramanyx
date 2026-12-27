@@ -190,7 +190,12 @@ def trained(tmp_path, monkeypatch):
            "source": {"kind": "metric", "id": "c1:revenue", "connection_id": "c1"}}
     for name in ("train.jsonl", "held_out.jsonl"):
         (run_dir / name).write_text(json.dumps(row) + "\n")
-    (run_dir / "config.json").write_text(json.dumps({"out_dir": str(tmp_path / "own" / "r1")}))
+    output = tmp_path / "own" / "r1"
+    output.mkdir(parents=True)
+    (output / "model.safetensors").write_bytes(b"fixture model")
+    from pramanyx.training import serve
+    monkeypatch.setattr(serve, "runtime_digest", lambda name, root: "a" * 64)
+    (run_dir / "config.json").write_text(json.dumps({"out_dir": str(output)}))
     measure = {"rows": 1, "answer_loss": 2.0, "f1": 0.1, "recalled": 0.0, "by_kind": {}, "answers": []}
     out = runs.record_trained(run_dir, {"run_id": "r1", "org_id": "default", "by": "ana", "settings": {},
                                         "base": {"source": "x/y"}, "training_set": {}},
@@ -210,7 +215,7 @@ def test_a_trained_model_is_a_draft_that_answers_nobody(trained):
 def test_publish_serves_it_withdraw_archives_it_and_its_record_stays(trained, monkeypatch):
     from pramanyx.training import runs, serve
     calls = []
-    monkeypatch.setattr(serve, "import_model", lambda folder, name: calls.append(("import", name)) or {})
+    monkeypatch.setattr(serve, "import_model", lambda folder, name, **kw: calls.append(("import", name)) or "a" * 64)
     monkeypatch.setattr(serve, "remove", lambda name: calls.append(("remove", name)) or True)
     monkeypatch.setattr(serve, "ask", lambda name, q: {"answer": f"{name}: {q}", "tokens": 3, "ms": 1})
     m = runs.publish(trained, by="ana")
@@ -226,7 +231,7 @@ def test_publish_serves_it_withdraw_archives_it_and_its_record_stays(trained, mo
 def test_a_person_who_may_not_see_a_connection_it_learned_from_is_not_answered(trained, monkeypatch):
     from pramanyx.security import authz
     from pramanyx.training import runs, serve
-    monkeypatch.setattr(serve, "import_model", lambda folder, name: {})
+    monkeypatch.setattr(serve, "import_model", lambda folder, name, **kw: "a" * 64)
     monkeypatch.setattr(serve, "ask", lambda name, q: {"answer": "Revenue is...", "tokens": 1, "ms": 1})
     runs.publish(trained)
     monkeypatch.setattr(authz, "org_visible_conn_ids", lambda: {"c2"})
@@ -239,7 +244,7 @@ def test_a_person_who_may_not_see_a_connection_it_learned_from_is_not_answered(t
 
 def test_an_answer_the_model_was_not_taught_never_leaves_the_door(trained, monkeypatch):
     from pramanyx.training import runs, serve
-    monkeypatch.setattr(serve, "import_model", lambda folder, name: {})
+    monkeypatch.setattr(serve, "import_model", lambda folder, name, **kw: "a" * 64)
     monkeypatch.setattr(serve, "ask", lambda name, q: {"answer": "Churn is 4%.", "tokens": 1, "ms": 1})
     runs.publish(trained)
     said = runs.ask(trained, "What is churn?")
@@ -457,3 +462,38 @@ def test_saying_nothing_is_settled_stands_for_any_word():
                        _SOURCES)
     assert out["verdict"] == "not_settled"
     assert check_answer("17 times 23 is 43.", _SOURCES)["verdict"] == "withheld"
+
+
+@pytest.mark.parametrize("filename", ["model.safetensors", "tokenizer.json", "ollama_template.json"])
+def test_changed_input_never_reaches_runtime(trained, tmp_path, monkeypatch, filename):
+    from pramanyx.training import runs, serve
+    (tmp_path / "own" / "r1" / filename).write_text('{"template":"changed"}')
+    monkeypatch.setattr(serve, "import_model", lambda *a, **kw: pytest.fail("unexpected import"))
+    with pytest.raises(runs.TrainingRefused, match="changed"):
+        runs.publish(trained)
+    assert runs.get_model(trained)["state"] == "draft"
+
+
+def test_occupied_tag_is_never_overwritten(trained):
+    from pramanyx.training import runs, serve
+    with pytest.raises(serve.ServingUnavailable, match="already exists"):
+        runs.publish(trained)
+    assert runs.get_model(trained)["state"] == "draft"
+
+
+def test_changed_runtime_during_ask_withholds_reply_and_prevents_unrelated_delete(trained, monkeypatch):
+    from pramanyx.training import runs, serve
+    monkeypatch.setattr(serve, "import_model", lambda *a, **kw: "a" * 64)
+    original = runs.publish(trained)
+
+    def change(*args):
+        monkeypatch.setattr(serve, "runtime_digest", lambda name, root: "b" * 64)
+        return {"answer": "Revenue is..."}
+
+    monkeypatch.setattr(serve, "ask", change)
+    with pytest.raises(serve.ServingUnavailable, match="differs"):
+        runs.ask(trained, "Revenue?")
+    monkeypatch.setattr(serve, "remove", lambda *a: pytest.fail("must not delete another build"))
+    assert runs.withdraw(trained)["runtime_removed"] is False
+    with pytest.raises(serve.ServingUnavailable, match="active publication"):
+        serve.release(original["served_as"])

@@ -169,3 +169,21 @@ def test_the_quick_sql_request_says_only_what_its_system_prompt_does_not():
     assert "CHART TYPE" not in CHAT_PROMPT and "TEMPORAL NARROWING" not in CHAT_PROMPT and "COMPOSITION" not in CHAT_PROMPT
     assert "Also return chart_type" in system and "TEMPORAL REFINEMENT" in system and "ROUND(" in system   # said once, there
     assert len(CHAT_PROMPT) < 1500
+
+
+def test_sql_writer_and_receipt_check_both_sides_of_a_clock_change():
+    from pramanyx.agent.sql_context import date_filter_note, timestamp_window_hint
+
+    period = {"clock": "America/New_York", "start": "2026-03-08", "end": "2026-03-08",
+              "compared_start": "2026-03-01", "compared_end": "2026-03-01"}
+    hint = timestamp_window_hint(period)
+    assert "[2026-03-08T05:00:00+00:00, 2026-03-09T04:00:00+00:00)" in hint
+    assert "[2026-03-01T05:00:00+00:00, 2026-03-02T05:00:00+00:00)" in hint
+    for expr in ["CAST(created_at AS DATE)", "DATE(created_at)"]:
+        sql = f"SELECT COUNT(*) FROM orders WHERE {expr} >= DATE '2026-03-01'"
+        assert "America/New_York" in date_filter_note(sql, "bigquery", period)
+        assert not date_filter_note(sql, "bigquery", dict(period, clock="UTC"))
+    for expr in ["order_day", "DATE(created_at, 'America/New_York')"]:
+        sql = f"SELECT COUNT(*) FROM orders WHERE {expr} = DATE '2026-03-08'"
+        assert not date_filter_note(sql, "bigquery", period)
+    assert not date_filter_note("SELECT '2026-03-08', DATE(created_at) FROM orders", "bigquery", period)

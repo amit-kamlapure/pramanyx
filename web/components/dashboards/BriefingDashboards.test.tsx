@@ -20,7 +20,7 @@ import type { BriefingRangeBlock, DashboardList, PersonDashboard } from "@/lib/a
 const api = vi.hoisted(() => ({
   listDashboards: vi.fn(), getDashboard: vi.fn(), runCard: vi.fn(), keepDashboard: vi.fn(),
   startMyDashboard: vi.fn(), draftDashboard: vi.fn(), getProposalById: vi.fn(), acceptProposal: vi.fn(), uploadDashboardImage: vi.fn(),
-  listSharedDashboards: vi.fn(), getSharedDashboard: vi.fn(), copySharedDashboard: vi.fn(), dashboardAudiences: vi.fn(),
+  getAppsHost: vi.fn(), listSharedDashboards: vi.fn(), getSharedDashboard: vi.fn(), copySharedDashboard: vi.fn(), dashboardAudiences: vi.fn(),
   publishDashboard: vi.fn(), unpublishDashboard: vi.fn(), askDashboard: vi.fn(), listFindingsByDomain: vi.fn(), pinFinding: vi.fn(),
   rejectProposal: vi.fn(), moveCanvasDashboard: vi.fn(), restoreDashboard: vi.fn(), retireDashboard: vi.fn(),
   getSystemFlags: vi.fn(), measureRange: vi.fn(), readExpectedNext: vi.fn(), getDeclaredActions: vi.fn(),
@@ -41,6 +41,8 @@ vi.mock("@/components/ui/toast", async (original) => ({ ...(await original<typeo
 const composer = vi.hoisted(() => ({ onCreated: null as null | (() => void) }));
 
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), ...api }));
+const access = vi.hoisted(() => ({ permissions: [] as string[] }));
+vi.mock("@/lib/useMe", () => ({ useMe: () => access }));
 const readCertification = vi.fn(async (_t: unknown) => null as unknown);
 vi.mock("@/lib/certification", async (original) => ({ ...(await original<typeof import("@/lib/certification")>()),
   readCertification: (t: unknown) => readCertification(t) }));
@@ -126,6 +128,7 @@ const openFromHome = async (name: string) => {
 const startOnHome = () => { localStorage.removeItem("pramanyx:dashboard-to-open:thelook"); };
 
 beforeEach(() => {
+  access.permissions = [];
   for (const f of Object.values(api)) f.mockReset();
   toasts.error.mockReset();
   drawn.props.length = 0;
@@ -756,12 +759,59 @@ describe("the canvas: a finding from the ledger, a change in words, publishing (
     expect(api.acceptProposal).not.toHaveBeenCalled();
   });
 
+  const sharedListing = { owner: "priya@example.com", cockpit_id: "sales-weekly-1", title: "Sales weekly", version: 3,
+    kept_at: "2026-10-06T10:00:00Z", published_by: "user:priya@example.com",
+    published_to: [{ kind: "group", id: "sales", name: "Sales team" }] };
+  it("renders a shared standalone page without requiring a dashboard spec", async () => {
+    api.getAppsHost.mockResolvedValue({ sdk: "", policy: "default-src \'none\'", sandbox: "allow-scripts" });
+    const published = { ...sharedListing, owner: "author", title: "Shared page",
+      reader_access: { reader: "north", scope: "north-scope" } };
+    api.listSharedDashboards.mockResolvedValue([published]);
+    api.getSharedDashboard.mockResolvedValue({ ...READ, ...published, images: {}, cards: [],
+      cockpit: { ...READ.cockpit, kind: "custom_app", spec: null, app: {
+        title: published.title, html: "<html><body><p>Sales</p></body></html>" } } });
+    show();
+    fireEvent.click(await screen.findByTestId("dashboards-back"));
+    await waitFor(() => expect(homeRows()).toContain("Shared page"));
+    await openFromHome("Shared page");
+    expect(await screen.findByTestId("custom-app-frame")).toHaveAttribute("sandbox", "allow-scripts");
+    expect(screen.getByTestId("dashboard-shared-by")).toHaveTextContent("Reading as north");
+    expect(screen.queryByTestId("custom-app-edit-open")).toBeNull();
+    expect(screen.queryByText("Start my dashboard from this")).toBeNull();
+  });
+  it("checks the reader and clears a foreground publication on audience withdrawal", async () => {
+    const timer = vi.spyOn(window, "setInterval");
+    try {
+      const published = { ...sharedListing, owner: "author", title: "Shared figures",
+        published_by: "user:author", published_to: [{ kind: "group", id: "sales", name: "Sales team" }],
+        reader_access: { reader: "north", scope: "north-scope" } };
+      api.listSharedDashboards.mockResolvedValue([published]);
+      api.getSharedDashboard.mockResolvedValue({ ...READ, ...published, images: {} });
+      show();
+      await screen.findByTestId("dashboards-back");
+      fireEvent.click(screen.getByTestId("dashboards-back"));
+      await waitFor(() => expect(homeRows()).toContain("Shared figures"));
+      await openFromHome("Shared figures");
+      expect(await screen.findByTestId("dashboard-shared-by")).toHaveTextContent("Reading as north");
+      const poll = timer.mock.calls.findLast(([, delay]) => delay === 20000)?.[0];
+      if (typeof poll !== "function") throw new Error("Missing audience check");
+      const reads = api.runCard.mock.calls.length;
+      await act(async () => { poll(); });
+      expect(api.runCard.mock.calls).toHaveLength(reads);
+      api.listSharedDashboards.mockResolvedValue([]);
+      await act(async () => { poll(); });
+      await screen.findByText(/no longer published to you/);
+      expect(screen.queryByTestId("dashboard-shared")).toBeNull();
+      expect(api.runCard.mock.calls).toHaveLength(reads);
+    } finally { timer.mockRestore(); }
+  });
+
   it("publishes to a group the person belongs to, and the strip lists what others published", async () => {
     api.dashboardAudiences.mockResolvedValue({ groups: [{ kind: "group", id: "sales", name: "Sales team" }], roles: [{ kind: "role", id: "analyst", name: "Editor" }] });
     api.publishDashboard.mockResolvedValue({ status: "kept", kept: true, version: 4, artifact_id: "a4", sentences: [] });
-    api.listSharedDashboards.mockResolvedValue([{ owner: "priya@example.com", cockpit_id: "sales-weekly-1", title: "Sales weekly", version: 3, kept_at: "2026-10-06T10:00:00Z",
-      published_by: "user:priya@example.com", published_to: [{ kind: "group", id: "sales", name: "Sales team" }] }]);
-    api.getSharedDashboard.mockResolvedValue({ ...READ, owner: "priya@example.com", cockpit_id: "sales-weekly-1", published_by: "user:priya@example.com",
+    const reader_access = { reader: "north", scope: "sales" };
+    api.listSharedDashboards.mockResolvedValue([{ ...sharedListing, reader_access }]);
+    api.getSharedDashboard.mockResolvedValue({ ...READ, reader_access, owner: "priya@example.com", cockpit_id: "sales-weekly-1", published_by: "user:priya@example.com",
       published_to: [{ kind: "group", id: "sales", name: "Sales team" }], images: {} });
     api.copySharedDashboard.mockResolvedValue({ status: "kept", kept: true, version: 1, artifact_id: "b1", sentences: [], cockpit_id: "sales-weekly-9f", title: "Sales weekly" });
     show();
@@ -783,6 +833,7 @@ describe("the canvas: a finding from the ledger, a change in words, publishing (
     await openFromHome("Sales weekly");
     const sharedView = await screen.findByTestId("dashboard-shared");
     expect(within(sharedView).getByTestId("dashboard-shared-by")).toHaveTextContent("An App by priya@example.com, for Sales team · version 3 · read-only");
+    expect(within(sharedView).queryByRole("button", { name: "Certify or deprecate" })).toBeNull();
     const doors = drawn.props.at(-1)!.doors as Record<string, unknown>;
     expect(doors.onRemove).toBeUndefined();
     expect(doors.onResize).toBeUndefined();
@@ -795,6 +846,14 @@ describe("building a dashboard in place (Arc AP-1)", () => {
   type Doors = Record<string, unknown> & { onRegrid?: (k: string, b: { w: number; h: number }, m: object) => void };
   const doors = () => drawn.props.at(-1)!.doors as Doors;
   const shown = () => (drawn.props.at(-1)!.spec as { elements: Record<string, { props: Record<string, unknown> }> }).elements;
+
+  it.each([false, true])("shows the certification action only to an administrator (admin %s)", async admin => {
+    access.permissions = admin ? ["admin.manage_org"] : [];
+    show();
+    fireEvent.keyDown(await screen.findByTestId("dashboard-more"), { key: "Enter" });
+    await screen.findByTestId("dashboard-history-open");
+    expect(Boolean(screen.queryByTestId("dashboard-certify"))).toBe(admin);
+  });
 
   it("says the organisation's word on the dashboard — certified, named by connection, owner and id (punch list 81)", async () => {
     readCertification.mockResolvedValue({ securable: "artifact:dashboard:x", status: "certified", why: "Finance's weekly", by: "user:admin", at: "2026-11-18" });
@@ -1044,7 +1103,7 @@ describe("an App publishes one version (Arc ED, ED-4)", () => {
 
   it("says when its pieces were read, with a door to read them again; published, opens the version its readers read and back (2026-12-03)", async () => {
     api.getDashboard.mockResolvedValue(withNewest({ ...version(3), spec: SPEC, published_to: [sales], state: "draft", published_version: 2 }));
-    api.getSharedDashboard.mockResolvedValue({ ...withNewest({ ...READ.cockpit, version: 2 }), published_by: "user:local", published_to: [sales] });
+    api.getSharedDashboard.mockResolvedValue({ ...withNewest({ ...READ.cockpit, version: 2 }), reader_access: { reader: "local", scope: "local" }, published_by: "user:local", published_to: [sales] });
     const { PageChromeProvider, PageHeader } = await import("@/components/shell/PageChrome");
     render(
       <PageChromeProvider pageKey="dashboards">

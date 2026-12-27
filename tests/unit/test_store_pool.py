@@ -690,3 +690,26 @@ def test_a_real_sqlite_store_opens_without_replaying_its_ddl(tmp_path, monkeypat
     for _ in range(4):
         sq.list_saved_queries()
     assert len(ran) == 1
+
+
+def test_held_cursor_can_be_reused_after_policy_read(monkeypatch):
+    monkeypatch.setattr(store_pool, "_MAX_PER_THREAD", 2)
+    audit = store_pool.acquire("audit", _FakeConn)
+    with store_pool.hold_cursor(audit):
+        store_pool.acquire("policy", _FakeConn)
+    assert store_pool.acquire("audit", _FakeConn) is audit
+
+
+@pytest.mark.parametrize("nested", ["audit", "policy"])
+def test_held_cursor_survives_nested_open_then_releases_slot(monkeypatch, nested):
+    monkeypatch.setattr(store_pool, "_MAX_PER_THREAD", 1)
+    audit = store_pool.acquire("audit", _FakeConn)
+    with pytest.raises(ValueError, match="invalid"):
+        with store_pool.hold_cursor(audit):
+            replacement = store_pool.acquire(nested, _FakeConn)
+            assert replacement is not audit
+            assert not audit._pg.closed
+            raise ValueError("invalid")
+    assert audit._pg.closed
+    assert store_pool.pooled_count() == 1
+    assert store_pool.acquire(nested, _FakeConn) is replacement

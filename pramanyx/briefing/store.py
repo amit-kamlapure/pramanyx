@@ -58,31 +58,82 @@ def get_subscription(sub_id: str) -> Optional[BriefSubscription]:
     return None
 
 
-def save_subscription(sub: BriefSubscription) -> BriefSubscription:
+def review_row(sub_id: str) -> Optional[dict]:
+    """Read the authoritative schedule. Never authorize against a fallback file."""
+    from fastapi import HTTPException
+    db = _store()
+    try:
+        ledger = db._ledger()
+        return ledger.kv_get(db._store_id, sub_id)
+    except Exception as exc:
+        raise HTTPException(409, "Cannot verify the current schedule.") from exc
+
+
+def replace_reviewed(previous: dict, sub: BriefSubscription) -> BriefSubscription:
+    """A concurrent edit, appointment or deletion invalidates the read."""
+    from fastapi import HTTPException
+    db = _store()
+    sub.updated_at = _now()
+    try:
+        ledger = db._ledger()
+        saved = ledger.kv_replace_if(db._store_id, sub.id, previous, sub.storage_row())
+    except Exception as exc:
+        raise HTTPException(409, "Cannot save the reviewed schedule.") from exc
+    if not saved:
+        raise HTTPException(409, "The schedule changed. Refresh and review it again.")
+    return sub
+
+
+def save_subscription(sub: BriefSubscription, *, created_by: Optional[str] = None) -> BriefSubscription:
     """Insert (assigns id) or update by id. Bumps updated_at."""
-    rows = _load()
+    from pramanyx.briefing.approval import on_save
+    previous = None
+    if sub.id:
+        previous = review_row(sub.id) if sub.content == "briefing" else _store().get(sub.id)
     if not sub.id:
+        if sub.content != "dashboard":
+            # Approved Inbox drafts also enter here, without a route argument. Use only
+            # the bound identity, never the worker's OS login or the intended reader.
+            from pramanyx.org.context import current_actor, current_user_id
+            from pramanyx.security.authz import require_identity_enabled
+            from pramanyx.workspace.context import current_workspace_id
+            # Only a new schedule can take its scope from the creating request.
+            if require_identity_enabled() and not sub.workspace_id:
+                sub.workspace_id = current_workspace_id() or ""
+            if created_by is None:
+                created_by = current_user_id() if require_identity_enabled() else current_actor()
+            actor = created_by.strip()
+            sub.scheduled_by = "" if actor in ("anonymous", "default", "person", "local operator") else actor
         sub.id = str(uuid.uuid4())[:8]
     sub.updated_at = _now()
-    replaced = False
-    for i, r in enumerate(rows):
-        if r.get("id") == sub.id:
-            rows[i] = sub.to_dict()
-            replaced = True
-            break
-    if not replaced:
-        rows.append(sub.to_dict())
-    _save(rows)
+    if previous:
+        sub.scheduled_by = previous.get("scheduled_by") or ""
+    on_save(sub, previous)
+    if previous and (sub.content == "briefing" or previous.get("content") == "briefing"):
+        return replace_reviewed(previous, sub)
+    if sub.content == "briefing":
+        from fastapi import HTTPException
+        db = _store()
+        ledger = db._ledger()
+        if not ledger.kv_put_if_absent(db._store_id, sub.id, sub.storage_row()):
+            raise HTTPException(409, "The schedule already exists. Refresh and review it again.")
+        return sub
+    _store().upsert(sub.storage_row())
     return sub
 
 
 def delete_subscription(sub_id: str) -> bool:
     rows = _load()
-    new_rows = [r for r in rows if r.get("id") != sub_id]
-    if len(new_rows) == len(rows):
+    row = next((r for r in rows if r.get("id") == sub_id), None)
+    if row is None:
         return False
-    _save(new_rows)
-    return True
+    # Earlier workers kept the last check only on the schedule. Never infer missing
+    # identities from its current settings or recreate a purged departure.
+    if row.get("content") == "dashboard" and row.get("last_delivery"):
+        from pramanyx.govern.departure_store import retain_dashboard_authorization
+        retain_dashboard_authorization(subscription_id=sub_id, conn_id=row.get("conn_id", ""),
+                                       dashboard_id=row.get("dashboard", ""), access=row["last_delivery"])
+    return _store().delete(sub_id)
 
 
 def delete_for_connection(conn_id: str) -> int:
@@ -103,6 +154,11 @@ def delete_for_connection(conn_id: str) -> int:
             if not candidates:
                 continue
             row = {**row, "conn_id": sorted(candidates)[0]}
+            if row.get("content") == "briefing":
+                from pramanyx.briefing.approval import on_save
+                moved = BriefSubscription(**row)
+                on_save(moved, {**row, "conn_id": conn_id})
+                row = moved.storage_row()
         kept.append(row)
     removed = len(rows) - len(kept)
     if changed:

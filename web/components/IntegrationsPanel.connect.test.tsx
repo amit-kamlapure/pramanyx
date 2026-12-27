@@ -45,7 +45,7 @@ it("opens the consent in one new tab and leaves this one where it is", async () 
   // The Themes provider the app mounts at its root: the "Needs you" row's Connect menu reads it.
   render(<Theme><IntegrationsPanel /></Theme>);
   fireEvent.click(within(await screen.findByTestId("integration-product-gmail"))
-    .getByRole("button", { name: /^connect$/i }));
+    .getByRole("button", { name: "Connect Gmail" }));
 
   await waitFor(() => expect(tab.location.href).toBe("https://accounts.google.com/o/oauth2/v2/auth?state=s1"));
   expect(api.beginIntegrationConnect).toHaveBeenCalledWith("google", "gmail");

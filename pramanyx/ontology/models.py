@@ -114,6 +114,10 @@ class EntityProperty(BaseModel):
     is_derived: bool = False           # True for computed/formula columns, not raw source columns
     value_interpretation: str = ""    # "currency", "fraction 0-1", "count", "duration_days"
     measure_grain: str = ""            # additivity: "per_unit" (×qty for a line total) | "per_line" | ""
+    # Cost hint only. A profile is never evidence of join safety or key uniqueness.
+    distinct_fraction: Optional[float] = None
+    # Explicit quantity binding for a line amount. Never inferred from a correlated count.
+    quantity_column: str = ""
     unit: str = ""                     # "USD", "days", "%"
     sample_values: list[str] = Field(default_factory=list)   # top_values from profiler (dimensions only)
     # Distribution stats from phase-6 exploration (numeric columns only)

@@ -144,3 +144,52 @@ def learned_settle_days(connection_id: Optional[str]) -> int:
         return int(learned_lag_days(connection_id or "") or 1)
     except Exception:
         return 1
+
+
+def timestamp_window_hint(period: dict) -> str:
+    """Translate each named calendar range separately, including days which change UTC offset."""
+    from pramanyx.kernel.clock import day_in_utc
+
+    if not period or period["clock"] == "UTC":
+        return ""
+    windows = []
+    for prefix in ("", "compared_"):
+        if prefix + "start" not in period:
+            continue
+        first = date.fromisoformat(period[prefix + "start"])
+        last = date.fromisoformat(period[prefix + "end"])
+        start = day_in_utc(first, period["clock"])[0]
+        end = day_in_utc(last, period["clock"])[1]
+        windows.append(f"{first} through {last} = [{start.isoformat()}, {end.isoformat()})")
+    return ("For timestamp instants use these inclusive starts and exclusive ends in UTC: "
+            + ", ".join(windows) + ". Group by local day in " + period["clock"]
+            + ". Keep calendar DATE columns as dates. Do not assume the zone of a naive timestamp.")
+
+
+def date_filter_note(sql: str, dialect: str, period: dict) -> str:
+    """Identify direct date casts that rely on the source zone. Never infer the column's stored zone."""
+    if not period or period["clock"] == "UTC" or not sql:
+        return ""
+    import sqlglot
+    from sqlglot import exp
+
+    dates = set()
+    for prefix in ("", "compared_"):
+        if prefix + "start" in period:
+            end = date.fromisoformat(period[prefix + "end"])
+            dates.update((period[prefix + "start"], end.isoformat(), (end + timedelta(days=1)).isoformat()))
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect)
+    except (sqlglot.errors.SqlglotError, ValueError, RecursionError):
+        return ""  # The receipt must still work with a connector-specific statement.
+    for predicate in tree.find_all(exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between):
+        for value in predicate.iter_expressions():
+            if not isinstance(value, (exp.Date, exp.Cast)) or not isinstance(value.this, exp.Column):
+                continue
+            cast = isinstance(value, exp.Cast) and value.is_type("date")
+            if not cast and not (isinstance(value, exp.Date) and not value.args.get("zone")):
+                continue
+            if any(lit.is_string and lit.this in dates for lit in predicate.find_all(exp.Literal)):
+                return (f"The date filter on {value.this.name} uses the source's calendar. "
+                        f"If it stores instants, check the day boundaries against {period['clock']}.")
+    return ""

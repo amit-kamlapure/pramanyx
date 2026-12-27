@@ -61,9 +61,10 @@ function DialogDescription(props: React.ComponentProps<typeof ThemesDialog.Descr
  * Cancel dismisses it. The scrim blurs the page behind it (`globals.css`). Its corner Close is the one close a
  * form needs: a form in it draws no second one, only a Cancel beside its submit.
  */
-function FormDialog({ open, onOpenChange, title, description, width = 720, testId, busy = false, children }: {
+function FormDialog({ open, onOpenChange, onCloseAutoFocus, title, description, width = 720, testId, busy = false, children }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>["onCloseAutoFocus"]
   /** While what the form started is in flight: the corner Close is drawn disabled, and Escape and the scrim
    *  are held — a dialog that closes on a running start would leave it with nowhere to land. */
   busy?: boolean
@@ -76,7 +77,7 @@ function FormDialog({ open, onOpenChange, title, description, width = 720, testI
 }) {
   return (
     <Dialog open={open} onOpenChange={o => { if (o || !busy) onOpenChange(o); }}>
-      <DialogContent maxWidth={`${width}px`} data-testid={testId} closeDisabled={busy}
+      <DialogContent maxWidth={`${width}px`} data-testid={testId} closeDisabled={busy} onCloseAutoFocus={onCloseAutoFocus}
         style={{ maxHeight: "88vh", overflowY: "auto" }}
         {...(description ? {} : { "aria-describedby": undefined })}>
         <DialogHeader>

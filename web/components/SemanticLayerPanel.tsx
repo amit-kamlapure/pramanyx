@@ -23,7 +23,10 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { Card, Chip, Empty, MUTED, NUM, Page, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Chip, Empty, MUTED, NUM, Page, ROW } from "@/components/clarity/kit";
+import { DefinitionBody } from "./definitions/DefinitionBody";
+import { ListSearch } from "./semantic/ListSearch";
+import styles from "./semantic/Workspace.module.css";
 import { IntakePanel } from "@/components/intake/IntakePanel";
 import { MetricsPanel } from "@/components/MetricsPanel";
 import { MissedQuestions } from "@/components/semantic/MissedQuestions";
@@ -79,9 +82,9 @@ function Input({ value, onChange, placeholder, multiline, hint, mono, label, ari
   if (!label && !hint) return field;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-      {label && <label className="aug-fs-xs" style={{ color: "var(--t2)" }}>{label}</label>}
+      {label && <label className="aug-fs-chrome" style={{ color: "var(--t2)" }}>{label}</label>}
       {field}
-      {hint && <span className="aug-fs-xs" style={MUTED}>{hint}</span>}
+      {hint && <span className="aug-fs-sm" style={MUTED}>{hint}</span>}
     </div>
   );
 }
@@ -99,11 +102,6 @@ function Select({ value, onChange, options, label }: {
 function ErrorMsg({ msg }: { msg: string }) {
   if (!msg) return null;
   return <p className="aug-fs-sm" role="alert" style={{ color: "var(--red4)", margin: "6px 0 0" }}>{msg}</p>;
-}
-
-/** The one line under a card's label that says what the tab is for. */
-function Subtitle({ children }: { children: ReactNode }) {
-  return <p className="aug-fs-sm" style={{ ...MUTED, margin: "-2px 0 10px" }}>{children}</p>;
 }
 
 /** A form a person asked for, in a dialog: its name, its fields, Save and Cancel. */
@@ -223,7 +221,7 @@ function AnnotationsTab({ connId, scopeTable }: { connId: string; scopeTable: st
       } else {
         await put(`/semantic/${connId}/annotations/table/${newTable.trim()}`, { description: newDesc.trim() });
       }
-      setNewTable(""); setNewCol(""); setNewDesc(""); setAdding(false);
+      setNewTable(scopeTable); setNewCol(""); setNewDesc(""); setAdding(false);
       await load();
     } catch (e: unknown) { setAddErr(String(e)); }
   }
@@ -233,22 +231,22 @@ function AnnotationsTab({ connId, scopeTable }: { connId: string; scopeTable: st
   const columns = tables.reduce((n, t) => n + Object.keys(data[t]?.columns ?? {}).length, 0);
 
   return (
-    <Page testId="semantic-annotations">
+    <Page className={styles.workspace} testId="semantic-annotations">
       <Card label="Annotations" testId="annotations" right={<>
         {tables.length > 0 && <span style={NUM}>{`${countNoun(tables.length, "table")} · ${countNoun(columns, "column")}`}</span>}
-        <Button size="xs" variant="ghost" onClick={() => setAdding(true)} disabled={adding}><Icon name="plus" size={12} />Add annotation</Button>
+        <Button size="xs" onClick={() => setAdding(true)} disabled={adding}><Icon name="plus" size={12} />Add annotation</Button>
       </>}>
-        <Subtitle>What a table or column means in your business — read into every prompt, so answers use your words.</Subtitle>
+        <p className={styles.note}>Describe a table or column. The assistant uses these descriptions in every prompt.</p>
 
         {adding && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 0 14px" }} data-testid="annotation-new">
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+            <div className={styles.form}>
               <Input value={newTable} onChange={setNewTable} label="Table *" placeholder="e.g. subscriptions" />
-              <Input value={newCol} onChange={setNewCol} label="Column" placeholder="e.g. plan_type — blank for the whole table" />
+              <Input value={newCol} onChange={setNewCol} label="Column" placeholder="e.g. plan_type" hint="Leave blank for the whole table." />
             </div>
             <Input value={newDesc} onChange={setNewDesc} label="Business description *" multiline
-              placeholder="e.g. One row per active subscription. plan_type is one of free / pro / enterprise; cancelled rows are excluded from this table."
-              hint="What it represents, its grain (one row per…), and any gotchas." />
+              placeholder="One row per active subscription. Excludes cancelled plans."
+              hint="Include what each row represents and any exceptions." />
             <ErrorMsg msg={addErr} />
             <div style={ROW}>
               <Button size="sm" onClick={addAnnotation}>Add</Button>
@@ -258,29 +256,27 @@ function AnnotationsTab({ connId, scopeTable }: { connId: string; scopeTable: st
         )}
 
         {loading && <Loading what="tables" />}
-        <ErrorMsg msg={err} />
+        {!editingTable && <ErrorMsg msg={err} />}
         {readErr && <ReadFailed what="the annotations" error={readErr} onRetry={load} />}
-        {!loading && !readErr && tables.length === 0 && (
+        {!loading && !readErr && !adding && tables.length === 0 && (
           <Empty>{scopeTable ? `No annotations for ${scopeTable} yet.` : "No annotations yet."}</Empty>
         )}
 
-        {tables.map((table, i) => (
-          <div key={table} data-testid="annotation-table" style={{ padding: "8px 0", ...(i ? RULE : {}) }}>
-            <div style={{ ...ROW, flexWrap: "nowrap", gap: 12 }}>
-              <span className="aug-fs-chrome" style={{ fontFamily: "var(--font-mono)", color: "var(--t1)", fontWeight: 500, flexShrink: 0 }}>{table}</span>
-              <span className="aug-fs-sm" style={{ flex: 1, minWidth: 0, color: data[table]?.description ? "var(--t2)" : "var(--t3)" }}>
-                {data[table]?.description || "no description of the table"}
-              </span>
+        {tables.map(table => (
+          <div key={table} data-testid="annotation-table" className={styles.entry}>
+            <div className={styles.annotation}>
+              <span className={styles.title}>{table}</span>
+              <span className={styles.detail}>{data[table]?.description || "No table description"}</span>
               <RowTools what={table}
-                onEdit={() => { setEditingTable(table); setEditingColumn(null); setEditDesc(data[table]?.description ?? ""); }}
+                onEdit={() => { setErr(""); setEditingTable(table); setEditingColumn(null); setEditDesc(data[table]?.description ?? ""); }}
                 onDelete={() => deleteAnnotation(table)} />
             </div>
             {Object.entries(data[table]?.columns ?? {}).map(([col, colData]) => (
-              <div key={col} style={{ ...ROW, flexWrap: "nowrap", gap: 12, padding: "4px 0 0 18px" }}>
-                <span className="aug-fs-chrome" style={{ fontFamily: "var(--font-mono)", color: "var(--t2)", minWidth: 120, flexShrink: 0 }}>{col}</span>
-                <span className="aug-fs-sm" style={{ flex: 1, minWidth: 0, color: "var(--t2)" }}>{colData.description}</span>
+              <div key={col} className={styles.annotation}>
+                <span>{col}</span>
+                <span className={styles.detail}>{colData.description}</span>
                 <RowTools what={`${table}.${col}`}
-                  onEdit={() => { setEditingTable(table); setEditingColumn(col); setEditDesc(colData.description ?? ""); }}
+                  onEdit={() => { setErr(""); setEditingTable(table); setEditingColumn(col); setEditDesc(colData.description ?? ""); }}
                   onDelete={() => deleteAnnotation(table, col)} />
               </div>
             ))}
@@ -289,7 +285,7 @@ function AnnotationsTab({ connId, scopeTable }: { connId: string; scopeTable: st
       </Card>
 
       <FormDialog open={!!editingTable} title={`Edit ${editingColumn ? `${editingTable}.${editingColumn}` : editingTable ?? ""}`}
-        onClose={() => { setEditingTable(null); setEditingColumn(null); }} onSave={saveEdit} saving={saving} error="" width="440px">
+        onClose={() => { setErr(""); setEditingTable(null); setEditingColumn(null); }} onSave={saveEdit} saving={saving} error={err} width="440px">
         <Input value={editDesc} onChange={setEditDesc} placeholder="Business description" ariaLabel="Business description" multiline />
       </FormDialog>
     </Page>
@@ -320,9 +316,9 @@ function standingWords(s: KnowledgeEntry["standing"]): string {
   if (!s) return "";
   const who = (ref: string) => String(ref || "").replace(/^(user|person):/, "");
   const waiting = s.suggestions ? ` · ${s.suggestions} suggested edit${s.suggestions === 1 ? "" : "s"} for its owner` : "";
-  if (s.tier === "approved") return `published by ${who(s.approved_by || s.owner)}${waiting}`;
-  if (s.tier === "declared") return `a draft of ${who(s.owner)}'s, not yet published${waiting}`;
-  return "brought in from a file, no one has declared it";
+  if (s.tier === "approved") return `Published by ${who(s.approved_by || s.owner)}${waiting}`;
+  if (s.tier === "declared") return `Draft by ${who(s.owner)}${waiting}`;
+  return "Imported · Undeclared";
 }
 
 // A word's other names are kept in one place, the vocabulary (2026-11-30): a Definition's "Other names for it", or a
@@ -368,6 +364,7 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
   onOpenDef: (term: string, area: string) => void;
   onCloseDef: () => void;
 }) {
+  const [query, setQuery] = useState("");
   const [entries, setEntries]     = useState<KnowledgeEntry[]>([]);
   const [loading, setLoading]     = useState(false);
   const [err, setErr]             = useState("");
@@ -427,6 +424,10 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
 
   // One Definition, inside the app — the page `/definitions/<word>` shows on its own (2026-11-23: a link from Discover,
   // or an entry's Open, never leaves the app)
+  const search = query.trim().toLowerCase();
+  const visible = entries.filter(e => !search || [e.title, e.body, e.area, KIND_WORD[e.kind] ?? e.kind, ...e.tags]
+    .some(value => value?.toLowerCase().includes(search)));
+
   if (openDef) {
     return (
       <Page testId="semantic-definition">
@@ -438,12 +439,12 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
   }
 
   return (
-    <Page testId="semantic-knowledge">
+    <Page className={styles.workspace} testId="semantic-knowledge">
       <Card label="Definitions" testId="knowledge" right={<>
         {entries.length > 0 && <span style={NUM}>{countNoun(entries.length, "definition", "definitions")}</span>}
         {/* a Definition is written on its Page (2026-11-23, the reference Page the user showed); the quick entry — a note,
             rule or join, with its kind and other names — is one click further, in the tools */}
-        <Button size="xs" variant="ghost" onClick={() => onOpenDef("", "")} data-testid="knowledge-new-definition">
+        <Button size="xs" onClick={() => onOpenDef("", "")} data-testid="knowledge-new-definition">
           <Icon name="plus" size={12} />Add a definition</Button>
         <ToolsMenu testId="knowledge-tools" items={[
           { label: "Quick entry — a note, rule or join", onSelect: startAdd,
@@ -452,26 +453,30 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
             title: "Re-reads every entry into the index answers retrieve them from" },
         ]} />
       </>}>
-        <Subtitle>What your business's words mean — metrics, synonyms, rules, joins — each written by a person and approved by its owner, the most relevant read into each answer.</Subtitle>
+        {entries.length > 0 && (
+          <div className={styles.toolbar}>
+            <ListSearch label="Search definitions" placeholder="Search terms, synonyms or content" value={query} onChange={setQuery} />
+            {search && <span className={styles.meta} role="status">{countNoun(visible.length, "match", "matches")}</span>}
+          </div>
+        )}
         {note && <p className="aug-fs-sm" style={{ color: "var(--grn4)", margin: "0 0 8px" }}>{note}</p>}
         {loading && <Loading what="glossary entries" />}
         {editId === null && <ErrorMsg msg={err} />}
         {readErr && <ReadFailed what="the definitions" error={readErr} onRetry={load} />}
         {!loading && !readErr && entries.length === 0 && <Empty>No definitions yet.</Empty>}
 
-        {entries.map((e, i) => (
-          <div key={e.id} data-testid="knowledge-entry" style={{ ...ROW, flexWrap: "nowrap", alignItems: "flex-start", gap: 12,
-            padding: "8px 0", ...(i ? RULE : {}) }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={ROW}>
-                <span className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500 }}>{e.title}</span>
-                <Chip>{KIND_WORD[e.kind] ?? e.kind}</Chip>
-                {e.area && <Chip>in {e.area}</Chip>}
-                {e.tags.map(t => <span key={t} className="aug-fs-xs" style={MUTED}>#{t}</span>)}
-              </div>
-              {e.standing && (
-                <div className="aug-fs-xs" style={{ ...MUTED, marginTop: 2 }}>
-                  {standingWords(e.standing)} ·{" "}
+        {visible.map(e => (
+          <div key={e.id} data-testid="knowledge-entry" className={styles.entry}>
+            <div className={styles.row}>
+              <div className={styles.content}>
+                <div style={ROW}>
+                  <span className={styles.title}>{e.title}</span>
+                  <span className={styles.meta}>{[KIND_WORD[e.kind] ?? e.kind, e.area].filter(Boolean).join(" · ")}</span>
+                </div>
+                {e.tags.length > 0 && <div className={styles.detail}>Also known as {e.tags.join(", ")}</div>}
+                {e.standing && (
+                  <div className={styles.meta}>
+                    {standingWords(e.standing)} ·{" "}
                   <a href={`/?${new URLSearchParams({ tab: "semantic", conn: connId, definition: e.title, ...(e.area ? { area: e.area } : {}) })}`}
                     onClick={ev => {
                       if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
@@ -479,11 +484,15 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
                     }}>
                     {e.standing.tier === "approved" ? "Open" : "Open to publish"}
                   </a>
-                </div>
-              )}
-              <p className="aug-fs-sm" style={{ color: "var(--t2)", margin: "2px 0 0", lineHeight: 1.5 }}>{e.body}</p>
+                  </div>
+                )}
+              </div>
+              <RowTools what={e.title} onEdit={() => startEdit(e)} onDelete={() => deleteEntry(e.id)} />
             </div>
-            <RowTools what={e.title} onEdit={() => startEdit(e)} onDelete={() => deleteEntry(e.id)} />
+            {e.body && <details className={styles.preview}>
+              <summary>Preview definition</summary>
+              {e.kind === "join" || e.kind === "metric" ? <Sql>{e.body}</Sql> : <DefinitionBody text={e.body} />}
+            </details>}
           </div>
         ))}
       </Card>
@@ -495,20 +504,20 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
       <FormDialog open={editId !== null} title={editId === "__new__" ? "New definition" : "Change the definition"}
         onClose={() => { setEditId(null); setErr(""); }} onSave={saveEntry} saving={saving} error={err}>
         <Input value={form.title} onChange={v => setForm(f => ({ ...f, title: v }))} label="The word *"
-          placeholder={KIND_HINTS[form.kind].title} hint="A short name the AI can match the user's question against" />
+          placeholder={KIND_HINTS[form.kind].title} />
         <Input value={form.body} onChange={v => setForm(f => ({ ...f, body: v }))} label="Definition or rule *" multiline
           mono={form.kind === "metric" || form.kind === "join"}
           placeholder={KIND_HINTS[form.kind].body} hint={KIND_HINTS[form.kind].hint} />
-        <div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 8, alignItems: "start" }}>
+        <div className={styles.form}>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label className="aug-fs-xs" style={{ color: "var(--t2)" }}>Kind</label>
+            <label className="aug-fs-chrome" style={{ color: "var(--t2)" }}>Kind</label>
             <Select value={form.kind} onChange={v => setForm(f => ({ ...f, kind: v }))} options={kindsFor(form.kind)} label="Kind" />
           </div>
           <Input value={form.tags} onChange={v => setForm(f => ({ ...f, tags: v }))} label="Other names for it"
-            placeholder="e.g. revenue, net bookings" hint="Comma-separated — the other words people use for it" />
+            placeholder="e.g. revenue, net bookings" hint="Separate synonyms with commas." />
         </div>
         <Input value={form.area} onChange={v => setForm(f => ({ ...f, area: v }))} label="Area of the business"
-          placeholder="e.g. Finance" hint="When the word means something particular in one part of the business — leave empty when it means one thing everywhere" />
+          placeholder="e.g. Finance" hint="Leave blank if the definition applies everywhere." />
       </FormDialog>
     </Page>
   );
@@ -548,6 +557,7 @@ interface BenchmarkRun {
 const EMPTY_CASE = { id: "", question: "", expected_cols: "", must_contain: "", must_not_contain: "", notes: "" };
 
 function BenchmarksTab({ connId }: { connId: string }) {
+  const [failuresOnly, setFailuresOnly] = useState(false);
   const [cases, setCases]       = useState<BenchmarkCase[]>([]);
   const [loading, setLoading]   = useState(false);
   const [err, setErr]           = useState("");
@@ -587,18 +597,19 @@ function BenchmarksTab({ connId }: { connId: string }) {
       } else {
         await put(`/semantic/${connId}/benchmarks/${editId}`, payload);
       }
+      setFailuresOnly(false);
       setEditId(null); setErr(""); await load();
     } catch (e: unknown) { setErr(String(e)); }
     finally { setSaving(false); }
   }
 
   async function deleteCase(id: string) {
-    try { await del(`/semantic/${connId}/benchmarks/${id}`); await load(); }
+    try { await del(`/semantic/${connId}/benchmarks/${id}`); setFailuresOnly(false); await load(); }
     catch (e: unknown) { setErr(String(e)); }
   }
 
   async function runBenchmarks() {
-    setRunning(true); setRunResult(null); setErr("");
+    setRunning(true); setRunResult(null); setFailuresOnly(false); setErr("");
     try {
       const r = await post(`/semantic/${connId}/benchmarks/run`, {});
       setRunResult(r);
@@ -621,26 +632,28 @@ function BenchmarksTab({ connId }: { connId: string }) {
   if (runResult) for (const r of runResult.results) resultMap[r.case_id] = r;
 
   return (
-    <Page testId="semantic-benchmarks">
+    <Page className={styles.workspace} testId="semantic-benchmarks">
       <Card label="Benchmarks" testId="benchmarks" right={<>
         {cases.length > 0 && <span style={NUM}>{countNoun(cases.length, "question")}</span>}
-        <Chip title="Each question asks the model for its SQL, then runs it on the warehouse">1 model call per question</Chip>
-        <Button size="xs" variant="ghost" onClick={() => { setEditId("__new__"); setForm(EMPTY_CASE); }}>
+        <Button size="xs" onClick={() => { setEditId("__new__"); setForm(EMPTY_CASE); }}>
           <Icon name="plus" size={12} />Add question
         </Button>
         <Button size="xs" variant="secondary" onClick={runBenchmarks} disabled={running || cases.length === 0}>
           <Icon name="run" size={12} />{running ? "Running…" : "Run all"}
         </Button>
       </>}>
-        <Subtitle>Questions with rules for the SQL they should get — run them after a change to catch a regression.</Subtitle>
+        <p className={styles.note}>Each question uses 1 model call. Run all executes the generated SQL on the warehouse.</p>
 
         {runResult && (
           <div style={{ ...ROW, padding: "0 0 10px" }} data-testid="benchmark-score">
-            <span className="aug-fs-display" style={{ ...NUM, fontWeight: 600, color: runResult.failed === 0 ? "var(--grn4)" : "var(--amb4)" }}>
+            <span className="aug-fs-chrome" style={{ ...NUM, fontWeight: 600, color: runResult.failed === 0 ? "var(--grn4)" : "var(--amb4)" }}>
               {runResult.score}%
             </span>
             <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`${formatCount(runResult.passed)} of ${formatCount(runResult.total)} passed`}</span>
-            {runResult.failed > 0 && <Chip tone="down">{`${formatCount(runResult.failed)} failed`}</Chip>}
+            {runResult.failed > 0 && <Button size="xs" variant="secondary" aria-pressed={failuresOnly}
+              onClick={() => setFailuresOnly(value => !value)}>
+              {failuresOnly ? "Show all questions" : `Show failed (${formatCount(runResult.failed)})`}
+            </Button>}
           </div>
         )}
 
@@ -649,32 +662,29 @@ function BenchmarksTab({ connId }: { connId: string }) {
         {readErr && <ReadFailed what="the benchmark questions" error={readErr} onRetry={load} />}
         {!loading && !readErr && cases.length === 0 && <Empty>No questions yet.</Empty>}
 
-        {cases.map((c, i) => {
+        {cases.map(c => {
           const res = resultMap[c.id];
+          if (failuresOnly && (!res || res.passed)) return null;
           return (
-            <div key={c.id} data-testid="benchmark-case" style={{ padding: "8px 0", ...(i ? RULE : {}) }}>
-              <div style={{ ...ROW, flexWrap: "nowrap", alignItems: "flex-start", gap: 12 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
+            <div key={c.id} data-testid="benchmark-case" className={styles.entry}>
+              <div className={styles.row}>
+                <div className={styles.content}>
                   <div style={ROW}>
-                    {res && <Chip tone={res.passed ? "up" : "down"}>{res.passed ? "✓ passed" : "✕ failed"}</Chip>}
-                    <span className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500 }}>{c.question}</span>
+                    {res && <Chip size="chrome" tone={res.passed ? "up" : "down"}>{res.passed ? "Passed" : "Failed"}</Chip>}
+                    <span className={styles.title}>{c.question}</span>
                   </div>
                   {c.notes && <p className="aug-fs-sm" style={{ ...MUTED, margin: "2px 0 0" }}>{c.notes}</p>}
-                  {(c.expected_cols.length + c.must_contain.length + c.must_not_contain.length) > 0 && (
-                    <div style={{ ...ROW, gap: 4, marginTop: 6 }}>
-                      {c.expected_cols.map(col => <Chip key={`col-${col}`} tone="accent" title="A column the answer should return">{`returns ${col}`}</Chip>)}
-                      {c.must_contain.map(s => <Chip key={`has-${s}`} tone="up" title="The SQL must contain it">{`✓ ${s}`}</Chip>)}
-                      {c.must_not_contain.map(s => <Chip key={`not-${s}`} tone="down" title="The SQL must never contain it">{`✕ ${s}`}</Chip>)}
-                    </div>
-                  )}
-                  {res && !res.passed && (
+                  {c.expected_cols.length > 0 && <div className={styles.detail}>Expected columns · {c.expected_cols.join(", ")}</div>}
+                  {c.must_contain.length > 0 && <div className={styles.detail}>SQL must include · {c.must_contain.join(", ")}</div>}
+                  {c.must_not_contain.length > 0 && <div className={styles.detail}>SQL must exclude · {c.must_not_contain.join(", ")}</div>}
+                  {res && (
                     <div style={{ marginTop: 6 }}>
                       {res.failures.map((f, j) => (
                         <p key={j} className="aug-fs-sm" style={{ color: "var(--red4)", margin: "2px 0" }}>• {f}</p>
                       ))}
                       {res.error && <p className="aug-fs-sm" style={{ color: "var(--red4)", margin: "2px 0" }}>Error: {res.error}</p>}
                       <FoldLine open={expandedResult === c.id} onToggle={() => setExpandedResult(expandedResult === c.id ? null : c.id)}>
-                        The SQL it got
+                        Generated SQL
                       </FoldLine>
                       {expandedResult === c.id && <div style={{ marginTop: 6 }}><Sql>{res.generated_sql}</Sql></div>}
                     </div>
@@ -690,20 +700,16 @@ function BenchmarksTab({ connId }: { connId: string }) {
       <FormDialog open={editId !== null} title={editId === "__new__" ? "New benchmark question" : "Edit question"} width="520px"
         onClose={() => { setEditId(null); setErr(""); }} onSave={saveCase} saving={saving} error={err}>
         <Input value={form.question} onChange={v => setForm(f => ({ ...f, question: v }))} label="Question *"
-          placeholder="e.g. What was our refund rate by month last year?"
-          hint="A real question you'd ask in chat — the AI will generate SQL for it and we check the result." />
-        <Input value={form.expected_cols}    onChange={v => setForm(f => ({ ...f, expected_cols: v }))} label="Expected columns" mono
-          placeholder="e.g. month, refund_rate"
-          hint="Comma-separated columns the answer should return. Optional." />
-        <Input value={form.must_contain}     onChange={v => setForm(f => ({ ...f, must_contain: v }))} label="SQL must contain" mono
-          placeholder="e.g. NULLIF, GROUP BY"
-          hint="Comma-separated snippets that must appear — e.g. NULLIF to guard divide-by-zero." />
-        <Input value={form.must_not_contain} onChange={v => setForm(f => ({ ...f, must_not_contain: v }))} label="SQL must NOT contain" mono
-          placeholder="e.g. is_test = true, SELECT *"
-          hint="Comma-separated snippets that should never appear — catches common mistakes." />
-        <Input value={form.notes}            onChange={v => setForm(f => ({ ...f, notes: v }))} label="Notes"
-          placeholder="e.g. Refund rate must divide refunds by paid orders, not order count."
-          hint="What this case verifies — for your team's reference." />
+          placeholder="What was our monthly refund rate last year?" />
+        <p className={styles.meta}>Optional checks · Separate column names or SQL fragments with commas.</p>
+        <Input value={form.expected_cols} onChange={v => setForm(f => ({ ...f, expected_cols: v }))} label="Expected columns" mono
+          placeholder="month, refund_rate" />
+        <Input value={form.must_contain} onChange={v => setForm(f => ({ ...f, must_contain: v }))} label="SQL must contain" mono
+          placeholder="NULLIF, GROUP BY" />
+        <Input value={form.must_not_contain} onChange={v => setForm(f => ({ ...f, must_not_contain: v }))} label="SQL must not contain" mono
+          placeholder="is_test = true, SELECT *" />
+        <Input value={form.notes} onChange={v => setForm(f => ({ ...f, notes: v }))} label="Notes"
+          placeholder="Use paid orders as the denominator." />
       </FormDialog>
     </Page>
   );
@@ -915,11 +921,11 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [], o
         {activeTab === "Annotations" && <AnnotationsTab connId={activeConn} scopeTable={scopeTable} />}
         {activeTab === "Definitions" && <KnowledgeTab   connId={activeConn} openDef={openDef}
           onOpenDef={(term, area) => setOpenDef({ term, area })} onCloseDef={() => setOpenDef(null)} />}
-        {activeTab === "Learned"     && <Page testId="semantic-learned"><LearnedPanel connId={activeConn} /></Page>}
-        {activeTab === "Review"      && <Page testId="semantic-review"><ReviewQueue connId={activeConn} /></Page>}
+        {activeTab === "Learned"     && <Page className={styles.workspace} testId="semantic-learned"><LearnedPanel connId={activeConn} /></Page>}
+        {activeTab === "Review"      && <Page className={styles.workspace} testId="semantic-review"><ReviewQueue connId={activeConn} /></Page>}
         {activeTab === "Benchmarks"  && <BenchmarksTab  connId={activeConn} />}
         {activeTab === "Import"      && (
-          <Page testId="semantic-import"><IntakePanel connId={activeConn} schema={scopeSchema} /></Page>
+          <Page className={styles.workspace} testId="semantic-import"><IntakePanel connId={activeConn} schema={scopeSchema} /></Page>
         )}
       </div>
     </div>

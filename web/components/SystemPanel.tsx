@@ -2,6 +2,9 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { getDevStats, resetDevStats, getEvalGraduations, getSystemFlags, setSystemFlag, type DevStats, type EvalGraduation, type SystemFlag } from "@/lib/api";
+import { Card } from "./clarity/kit";
+import { SectionJump } from "./settings/parts";
+import { askConfirm } from "./ui/confirm";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -10,6 +13,7 @@ import { subscribeKernelEvents } from "@/lib/events";
 import { getApiBase, getApiBaseSource, setApiBase, normalizeApiBase, API_BASE_DEFAULT } from "@/lib/config";
 import { formatCount, pct as fmtPct } from "@/lib/format";
 import { Input } from "@/components/ui/input";
+import styles from "./settings/Settings.module.css";
 import { Badge } from "@/components/ui/badge";
 import { Icon, type IconName } from "@/components/ui/icon";
 
@@ -19,12 +23,6 @@ function fmt(n: number | undefined | null): string {
 
 function pct(n: number | null | undefined): string {
   return n == null ? "—" : fmtPct(n, 1);
-}
-
-function ms(n: number | null | undefined): string {
-  if (n == null) return "—";
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}s`;
-  return `${n.toFixed(0)}ms`;
 }
 
 function uptime(s: number): string {
@@ -41,16 +39,13 @@ interface StatRowProps {
 }
 
 function StatRow({ label, value, sub, highlight }: StatRowProps) {
-  const valColor =
-    highlight === "good" ? "text-emerald-400" :
-    highlight === "warn" ? "text-amber-400" :
-    "text-zinc-200";
+  const color = highlight === "good" ? "var(--grn4)" : highlight === "warn" ? "var(--amb4)" : "var(--t1)";
   return (
-    <div className="flex items-baseline justify-between py-1.5 border-b border-white/5 last:border-0">
-      <span className="text-xs text-zinc-400">{label}</span>
-      <div className="text-right">
-        <span className={`aug-fs-chrome font-mono ${valColor}`}>{value}</span>
-        {sub && <span className="aug-fs-xs text-zinc-500 ml-1.5">{sub}</span>}
+    <div className={styles.stat}>
+      <span>{label}</span>
+      <div>
+        <span style={{ color }}>{value}</span>
+        {sub && <span style={{ color: "var(--t3)", marginLeft: 6 }}>{sub}</span>}
       </div>
     </div>
   );
@@ -62,14 +57,7 @@ interface SectionProps {
 }
 
 function Section({ title, children }: SectionProps) {
-  return (
-    <div className="mb-5">
-      <p className="aug-label mb-2">{title}</p>
-      <div className="bg-white/[0.03] rounded-[var(--r3)] px-3 py-0.5">
-        {children}
-      </div>
-    </div>
-  );
+  return <Card label={title}>{children}</Card>;
 }
 
 /**
@@ -141,10 +129,9 @@ function Backend() {
 
   return (
     <Section title="Backend">
-      <div className="py-2">
-        <p className="aug-fs-sm text-zinc-500 mb-2">
-          Where this browser sends every request. Stored per browser — your data never leaves
-          the machine running the backend.
+      <div>
+        <p className="aug-fs-chrome mb-2" style={{ color: "var(--t2)" }}>
+          This API address applies to this browser. Test it before saving.
         </p>
         <div className="flex items-center gap-2 mb-2">
           <Input
@@ -164,8 +151,8 @@ function Backend() {
           </Button>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="aug-fs-sm text-zinc-500">
-            In force: <span className="text-zinc-300">{effective}</span> — from {sourceLabel}.
+          <span className="aug-fs-chrome" style={{ color: "var(--t3)" }}>
+            Active API · <span style={{ color: "var(--t1)" }}>{effective}</span> · {sourceLabel}
           </span>
           {source === "user" && (
             <Button size="xs" variant="ghost" onClick={reset}>Reset to default</Button>
@@ -209,16 +196,20 @@ export function SystemPanel() {
   }, [load]);
 
   const handleReset = async () => {
+    if (!await askConfirm({
+      title: "Reset system counters?",
+      body: "The current counts will be cleared and counting will start again.",
+      confirm: "Reset counters", destructive: true,
+    })) return;
     setResetting(true);
-    await resetDevStats();
-    await load();
-    setResetting(false);
+    try { await resetDevStats(); await load(); }
+    finally { setResetting(false); }
   };
 
   if (!stats) {
     if (statsFailed === null) return <Loading what="stats" className="flex items-center justify-center h-40" />;
     return (
-      <div className="p-4 overflow-y-auto h-full">
+      <div className={styles.stack}>
         <ReadFailed what="the system stats" error={statsFailed} onRetry={load} style={{ marginBottom: 16 }} />
         <Backend />
         <FeatureFlags />
@@ -228,7 +219,6 @@ export function SystemPanel() {
   }
 
   const c = stats.counters;
-  const t = stats.timings;
   const d = stats.derived;
 
   const ragHits = c.rag_hits ?? 0;
@@ -239,30 +229,24 @@ export function SystemPanel() {
   const correctionOk = c.sql_correction_successes ?? 0;
 
   return (
-    <div className="p-4 overflow-y-auto h-full">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h2 className="text-sm font-medium text-zinc-200">System Stats</h2>
-          {stats.installation && <p aria-label="Installation" className="aug-fs-sm">
-            Pramanyx {stats.installation.package} · SQL default {stats.installation.query_default} rows
-            {stats.installation.clocks_disabled && " · Scheduled services disabled"}
-          </p>}
-          <p className="aug-fs-xs text-zinc-500 mt-0.5">
-            Uptime: {uptime(stats.uptime_seconds)}
-            {lastRefresh && (
-              <span className="ml-2">· refreshed {lastRefresh.toLocaleTimeString()}</span>
-            )}
-          </p>
+    <div className={styles.stack}>
+      <Card label="System status" right={<SectionJump />}>
+        <div className={styles.toolbar}>
+          <div>
+            {stats.installation && <p aria-label="Installation">
+              Pramanyx {stats.installation.package} · SQL default {formatCount(stats.installation.query_default)} rows
+              {stats.installation.clocks_disabled && " · Scheduled services disabled"}
+            </p>}
+            <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+              Uptime {uptime(stats.uptime_seconds)}
+              {lastRefresh && <span> · Updated {lastRefresh.toLocaleTimeString()}</span>}
+            </p>
+          </div>
+          <Button variant="outline" size="xs" onClick={handleReset} disabled={resetting}>
+            {resetting ? "Resetting…" : "Reset counters"}
+          </Button>
         </div>
-        <Button
-          variant="outline" size="xs"
-          onClick={handleReset}
-          disabled={resetting}
-        >
-          {resetting ? "Resetting…" : "Reset counters"}
-        </Button>
-      </div>
+      </Card>
 
       {/* Which backend this browser talks to */}
       <Backend />
@@ -279,85 +263,87 @@ export function SystemPanel() {
       <PacksManager />
 
       {/* Ontology */}
-      <Section title="Ontology (M12)">
-        <StatRow
-          label="ACTION token expansions"
-          value={fmt(c.action_expansions)}
-          highlight={c.action_expansions > 0 ? "good" : "neutral"}
-        />
-        <StatRow
-          label="Enrichment runs (LLM)"
-          value={fmt(c.enrichment_runs)}
-          highlight={c.enrichment_runs > 0 ? "warn" : "neutral"}
-        />
-        <StatRow
-          label="Enrichment cache hits"
-          value={fmt(c.enrichment_cache_hits)}
-          highlight={c.enrichment_cache_hits > 0 ? "good" : "neutral"}
-        />
-      </Section>
+      <div className={styles.stats}>
+        <Section title="Ontology">
+          <StatRow
+            label="ACTION token expansions"
+            value={fmt(c.action_expansions)}
+            highlight={c.action_expansions > 0 ? "good" : "neutral"}
+          />
+          <StatRow
+            label="Enrichment runs (LLM)"
+            value={fmt(c.enrichment_runs)}
+            highlight={c.enrichment_runs > 0 ? "warn" : "neutral"}
+          />
+          <StatRow
+            label="Enrichment cache hits"
+            value={fmt(c.enrichment_cache_hits)}
+            highlight={c.enrichment_cache_hits > 0 ? "good" : "neutral"}
+          />
+        </Section>
 
-      {/* Deep analysis */}
-      <Section title="Deep analysis">
-        <StatRow
-          label="Tier 0 skips (baseline only)"
-          value={fmt(c.tier0_skips)}
-          sub="within normal variance"
-          highlight={c.tier0_skips > 0 ? "good" : "neutral"}
-        />
-        <StatRow
-          label="Tier 1 skips (no dimensional)"
-          value={fmt(c.tier1_skips)}
-          highlight={c.tier1_skips > 0 ? "good" : "neutral"}
-        />
-        <StatRow
-          label="Tier 2 skips (no behavioral)"
-          value={fmt(c.tier2_skips)}
-          highlight={c.tier2_skips > 0 ? "good" : "neutral"}
-        />
-      </Section>
+        {/* Deep analysis */}
+        <Section title="Deep analysis">
+          <StatRow
+            label="Tier 0 skips (baseline only)"
+            value={fmt(c.tier0_skips)}
+            sub="within normal variance"
+            highlight={c.tier0_skips > 0 ? "good" : "neutral"}
+          />
+          <StatRow
+            label="Tier 1 skips (no dimensional)"
+            value={fmt(c.tier1_skips)}
+            highlight={c.tier1_skips > 0 ? "good" : "neutral"}
+          />
+          <StatRow
+            label="Tier 2 skips (no behavioral)"
+            value={fmt(c.tier2_skips)}
+            highlight={c.tier2_skips > 0 ? "good" : "neutral"}
+          />
+        </Section>
 
-      {/* SQL Quality */}
-      <Section title="SQL quality">
-        <StatRow
-          label="Self-correction retries"
-          value={fmt(corrections)}
-          highlight={corrections > 0 ? "warn" : "neutral"}
-        />
-        <StatRow
-          label="Corrections succeeded"
-          value={fmt(correctionOk)}
-          highlight={correctionOk > 0 ? "good" : "neutral"}
-        />
-        <StatRow
-          label="Correction success rate"
-          value={pct(d.sql_correction_success_rate)}
-          highlight={
-            d.sql_correction_success_rate != null
-              ? d.sql_correction_success_rate > 0.7 ? "good" : "warn"
-              : "neutral"
-          }
-        />
-      </Section>
+        {/* SQL Quality */}
+        <Section title="SQL quality">
+          <StatRow
+            label="Self-correction retries"
+            value={fmt(corrections)}
+            highlight={corrections > 0 ? "warn" : "neutral"}
+          />
+          <StatRow
+            label="Corrections succeeded"
+            value={fmt(correctionOk)}
+            highlight={correctionOk > 0 ? "good" : "neutral"}
+          />
+          <StatRow
+            label="Correction success rate"
+            value={pct(d.sql_correction_success_rate)}
+            highlight={
+              d.sql_correction_success_rate != null
+                ? d.sql_correction_success_rate > 0.7 ? "good" : "warn"
+                : "neutral"
+            }
+          />
+        </Section>
 
-      {/* Prior Analysis RAG */}
-      <Section title="Prior analysis RAG (M1d)">
-        <StatRow
-          label="RAG cache hits"
-          value={fmt(ragHits)}
-          sub={ragTotal > 0 ? `of ${fmt(ragTotal)} deep analyses` : undefined}
-          highlight={ragHits > 0 ? "good" : "neutral"}
-        />
-        <StatRow label="RAG misses (fresh)" value={fmt(ragMisses)} />
-        <StatRow
-          label="Hit rate"
-          value={pct(d.rag_hit_rate)}
-          highlight={d.rag_hit_rate != null ? (d.rag_hit_rate > 0.2 ? "good" : "neutral") : "neutral"}
-        />
-      </Section>
+        {/* Prior Analysis RAG */}
+        <Section title="Retrieval from prior analyses">
+          <StatRow
+            label="RAG cache hits"
+            value={fmt(ragHits)}
+            sub={ragTotal > 0 ? `of ${fmt(ragTotal)} deep analyses` : undefined}
+            highlight={ragHits > 0 ? "good" : "neutral"}
+          />
+          <StatRow label="RAG misses (fresh)" value={fmt(ragMisses)} />
+          <StatRow
+            label="Hit rate"
+            value={pct(d.rag_hit_rate)}
+            highlight={d.rag_hit_rate != null ? (d.rag_hit_rate > 0.2 ? "good" : "neutral") : "neutral"}
+          />
+        </Section>
 
-      <p className="aug-fs-xs text-zinc-500 text-center mt-2">
-        Counters reset on server restart · auto-refreshes every 15s
+      </div>
+      <p className="aug-fs-chrome" style={{ color: "var(--t3)" }}>
+        Counters reset on server restart. Updates arrive with activity and every minute.
       </p>
     </div>
   );
@@ -454,8 +440,8 @@ function FeatureFlags() {
 
   return (
     <Section title="Feature flags">
-      <div className="flex items-center gap-2 pb-2">
-        <Input aria-label="Search flags"
+      <div className="flex items-center gap-2 pb-2" style={{ maxWidth: 420 }}>
+        <Input aria-label="Search flags" leading={<Icon name="search" size={14} />}
           value={query} onChange={e => setQuery(e.target.value)}
           placeholder={`Search ${entries.length} flags`}
           className="w-full"
@@ -467,12 +453,13 @@ function FeatureFlags() {
       {refusedChange && (
         <p role="alert" className="aug-fs-sm pb-2" style={{ color: "var(--red3)" }}>{refusedChange}</p>
       )}
+      {q && byGroup.size === 0 && <p role="status">No matching flags.</p>}
       {GROUPS.filter(g => byGroup.has(g.key)).map(g => (
-        <details key={g.key} open={g.open || !!q} className="mb-2 last:mb-0">
-          <summary className="cursor-pointer select-none list-none flex items-baseline gap-2 pt-1 pb-1.5">
-            <span className="aug-label">{g.title}</span>
-            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>{byGroup.get(g.key)!.length}</span>
-            <span className="aug-fs-xs leading-snug truncate" style={{ color: "var(--t3)" }}>— {g.hint}</span>
+        <details key={g.key} open={g.open || !!q} className={styles.flags}>
+          <summary className="cursor-pointer select-none">
+            <span className="aug-fs-chrome font-semibold">{g.title}</span>
+            <span className="aug-fs-chrome" style={{ color: "var(--t3)", marginLeft: 8 }}>{byGroup.get(g.key)!.length}</span>
+            <span className="aug-fs-chrome leading-snug" style={{ color: "var(--t3)" }}>— {g.hint}</span>
           </summary>
           {byGroup.get(g.key)!.map(([name, f]) => (
             <div key={name}>
@@ -505,7 +492,7 @@ function FlagRow({ name, f, chip, busy, onToggle }: {
     <div className="flex items-start justify-between gap-4 py-2.5 border-b border-white/5 last:border-0">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="aug-fs-chrome font-medium text-zinc-200">{f.label}</span>
+          <span className="aug-fs-chrome font-medium">{f.label}</span>
           {chip && <Badge variant="outline">{chip}</Badge>}
         </div>
         {f.summary && (
@@ -531,7 +518,7 @@ function FlagRow({ name, f, chip, busy, onToggle }: {
           </div>
         )}
       </div>
-      <Toggle checked={f.value} disabled={busy} onChange={onToggle} />
+      <Switch aria-label={f.label} checked={f.value} disabled={busy} onChange={e => onToggle(e.target.checked)} className="shrink-0 mt-0.5" />
     </div>
   );
 }
@@ -541,12 +528,6 @@ function FlagRow({ name, f, chip, busy, onToggle }: {
  * transport-derived decision in the backend's ModelProfile ("as parallel as the bound
  * transport's declared rate budget allows"; PRAMANYX_LLM_RPM still overrides in both
  * directions), so there is no user-facing switch to render. */
-
-/** The switch used by the Feature flags list. */
-function Toggle({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
-  return <Switch checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} className="shrink-0 mt-0.5" />;
-}
-
 
 
 

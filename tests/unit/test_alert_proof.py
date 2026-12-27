@@ -156,6 +156,8 @@ def drills(tmp_path, monkeypatch):
 
 def test_the_stand_in_serves_a_quiet_series_and_an_outlier_on_the_newest_settled_day():
     db = DrillConnection(_monitor(), today=date(2026, 9, 23), settle_days=8)
+    from pramanyx.db.schema_render import parse_schema_tables
+    assert parse_schema_tables(db.get_schema()) == {}
     assert len(db.series) == 31 and db.series[-1][0] == "2026-09-15"
     assert db.series[-1][1] == db.outlier and db.outlier > 130.0
     assert db.scalar("SELECT 1") == db.outlier

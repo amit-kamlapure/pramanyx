@@ -52,7 +52,7 @@
 .frame .empty { flex: 1; display: grid; align-items: center; }
 .frame .timeline .thread { padding-block: 9px; }
 .frame .timeline .author { width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--blue4) 24%, var(--bg-1)); color: var(--t1); font-size: 15px; }
-.frame .timeline .author[data-agent] { background: var(--grn1); color: var(--grn4); }
+.frame .timeline .author[data-agent] { background: var(--mark-wash); color: var(--mark-ink); }
 .frame .timeline .message { padding-left: 48px; }
 .frame .timeline .meta { padding-right: 0; }
 .frame .timeline .meta strong { font-size: 15px; margin-right: 4px; }
@@ -88,3 +88,20 @@
 .mentions strong, .mentions span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mentions span { color: var(--t2); }
 .route { display: flex; gap: 6px; align-items: center; color: var(--blue4); margin-right: auto; }
+
+.channelHeader h2, .threadBar { display: inline-flex; align-items: center; gap: 7px; line-height: 1.5; }
+.channelHeader h2 { font-size: 17px; letter-spacing: -.02em; }
+.threadBar { border-left: 1px solid var(--divide); padding-left: 12px; color: var(--t2); flex-wrap: wrap; font-size: 13px; }
+.threadBar button { color: var(--blue4); }
+.frame .timeline[data-focused] .thread { padding-block: 5px; }
+.frame .timeline .message { padding-right: 6px; padding-block: 5px; }
+.frame .timeline .message:hover { background: var(--bg-hover); }
+.frame .composer [data-writing] textarea, .frame .composer [data-writing] :global(.rt-TextAreaRoot) { min-height: 36px; }
+.frame .composer button[aria-label^="Post"]:enabled { background: var(--blue4); color: var(--bg-0); }
+.frame .composer:focus-within {
+  border-color: transparent;
+  background: linear-gradient(var(--bg-1),var(--bg-1)) padding-box, var(--mark-edge) border-box;
+}
+@container (max-width: 540px) {
+  .threadBar { border: 0; padding: 0; order: 4; flex-basis: 100%; justify-content: space-between; }
+}

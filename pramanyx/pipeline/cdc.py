@@ -55,7 +55,7 @@ def _values(db, owner, identifier, keys=None):
     return {key: Decimal(value) for key, value in db.execute(sql, params).fetchall()}
 
 
-def snapshot(db, owner, state, batch, rows):
+def observation(state, batch, rows):
     # Validate the entire observation before deriving ANY delete by absence.
     if len(rows) > SNAPSHOT_LIMIT or any(int(count) != len(rows) for _, _, count in rows):
         raise Held("Snapshot CDC requires a complete table of at most 10,000 rows. Use a change log for larger tables.")
@@ -65,6 +65,11 @@ def snapshot(db, owner, state, batch, rows):
         if key in observed:
             raise Held("The key contains duplicates. Choose a unique integer key.")
         observed[key] = amount(raw_value, key, state["measure"], batch.ceiling)
+    return observed
+
+
+def snapshot(db, owner, state, batch, rows):
+    observed = observation(state, batch, rows)
     saved = _values(db, owner, state["id"])
     # Drain removals before adding new keys. Even if a different table arrives
     # every poll, the current-value index stays within the observation limit.
@@ -80,7 +85,11 @@ def snapshot(db, owner, state, batch, rows):
 def apply(db, owner, state, events):
     """Called inside the same transaction as the revision fence and receipt."""
     identifier = state["id"]
-    saved = _values(db, owner, identifier, {entity for _, entity, _ in events})
+    keys = list({entity for _, entity, _ in events})
+    # A complete native baseline can exceed the driver's parameter limit.
+    saved = {}
+    for offset in range(0, len(keys), 500):
+        saved.update(_values(db, owner, identifier, keys[offset:offset + 500]))
     writes = {}
     output = []
     with localcontext() as ctx:

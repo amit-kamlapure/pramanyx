@@ -46,6 +46,10 @@ def _ensure_schema(c: sqlite3.Connection) -> None:
     cols = {row[1] for row in c.execute("PRAGMA table_info(saved_queries)")}
     if "param_defs_json" not in cols:
         c.execute("ALTER TABLE saved_queries ADD COLUMN param_defs_json TEXT NOT NULL DEFAULT '{}'")
+    if "owner" not in cols:
+        c.execute("ALTER TABLE saved_queries ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
+    if "schema_name" not in cols:
+        c.execute("ALTER TABLE saved_queries ADD COLUMN schema_name TEXT NOT NULL DEFAULT ''")
     c.commit()
 
 
@@ -59,7 +63,7 @@ def _row_to_query(row: sqlite3.Row) -> SavedQuery:
     return SavedQuery(
         id=row["id"],
         connection_id=row["connection_id"],
-        name=row["name"],
+        name=row["name"], owner=row["owner"], schema_name=row["schema_name"],
         sql=row["sql"] or "",
         spec=_json_col("spec_json"),
         param_defs=_json_col("param_defs_json"),
@@ -77,6 +81,7 @@ def create_saved_query(
     spec: Optional[dict] = None,
     query_id: Optional[str] = None,
     param_defs: Optional[dict] = None,
+    *, owner: str = "", schema_name: str = "",
 ) -> SavedQuery:
     qid = query_id or uuid.uuid4().hex[:8]
     now = _now()
@@ -84,13 +89,13 @@ def create_saved_query(
     c = _conn()
     ensure_once(c, _ensure_schema)
     c.execute(
-        "INSERT INTO saved_queries (id, connection_id, name, sql, spec_json, param_defs_json, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (qid, connection_id, name, sql, spec_json, json.dumps(param_defs or {}), now, now),
+        "INSERT INTO saved_queries (id, connection_id, name, sql, spec_json, param_defs_json, created_at, updated_at, owner, schema_name) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (qid, connection_id, name, sql, spec_json, json.dumps(param_defs or {}), now, now, owner, schema_name),
     )
     c.commit()
     return SavedQuery(
-        id=qid, connection_id=connection_id, name=name, sql=sql,
+        id=qid, connection_id=connection_id, name=name, sql=sql, owner=owner, schema_name=schema_name,
         spec=spec or {}, param_defs=param_defs or {}, created_at=now, updated_at=now,
     )
 
@@ -121,6 +126,7 @@ def update_saved_query(
     sql: Optional[str] = None,
     spec: Optional[dict] = None,
     param_defs: Optional[dict] = None,
+    *, schema_name: Optional[str] = None,
 ) -> Optional[SavedQuery]:
     existing = get_saved_query(query_id)
     if not existing:
@@ -133,8 +139,8 @@ def update_saved_query(
     c = _conn()
     ensure_once(c, _ensure_schema)
     c.execute(
-        "UPDATE saved_queries SET name=?, sql=?, spec_json=?, param_defs_json=?, updated_at=? WHERE id=?",
-        (new_name, new_sql, json.dumps(new_spec or {}), json.dumps(new_defs or {}), now, query_id),
+        "UPDATE saved_queries SET name=?, sql=?, spec_json=?, param_defs_json=?, updated_at=?, schema_name=COALESCE(?,schema_name) WHERE id=?",
+        (new_name, new_sql, json.dumps(new_spec or {}), json.dumps(new_defs or {}), now, schema_name, query_id),
     )
     c.commit()
     updated = get_saved_query(query_id)

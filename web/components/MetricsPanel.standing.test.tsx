@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-/**
- * The Metrics tab opens on where its metrics stand (CLARITY, 2026-10-12): four figures, then what to review, fix or
- * bind (a "Needs you" box until audit R9; the one list says they wait) with a button for each metric it is about, each button opening that metric's row on the view that fixes it.
- *
- * The user asked why LuxExperience's metrics "had not popped up": four of its eight approved metrics had no date
- * column, so none of them could be measured for a period, and nothing on the screen said so. These pin that it is said,
- * at the top, with the way to fix it on the row — and that a read which failed is said as a failure, never as nothing.
- */
+/** Register, on-demand review actions, and failure states for metric definitions. */
 import { Theme } from "@radix-ui/themes";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -128,19 +121,51 @@ beforeEach(() => {
   getMetricProposals.mockResolvedValue({ statements: [], statement_note: "", candidates: [], note: "" });
 });
 
-describe("the figures", () => {
-  it("say what is approved and measured, what waits, and what can't be measured", async () => {
-    view(<MetricsPanel connId="c1" />);
-    const measured = await screen.findByTestId("fig-measured");
-    expect(within(measured).getByTestId("fig-measured-value")).toHaveTextContent("1");
-    expect(measured).toHaveTextContent("of 3 approved");
-    expect(screen.getByTestId("fig-review-value")).toHaveTextContent("1");
-    expect(screen.getByTestId("fig-unmeasured-value")).toHaveTextContent("2");
-    expect(screen.getByTestId("fig-unmeasured")).toHaveTextContent("no date column");
-  });
+it("separates partial suggestions from approved exact matches and clears with Escape", async () => {
+  const user = userEvent.setup();
+  view(<MetricsPanel connId="c1" />);
+  const lookup = await screen.findByLabelText("Look up a metric");
+  await user.type(lookup, "average");
+  const results = within(screen.getByRole("region", { name: "Metric matches" }));
+  expect(results.getByRole("status")).toHaveTextContent("Similar metrics");
+  expect(results.getAllByRole("button")).toHaveLength(2);
+  await user.type(lookup, " order value");
+  expect(results.getByRole("status")).toHaveTextContent("Approved match");
+  expect(results.getAllByRole("button")).toHaveLength(1);
+  await user.keyboard("{Escape}");
+  expect(lookup).toHaveValue("");
+  expect(screen.queryByRole("region", { name: "Metric matches" })).toBeNull();
+});
+
+async function showNeeds() {
+  await userEvent.click(await screen.findByRole("button", { name: /Needs attention/ }));
+}
+
+it("leads with the register and shows pending work only on request", async () => {
+  view(<MetricsPanel connId="c1" />);
+  const toggle = await screen.findByRole("button", { name: "Needs attention · 5" });
+  expect(screen.queryByTestId("metrics-figures")).toBeNull();
+  expect(screen.queryByTestId("metrics-needs")).toBeNull();
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByTestId("metrics-needs")).toBeVisible();
+  await userEvent.click(toggle);
+  expect(screen.queryByTestId("metrics-needs")).toBeNull();
 });
 
 describe("the register (the Evidence → Action study's metric register, 2026-11-10)", () => {
+  it("keeps the definition available on hover without printing it in the row", async () => {
+    const definition = "Mean order value before taxes. SUM(order_value) / COUNT(*)";
+    getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [
+      row({ name: "aov", label: "Average Order Value", definition }),
+    ], counts: { total: 1 } });
+    view(<MetricsPanel connId="c1" />);
+    const item = await screen.findByTestId("metric-row");
+    expect(item).not.toHaveTextContent(definition);
+    expect(within(item).getByTitle(title => title.includes(definition))).toHaveTextContent("Average Order Value");
+  });
+
   it("carries each metric's grain and date, unit, owner, the tables it reads, its tests and when it was approved", async () => {
     getMetrics.mockResolvedValue([
       metric({ name: "aov", label: "Average Order Value", ...dated, time_grain: "week", unit: "EUR", owner: "finance",
@@ -168,13 +193,18 @@ describe("the register (the Evidence → Action study's metric register, 2026-11
     expect(facts).toHaveTextContent("GrainNo date column");
     expect(facts).toHaveTextContent("TestsNot configured");
     expect(facts).toHaveTextContent("ReadsNot declared");
-    expect(screen.getByTestId("metric-sql")).toHaveTextContent("SELECT 1");
+    const sql = screen.getByTestId("metric-sql");
+    expect(sql).not.toBeVisible();
+    await user.click(screen.getByText("Calculation and SQL"));
+    expect(sql).toBeVisible();
+    expect(sql).toHaveTextContent("SELECT 1");
   });
 });
 
 describe("To review, fix or bind", () => {
   it("lists a proposal first, then the approved metrics with no date, then the unbound industry metric", async () => {
     view(<MetricsPanel connId="c1" />);
+    await showNeeds();
     const needs = await screen.findByTestId("metrics-needs");
     expect(needs).toHaveAccessibleName("To review, fix or bind");
     expect(screen.queryByLabelText("Needs you")).toBeNull();
@@ -189,6 +219,7 @@ describe("To review, fix or bind", () => {
   it("opens a metric with no date straight on its date form", async () => {
     const user = userEvent.setup();
     view(<MetricsPanel connId="c1" />);
+    await showNeeds();
     await user.click(await within(await screen.findByTestId("needs-no_date")).findByRole("button", { name: "Gross Margin %" }));
     expect(await screen.findByRole("textbox", { name: "Date column" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Dates/ })).toHaveAttribute("aria-selected", "true");
@@ -197,6 +228,7 @@ describe("To review, fix or bind", () => {
   it("opens a proposal on its approval, with the report above the decision", async () => {
     const user = userEvent.setup();
     view(<MetricsPanel connId="c1" />);
+    await showNeeds();
     await user.click(await within(await screen.findByTestId("needs-review")).findByRole("button", { name: "Review" }));
     const report = await screen.findByTestId("metric-report");
     const approve = screen.getByRole("button", { name: "Approve" });
@@ -207,11 +239,27 @@ describe("To review, fix or bind", () => {
     expect(within(report).getByText(/Population: unpinnable/)).toBeInTheDocument();
   });
 
+  it("keeps report errors accessible and retries without making a decision", async () => {
+    const user = userEvent.setup();
+    getDefinitionReport.mockRejectedValueOnce(new Error("Report failed to load"));
+    view(<MetricsPanel connId="c1" />);
+    await showNeeds();
+    await user.click(within(screen.getByTestId("needs-review")).getByRole("button", { name: "Review" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Definition report unavailable");
+    await user.click(within(alert).getByText("Error details"));
+    expect(within(alert).getByText("Report failed to load")).toBeVisible();
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("metric-report")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
   it("binds an unbound industry metric's roles here, in a dialog — never a trip to Settings", async () => {
     // 2026-10-13: "Bind roles" went to Settings ▸ System, where an industry package showed no way to bind at all.
     const user = userEvent.setup();
     bindPack.mockResolvedValue({ verified: true });
     view(<MetricsPanel connId="c1" schema="lux" />);
+    await showNeeds();
     await user.click(await within(await screen.findByTestId("needs-not_bound")).findByRole("button", { name: "Bind roles" }));
     const dialog = await screen.findByTestId("bind-roles");
     expect(requestTab).not.toHaveBeenCalled();
@@ -241,7 +289,8 @@ describe("To review, fix or bind", () => {
     getMetrics.mockResolvedValue([metric({ name: "aov", label: "Average Order Value", ...dated })]);
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [row({ name: "aov", label: "Average Order Value" })], counts: { total: 1 } });
     view(<MetricsPanel connId="c1" />);
-    await screen.findByTestId("metrics-figures");
+    await screen.findByTestId("metrics-list");
+    expect(screen.queryByRole("button", { name: /Needs attention/ })).toBeNull();
     expect(screen.queryByTestId("metrics-needs")).toBeNull();
   });
 });
@@ -254,6 +303,7 @@ describe("who proposed it", () => {
     getMyAccess.mockResolvedValueOnce({ actor: "ana", signed_in: false });
     const user = userEvent.setup();
     view(<MetricsPanel connId="c1" />);
+    await showNeeds();
     const review = await screen.findByTestId("needs-review");
     await waitFor(() => expect(review).toHaveTextContent("proposed by you"));
     await user.click(within(review).getByRole("button", { name: "Review" }));
@@ -271,21 +321,21 @@ describe("a read that failed says so", () => {
     expect(screen.queryByText(/Nothing applies/)).not.toBeInTheDocument();
   });
 
-  it("the definitions: approved rows are 'not checked', and the figures say why", async () => {
+  it("the definitions: approved rows are 'not checked', and the warning says why", async () => {
     getMetrics.mockRejectedValue(new Error("down"));
     view(<MetricsPanel connId="c1" />);
     await waitFor(() => expect(screen.getAllByText("not checked").length).toBe(3));
-    expect(screen.getByTestId("fig-measured")).toHaveTextContent("3 not checked");
-    expect(screen.getByTestId("fig-unmeasured")).toHaveTextContent("the definitions could not be read");
+    await showNeeds();
+    expect(screen.getByRole("alert")).toHaveTextContent("definitions could not be read");
     // Nothing is claimed to lack a date it was never read to have.
     expect(screen.queryByTestId("needs-no_date")).not.toBeInTheDocument();
   });
 
-  it("the definitions, with nothing else waiting: the figure says why nothing is listed", async () => {
+  it("the definitions, with nothing else waiting: the warning says why nothing is listed", async () => {
     getMetrics.mockRejectedValue(new Error("down"));
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [row({ name: "aov", label: "Average Order Value" })], counts: { total: 1 } });
     view(<MetricsPanel connId="c1" />);
-    expect(await screen.findByTestId("fig-unmeasured")).toHaveTextContent("the definitions could not be read");
+    expect(await screen.findByRole("alert")).toHaveTextContent("definitions could not be read");
     expect(screen.queryByTestId("metrics-needs")).toBeNull();
   });
 });
@@ -296,6 +346,7 @@ describe("the date a metric is measured by", () => {
   const openDates = async () => {
     const user = userEvent.setup();
     view(<MetricsPanel connId="c1" />);
+    await showNeeds();
     await user.click(await within(await screen.findByTestId("needs-no_date")).findByRole("button", { name: "Gross Margin %" }));
     return screen.findByTestId("metric-dates");
   };
@@ -361,7 +412,7 @@ describe("the date a metric is measured by", () => {
     await waitFor(() => expect(screen.queryByTestId("metric-edit")).toBeNull());
     await user.click(await screen.findByRole("tab", { name: /Dates/ }));
     const dates = await screen.findByTestId("metric-dates");
-    await user.click(within(dates).getByRole("button", { name: "Correct…" }));
+    await user.click(within(dates).getByRole("button", { name: "Edit dates" }));
     const note = await within(dates).findByTestId("metric-date-proposals");
     await waitFor(() => expect(note).toHaveTextContent(
       "The field says luxexperience.order.order_date, which is not a date on luxexperience.orders. "

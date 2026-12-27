@@ -22,6 +22,7 @@ This test does two things:
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -30,20 +31,22 @@ ROOT = Path(__file__).resolve().parents[2] / "pramanyx"
 # A module "generates" SQL if it reaches for one of the LLM SQL writers…
 _GENERATES = re.compile(
     r"SqlWriter|WRITE_SQL_PROMPT|FIX_SQL_PROMPT|sql_generate|SQLOutput|generate_sql|write_sql")
-# …and "executes" if it calls the connector's 2-arg form, `conn.execute(query_id, sql)`.
+# …and "executes" if it calls the connector's 2-arg form or the shared guarded executor.
 # Internal SQLite/DuckDB stores use the 1-arg cursor form, so they never match.
-_EXECUTES = re.compile(r"\b\w+\.execute\(\s*[^,)]+,")
+_EXECUTES = re.compile(r"\b\w+\.execute\(\s*[^,)]+,|\bexecute_guarded\s*\(")
 # Compliance = the execution goes through the shared executor module.
 _ROUTES = re.compile(r"from pramanyx\.sql\.executor import|pramanyx\.sql\.executor\b")
-# The full battery vs. the pre-execute half only.
-_FULL_BATTERY = re.compile(r"\bexecute_guarded\b")
+# Importing another executor helper (e.g. catalog_refusal) is not a guarded read.
+_FULL_BATTERY = re.compile(r"\bexecute_guarded\s*\(")
 
 # ── The declared inventory ────────────────────────────────────────────────────
 # Compliant: execution routes through pramanyx/sql/executor.py.
 COMPLIANT = {
     "agent/investigate.py",   # Deep Analysis — execute_guarded (the original, extracted verbatim)
     "explorer/agent.py",      # autonomous Explorer (Scout) — execute_guarded, deterministic-only
+    "explorer/fix_persist.py",  # Activity fixes — execute_guarded after SqlWriter.fix
     "routers/exploration.py", # /retry-query — execute_guarded. See the __ground__ note below.
+    "routers/investigations.py",  # Quick answer, repair, unit re-read and denominator
     "sql/executor.py",        # the executor itself
 }
 
@@ -82,20 +85,9 @@ EXEMPT = {
 
 # Not yet routed through the shared executor. THIS LIST MAY ONLY SHRINK.
 # Ordered by how much a wrong number here costs a reader.
-UNGUARDED = {
-    "explorer/fix_persist.py":
-        "`__fix_save__` executes a model-repaired query to validate it before persisting.",
-    "routers/investigations.py":
-        "the quick path's `_execute_chat_sql` runs the coder's SQL with `db.execute` directly, not "
-        "through the shared executor. (The `ambiguity_probe` site this entry first named left "
-        "2026-11-27 with its environment switch.)",
-    # `custom_agents/quality.py` left this list 2026-10-03 (Arc AO-1c): the agent-eval harness
-    # no longer generates SQL of its own — it frames each golden on the quick path
-    # (`answer_core(frame_only=True)`, already counted above) and executes on the eval's door.
-}
+UNGUARDED: dict[str, str] = {}
 
-UNGUARDED_BASELINE = len(UNGUARDED)   # 2 (5 → 4 explorer/agent.py, 4 → 3 retry-query, 3 → 2 AO-1c)
-#                                       lower this as each is wired, never raise it
+UNGUARDED_BASELINE = 0   # Activity fixes and quick answers both use execute_guarded
 
 
 def _generate_and_execute() -> set[str]:
@@ -129,9 +121,8 @@ def test_every_generate_and_execute_module_is_classified():
 
 
 def test_unguarded_sql_execution_only_shrinks():
-    """The ratchet. Wiring `explorer/agent.py` through `execute_guarded` is the single highest-value
-    move on this list — it is the agent whose numbers reach the Briefing."""
-    still_unguarded = sorted(m for m in UNGUARDED if not _ROUTES.search((ROOT / m).read_text()))
+    """Count the declared exceptions even if a module imports a single preflight check."""
+    still_unguarded = sorted(UNGUARDED)
     assert len(still_unguarded) <= UNGUARDED_BASELINE, (
         f"{len(still_unguarded)} modules execute model-written SQL without the shared guard "
         f"battery (baseline {UNGUARDED_BASELINE}): {still_unguarded}"
@@ -145,9 +136,24 @@ def test_compliant_modules_really_import_the_shared_executor():
     """Guards the COMPLIANT list against rot — a module that stops routing through the executor
     must not keep claiming it does."""
     for m in sorted(COMPLIANT - {"sql/executor.py"}):
-        assert _ROUTES.search((ROOT / m).read_text()), (
-            f"{m} is listed COMPLIANT but no longer imports pramanyx.sql.executor"
+        text = (ROOT / m).read_text()
+        assert _ROUTES.search(text) and _FULL_BATTERY.search(text), (
+            f"{m} is listed COMPLIANT but no longer calls the shared execute_guarded"
         )
+
+
+def test_quick_and_activity_repair_have_no_parallel_raw_execution():
+    """A second .execute would be invisible to the module-level inventory."""
+    for module, functions in {
+        "routers/investigations.py": {"_execute_chat_sql", "_answer_core"},
+        "explorer/fix_persist.py": {"persist_fixed_finding", "_repair"},
+    }.items():
+        tree = ast.parse((ROOT / module).read_text())
+        paths = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in functions]
+        assert {node.name for node in paths} == functions
+        calls = [node.func for path in paths for node in ast.walk(path) if isinstance(node, ast.Call)]
+        assert any(isinstance(f, ast.Name) and f.id == "execute_guarded" for f in calls)
+        assert not [f.lineno for f in calls if isinstance(f, ast.Attribute) and f.attr == "execute"], module
 
 
 # ── Sub-ratchet: pre-execute hardening is only HALF the battery ───────────────
@@ -156,7 +162,7 @@ def test_compliant_modules_really_import_the_shared_executor():
 # self-correction retry. A path with only the former is partially covered.
 PARTIAL = {
 }
-PARTIAL_BASELINE = len(PARTIAL)   # 2 — lower as each adopts execute_guarded
+PARTIAL_BASELINE = 0
 
 
 def test_partial_coverage_only_shrinks():

@@ -16,6 +16,7 @@ import { VegaChart } from "@/components/charts/vega/VegaChart";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { getApiBase } from "@/lib/config";
+import { usePublication, type Publication } from "./PublishedVisuals";
 import { appCall, type QueryShown } from "@/lib/api";
 import { offsetDay, withArgRefs } from "@/lib/dashboards/argRefs";
 import { shapeAnswer, typedColumns, viewRows } from "@/lib/dashboards/answerShape";
@@ -117,25 +118,35 @@ async function receipt(conn: string, args: Arg): ReturnType<typeof appCall> {
   return response.json();
 }
 
-function asked(key: string, written: string): Promise<Got> {
-  const kept = freshAnswer(key);
+export function canvasAnswer(conn: string, op: string, args: Arg) {
+  return op === "metric" && args.worker_receipt ? receipt(conn, args) : appCall(conn, op, args);
+}
+
+// A published view can share an in-flight request only inside this opening.
+// It cannot reuse the editor's results or populate its column suggestions.
+const publishedRequests = new WeakMap<Publication, Map<string, Promise<Got>>>();
+function asked(key: string, written: string, publication: Publication | null): Promise<Got> {
+  const kept = publication ? undefined : freshAnswer(key);
   if (kept) return Promise.resolve(kept);
-  const going = ASKING.get(key);
+  const pending = publication ? publishedRequests.get(publication) ?? new Map<string, Promise<Got>>() : ASKING;
+  if (publication) publishedRequests.set(publication, pending);
+  const going = pending.get(key);
   if (going) return going;
   const [conn, op, args] = JSON.parse(key) as [string, string, Arg];
-  const p = (op === "metric" && args.worker_receipt ? receipt(conn, args) : appCall(conn, op, args)).then((out): Got => {
+  const load = () => canvasAnswer(conn, op, args);
+  const p = (publication ? publication.read(load) : load()).then((out): Got => {
     if (!out.ok) return { answer: null, error: out.error ?? "The query was refused.", at: Date.now() };
     const r = (out.result ?? {}) as { truncated?: boolean; columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
       units?: Record<string, string> };
     return { error: "", at: Date.now(), answer: { truncated: r.truncated, columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
       said: Array.isArray(r.said) ? r.said.map(String) : [], units: r.units ?? {} } };
   }).then(got => {
-    ASKING.delete(key);
+    pending.delete(key);
     // a refusal is not kept: asked again, it may read
-    if (got.answer && !args.worker_receipt) { ANSWERS.set(key, got); LATEST.set(written, key); }
+    if (!publication && got.answer && !args.worker_receipt) { ANSWERS.set(key, got); LATEST.set(written, key); }
     return got;
-  }, (e: unknown): Got => { ASKING.delete(key); return { answer: null, error: (e as Error)?.message ?? String(e), at: Date.now() }; });
-  ASKING.set(key, p);
+  }, (e: unknown): Got => { pending.delete(key); return { answer: null, error: (e as Error)?.message ?? String(e), at: Date.now() }; });
+  pending.set(key, p);
   return p;
 }
 
@@ -144,19 +155,20 @@ function asked(key: string, written: string): Promise<Got> {
 export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | null, args: Arg | null, opts: { anyAnswer?: boolean } = {}):
   { answer: QueryAnswer | null; error: string; reading: boolean } {
   const ep = useSyncExternalStore(subscribe, epochNow, epochNow);
+  const publication = usePublication();
   const written = def ? JSON.stringify([connectionId, def.op, def.args]) : "";
   const own = def && args ? JSON.stringify([connectionId, def.op, args]) : "";
-  const latest = opts.anyAnswer && written ? LATEST.get(written) : undefined;
+  const latest = !publication && opts.anyAnswer && written ? LATEST.get(written) : undefined;
   const key = latest && ANSWERS.has(latest) ? latest : own;
-  const kept = key ? freshAnswer(key) : undefined;
-  const [got, setGot] = useState<{ key: string; ep: number; answer: QueryAnswer | null; error: string } | null>(null);
+  const kept = key && !publication ? freshAnswer(key) : undefined;
+  const [got, setGot] = useState<{ key: string; ep: number; publication: Publication | null; answer: QueryAnswer | null; error: string } | null>(null);
   useEffect(() => {
     if (!key) return;
     let live = true;
-    void asked(key, written).then(g => { if (live) setGot({ key, ep, answer: g.answer, error: g.error }); });
+    void asked(key, written, publication).then(g => { if (live) setGot({ key, ep, publication, answer: g.answer, error: g.error }); });
     return () => { live = false; };
-  }, [key, written, ep]);
-  const now = got && got.key === key && got.ep === ep ? got : kept;
+  }, [key, written, ep, publication]);
+  const now = got && got.key === key && got.ep === ep && got.publication === publication ? got : kept;
   return { answer: now?.answer ?? null, error: now?.error ?? "", reading: !!key && !now };
 }
 

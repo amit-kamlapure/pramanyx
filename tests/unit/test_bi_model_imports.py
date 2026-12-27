@@ -265,6 +265,23 @@ explore: orders {
 '''
 
 
+@pytest.mark.parametrize("extra", [
+    "view: +orders { sql_table_name: analytics.orders_clean ;; }",
+    "view: orders { sql_table_name: marketing.orders ;; measure: n { type: count } }",
+    "explore: orders { sql_always_where: ${orders.status} = 'paid' ;; }",
+    "explore: sales { from: orders access_filter: { field: orders.region user_attribute: region } }",
+])
+def test_a_project_never_proposes_an_unscoped_base_in_place_of_a_restricted_view(extra):
+    base = "view: orders { sql_table_name: raw.orders ;; measure: n { type: count } }"
+    for name in ("a", "z"):
+        sections, notes = bi_models.map_project_zip(_zip({
+            f"{name}/base.view.lkml": base, "model.model.lkml": extra}))
+        assert not sections.get("metrics") and sections["definitions"]
+        assert any("orders.n" in note for note in notes)
+    assert not bi_models.map_lookml(base + "\n" + extra)[0].get("metrics")
+    assert "view orders only" in bi_models.map_lookml(base)[0]["metrics"][0]["caveats"]
+
+
 def test_a_lookml_and_power_bi_project_is_read_whole_and_merged():
     data = _zip({"views/order_items.view.lkml": LOOKML, "models/shop.model.lkml": MODEL_LKML,
                  "views/broken.view.lkml": "view: broken { sql_table_name: x ",

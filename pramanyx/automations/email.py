@@ -18,7 +18,7 @@ from __future__ import annotations
 import base64
 import re
 from email.message import EmailMessage
-from typing import Optional
+from typing import Callable, Optional
 
 import httpx
 
@@ -89,8 +89,13 @@ def answer_attachment(investigation_id: str, fmt: str) -> tuple[Optional[tuple[b
     return (data, filename, media), ""
 
 
+class DeliveryUncertain(RuntimeError):
+    """A keyed delivery reached the transport but has no definite response."""
+
+
 def send_email(to: str, subject: str, body: str, *, connection_id: str = "",
-               attachment: Optional[tuple[bytes, str, str]] = None) -> tuple[bool, str]:
+               attachment: Optional[tuple[bytes, str, str]] = None,
+               before_send: Optional[Callable[[], None]] = None) -> tuple[bool, str]:
     """Send one plain-text email, with one file attached when given. Returns (sent, the sentence that says what
     happened)."""
     to = (to or "").strip()
@@ -111,15 +116,28 @@ def send_email(to: str, subject: str, body: str, *, connection_id: str = "",
         maintype, _, subtype = (media or "application/octet-stream").partition("/")
         msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream", filename=filename)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+    attempted = False
+    checking = False
     try:
         token = fresh_access_token(conn_id)
         with external_call("gmail", "messages.send") as extra:
+            if before_send:
+                checking = True
+                before_send()
+                checking = False
+            attempted = True
             r = httpx.post(_SEND_URL, json={"raw": raw}, headers={"Authorization": f"Bearer {token}"}, timeout=20)
             extra["status"] = r.status_code
     except OutboundBlocked as exc:
         return False, f"a usage cap stopped the email: {exc.reason}"
     except Exception as exc:  # noqa: BLE001 — a failed send is said on the run, with its cause
+        if checking:
+            raise
+        if attempted and before_send:
+            raise DeliveryUncertain("Email delivery could not be confirmed.") from exc
         return False, f"the email could not be sent ({type(exc).__name__}: {str(exc)[:160]})"
+    if before_send and (r.status_code >= 500 or r.status_code == 408):
+        raise DeliveryUncertain("Email delivery could not be confirmed.")
     if r.status_code >= 300:
         detail = ""
         try:

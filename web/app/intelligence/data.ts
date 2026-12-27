@@ -47,6 +47,8 @@ export type Receipt = {
   plan_verified?: boolean;
   matching_peers?: Receipt["peers"];
   source_version?: string;
+  grouped?: boolean;
+  reproduction?: string;
   peers?: (Receipt & { verdict: "equal" | "different" | "unverified"; same_plan: boolean })[];
   definition_digest?: string;
   tables?: string[];

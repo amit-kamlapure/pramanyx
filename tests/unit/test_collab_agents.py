@@ -339,3 +339,154 @@ def test_chat_uses_one_opening_sentence_and_keeps_supporting_context():
     old = {"text": lead + " " + details, "agent": "a"}
     assert collab.for_reader(old)["text"] == details
     assert collab.compose({"text": lead, "details": "The rate was 10%."})["text"].endswith("The rate was 10%.")
+
+
+def _reviewed(room):
+    return room._write("mission_post", uuid4().hex, dict(
+        sender=room.who, channel="General", text="Discuss this",
+        shared=dict(snapshot=dict(at="today", columns=["day", "sales"], scope="Italy",
+                                  rows=[["Mon", 0.1], ["Tue", 0.3], ["Wed", 0], ["Thu", None]],
+                                  warnings=["Partial week"]))), room.subject)
+
+
+def test_comparison_reopens_and_does_not_query_or_guess(channel):
+    room, send, seen, _ = channel
+    root = _reviewed(room)
+    point = dict(source=root, column=1, row=1, baseline=0)
+    args = dict(text="Compare these saved values.", point=point, reply_to=root, request_id=uuid4().hex)
+    send(**args)
+    send(**args)
+    assert not seen
+    posts = team(conn=room.connection).discussion()["posts"]
+    assert len(posts) == 3
+    evidence = posts[1]["evidence"]
+    assert evidence["scope"] == "Italy" and evidence["change"] == "+0.2"
+    assert evidence["relative"] == "+200.00%" and posts[2]["method"] == "calculation"
+    assert posts[2]["warnings"] == ["Partial week"]
+    with pytest.raises(HTTPException):
+        send(**{**args, "point": dict(point, baseline=2)})
+    send(**{**args, "point": dict(point, baseline=2), "request_id": uuid4().hex})
+    assert "relative" not in room.discussion()["posts"][-2]["evidence"]
+
+
+def test_point_rejects_foreign_or_unmeasured_cells(channel):
+    room, send, seen, _ = channel
+    root = _reviewed(room)
+    other = _reviewed(room)
+    link = room._write("mission_post", uuid4().hex, dict(
+        sender=room.who, channel="General", text="Private", shared=dict(link="/private")), room.subject)
+    for source, row, column in [(root, 3, 1), (other, 1, 1), (root, 1, 0), (link, 1, 1), (root, 10, 1)]:
+        with pytest.raises(HTTPException):
+            send(reply_to=root, point=dict(source=source, row=row, column=column))
+    assert not seen and len(room.discussion()["posts"]) == 3
+
+
+def test_team_can_annotate_and_compare_independent_specialists(channel):
+    room, send, seen, roster = channel
+    roster.append(OTHER)
+    root = _reviewed(room)
+    point = dict(source=root, column=1, row=1)
+    room.save(MissionPost(kind="message", audience=room.audience, text="My own hypothesis",
+                          reply_to=root, point=point))
+    for target in ("ret", "sales"):
+        send(reply_to=root, target=target, point=point, text="What changed?")
+    assert [q.agent_id for q in seen] == ["ret", "sales"]
+    assert seen[0].history == seen[1].history
+    assert "Italy" in str(seen[0].history) and "My own hypothesis" not in str(seen[0].history)
+    assert "0.3" in str(seen[0].history)
+    assert room.discussion()["posts"][1]["point"]["source"] == root
+
+
+
+def test_point_contributions_reconcile_both_dates_and_include_absent_groups():
+    from decimal import Decimal
+    from pramanyx.record.investigation import contributions, driver
+
+    assert driver("Which acquisition channel drove the revenue change?") == "channel"
+    assert not driver("Which acquisition channel drove the revenue change for France?")
+    groups = [{"A": Decimal(90), "B": Decimal(10)}, {"A": Decimal(50), "C": Decimal(20)}]
+    args = (["2026-12-20", "2026-12-19"], [Decimal(100), Decimal(70)], groups, "channel", [])
+    result = contributions(*args)
+    assert result["grid"]["rows"] == [["A", 90, 50, 40], ["B", 10, 0, 10], ["C", 0, 20, -20]]
+    assert "A had the largest increase" in result["text"]
+    for i in range(2):
+        groups[i]["A"] += 1
+        with pytest.raises(ValueError):
+            contributions(*args)
+        groups[i]["A"] -= 1
+
+
+def test_point_briefing_offsets_and_currency():
+    from pramanyx.record.investigation import Point, resolve_point
+
+    posted = dict(id="a", at="today", agent="x", answer_to="q", reply_to="q",
+                  origin=dict(source="Slack briefing", period=["2026-12-14", "2026-12-20"],
+                              comparison=["2026-12-07", "2026-12-13"]),
+                  grid=dict(columns=["Offset", "Series", "Revenue"],
+                            rows=[["Day 02", "Selected", 88.12345], ["Day 02", "Comparison", 40]]))
+    evidence = resolve_point([dict(id="q", ask_connection="c"), posted], "q",
+                             Point(source="a", column=2, row=0, baseline=1), "c")
+    assert evidence["change"] == "+$48.12"
+    assert [cell["label"][:10] for cell in evidence["cells"]] == ["2026-12-15", "2026-12-08"]
+
+
+def test_day_breakdown_preserves_filters_and_checks_version_before_and_after(monkeypatch):
+    from types import SimpleNamespace
+
+    from pramanyx.custom_agents import context, store
+    from pramanyx.record.investigation import Point, explain_days
+    from pramanyx.slackbots import trading
+
+    agent = SimpleNamespace(enabled=True, connection_id="c", schema_scope="s")
+    monkeypatch.setattr(store, "get_agent", lambda _: agent)
+    released, calls = [], []
+    monkeypatch.setattr(context, "activate_agent", lambda a: a)
+    monkeypatch.setattr(context, "release_agent", released.append)
+    meta = dict(source="Slack briefing", connection="c", schema="s", versions={"Revenue": 1},
+                revenue_digest="abc", filters={"channel": "Search"}, question="Filtered")
+    source = dict(id="a", agent="agent", origin=meta, grid=dict(columns=["date", "revenue"],
+                  rows=[["2026-12-19", 10], ["2026-12-20", 20]]))
+    point = Point(source="a", column=1, row=1, baseline=0)
+    metric = dict(version=1, digest="abc")
+
+    def read(conn, schema, name, window, filters, group, daily):
+        calls.append((conn, schema, name, filters, group, daily))
+        return dict(rows=[["France", 20 if window[0].day == 20 else 10]], notes=[])
+
+    def run():
+        return explain_days(source, point, "country", "agent", "c", "s")
+
+    monkeypatch.setattr(trading, "read", read)
+    monkeypatch.setattr(trading, "definitions", lambda *_: {"revenue": metric})
+    assert run()["grid"]["rows"] == [["France", 20, 10, 10]]
+    assert calls == [("c", "s", "revenue", {"channel": "Search"}, ["country"], False)] * 2
+    meta["revenue_digest"] = "stale"
+    with pytest.raises(ValueError, match="Definition changed"):
+        run()
+    assert len(calls) == 2
+    meta["revenue_digest"] = "abc"
+    versions = iter([metric, dict(version=2, digest="def")])
+    monkeypatch.setattr(trading, "definitions", lambda *_: {"revenue": next(versions)})
+    with pytest.raises(ValueError, match="during comparison"):
+        run()
+    assert released == [agent] * 3
+    del meta["filters"]
+    with pytest.raises(ValueError, match="filtered briefing"):
+        run()
+    assert len(calls) == 4
+
+
+def test_margin_method_does_not_follow_the_revenue_answer():
+    from pramanyx.answer.collab import thread_for_reader
+    from pramanyx.answer.saved_chart import briefing_notes
+    from pramanyx.slackbots.trading import WITHHELD
+
+    method = ("Gross Margin Percentage is one whole statement: measured for the period as the Metrics page "
+              "measures it, never grouped.")
+    notes = [method, "Incomplete data", WITHHELD]
+    assert briefing_notes(notes) == ["Incomplete data", WITHHELD]
+    old = dict(id="old", agent="analyst", method="breakdown", text="Sales rose.", warnings=notes,
+               evidence=dict(field="revenue", warnings=notes))
+    answer, = thread_for_reader([old])
+    assert answer["warnings"] == answer["evidence"]["warnings"] == ["Incomplete data"]
+    assert old["warnings"][0] == method

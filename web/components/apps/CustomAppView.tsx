@@ -16,12 +16,14 @@ import { TabStrip } from "@/components/ui/tab-strip";
 import { Textarea } from "@/components/ui/textarea";
 import { frameWords } from "@/components/apps/NewCustomApp";
 import { LiveRecords, type StageInput } from "./LiveRecords";
+import { usePublishedRead } from "@/components/dashboards/PublishedVisuals";
 import type { Limits } from "./PlanningTable";
 import { LiveAction } from "./LiveAction";
+import { AppRelease } from "./AppRelease";
 import styles from "./LiveData.module.css";
 import { AppEditPanel } from "@/components/apps/AppEditPanel";
 import type { AppRecords } from "@/components/apps/AppPartChart";
-import { editsOf, reopenKey, withEdits, type AppEdits, type AppSetting } from "@/lib/apps/edits";
+import { changesBetween, editsOf, reopenKey, withEdits, type AppEdits, type AppSetting } from "@/lib/apps/edits";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { buildVegaConfig, readVegaTokens } from "@/components/charts/vega/config";
 import { watchTheme } from "@/components/charts/vega/themeWatch";
@@ -102,12 +104,12 @@ export interface PageLog {
 const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [], records: {}, settings: [] };
 
 /** The frame and its bridge. `onLog` hears every change to what the page has done. */
-type FrameProps = React.ComponentProps<typeof AppPage> & {appId?: string};
+type FrameProps = React.ComponentProps<typeof AppPage> & {appId?: string; readOnly?: boolean};
 
 export function CustomAppFrame(props: FrameProps) {
   const binding = useMemo(() => (props.edits ?? editsOf(props.html)).binding, [props.edits, props.html]);
   if (!binding || props.picking) return <AppPage {...props} />;
-  return <LinkedApp key={JSON.stringify([props.connectionId, props.html, binding])} {...props} binding={binding} />;
+  return <LinkedApp key={JSON.stringify([props.connectionId, props.html, binding, props.readOnly])} {...props} binding={binding} />;
 }
 
 function LinkedApp({ binding, ...props }: FrameProps & {binding: NonNullable<AppEdits["binding"]>}) {
@@ -145,11 +147,11 @@ function LinkedApp({ binding, ...props }: FrameProps & {binding: NonNullable<App
     return withEdits(props.html, {...base, settings:{...base.settings, ...values}});
   }, [props.html, values, mapped]);
   return <div className={styles.live}>
-    {binding.sheet && <LiveRecords binding={binding} connectionId={props.connectionId} stageRef={stage} slot={slot} limits={limits} onValues={setValues} onReview={setReviewing} />}
-    {binding.action && <LiveAction key={JSON.stringify([props.appId,props.connectionId,binding.action])} appId={props.appId} connectionId={props.connectionId} id={binding.action} title={props.title} onRun={() => setRevision(r => r+1)} />}
+    {binding.sheet && <LiveRecords binding={binding} preview={props.readOnly} connectionId={props.connectionId} stageRef={stage} slot={slot} limits={limits} onValues={setValues} onReview={setReviewing} />}
+    {!props.readOnly && binding.action && <LiveAction key={JSON.stringify([props.appId,props.connectionId,binding.action])} appId={props.appId} connectionId={props.connectionId} id={binding.action} title={props.title} onRun={() => setRevision(r => r+1)} />}
     <div className={styles.output} inert={reviewing}>
       {mapped && values === null ? <div role="status">Waiting for linked values…</div> :
-        <LinkedPage {...props} onInput={mapped ? suggest : undefined} key={revision} html={html}
+        <LinkedPage {...props} onInput={mapped && !props.readOnly ? suggest : undefined} key={revision} html={html}
           onPlace={workbook ? place : undefined} liveValues={workbook ? values : null} fill />}
       {workbook && values && <div ref={setSlot} className={styles.slot} />}
     </div>
@@ -263,6 +265,7 @@ function AppPage({ connectionId, html, title, onLog, onInput, onPlace, liveValue
   fill?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const checked = usePublishedRead();
   const [host, setHost] = useState<AppsHost | null>(null);
   const [failed, setFailed] = useState("");
   const log = useRef<PageLog>(EMPTY_LOG);
@@ -346,6 +349,7 @@ function AppPage({ connectionId, html, title, onLog, onInput, onPlace, liveValue
   }, [html, opened]);
 
   useEffect(() => {
+    let live = true;
     tell(EMPTY_LOG);
     const onMessage = async (event: MessageEvent) => {
       // only this frame's page is answered: the message must come from its window
@@ -359,8 +363,13 @@ function AppPage({ connectionId, html, title, onLog, onInput, onPlace, liveValue
         return;
       }
       if (m.type === "pramanyx:call") {
-        const answer = await appCall(connectionId, String(m.op), m.args);
-        frame.current?.contentWindow?.postMessage({ type: "pramanyx:result", id: m.id, ...answer }, "*");
+        // Never forward a late answer into a replacement document or a closed publication.
+        const answer = await checked(async () => {
+          if (live) return appCall(connectionId, String(m.op), m.args);
+        }).catch(() => null);
+        if (live && answer && frame.current?.contentWindow === event.source) {
+          frame.current.contentWindow?.postMessage({ type: "pramanyx:result", id: m.id, ...answer }, "*");
+        }
         return;
       }
       const now = log.current;
@@ -381,8 +390,8 @@ function AppPage({ connectionId, html, title, onLog, onInput, onPlace, liveValue
       }
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [connectionId, html, opened, tell, onInput, onPlace]);
+    return () => { live = false; window.removeEventListener("message", onMessage); };
+  }, [connectionId, html, opened, tell, onInput, onPlace, checked]);
 
   // a part Edit drew as a table or a figure, on a page that drew none: the page is opened again with the platform's own
   const [needsWeb, setNeedsWeb] = useState(false);
@@ -432,6 +441,7 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
   const [pageLog, setPageLog] = useState<PageLog>(EMPTY_LOG);
   const [tab, setTab] = useState<InspectTab>("overview");
   const [testing, setTesting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [testSaid, setTestSaid] = useState("");
   // a block picked in Structure, to ask a change of
   const [picked, setPicked] = useState("");
@@ -504,7 +514,7 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
               <>
                 <div data-testid="custom-app-test">
                   <div style={{ color: "var(--t1)", fontWeight: 600 }}>
-                    {!test ? "Not tested" : test.status === "passed" ? "Tested · passed" : test.status === "failed" ? "Tested · did not pass" : "Not tested"}
+                    {!test ? "Not tested" : test.status === "passed" ? "Last test · passed" : test.status === "failed" ? "Last test · did not pass" : "Not tested"}
                   </div>
                   {test && (
                     <div style={{ color: "var(--t3)" }}>
@@ -518,11 +528,15 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
                   ) : null}
                 </div>
                 <div>
-                  <Button size="xs" variant="secondary" disabled={testing} data-testid="custom-app-retest" onClick={retest}>
+                  <Button size="xs" variant="secondary" disabled={testing || restoring} data-testid="custom-app-retest" onClick={retest}>
                     <Icon name="run" size={13} /> {testing ? "Testing…" : "Test again"}
                   </Button>
                   {testSaid && <div style={{ marginTop: 6 }}>{testSaid}</div>}
                 </div>
+                <AppRelease key={JSON.stringify([connectionId, appId, kept.version])}
+                  connectionId={connectionId} appId={appId} kept={kept} history={history}
+                  testing={testing} unsaved={changesBetween(keptEdits, draft) > 0}
+                  onBusy={setRestoring} onChanged={onChanged} />
                 <div>
                   {queries.length} {queries.length === 1 ? "query" : "queries"} on the page
                   {queries.length ? `, ${queries.filter(q => q.governed).length} on a governed metric` : ""}

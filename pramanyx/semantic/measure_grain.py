@@ -212,6 +212,35 @@ def measure_grains_block(conn_id: str, db, table_cols: "Optional[dict]" = None,
         return ""
 
 
+def entity_grain_misuse(entity, measure, dialect):
+    """A profile hint alone cannot change an approved total into a price."""
+    from sqlglot import exp, parse_one
+    from sqlglot.errors import ParseError
+    bound = {p.name.lower(): p for p in entity.properties.values() if p.quantity_column}
+    if not bound:
+        return None
+    try:
+        tree = parse_one(measure, read=dialect)
+    except (ValueError, ParseError):
+        return None  # The object compiler reports invalid SQL.
+    for agg in tree.find_all(exp.Sum):
+        terms = list(agg.this.flatten()) if isinstance(agg.this, exp.Mul) else [agg.this]
+        factors = [c.name.lower() for c in terms if isinstance(c, exp.Column)]
+        for name in factors:
+            p = bound.get(name)
+            if p is None:
+                continue
+            qty = p.quantity_column
+            if qty not in entity.properties:
+                return f"the quantity column for {p.name} is unavailable"
+            count = factors.count(qty.lower())
+            if p.measure_grain == "per_unit" and count != 1:
+                return f"multiply the per-unit measure {p.name} by its quantity exactly once"
+            if p.measure_grain == "per_line" and count:
+                return f"{p.name} already includes quantity"
+    return None
+
+
 def measure_grain_misuse(
     sql: str,
     grains: "dict[str, str]",

@@ -203,7 +203,12 @@ def _targets(question: str, metric) -> bool:
     return bool(words) and all(w in q for w in words)
 
 
-def _definition_mismatch(metric, sql: str) -> str:
+def _output_names(metric) -> set[str]:
+    return {v.strip().casefold().replace(" ", "_") for v in
+            (getattr(metric, "name", None), getattr(metric, "label", None)) if v}
+
+
+def _definition_mismatch(metric, sql: str, other_outputs=()) -> str:
     """Check mandatory predicates on the path supplying the measure.
 
     A literal in a comment, an unrelated SELECT or a weaker OR is not evidence.
@@ -217,7 +222,7 @@ def _definition_mismatch(metric, sql: str) -> str:
     required = [str(f) for f in getattr(metric, "filters", []) or [] if str(f).strip()]
     tables = getattr(metric, "tables", None) or []
     statement = bool(re.match(r"(?i)^(select|with)\b", definition))
-    if not statement and not required and not tables:
+    if not statement and not required and not tables and not other_outputs:
         return ""
 
     def source(q):
@@ -242,12 +247,36 @@ def _definition_mismatch(metric, sql: str) -> str:
         else:
             yield normalized(node)
 
-    def projection(expr):
+    def measure_of(expr):
         actual = expr.unalias().unnest()
-        if isinstance(actual, exp.Round):
-            actual = actual.this
-        sig = as_governed(_norm(actual.sql()))
+        return actual.this.unnest() if isinstance(actual, exp.Round) else actual
+
+    def projection(expr):
+        sig = as_governed(_norm(measure_of(expr).sql()))
         return formula in (sig, _conditional_sums(sig))
+
+    def local_conditions(expr):
+        """Only the aggregate that consumes a condition can use it as evidence."""
+        node = measure_of(expr)
+        if isinstance(node, exp.Filter) and isinstance(node.expression, exp.Where) and projection(node.this):
+            return node.expression.this
+        if not isinstance(node, exp.Sum):
+            return None
+        choice = node.this.unnest()
+        if isinstance(choice, exp.Case):
+            if choice.this is not None or len(choice.args["ifs"]) != 1:
+                return None
+            branch, default = choice.args["ifs"][0], choice.args.get("default")
+        elif isinstance(choice, exp.If):
+            branch, default = choice, choice.args.get("false")
+        else:
+            return None
+        if default is not None and not isinstance(default, exp.Null) and not (
+                isinstance(default, exp.Literal) and default.is_number and default.this == "0"):
+            return None
+        if not projection(exp.Sum(this=branch.args["true"].copy())):
+            return None
+        return branch.this
 
     reason = "could not verify the metric’s source and filters"
     formula = formula_signature(metric)
@@ -279,7 +308,23 @@ def _definition_mismatch(metric, sql: str) -> str:
             if not isinstance(q, exp.Select) or q.ctes:
                 return reason
             table = source(q)
-        if not isinstance(table, exp.Table) or q.find(exp.Subquery) or not any(map(projection, q.expressions)):
+        if not isinstance(table, exp.Table) or q.find(exp.Subquery):
+            return reason
+        # An explicit output label binds the claim to that column. A correct
+        # helper beside a mislabelled value cannot prove it. Without a label
+        # require every matching period or segment to keep the exclusions.
+        names = _output_names(metric)
+        named = [e for e in q.expressions if e.alias.casefold().replace(" ", "_") in names]
+        if len(named) > 1:
+            return reason
+        candidates = named or [e for e in q.expressions
+                               if e.alias.casefold().replace(" ", "_") not in other_outputs]
+        proofs = []
+        for expr in candidates:
+            cond = local_conditions(expr)
+            if cond is not None or projection(expr):
+                proofs.append(cond)
+        if not proofs:
             return reason
         base = None
         if ctes:
@@ -331,9 +376,14 @@ def _definition_mismatch(metric, sql: str) -> str:
             for condition in where.this.flatten() if isinstance(where.this, exp.And) else [where.this]:
                 if all(not col.table or col.table == table.alias_or_name for col in condition.find_all(exp.Column)):
                     held.update(predicates(condition))
-        for f in filters:
-            if any(term not in held for term in predicates(f)):
-                return "did not keep the metric's filter: " + f.sql()[:300]
+        for cond in proofs:
+            applicable = held
+            if cond is not None and base is None and all(
+                    not c.table or c.table == table.alias_or_name for c in cond.find_all(exp.Column)):
+                applicable = held.union(predicates(cond))
+            for f in filters:
+                if any(term not in applicable for term in predicates(f)):
+                    return "did not keep the metric's filter: " + f.sql()[:300]
         return ""
     except (SqlglotError, ValueError, TypeError):
         return reason
@@ -439,9 +489,11 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
     out: list[dict] = []
     # the metric the question's own words name (2026-12-08): "net revenue" asks for an approved net-revenue metric,
     # and `revenue` — whose name is inside those words — is not the one being judged
-    names = targeted_names(question, metrics)
+    approved = [m for m in metrics or [] if getattr(m, "status", "approved") == "approved"]
+    names = targeted_names(question, approved)
+    outputs = {name for m in approved if m.name in names for name in _output_names(m)}
     from pramanyx.sql.unit_scale import rescaled
-    for m in metrics or []:
+    for m in approved:
         if getattr(m, "name", "") not in names:
             continue
         formula = formula_signature(m)
@@ -450,7 +502,7 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
         if formula and (formula in s or formula in _conditional_sums(s)):
             # the formula alone is not the definition: a figure divided by a hundred, or one that dropped a filter the
             # metric always applies, is not the metric's figure and is never recorded as "used"
-            mismatch = _definition_mismatch(m, sql)
+            mismatch = _definition_mismatch(m, sql, outputs - _output_names(m))
             if rescaled(sql or ""):
                 out.append({"metric": m.name, "status": "drift", "formula": m.sql,
                             "detail": "rescaled the governed figure (divides it by a constant) — not the metric as defined"})

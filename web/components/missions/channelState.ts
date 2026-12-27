@@ -23,6 +23,8 @@ export function useChannelRead<T>(read: (id: string, workspace: string, signal: 
     const { signal } = controller;
     const current = () => !signal.aborted && getActiveWorkspace() === workspace;
     set(prev => ({ ...prev, loading: true }));
+    let timer: number | undefined;
+    let delay = 1200;
     async function fetchChannel(retry: boolean) {
       if (!current()) return;
       try {
@@ -36,11 +38,18 @@ export function useChannelRead<T>(read: (id: string, workspace: string, signal: 
         const error = missing ? "Select an available workspace and try again" :
           err instanceof RecordError ? err.message.replace(/\.+$/, "") : "Check your connection and try again";
         set(prev => ({ ...prev, loading: false, error }));
+        // Only retry unavailable transports. Never replay sends or poll an access denial.
+        if (err instanceof TypeError || (err instanceof RecordError && [502,503,504].includes(err.status))) {
+          timer = window.setTimeout(() => {
+            if (current()) void fetchChannel(false);
+          }, delay);
+          delay = Math.min(30000, delay * 2);
+        }
       }
     }
     // Run after the shell's effects have rebound the workspace on a remount.
     queueMicrotask(() => void fetchChannel(true));
-    return () => controller.abort();
+    return () => { controller.abort(); window.clearTimeout(timer); };
   }, [read, id, workspace, tick]);
   return { ...state, reload };
 }
@@ -50,10 +59,15 @@ export function useChannelRead<T>(read: (id: string, workspace: string, signal: 
 const prefix = "pramanyx.channel.read.";
 const key = (reader: string, channel: string) => prefix + reader + "." + channel;
 
-export function unread(reader: string, id: string, incoming: string) {
-  if (!incoming) return false;
-  try { return incoming > (localStorage.getItem(key(reader, id)) || ""); }
-  catch { return true; }
+export function unread(reader: string, id: string, incoming: string, through = "") {
+  return !!incoming && incoming > readPosition(reader,id,through);
+}
+
+export function readPosition(reader:string,id:string,through="") {
+  try {
+    const local=localStorage.getItem(key(reader,id)) || "";
+    return local>through ? local : through;
+  } catch { return through; }
 }
 
 export function useReadPositions() {
@@ -81,9 +95,11 @@ export function useChannelRefresh(reload: () => void, paused: boolean, delay: nu
     const refresh = () => { if (!document.hidden) reload(); };
     const timer = window.setInterval(refresh, delay);
     document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
     };
   }, [reload, paused, delay]);
 }

@@ -28,7 +28,7 @@ from fastapi import HTTPException
 
 from pramanyx.mcp.client import IDENTITY_ORG_HEADER, IDENTITY_USER_HEADER, PramanyxClient, PramanyxError
 
-_PRINCIPAL_VARS = ("PRAMANYX_MCP_ORG", "PRAMANYX_MCP_USER", "PRAMANYX_MCP_BEARER")
+_PRINCIPAL_VARS = ("PRAMANYX_MCP_ORG", "PRAMANYX_MCP_USER", "PRAMANYX_MCP_BEARER", "PRAMANYX_MCP_WORKSPACE")
 
 
 def _run(coro):
@@ -75,7 +75,18 @@ def test_identity_mode_serves_the_client_only_with_a_principal(monkeypatch):
     assert "401" in str(refused.value) and "identity required" in str(refused.value)
 
     named = PramanyxClient(base_url="http://test", transport=httpx.ASGITransport(app=app), org="acme", user="probe")
-    assert isinstance(_run(named.list_connections()), list)
+    with pytest.raises(PramanyxError, match="403"):
+        _run(named.list_connections())
+    from pramanyx.org.context import using_org
+    from pramanyx.workspace.store import ensure_default_workspace, list_workspaces
+    from pramanyx.metastore.store import add_grant
+    with using_org("acme"):
+        ensure_default_workspace()
+        ws = next(w for w in list_workspaces() if w.is_default)
+        add_grant("user:probe", "workspace:" + ws.id, privilege="catalog_read", source="explicit")
+    monkeypatch.setenv("PRAMANYX_MCP_WORKSPACE", ws.id)
+    scoped = PramanyxClient(base_url="http://test", transport=httpx.ASGITransport(app=app), org="acme", user="probe")
+    assert isinstance(_run(scoped.list_connections()), list)
 
 
 # ── the key is compared in constant time ─────────────────────────────────────────────────────────────────────────────
@@ -174,7 +185,19 @@ def test_a_remote_client_is_served_with_the_token_and_refused_without(tmp_path: 
     env = {**os.environ, "PRAMANYX_MCP_TOKEN": "t0k-live", "PRAMANYX_API_URL": "http://127.0.0.1:1",
            "PRAMANYX_SKIP_DOTENV": "1"}
     log = (tmp_path / "mcp.log").open("w")
-    proc = subprocess.Popen([sys.executable, "-m", "pramanyx.mcp", "--http", "--host", "0.0.0.0", "--port", str(port),
+    # Exercise the actual CLI and non-loopback Host policy without exposing
+    # the disposable server (or the test credential) on other interfaces.
+    launch = """
+import runpy, uvicorn
+run = uvicorn.run
+def local(app, **kwargs):
+    assert kwargs["host"] == "0.0.0.0"
+    kwargs["host"] = "127.0.0.1"
+    return run(app, **kwargs)
+uvicorn.run = local
+runpy.run_module("pramanyx.mcp", run_name="__main__")
+"""
+    proc = subprocess.Popen([sys.executable, "-c", launch, "--http", "--host", "0.0.0.0", "--port", str(port),
                              "--no-automations", "--no-spotlight", "--no-agents"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     try:

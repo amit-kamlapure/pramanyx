@@ -34,7 +34,8 @@ _TOKEN_BYTES = 32
 PREFIX = "service:"
 #: Arc ED, ED-2 — the areas a grant may name, each in words. Closed: a grant names only these.
 AREAS: dict[str, str] = {
-    "catalog:read": "read connections, metrics, findings, the knowledge graph and past runs",
+    "catalog:read": "read the catalog, connections, metrics, findings, the knowledge graph and past runs",
+    "catalog:read:org": "read the catalog across the organisation within connection limits (requires catalog:read)",
     "objects:read": "read objects, their entities and the ontology's contract",
     "actions:propose": "propose a declared action for a person to approve",
     "analysis:run": "ask questions and start analyses, which spend model calls",
@@ -106,6 +107,10 @@ def mint(name: str, *, org_id: str, by: str, note: str = "", connections: Option
         kept = given if given is not None else prior.get(k)
         if kept is not None:
             row[k] = sorted({str(v).strip() for v in kept if str(v).strip()})
+    if "catalog:read:org" in row.get("areas", ()):
+        from pramanyx.rbac.principal_grant import allows_org_catalog_read
+        if not allows_org_catalog_read(row):
+            raise ServicePrincipalRefused("catalog:read:org requires catalog:read")
     _put(row)
     try:
         _ledger().emit("service_principal.minted", {"name": name, "by": by, "active": True, "rotated": bool(prior)})

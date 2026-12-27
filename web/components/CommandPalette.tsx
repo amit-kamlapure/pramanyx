@@ -19,6 +19,7 @@ import { AskRecall } from "@/components/home/AskRecall";
 import { formatCount } from "@/lib/format";
 import { type FuseResult, type FuseResultMatch } from "fuse.js";
 import { useExperience, type Profile } from "@/lib/profiles";
+import { privateChannels, type CollabAgent } from "@/lib/record";
 import { aliases, searchTools, searchVisibility } from "@/lib/searchVisibility";
 import { buildPaletteIndex } from "@/lib/paletteSearch";
 import { getApiBase } from "@/lib/config";
@@ -118,11 +119,12 @@ function timeAgo(iso: string): string {
 // ── Props ─────────────────────────────────────────────────────────────────────
 
 interface CommandPaletteProps {
+  onAskAgent?: (id:string, conn:string) => void;
   initialQuery?: string;
   workspaceId?: string;
   open: boolean;
   onClose: () => void;
-  selectedConn: string;
+  connectionName?:string; selectedConn: string;
   onNavigate: (tab: string) => void;
   onGoToChat: (q?: string) => void;
   /** Where a recent run opens: the run itself — the conversation it was asked in, a deep analysis as it is, a run
@@ -195,6 +197,8 @@ const commandTools = new Map<string, string[]>([
 ]);
 
 const shortcuts = [
+  ["builder", "saved-queries", "Saved queries"],
+  ["builder", "query-history", "Query History"],
   ["ontology", "graph", "Relationships"],
   ["semantic", "metrics", "Metrics Catalog"],
   ["record", "inquiries", "Inquiries"], ["record", "decisions", "Decisions"],
@@ -220,7 +224,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     {...props} access={access} profile={profile} />;
 }
 
-function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn, onNavigate, onGoToChat, onOpenRun,
+function PaletteSession({ onAskAgent, connectionName, initialQuery = "", workspaceId, onClose, selectedConn, onNavigate, onGoToChat, onOpenRun,
   onOpenObject = (href) => window.location.assign(href), profile, access,
 }: CommandPaletteProps & { profile: Profile; access: ReturnType<typeof searchVisibility> }) {
   const { can, chat, blocked, write, connect } = access;
@@ -290,6 +294,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
   const [recentAnswers, setRecentAnswers] = useState<Array<{ id: string; question: string; started_at: string; status: string;
     kind?: string; connection_id?: string; canvas_id?: string | null; agent_id?: string; handed_to?: string }>>([]);
   // Audit R9: a query saved in the SQL Editor is found here by its name — it was not, even by its exact name.
+  const [analysts, setAnalysts] = useState<CollabAgent[]>([]);
   const [saved, setSaved] = useState<Array<{ id: string; name: string; connection_id: string; updated_at: string }>>([]);
   // Audit 2026-12-08, B11: a metric is found here by its name and the words people call it — "Revenue" found none.
   const [metrics, setMetrics] = useState<Pick<Metric, "name" | "label" | "synonyms">[]>([]);
@@ -303,6 +308,11 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     const focus = setTimeout(() => inputRef.current?.focus(), 30);
     mounted.current = true;
 
+    if (chat && selectedConn && workspaceId && onAskAgent) {
+      privateChannels(selectedConn, workspaceId, signal).then(data => {
+        if (!signal.aborted) setAnalysts(data.channels.flatMap(c => c.agent && c.agent.id !== "coworker" ? [c.agent] : []));
+      }).catch(() => { if (!signal.aborted) setAnalysts([]); });
+    }
     if (savedAllowed && selectedConn) fetch(`${getApiBase()}/saved-queries?connection_id=${encodeURIComponent(selectedConn)}`, { signal })
       .then(r => r.ok ? r.json() : [])
       .then(d => { if (!signal.aborted && Array.isArray(d)) setSaved(d); })
@@ -426,7 +436,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     const tableItems: PaletteItem[] = (tablesAllowed ? paletteSchema?.tables ?? [] : []).filter(t => !blocked(t.name)).map(t => ({
       id: `table-${t.name}`,
       label: t.name,
-      sublabel: t.row_count ? `${formatCount(Number(t.row_count))} rows` : undefined,
+      sublabel: ["Table",connectionName || selectedConn,t.name.includes(".")?t.name.slice(0,t.name.lastIndexOf(".")):"",t.row_count?`${formatCount(Number(t.row_count))} rows`:""].filter(Boolean).join(" · "),
       type: "table" as ItemType,
       icon: "table",
       accent: "var(--cyn3)",
@@ -436,7 +446,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     const savedItems: PaletteItem[] = saved.filter(q => savedAllowed && q.connection_id === selectedConn && !blocked(q.name)).map(q => ({
       id: `saved-${q.id}`,
       label: q.name,
-      sublabel: `Saved query${q.updated_at ? ` · ${timeAgo(q.updated_at).replace(/^(\d+[mhd])$/, "$1 ago")}` : ""}`,
+      sublabel: `Saved query · ${connectionName||selectedConn}${q.updated_at ? ` · ${timeAgo(q.updated_at).replace(/^(\d+[mhd])$/, "$1 ago")}` : ""}`,
       type: "saved" as ItemType,
       icon: "builder",
       accent: "var(--cyn3)",
@@ -448,7 +458,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       id: `metric-${m.name}`,
       label: m.label || m.name,
       // its name only when it says more than its label does ("Revenue" is `revenue`; "AUDIT R3 net revenue" is not)
-      sublabel: m.label && m.label.toLowerCase().replace(/[^a-z0-9]+/g, "_") !== m.name ? `Metric · ${m.name}` : "Metric",
+      sublabel: (connectionName||selectedConn)+" · "+(m.label && m.label.toLowerCase().replace(/[^a-z0-9]+/g, "_") !== m.name ? `Metric · ${m.name}` : "Metric"),
       keywords: [m.name.replace(/_/g, " "), ...(m.synonyms ?? [])].filter(word => !blocked(word)).join(" "),
       type: "metric" as ItemType,
       icon: "metric",
@@ -456,9 +466,15 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       onSelect: () => openInApp(`/metrics/${encodeURIComponent(m.name)}?${new URLSearchParams({ conn: selectedConn })}`),
     }));
 
-    return [...cmdItems, ...navItems, ...invItems, ...metricItems, ...savedItems, ...tableItems];
-  }, [commands, recentAnswers, paletteSchema, saved, metrics, selectedConn, onNavigate, onGoToChat,
-    onOpenRun, profile, can, chat, blocked, write, connect, savedAllowed, tablesAllowed, metricsAllowed]);
+    const askItems: PaletteItem[] = chat && onAskAgent ? analysts.filter(a => !blocked(a.name)).map(a => ({
+      id: "ask-agent-" + a.id, type: "action", label: "Ask " + a.name, icon: "agents",
+      sublabel: [connectionName || selectedConn, !blocked(a.purpose) && a.purpose].filter(Boolean).join(" · "),
+      keywords: a.name,
+      onSelect: () => onAskAgent(a.id, selectedConn),
+    })) : [];
+    return [...cmdItems, ...navItems, ...askItems, ...invItems, ...metricItems, ...savedItems, ...tableItems];
+  }, [analysts, onAskAgent, commands, recentAnswers, paletteSchema, saved, metrics, selectedConn, onNavigate, onGoToChat,
+    onOpenRun, connectionName, profile, can, chat, blocked, write, connect, savedAllowed, tablesAllowed, metricsAllowed]);
 
   // ── Fuse fuzzy search ─────────────────────────────────────────────────────
 
@@ -478,7 +494,12 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       ];
       return defaults.map(item => ({ item, refIndex: 0, matches: [] }));
     }
-    const hits = fuse.search(query.trim());
+    const term = query.trim();
+    const hits = fuse.search(term);
+    if (/^dashboards?$/i.test(term)) {
+      const apps = allItems.find(item => item.id === "nav-dashboards");
+      if (apps) return [{item:apps,refIndex:0,matches:[]}, ...hits.filter(r=>r.item !== apps)].slice(0,20);
+    }
     return [...hits.filter(r => r.item.type === "action"), ...hits.filter(r => r.item.type !== "action")].slice(0, 20);
   }, [query, fuse, allItems, restricted]);
 

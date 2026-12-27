@@ -28,7 +28,8 @@ export const RHYTHM_PERIOD: Record<QuestionRhythm, string> = {
   ask: "Only when you ask — nothing runs on its own.",
 };
 
-export function QuestionComposer({ connectionId, schema, question = "", firstRun, from, busy = false, onKept, onClose }: {
+export function QuestionComposer({ connectionId, schema, question = "", firstRun, from, busy = false, onKept, onClose, initialRhythm = "weekly" }: {
+  initialRhythm?: QuestionRhythm;
   connectionId: string;
   schema?: string;
   /** The words it starts with — a Data Canvas answer's question, when it is kept from one. */
@@ -42,7 +43,7 @@ export function QuestionComposer({ connectionId, schema, question = "", firstRun
   onClose: () => void;
 }) {
   const [words, setWords] = useState(question);
-  const [rhythm, setRhythm] = useState<QuestionRhythm>("weekly");
+  const [rhythm, setRhythm] = useState<QuestionRhythm>(initialRhythm);
   const [cost, setCost] = useState<RunCostEstimate | null>(null);
   const [keeping, setKeeping] = useState(false);
   const [refused, setRefused] = useState("");

@@ -246,6 +246,15 @@ def execute_pinned(db, statement, query_id):
             sink["reason"] = "Source capture requires a local DuckDB connection and local operator."
             return None
         try:
+            cut = plan.explain().get("cut", {})
+            if cut.get("by") or cut.get("grain"):
+                from pramanyx.semantic.grouped_assurance import capture
+                from pramanyx.ontology.release import ReleaseRefused
+                try:
+                    return capture(db._conn, plan, sink)
+                except ReleaseRefused as exc:
+                    sink["reason"] = str(exc)
+                    return None
             source, _, _, required, original = parts(plan.sql, period=bool(plan.explain()["cut"].get("start")))
         except ValueError:
             sink["reason"] = "Only single-source scalar aggregates with simple predicates can be replayed."
@@ -326,6 +335,9 @@ def load(owner, version):
     if (record.get("owner") == owner and record.get("version") == version
             and source_fingerprint(record["source"]) == version.partition(".")[0]):
         source = record["source"]
+        if "relations" in source:
+            from pramanyx.semantic.grouped_assurance import authorized
+            return source if authorized(source) else None
         if permitted(source["connection"], source["projection"]):
             return source
     return None

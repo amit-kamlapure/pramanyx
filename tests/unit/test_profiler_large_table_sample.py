@@ -202,3 +202,18 @@ def test_an_engine_without_table_samples_is_not_shuffled_whole():
     profiler._row_sample(recorder, "orders", [("id", "BIGINT")],
                          profiler._LARGE_TABLE_THRESHOLD + 1)
     assert recorder.seen and not any("RAND" in sql.upper() for sql in recorder.seen)
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "bigquery", "snowflake", "mysql", "sqlite"])
+def test_small_remote_pair_sample_uses_one_bounded_read_even_when_empty(dialect):
+    recorder = _Recorder(dialect)
+    assert profiler._row_sample(recorder, "orders", [("id", "BIGINT")], 500) == []
+    statement, = recorder.seen
+    assert "SAMPLE" not in statement.upper()
+    assert "LIMIT 300" in statement.upper()
+
+
+def test_small_duckdb_pair_sample_keeps_random_rows():
+    recorder = _Recorder("duckdb")
+    profiler._row_sample(recorder, "orders", [("id", "BIGINT")], 500)
+    assert "USING SAMPLE 300 ROWS" in recorder.seen[0].upper()

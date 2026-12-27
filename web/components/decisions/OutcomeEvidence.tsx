@@ -1,0 +1,81 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { getApiBase } from "@/lib/config";
+import { formatTableNumber } from "@/lib/format";
+
+type Evidence = {
+  owner: string; review_on: string; metric: string; unit: string; window: string;
+  baseline: number; review: "history" | "pending" | "opened";
+  versions: {
+    id: string; version: number; measured_on: string; actual: number;
+    against: string; receipt: string | null;
+  }[];
+};
+
+type Result = Evidence | Pick<Evidence, "review">;
+
+async function read(id: string, action: "status" | "compare" | "open", signal?: AbortSignal): Promise<Result> {
+  const url = `${getApiBase()}/record/decisions/${encodeURIComponent(id)}/outcome`;
+  const path = action === "open" ? "/open" : action === "status" ? "?status_only=true" : "";
+  const response = await fetch(url + path, {
+    method: action === "open" ? "POST" : "GET", cache: "no-store", signal,
+  });
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+
+/** Remounted on each dialog opening, decision change or workspace switch. */
+export function OutcomeEvidence({ id, compact = false }: { id: string; compact?: boolean }) {
+  const [data, setData] = useState<Result>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    read(id, compact ? "status" : "compare", controller.signal).then(result => {
+      if (!controller.signal.aborted) setData(result);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [id, compact, attempt]);
+
+  async function openReview() {
+    setData(undefined);
+    try { setData(await read(id, "open")); }
+    catch { setFailed(true); }
+  }
+
+  if (compact) return data?.review === "pending"
+    ? <span role="status" className="aug-fs-sm">New outcome review for you</span> : null;
+  if (failed) return <div role="alert">
+    Outcome comparison unavailable. Check your access and the current decision.
+    <Button variant="outline" size="xs" onClick={() => { setFailed(false); setAttempt(a => a + 1); }}>
+      Check again
+    </Button>
+  </div>;
+  if (!data || !("versions" in data)) return <span role="status">Checking outcome access…</span>;
+  const value = (n: number) => [formatTableNumber(n), data.unit].filter(Boolean).join(" ");
+  return <section aria-label="Outcome comparison" className="grid gap-2">
+    <strong>{data.metric} · {data.window}</strong>
+    <div>Original baseline · {value(data.baseline)}</div>
+    <div>Owner · {data.owner.replace(/^user:/, "")} · Review due {data.review_on}</div>
+    {data.review === "pending" && <div className="flex flex-wrap items-center gap-2">
+      <strong>New private review</strong>
+      <Button size="xs" onClick={() => void openReview()}>Open outcome review</Button>
+      <small>Opening records your receipt. The decision stays open.</small>
+    </div>}
+    {data.review === "opened" && <div role="status">Review opened. The decision still needs your response.</div>}
+    <ol className="grid gap-2" aria-label="Measured outcomes">
+      {data.versions.map((v, index) => <li key={v.id} className="grid gap-1">
+        <div>{index === 0 ? "Original" : "Corrected"} · v{v.version} · Measured {v.measured_on}</div>
+        <div><strong>{value(v.actual)}</strong> · {["inside", "above", "below"].includes(v.against)
+          ? v.against + " target" : "Target comparison unavailable"}</div>
+        {v.receipt ? <a href={"/receipt/" + encodeURIComponent(v.receipt)} target="_blank" rel="noreferrer">
+          View measurement receipt for v{v.version}
+        </a> : <small>No separate measurement receipt was recorded.</small>}
+      </li>)}
+    </ol>
+    <small>These measurements cover the same period. The change does not establish what caused it.</small>
+  </section>;
+}

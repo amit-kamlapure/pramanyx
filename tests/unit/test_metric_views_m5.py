@@ -158,7 +158,7 @@ def test_the_ask_target_says_which_tools_an_answer_called(monkeypatch):
 
 def test_the_coworkers_get_metric_reads_it_grouped():
     from pramanyx.mcp.client import PramanyxClient
-    c = PramanyxClient.__new__(PramanyxClient)
+    c = PramanyxClient(base_url="http://test", workspace="")
     posted = []
 
     async def _get(path, params=None):

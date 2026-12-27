@@ -242,7 +242,14 @@ def findings_and_left_out(conn_id: str, schema: str | None) -> tuple[dict, list[
     """by_domain findings for a (connection, schema) — per-schema, aggregate, or conn-level — without the ones that
     read a table turned off for analysis, and those left out (`ontology.visibility.findings_left_out`)."""
     from pramanyx.knowledge.period_brief import findings_for
-    return findings_for(conn_id, schema)
+    from pramanyx.explorer.access import visible_findings
+    by_domain, excluded = findings_for(conn_id, schema)
+    trimmed = visible_findings(conn_id, [f for group in by_domain.values() for f in group], schema)
+    if trimmed.trimmed:
+        allowed = {id(f) for f in trimmed.kept}
+        by_domain = {d: kept for d, group in by_domain.items()
+                     if (kept := [f for f in group if id(f) in allowed])}
+    return by_domain, excluded
 
 
 def domain_findings_for(conn_id: str, schema: str | None) -> dict:
@@ -577,11 +584,29 @@ def get_exploration_findings(conn_id: str, schema: str | None = None, confirmed:
             result = {k: ([] if isinstance(v, list) else {}) for k, v in result.items()} | {
                 "scope_error": str(e),
             }
+    # Profiles are computed over the full source and have no reader-specific stamp.
+    from pramanyx.ontology.security_sql import tables_held
+    held_for = tables_held(conn_id)
+    if held_for:
+        def readable(table):
+            return bool(table) and not held_for(table)
+
+        count = 0
+        for section in ("null_meanings", "lifecycle_maps", "distributions"):
+            entries = result[section] or {}
+            result[section] = {k: v for k, v in entries.items() if readable(k.partition(":")[0])}
+            count += len(entries) - len(result[section])
+        joins = result["join_verifications"] or []
+        result["join_verifications"] = [
+            j for j in joins if readable(j.get("from_table")) and readable(j.get("to_table"))
+        ]
+        count += len(joins) - len(result["join_verifications"])
+        if count:
+            result["profiles_withheld"] = count
     # A finding over a table the reader's clearance withholds is withheld here too, as the graph slice withholds it
     # (2026-11-17: this read — the MCP `list_findings` tool's — handed them out untrimmed), and said, never thinned.
-    from pramanyx.govern.retrieval_trim import tables_of_sql, trim_by_tables
-    trimmed = trim_by_tables(result["insights"] or [], lambda f: (f.get("signature") or {}).get("tables")
-                             or tables_of_sql(str(f.get("sql") or "")), connection_id=conn_id, schema_name=schema or "")
+    from pramanyx.explorer.access import visible_findings
+    trimmed = visible_findings(conn_id, result["insights"] or [], schema)
     if trimmed.trimmed:
         result["insights"] = trimmed.kept
         result["withheld"] = trimmed.to_dict()
@@ -1436,7 +1461,7 @@ async def restart_exploration(conn_id: str, run_anyway: bool = False):
 async def retry_query(conn_id: str, body: RetryQueryRequest):
     from pramanyx.sql.writer import SqlWriter
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"Connection not found: {e}")
     writer = SqlWriter(db)
@@ -1897,6 +1922,14 @@ def dismiss_connection_insight(connection_id: str, insight_id: str, req: Dismiss
     return dismiss_connection_finding(connection_id, insight_id, req, principal=principal)
 
 
+def _require_receipt_access(connection_id: str, rec: dict) -> None:
+    """A frozen result cannot be made safe by narrowing only the new query."""
+    from pramanyx.explorer.access import visible_findings
+    payload = rec["artifact"]["payload"]
+    if not visible_findings(connection_id, [payload], payload.get("schema_name")).kept:
+        raise HTTPException(403, "Historical evidence withheld under current permissions.")
+
+
 @router.get("/exploration/{connection_id}/findings/{finding_id}/receipt")
 def get_finding_receipt(connection_id: str, finding_id: str):
     """K3 Trust Receipt — the versioned finding artifact + its provenance edges
@@ -1905,11 +1938,14 @@ def get_finding_receipt(connection_id: str, finding_id: str):
     persisted before K3 have no artifact yet — they gain one on the next
     explore/refresh (404 until then, by design)."""
     from pramanyx.kernel.ledger import Ledger
+    from pramanyx.metastore.sync import require_visible
+    require_visible(connection_id)
     # FROZEN ledger natural-key prefix — the stored provenance identity, not a display word.
     rec = Ledger.default().receipt(f"insight:{connection_id}:{finding_id}")
     if rec is None:
         raise HTTPException(status_code=404, detail="No receipt — finding predates provenance tracking; re-explore to generate one")
-    return rec
+    from pramanyx.routers.receipt import require_receipt_sources
+    return require_receipt_sources(rec, connection_id=connection_id, finding=True)
 
 
 @router.get("/exploration/{connection_id}/insights/{insight_id}/receipt", deprecated=True)
@@ -2016,21 +2052,28 @@ async def revalidate_connection_finding(connection_id: str, finding_id: str):
     `confirmed` (numbers still hold) or flagged `drifted` (a number moved), so we
     never silently serve a stale figure. Requires a dossier (404 otherwise)."""
     from datetime import datetime, timezone
-    from pramanyx.kernel.ledger import Ledger
     from pramanyx.explorer.revalidate import revalidate_finding
     from pramanyx.explorer.dossier import update_dossier
 
-    # FROZEN ledger natural-key prefix — the stored provenance identity, not a display word.
-    rec = Ledger.default().receipt(f"insight:{connection_id}:{finding_id}")
-    dossier = ((rec or {}).get("artifact", {}).get("payload", {}) or {}).get("dossier") if rec else None
+    rec = await asyncio.to_thread(get_finding_receipt, connection_id, finding_id)
+    dossier = rec["artifact"]["payload"].get("dossier")
     if not dossier:
         raise HTTPException(status_code=404, detail="No dossier to re-validate — re-explore to generate one")
     try:
-        db = open_connection_for(connection_id)
-    except Exception as e:
-        raise HTTPException(status_code=404, detail=f"Connection not found: {e}")
+        db = await asyncio.to_thread(open_connection_for, connection_id)
+    except PermissionError as exc:
+        raise HTTPException(403, "Historical evidence withheld under current permissions.") from exc
+    except Exception as exc:
+        raise HTTPException(503, "The original connection is unavailable.") from exc
 
-    result = await asyncio.to_thread(revalidate_finding, dossier, db)
+    try:
+        result = await asyncio.to_thread(revalidate_finding, dossier, db)
+    finally:
+        await asyncio.to_thread(db.close)
+    from pramanyx.routers.receipt import require_receipt_sources
+    await asyncio.to_thread(require_receipt_sources, rec, connection_id=connection_id, finding=True)
+    if result.get("evidence") == "withheld":
+        return result
     now = datetime.now(timezone.utc).isoformat()
     # Re-stamp the dossier so "as of" reflects the live check (supersede-not-delete).
     try:

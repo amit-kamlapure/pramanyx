@@ -31,13 +31,14 @@ from pramanyx.routers._shared import (
 )
 from pramanyx.tools.schema import norm_type
 from pramanyx.security.authz import connection_owner_guard
+from pramanyx.metastore.sync import workspace_connection_guard
 from pramanyx.licensing import Capability, gate
 
 logger = logging.getLogger(__name__)
 
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
-router = APIRouter(tags=["connections"], dependencies=[Depends(connection_owner_guard)])
+router = APIRouter(tags=["connections"], dependencies=[Depends(connection_owner_guard), Depends(workspace_connection_guard)])
 
 class AddConnectionRequest(BaseModel):
     name: str
@@ -82,7 +83,7 @@ class _ConnectionSettings(BaseModel):
 # ── CRUD ──────────────────────────────────────────────────────────────────────
 
 @router.get("/connections")
-def get_connections(request: Request):
+def get_connections(request: Request, include_checks: bool = False):
     # Surface each connection's briefings opt-in so the Briefing workspace can list
     # only enabled connections without an N+1 settings fetch. Briefings are opt-OUT:
     # enabled unless explicitly turned off in Catalog.
@@ -108,6 +109,15 @@ def get_connections(request: Request):
         # SE-0: dialect-aware clients need the connection's SQL surface. From class
         # attributes only — no connection is opened on this list route.
         c.update(connection_traits(c.get("conn_type", "")))
+    if include_checks:
+        from pramanyx.kernel.ledger import Ledger
+        from pramanyx.org.context import current_org_id
+        checks = Ledger.default().last_connection_checks(
+            _p.org_id if _p else current_org_id(),
+            {c["id"] for c in conns if c["conn_type"] in ("postgres", "bigquery", "gsheets")},
+        )
+        for c in conns:
+            c["last_check"] = checks.get(c["id"])
     return conns
 
 
@@ -199,6 +209,8 @@ async def create_connection(req: AddConnectionRequest,
 
     conn_id = add_connection(name=req.name, conn_type=req.conn_type, dsn=req.dsn,
                              meta=combined_meta, workspace_id=req.workspace_id)
+    from pramanyx.metastore import upsert_catalog
+    upsert_catalog(conn_id, name=req.name, conn_id=conn_id)
     remember("connection", idempotency_key, conn_id)
 
     # Auto-onboarding: kick off schema exploration in the background so a brand-new
@@ -270,31 +282,46 @@ def rotate_password(conn_id: str, body: PasswordRotation, request: Request):
 async def test_connection(conn_id: str):
     """The connection answers — and, where the organisation reads warehouse history (Arc NV-5), whether this
     engine's history is readable now, with the admin's step when it is not: the Test button is where a person looks."""
-    loop = asyncio.get_running_loop()
     try:
         def _test():
             db = open_connection_for(conn_id)
             try:
+                check = getattr(db, "readiness_check", None)
                 ok, msg = db.test()
+                if check:
+                    if not ok:
+                        msg = "Connection failed. Check the selected source, credentials and network."
+                    else:
+                        ok, msg = check()
+                    if ok:
+                        result = db.execute("connection_check", "SELECT 1 AS check_value")
+                        ok = not result.error and result.rows in ([["1"]], [[1]])
+                        msg += (". SQL read verified." if ok else ". SQL read failed. Check query permissions.")
                 readiness = None
                 if ok:
                     from pramanyx.orgsettings.allows import allows
                     if allows("read_query_history"):
                         from pramanyx.db.query_history import check_query_history
                         readiness = check_query_history(db).as_dict()
-                return ok, msg, readiness
+                return ok, msg, readiness, bool(check)
             finally:
                 db.close()
-        ok, msg, readiness = await loop.run_in_executor(None, _test)
+        ok, msg, readiness, checked = await asyncio.to_thread(_test)
         out = {"ok": ok, "message": msg}
+        if checked:
+            from pramanyx.kernel.ledger import Ledger
+            from pramanyx.org.context import current_user_id
+            from pramanyx.util.time import now_iso_z
+            out["checked_at"] = now_iso_z()
+            Ledger.default().emit("connection.checked", {"actor": current_user_id(), "ok": ok}, conn_id=conn_id)
         if readiness is not None:
-            out["message"] = f"{msg}. {readiness['sentence']}"
+            out["message"] = f"{msg.rstrip('.')}. {readiness['sentence']}"
             out["query_history"] = readiness
         return out
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
-    except Exception as e:
-        return {"ok": False, "message": str(e)}
+    except Exception:
+        return {"ok": False, "message": "Connection check unavailable. Check access and retry."}
 
 
 class NativeSqlRequest(BaseModel):
@@ -345,7 +372,7 @@ async def connection_prerequisites(conn_id: str):
     can take it itself. Read-only; no model call."""
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -375,7 +402,7 @@ async def enable_connection_prerequisite(conn_id: str):
                             f"nothing is provisioned for it. An admin turns it on under {WHERE}.")
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -567,22 +594,32 @@ def purge_removed_schema(conn_id: str, schema: str):
 
 # ── Schema ────────────────────────────────────────────────────────────────────
 
-@router.get("/connections/{conn_id}/schema")
-async def connection_schema(conn_id: str):
-    loop = asyncio.get_running_loop()
+def _read_schema(conn_id: str, *, refresh: bool = False):
+    """Keep the entire checkout on one worker, including a cold connector and cleanup."""
+    from pramanyx.kernel.stage_timer import collect
+    if refresh:
+        _invalidate_schema_cache(conn_id)
     try:
         db = open_connection_for(conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     try:
-        def _work():
-            s = _get_schema_cached(conn_id, db)
-            db.close()
-            return s
-        schema = await loop.run_in_executor(None, _work)
-        return {"schema": schema}
+        from pramanyx.ontology.security_sql import schema_as_read
+        if not refresh:
+            return schema_as_read(conn_id, _get_schema_cached(conn_id, db))[0], {}
+        with collect() as stages:
+            schema, _ = schema_as_read(conn_id, _get_schema_cached(conn_id, db))
+        return schema, dict(stages)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    finally:
+        db.close()
+
+
+@router.get("/connections/{conn_id}/schema")
+async def connection_schema(conn_id: str):
+    schema, _ = await asyncio.to_thread(_read_schema, conn_id)
+    return {"schema": schema}
 
 
 @router.post("/connections/{conn_id}/schema/refresh")
@@ -596,28 +633,11 @@ async def refresh_schema_cache(conn_id: str, timings: bool = False):
     an instance that did none of the work. Timings from the same response come from
     the instance that did it.
     """
-    _invalidate_schema_cache(conn_id)
-    loop = asyncio.get_running_loop()
-    try:
-        db = open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-    try:
-        def _work():
-            # Collection starts HERE, inside the worker: `run_in_executor` does not
-            # carry context into the thread, and every stage runs below this line.
-            from pramanyx.kernel.stage_timer import collect
-            with collect() as stages:
-                s = _get_schema_cached(conn_id, db)
-            db.close()
-            return s, dict(stages)
-        schema, stages = await loop.run_in_executor(None, _work)
-        out = {"ok": True, "schema": schema}
-        if timings:
-            out["timings"] = dict(sorted(stages.items(), key=lambda kv: -kv[1]))
-        return out
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    schema, stages = await asyncio.to_thread(_read_schema, conn_id, refresh=True)
+    out = {"ok": True, "schema": schema}
+    if timings:
+        out["timings"] = dict(sorted(stages.items(), key=lambda kv: -kv[1]))
+    return out
 
 
 @router.get("/connections/{conn_id}/metadata")
@@ -628,7 +648,7 @@ async def connection_declared_metadata(conn_id: str):
     keys means the schema declares none; from one that does not, that there is nothing to read."""
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -652,11 +672,11 @@ async def connection_declared_metadata(conn_id: str):
 
 @router.get("/connections/{conn_id}/schema/rich")
 async def connection_schema_rich(conn_id: str, schema_name: str | None = None):
-    loop = asyncio.get_running_loop()
-
     def _work():
+        from pramanyx.ontology.security_sql import tables_held
         from pramanyx.tools.schema import build_rich_schema
         from pramanyx.db.type_overrides import get_table_overrides
+        from pramanyx.connectors.file.local_upload import LocalUploadConnection
         if schema_name:
             from pramanyx.routers.catalog import quick_schemas
             kind, _ = get_dsn(conn_id)
@@ -686,10 +706,22 @@ async def connection_schema_rich(conn_id: str, schema_name: str | None = None):
             if not schema_name:
                 from pramanyx.db.table_history import note_shapes
                 note_shapes(conn_id, result.get("tables") or [])
+            from pramanyx.sql.rls import bare_name
+            # Journal physical shapes once. Restrict the new response only, after lookup.
+            held_for = tables_held(conn_id)
             # Apply user type overrides so the rich schema stays in sync
             for table in result.get("tables", []):
                 tname = table.get("name", "")
-                overrides = get_table_overrides(conn_id, tname)
+                held = held_for(tname) if held_for else None
+                if held:
+                    table["withheld"] = held.said
+                    if held.rows:
+                        table["row_count"] = None
+                    for col in table.get("columns", []):
+                        if held.rows or bare_name(col["name"]) in held.masked:
+                            col.pop("description", None)
+                # Legacy display overrides lack a schema key and can mask a real upload edit.
+                overrides = {} if isinstance(db, LocalUploadConnection) else get_table_overrides(conn_id, tname)
                 if overrides:
                     for col in table.get("columns", []):
                         if col.get("name") in overrides:
@@ -699,7 +731,7 @@ async def connection_schema_rich(conn_id: str, schema_name: str | None = None):
             db.close()
 
     try:
-        return await loop.run_in_executor(None, _work)
+        return await asyncio.to_thread(_work)
     except KeyError:
         raise HTTPException(404, "Connection not found")
     except HTTPException:
@@ -710,18 +742,20 @@ async def connection_schema_rich(conn_id: str, schema_name: str | None = None):
 
 @router.get("/connections/{conn_id}/schema/mermaid")
 async def connection_schema_mermaid(conn_id: str):
-    loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     try:
         from pramanyx.tools.schema import build_mermaid_er
         def _work():
-            s = _get_schema_cached(conn_id, db)
-            db.close()
-            return {"diagram": build_mermaid_er(s)}
-        return await loop.run_in_executor(None, _work)
+            from pramanyx.ontology.security_sql import schema_as_read
+            try:
+                s, _ = schema_as_read(conn_id, _get_schema_cached(conn_id, db))
+                return {"diagram": build_mermaid_er(s)}
+            finally:
+                db.close()
+        return await asyncio.to_thread(_work)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -731,9 +765,9 @@ async def connection_schema_mermaid(conn_id: str):
 @router.get("/connections/{conn_id}/schema/profile")
 async def connection_schema_profile(conn_id: str):
     """Return cached column/table profiles for the Schema Shape tab."""
-    loop = asyncio.get_running_loop()
+    from pramanyx.ontology.security_sql import tables_held
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     try:
@@ -741,22 +775,33 @@ async def connection_schema_profile(conn_id: str):
         from pramanyx.tools.profile_cache import compute_schema_fingerprint, load_profiles
 
         def _work():
-            schema_str = _get_schema_cached(conn_id, db)
-            table_cols = parse_schema_tables(schema_str)
-            col_counts = {t: len(cols) for t, cols in table_cols.items()}
-            fingerprint = compute_schema_fingerprint(col_counts, schema=getattr(db, "_schema_name", ""))
-            result = load_profiles(conn_id, fingerprint)
-            db.close()
-            return result
+            try:
+                schema_str = _get_schema_cached(conn_id, db)
+                table_cols = parse_schema_tables(schema_str)
+                col_counts = {t: len(cols) for t, cols in table_cols.items()}
+                fingerprint = compute_schema_fingerprint(col_counts, schema=getattr(db, "_schema_name", ""))
+                return load_profiles(conn_id, fingerprint)
+            finally:
+                db.close()
 
-        cached = await loop.run_in_executor(None, _work)
+        cached = await asyncio.to_thread(_work)
         if cached is None:
             return {"available": False, "tables": [], "columns": []}
         table_profiles, column_profiles = cached
+        held_for = await asyncio.to_thread(tables_held, conn_id)
+        # Profiles include cross-column derivations and examples computed over all rows.
+        # Never present them as statistics about an individual reader's subset.
+        withheld = {}
+        if held_for:
+            for profile in (*table_profiles.values(), *column_profiles.values()):
+                if profile.table not in withheld and (held := held_for(profile.table)):
+                    withheld[profile.table] = held.said
+        tables = [tp.to_dict() for tp in table_profiles.values() if tp.table not in withheld]
+        columns = [cp.to_dict() for cp in column_profiles.values() if cp.table not in withheld]
         return {
-            "available": True,
-            "tables": [tp.to_dict() for tp in table_profiles.values()],
-            "columns": [cp.to_dict() for cp in column_profiles.values()],
+            "available": bool(tables or columns) or not withheld,
+            "tables": tables, "columns": columns,
+            **({"withheld": list(withheld)} if withheld else {}),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -766,9 +811,8 @@ async def connection_schema_profile(conn_id: str):
 
 @router.get("/connections/{conn_id}/freshness")
 async def connection_freshness(conn_id: str):
-    loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -806,7 +850,7 @@ async def connection_freshness(conn_id: str):
         db.close()
         return {"freshness": max_ts, "source": max_source}
 
-    return await loop.run_in_executor(None, _work)
+    return await asyncio.to_thread(_work)
 
 
 # ── Table sample ──────────────────────────────────────────────────────────────
@@ -816,6 +860,18 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
     safe_table  = table.replace('"', '').replace('`', '').replace(';', '')
     safe_schema = schema.replace('"', '').replace('`', '').replace(';', '') if schema else ""
     _limit = int(limit)
+    from pramanyx.ontology.security_sql import tables_held
+    from pramanyx.sql.rls import bare_name
+    fqn = f"{safe_schema}.{safe_table}" if safe_schema else safe_table
+    held_for = await asyncio.to_thread(tables_held, conn_id)
+    held = held_for(fqn) if held_for else None
+    permitted = None
+    if held and held.masked:
+        metadata = await table_columns(conn_id, safe_table, safe_schema)
+        permitted = [c["name"] for c in metadata["columns"] if bare_name(c["name"]) not in held.masked]
+        if not permitted:
+            return {"columns": [], "rows": [], "row_count": 0,
+                    "error": "Preview withheld. No readable columns could be verified."}
 
     def _work():
         db = None
@@ -824,10 +880,17 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
         except KeyError:
             raise HTTPException(status_code=404, detail="Connection not found")
         try:
-            from pramanyx.db.quoting import qualified_table
+            from pramanyx.db.quoting import ident_quote, qualified_table
             ref = qualified_table(db, safe_table, safe_schema or None)
-            # A catalog preview returns data to the reader. Use the same policy and audit path as the editor.
-            result = db.execute("sample", f"SELECT * FROM {ref} LIMIT {_limit}")
+            projection = "*"
+            if permitted:
+                q = ident_quote(db)
+                if any(q in name or "\\" in name or "\x00" in name for name in permitted):
+                    return {"columns": [], "rows": [], "row_count": 0,
+                            "error": "Preview withheld. A column name could not be quoted safely."}
+                projection = ", ".join(f"{q}{name}{q}" for name in permitted)
+            # Project only permitted columns at source and still enforce policies on the final SQL.
+            result = db.execute("sample", f"SELECT {projection} FROM {ref} LIMIT {_limit}")
             error = result.error
             if error and getattr(db, "_seed_failed", None):
                 # A failed seed materialization presents as "table does not exist" —
@@ -835,8 +898,13 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
                 error = f"{error} (sample seed problem: {db._seed_failed})"
             rows = [] if error else result.rows or []
             out = {"columns": result.columns, "rows": rows, "row_count": len(rows), "error": error}
-            if result.caveats:
-                out["caveats"] = result.caveats
+            caveats = list(result.caveats or [])
+            if held and held.rows and not rows and not error:
+                caveats.append("No rows are visible with your access.")
+            if permitted:
+                caveats.append("Restricted columns were withheld from this preview.")
+            if caveats:
+                out["caveats"] = caveats
             return out
         finally:
             if db:
@@ -853,9 +921,10 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
     """Reliable per-table column list (name + type) via a direct query — the
     same lightweight path as the sample reader, so Overview and Sample Data stay
     in sync even when the heavy whole-connection rich schema is unavailable."""
-    loop = asyncio.get_running_loop()
     safe_table = table.replace('"', "").replace('`', "").replace(";", "")
     safe_schema = schema.replace('"', "").replace('`', "").replace(";", "") if schema else ""
+    literal_table = safe_table.replace("'", "''")
+    literal_schema = safe_schema.replace("'", "''")
     ref = f'"{safe_schema}"."{safe_table}"' if safe_schema else f'"{safe_table}"'
 
     def _work():
@@ -868,6 +937,13 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
             # For DuckDB we can use raw_execute to bypass _validate (which rejects
             # DESCRIBE / PRAGMA) and avoid thread-safety issues by creating db in-thread.
             from pramanyx.db.type_overrides import apply_overrides
+            from pramanyx.connectors.file.local_upload import LocalUploadConnection
+
+            def display_columns(cols):
+                if isinstance(db, LocalUploadConnection):
+                    return {"columns": cols}
+                return {"columns": apply_overrides(conn_id, safe_table, cols)}
+
             # DuckDB-like connectors (including LocalUploadConnection) have dialect=duckdb
             # and raw_execute to bypass validation for DESCRIBE / PRAGMA.
             if getattr(db, 'dialect', '') == 'duckdb' and hasattr(db, 'raw_execute'):
@@ -878,7 +954,7 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                     columns, rows, _ = db.raw_execute(f"DESCRIBE {ref}")
                     if rows:
                         cols = [{"name": r[0], "type": norm_type(str(r[1]))} for r in rows]
-                        return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                        return display_columns(cols)
                 except Exception:
                     pass
                 # 2. PRAGMA table_info — SQLite-native, works everywhere DuckDB works.
@@ -886,16 +962,16 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                     columns, rows, _ = db.raw_execute(f"PRAGMA table_info({ref})")
                     if rows:
                         cols = [{"name": r[1], "type": norm_type(str(r[2]))} for r in rows]
-                        return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                        return display_columns(cols)
                 except Exception:
                     pass
                 # 3. INFORMATION_SCHEMA.COLUMNS with current_database filter — standard SQL,
                 # but MotherDuck sometimes returns empty data_type here, so we only use it
                 # if it actually yields types.
                 try:
-                    where = f"table_name = '{safe_table}'"
+                    where = f"table_name = '{literal_table}'"
                     if safe_schema:
-                        where += f" AND table_schema = '{safe_schema}'"
+                        where += f" AND table_schema = '{literal_schema}'"
                     _, db_rows, _ = db.raw_execute("SELECT current_database()")
                     if db_rows:
                         current_db = str(db_rows[0][0]).replace("'", "''")
@@ -907,14 +983,14 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                     if rows:
                         cols = [{"name": r[0], "type": norm_type(str(r[1]) if r[1] is not None else "")} for r in rows]
                         if any(c["type"] for c in cols):
-                            return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                            return display_columns(cols)
                 except Exception:
                     pass
                 # 3b. INFORMATION_SCHEMA.COLUMNS WITHOUT table_catalog filter.
                 try:
-                    where = f"table_name = '{safe_table}'"
+                    where = f"table_name = '{literal_table}'"
                     if safe_schema:
-                        where += f" AND table_schema = '{safe_schema}'"
+                        where += f" AND table_schema = '{literal_schema}'"
                     columns, rows, _ = db.raw_execute(
                         "SELECT column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
                         f"WHERE {where} ORDER BY ordinal_position"
@@ -922,22 +998,22 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                     if rows:
                         cols = [{"name": r[0], "type": norm_type(str(r[1]) if r[1] is not None else "")} for r in rows]
                         if any(c["type"] for c in cols):
-                            return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                            return display_columns(cols)
                 except Exception:
                     pass
                 # 4. Final fallback: empty SELECT — use cursor description to recover types.
                 try:
                     columns, rows, types = db.raw_execute(f"SELECT * FROM {ref} LIMIT 0")
                     cols = [{"name": c, "type": norm_type(t) or ""} for c, t in zip(columns, types)]
-                    return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                    return display_columns(cols)
                 except Exception:
                     pass
             else:
                 # Non-DuckDB path: use standard execute (which validates SQL)
                 try:
-                    where = f"table_name = '{safe_table}'"
+                    where = f"table_name = '{literal_table}'"
                     if safe_schema:
-                        where += f" AND table_schema = '{safe_schema}'"
+                        where += f" AND table_schema = '{literal_schema}'"
                     res = db.execute(
                         "columns",
                         # Uppercase: required by BigQuery, folded by Postgres — the
@@ -947,7 +1023,7 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                      internal=True)
                     if res.rows:
                         cols = [{"name": r[0], "type": norm_type(str(r[1]))} for r in res.rows]
-                        return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                        return display_columns(cols)
                 except Exception:
                     pass
                 try:
@@ -955,7 +1031,7 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                     fq = qualified_table(db, safe_table, safe_schema or None)
                     res = db.execute("columns", f"SELECT * FROM {fq} LIMIT 0", internal=True)
                     cols = [{"name": c, "type": ""} for c in res.columns]
-                    return {"columns": apply_overrides(conn_id, safe_table, cols)}
+                    return display_columns(cols)
                 except Exception:
                     pass
             return {"columns": []}
@@ -966,7 +1042,7 @@ async def table_columns(conn_id: str, table: str, schema: str = ""):
                 except Exception:
                     pass
 
-    return await loop.run_in_executor(None, _work)
+    return await asyncio.to_thread(_work)
 
 
 
@@ -978,104 +1054,56 @@ class _AlterColumnRequest(BaseModel):
 
 @router.post("/connections/{conn_id}/tables/{table}/alter-column")
 async def alter_table_column(conn_id: str, table: str, body: _AlterColumnRequest, schema: str = ""):
-    """Alter the type of a single column. Best-effort for DuckDB/SQLite connectors."""
-    loop = asyncio.get_running_loop()
-    try:
-        db = open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-    safe_table = table.replace('"', "").replace(";", "")
-    safe_schema = schema.replace('"', "").replace(";", "") if schema else ""
-    safe_col = body.column.replace('"', "").replace(";", "")
-    safe_type = body.new_type.replace(";", "")  # basic sanitisation
-    ref = f'"{safe_schema}"."{safe_table}"' if safe_schema else f'"{safe_table}"'
-
+    """Persist a local import contract or report the external engine's answer."""
+    from pramanyx.connectors.file.local_upload import LocalUploadConnection
     from pramanyx.db.type_overrides import set_override
-    set_override(conn_id, safe_table, safe_col, safe_type)
-    _invalidate_schema_cache(conn_id)
-
-    # Invalidate Qdrant investigation cache for this connection so old cached
-    # SQL (generated before the type change) is not replayed.
-    try:
-        from pramanyx.tools.prior_analyses import INVESTIGATIONS_COLLECTION
-        from pramanyx.semantic.vector_store import delete_by_filter
-        from qdrant_client.models import Filter, FieldCondition, MatchValue
-        filt = Filter(
-            must=[FieldCondition(key="connection_id", match=MatchValue(value=conn_id))]
-        )
-        deleted = delete_by_filter(INVESTIGATIONS_COLLECTION, filt)
-        if deleted:
-            print(f"[alter_column] cleared {deleted} cached investigations for {conn_id}")
-    except Exception:
-        pass
-
-    # For local_upload connections, update the sidecar so the type is applied
-    # on next load (each request creates a fresh in-memory DB from sidecars).
-    conn_type, _ = get_dsn(conn_id)
-    if conn_type == "local_upload":
-        from pramanyx.connectors.file.local_upload import _SIDECAR_SUFFIX, _safe_ident
-        from pramanyx.control_plane.vending import vend_storage
-        # Tenant-scoped storage via the control plane (same seam the connector uses).
-        upload_dir = vend_storage(conn_id).root
-        schema_dir = upload_dir / _safe_ident(safe_schema or "main", "main")
-        if schema_dir.exists():
-            for f in schema_dir.iterdir():
-                if not f.is_file() or f.name.endswith(_SIDECAR_SUFFIX):
-                    continue
-                sc = f.with_name(f"{f.name}{_SIDECAR_SUFFIX}")
-                if sc.exists():
-                    try:
-                        cfg = json.loads(sc.read_text())
-                        if cfg.get("table_name") == safe_table:
-                            cfg.setdefault("column_types", {})[safe_col] = safe_type
-                            sc.write_text(json.dumps(cfg, indent=2))
-                            break
-                    except Exception:
-                        pass
 
     def _work():
-        refused: str
         try:
-            # DuckDB syntax (best-effort; many connectors don't support ALTER COLUMN TYPE)
-            sql = f'ALTER TABLE {ref} ALTER COLUMN "{safe_col}" TYPE {safe_type}'
-            result = db.execute("alter_column", sql)
-            if not result.error:
-                return {
-                    "ok": True, "applied": True, "override_only": False, "sql": sql,
-                    "message": f"Column {safe_col} changed to {safe_type}.",
-                }
-            # DE-1 (ROADMAP §3.51) — the door's answer is the answer. A refused statement comes back as a result
-            # with an error, not a raise, and this route read only the raise: every door refuses an ALTER (Pramanyx
-            # writes nothing to a warehouse), so it answered `applied: true` whatever the engine said — the
-            # gate-map census row for this site, §3.49's leftover. A refusal takes the path a driver error took.
-            refused = result.error
-        except Exception as e:
-            refused = str(e)
+            conn_type, _ = get_dsn(conn_id)
+            db = open_connection_for(conn_id)
+        except KeyError:
+            raise HTTPException(404, "Connection not found")
         try:
-            # For local_upload, the sidecar column_types were updated above, so the
-            # table is genuinely recreated with the new type on the next connection
-            # open. Re-register the file in the current ephemeral DB so it takes
-            # effect immediately too. This is a REAL type change.
             if conn_type == "local_upload":
+                if not isinstance(db, LocalUploadConnection):
+                    raise HTTPException(409, "The upload is unavailable. Refresh the connection.")
                 try:
-                    from pramanyx.connectors.file.local_upload import LocalUploadConnection
-                    if isinstance(db, LocalUploadConnection):
-                        schema_dir = db._schema_dir(safe_schema or "main")
-                        for f in schema_dir.iterdir():
-                            if not f.is_file() or f.name.endswith(_SIDECAR_SUFFIX):
-                                continue
-                            sc = f.with_name(f"{f.name}{_SIDECAR_SUFFIX}")
-                            if sc.exists():
-                                cfg = json.loads(sc.read_text())
-                                if cfg.get("table_name") == safe_table:
-                                    db._register_file(f, safe_table, safe_schema or "main", cfg.get("column_types", {}))
-                                    break
+                    actual = db.alter_column_type(schema or "main", table, body.column, body.new_type)
+                except LookupError as exc:
+                    raise HTTPException(404, "Active import or column not found.") from exc
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                except Exception as exc:
+                    logger.exception("Could not change an uploaded column type")
+                    raise HTTPException(500, "Could not apply the column type. Refresh the table and retry.") from exc
+                return {
+                    "ok": True, "applied": True, "override_only": False, "sql": None,
+                    "message": f"Column {body.column} is {actual}.",
+                }
+
+            safe_table = table.replace('"', "").replace(";", "")
+            safe_schema = schema.replace('"', "").replace(";", "") if schema else ""
+            safe_col = body.column.replace('"', "").replace(";", "")
+            safe_type = body.new_type.replace(";", "")
+            ref = f'"{safe_schema}"."{safe_table}"' if safe_schema else f'"{safe_table}"'
+            set_override(conn_id, safe_table, safe_col, safe_type)
+            try:
+                # DuckDB syntax (best-effort; many connectors don't support ALTER COLUMN TYPE)
+                sql = f'ALTER TABLE {ref} ALTER COLUMN "{safe_col}" TYPE {safe_type}'
+                result = db.execute("alter_column", sql)
+                if not result.error:
                     return {
-                        "ok": True, "applied": True, "override_only": False, "sql": None,
-                        "message": f"Column {safe_col} changed to {safe_type} (applied on reload).",
+                        "ok": True, "applied": True, "override_only": False, "sql": sql,
+                        "message": f"Column {safe_col} changed to {safe_type}.",
                     }
-                except Exception:
-                    logger.warning("local_upload type recreation failed for %s.%s", safe_table, safe_col, exc_info=True)
+                # DE-1 (ROADMAP §3.51) — the door's answer is the answer. A refused statement comes back as a result
+                # with an error, not a raise, and this route read only the raise: every door refuses an ALTER (Pramanyx
+                # writes nothing to a warehouse), so it answered `applied: true` whatever the engine said — the
+                # gate-map census row for this site, §3.49's leftover. A refusal takes the path a driver error took.
+                refused = result.error
+            except Exception as e:
+                refused = str(e)
             # Other connectors: the door refused the ALTER, or the engine cannot run it, and we cannot
             # rewrite the source. We saved a DISPLAY-ONLY override (catalog shows the new type) but the
             # underlying column type is unchanged and queries still use the real type.
@@ -1096,7 +1124,24 @@ async def alter_table_column(conn_id: str, table: str, body: _AlterColumnRequest
             except Exception:
                 pass
 
-    return await loop.run_in_executor(None, _work)
+    result = await asyncio.to_thread(_work)
+    _invalidate_schema_cache(conn_id)
+
+    # Invalidate Qdrant investigation cache for this connection so old cached
+    # SQL (generated before the type change) is not replayed.
+    try:
+        from pramanyx.tools.prior_analyses import INVESTIGATIONS_COLLECTION
+        from pramanyx.semantic.vector_store import delete_by_filter
+        from qdrant_client.models import Filter, FieldCondition, MatchValue
+        filt = Filter(
+            must=[FieldCondition(key="connection_id", match=MatchValue(value=conn_id))]
+        )
+        deleted = delete_by_filter(INVESTIGATIONS_COLLECTION, filt)
+        if deleted:
+            print(f"[alter_column] cleared {deleted} cached investigations for {conn_id}")
+    except Exception:
+        pass
+    return result
 
 # ── Instructions ──────────────────────────────────────────────────────────────
 
@@ -1228,6 +1273,15 @@ async def analyze_connection_file(conn_id: str, file: UploadFile = File(...)):
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _ingest_with_filename(db, path, **options):
+    """Use the same file address for upload results, listing and deletion."""
+    from pramanyx.connectors.file.local_upload import LocalUploadConnection
+
+    if isinstance(db, LocalUploadConnection):
+        return db.ingest_file_with_name(path, **options)
+    return db.ingest_file(path, **options), path.name
+
+
 @router.post("/connections/{conn_id}/files", status_code=201)
 async def upload_file_to_connection(
     conn_id: str,
@@ -1265,10 +1319,10 @@ async def upload_file_to_connection(
     tmp_dir, tmp_path = _stage_upload(file)
     try:
         loop = asyncio.get_running_loop()
-        tname = await loop.run_in_executor(
+        tname, filename = await loop.run_in_executor(
             None,
-            lambda: db.ingest_file(
-                tmp_path,
+            lambda: _ingest_with_filename(
+                db, tmp_path,
                 table_name=(table_name or None),
                 schema=(schema_name or "main"),
                 column_types=types,
@@ -1283,7 +1337,7 @@ async def upload_file_to_connection(
         return {
             "table_name": tname,
             "schema": schema_name or "main",
-            "filename": tmp_path.name,
+            "filename": filename,
             "message": "File ingested",
             "exploring": rearmed,
         }
@@ -1292,6 +1346,9 @@ async def upload_file_to_connection(
     except TypeError:
         if required:
             raise HTTPException(400, "This import could not validate required values.")
+        if hasattr(db, "ingest_file_with_name"):
+            # A failed local import must never be retried against the default schema.
+            raise HTTPException(400, "Ingestion failed")
         # Connector without the extended signature — fall back to plain ingest.
         tname = await asyncio.get_running_loop().run_in_executor(
             None, lambda: db.ingest_file(tmp_path, table_name=(table_name or None))
@@ -1319,18 +1376,15 @@ async def bulk_upload_files_to_connection(
     import shutil
     db = _open_file_connector(conn_id, "ingest_file")
     target = schema_name or "main"
-    loop = asyncio.get_running_loop()
-
-    def _ingest_one(tmp_path: Path) -> str:
-        return db.ingest_file(tmp_path, table_name=None, schema=target)
 
     results: list[dict] = []
     for file in files:
         tmp_dir, tmp_path = _stage_upload(file)
         try:
-            tname = await loop.run_in_executor(None, lambda p=tmp_path: _ingest_one(p))
+            tname, filename = await asyncio.to_thread(_ingest_with_filename, db, tmp_path,
+                                                     table_name=None, schema=target)
             results.append({
-                "filename": tmp_path.name,
+                "filename": filename,
                 "table_name": tname,
                 "status": "ok",
             })
@@ -1366,7 +1420,7 @@ async def bulk_upload_files_to_connection(
 async def list_connection_files(conn_id: str):
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     if not hasattr(db, "list_files"):

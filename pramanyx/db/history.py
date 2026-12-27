@@ -418,6 +418,7 @@ def save_chat_turn(
     status: InvStatus = "complete",
     inv_id: str | None = None,
     team_run: str = "",
+    metric_prompt: dict | None = None,
 ) -> str:
     """Persist a chat turn as a history row, linked to a session and
     (when run inside a Canvas) tagged with its canvas_id so Canvas history can
@@ -482,6 +483,7 @@ def save_chat_turn(
         "intent":      intent or "",
         "approach":    approach or [],
         **({"team_run": team_run} if team_run else {}),
+        **({"metric_prompt": metric_prompt} if metric_prompt else {}),
         "insight":     insight or None,
         "overview_report": overview_report or None,   # the interesting-facts tour, when this was one
     }
@@ -494,13 +496,36 @@ def save_chat_turn(
             report_json, kind, session_id, org_id, purpose, agent_id, trace_id, asked_by)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (inv_id, question, connection_id, canvas_id, now, now,
-         status, 0, 1, headline,
+         status, 0, 0 if metric_prompt else 1, headline,
          json.dumps(report),
          "chat", sid, current_org_id(), purpose or "", agent_id, _trace_id(), person_now()),
     )
     c.commit()
     c.close()
     return inv_id
+
+
+def pending_metric(session_id: str) -> dict | None:
+    """Only the newest turn can invite a reply. Never fall back to a run ID or another asker."""
+    if not session_id:
+        return None
+    c = _conn()
+    try:
+        ensure_once(c, _ensure_schema)
+        row = c.execute(
+            """SELECT question, CASE WHEN query_count = 0 THEN report_json END AS report_json, asked_by, kind
+               FROM investigations
+               WHERE session_id = ? AND org_id = ? ORDER BY started_at DESC, id DESC LIMIT 1""",
+            (session_id, current_org_id()),
+        ).fetchone()
+        if not row or row["kind"] != "chat" or row["asked_by"] != person_now():
+            return None
+        prompt = (json.loads(row["report_json"] or "{}") or {}).get("metric_prompt")
+        if prompt:
+            return {"subject": row["question"], "binding": prompt["binding"]}
+        return None
+    finally:
+        c.close()
 
 
 def restate_chat_turn(inv_id: str, headline: str) -> bool:
@@ -1034,7 +1059,7 @@ def get_session_turns(session_id: str) -> list[dict]:
 def _shaped_turns(rows) -> list[dict]:
     """Stored turn rows as a thread restores them (`get_session_turns`, `get_run_turns`)."""
     result = []
-    for r in rows:
+    for index, r in enumerate(rows):
         d = dict(r)
         d["kind"] = d.get("kind") or "investigation"
         report = json.loads(d.pop("report_json") or "{}")
@@ -1059,6 +1084,10 @@ def _shaped_turns(rows) -> list[dict]:
                 and str(env.get("question") or "").strip():
             d["question"] = str(env["question"])
         if d["kind"] == "chat":
+            if report.get("metric_prompt"):
+                d["metric_prompt"] = True
+                if index == len(rows) - 1 and d.get("asked_by") == person_now():
+                    d["clarify"] = report["metric_prompt"]["event"]
             d["sql"]         = report.get("sql", "")
             d["columns"]     = report.get("columns", [])
             d["rows"]        = report.get("rows", [])
@@ -1416,9 +1445,11 @@ def reconstruct_session_history(session_id: str, *, limit: int = 12) -> list:
         turns = get_session_turns(session_id)
     except Exception:
         return []
+    from pramanyx.answer.collab import declined
     out: list = []
     for t in turns:
-        if (t.get("status") or "complete") != "complete":
+        if (t.get("metric_prompt") or (t.get("status") or "complete") != "complete"
+                or (not t.get("sql") and declined(t.get("headline") or ""))):
             continue
         if not (t.get("question") or "").strip():
             continue
@@ -1525,6 +1556,7 @@ def find_prior_answers(question: str, connection_id: str, *,
         # earlier answer is recalled at all: an unchecked recall may be the rejected one.
         # Read through the platform's seam (`kernel.registries.verdicts`): the verdict store is the agent's. A reader
         # that fails raises, and the `except` below recalls nothing.
+        from pramanyx.answer.collab import declined
         from pramanyx.kernel.registries.verdicts import overruled_answers as _overruled_answers
         overruled_answers = _overruled_answers(connection_id)
         out: list[dict] = []
@@ -1542,6 +1574,8 @@ def find_prior_answers(question: str, connection_id: str, *,
                 continue          # one answer per prior session, not every turn in it
             seen_sessions.add(sid)
             report = json.loads(d.pop("report_json") or "{}")
+            if report.get("metric_prompt") or declined(d.get("headline") or report.get("headline") or ""):
+                continue
             out.append({
                 "question": d.get("question", ""),
                 "headline": d.get("headline", "") or report.get("headline", ""),
@@ -1599,7 +1633,7 @@ def asked_before(question: str, connection_id: str, *, scan: int = 2000) -> dict
         hits = [dict(r) for r in rows if _normalize_question(dict(r).get("question", "")) == target]
         if not hits:
             return empty
-        latest = hits[0]
+        latest = _display_turn(hits[0])
         return {"count": len(hits), "first_at": hits[-1].get("started_at", ""),
                 "last_at": latest.get("started_at", ""),
                 "latest": {"id": latest.get("id", ""), "kind": latest.get("kind", ""),
@@ -1939,6 +1973,11 @@ def _display_turn(row):
     import re
     if row.get("kind") != "chat":
         return row
+    from pramanyx.answer.disclosure import project_chat
+    project_chat(row)
+    if isinstance(row.get("report"), dict):
+        row["report"].pop("metric_prompt", None)
+        project_chat(row["report"])
     for item in (row, row.get("envelope")):
         if isinstance(item, dict) and item.get("headline"):
             item["headline"] = re.sub(r"^OpenAI team · [2-4] specialists · ", "", item["headline"])
@@ -2234,6 +2273,12 @@ def get_investigation(inv_id: str) -> Optional[dict]:
         key = field.replace("_json", "")
         d[key] = json.loads(raw) if raw else None
     return d
+
+
+def investigation_for_reader(inv_id: str) -> Optional[dict]:
+    """Project a freshly decoded copy. Internal evidence readers retain the original receipt."""
+    row = get_investigation(inv_id)
+    return _display_turn(row) if row else None
 
 
 from pramanyx.util.time import now_iso as _now

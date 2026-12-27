@@ -10,9 +10,22 @@ progress, its chart and its table — back out.
         │
         ├─ POST /ask (depth "auto", session_id = the Slack thread id)
         │     └─ SSE frames ──► task cards as they happen + the answer's text, once, at the end
-        ├─ POST /charts/svg ──► SVG ──► PNG (resvg, in-process)
+        ├─ POST /charts/slack ──► native chart or /charts/png fallback
         └─ the thread gets: the answer · the chart · the table or its CSV · a link back
 ```
+
+## Charts and private briefings
+
+The server projects the plotted fields from the resolved Vega chart into
+[Slack's chart block](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/).
+It keeps a private Vega image for incompatible forms, incomplete series or
+oversized grids. An ambiguous send is never retried. Slack controls inline width.
+
+In a linked one-to-one DM send `weekly briefing` or `weekly briefing ending YYYY-MM-DD`.
+Use **Explore filters** to compare periods, choose a metric or break down a result.
+Acquisition channel and country filter revenue and session conversion. Filtered
+cards withhold gross margin. Toggle controls and ask saved follow-ups without
+querying the warehouse. Open in Pramanyx reads the same authorized revision.
 
 ## What it needs from your Slack app
 
@@ -80,6 +93,11 @@ Copy `.env.local.example` to `.env.local` and fill it in.
 
 ## Running
 
+For the API-managed listener, install dependencies with `npm ci` in `bots/slack`.
+Start the API and check **Integrations → Slack** for a fresh heartbeat. Use
+the standalone command below only when the managed listener is off. Two
+listeners for the same app cannot share an in-memory conversation queue.
+
 ```bash
 npm install
 npm run dev
@@ -105,10 +123,7 @@ npm test
 Hermetic — no Slack workspace, no Pramanyx API. The seam test drives the real
 Chat pipeline (mention detection, threading, post streaming) against a mock
 adapter, so it fails if the handler is unplugged rather than only if the
-transport misparses. The chart test rasterizes an actual SVG in-process:
-the rasterizer this replaced returns `None` on machines without a cairo
-backend, and a chart path proved only against a mock would have looked
-exactly as healthy as one that draws nothing.
+transport misparses. The chart route tests exercise the bundled Vega resolver.
 
 ## Layout
 
@@ -117,11 +132,18 @@ exactly as healthy as one that draws nothing.
 | `src/pramanyx.ts` | one `/ask` turn → an `AsyncIterable` of prose and cards; artifacts out; cancel on abandon |
 | `src/progress.ts` | Pramanyx's progress frames → Slack `task_update` cards |
 | `src/artifacts.ts` | the grid → an inline table, a CSV, or both; the deep link |
-| `src/chart.ts` | `/charts/svg` → PNG |
+| `src/chart.ts` | Native Slack block delivery and Vega PNG fallback |
 | `src/bot.ts` | mention in, answer out, exhibits after |
 | `src/index.ts` | the Socket Mode entrypoint |
 
-## Two things worth knowing before changing it
+## Conversation handling
+
+**Follow-ups wait for the previous answer in the same thread.** The SDK's
+concurrent strategy with one slot per thread preserves separate questions
+while other threads continue. Its default busy-thread behavior drops messages
+and its queue strategy can combine several messages into one turn. The queue
+lives in the listener process. The saved turn map retains posted answer
+references across restarts, but cannot replay a question still in memory.
 
 **Pramanyx text frames are REPLACE-semantic, and a later one may say a different text.**
 Every `headline` / `*_delta` / `narrative` frame carries the whole text, and the quick

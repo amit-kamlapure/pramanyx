@@ -374,6 +374,8 @@ def _stream(reader, conn, body, agent, cases, *, kind="Replay", target=None, bas
                connection=conn, agent_id=aid, revision=body.revision, total=len(body.cases), scorer=SCORER,
                backend=target.backend, coder=target.model, version=target.version, kind=kind,
                live=live.version, verified=True, baseline=baseline["run"]["id"] if baseline else "")
+    if target.release:
+        run["release"] = target.release
     if kind == "Candidate":
         run["routing_stamp"] = deployment.routing_stamp(reader, conn)
     answers = []

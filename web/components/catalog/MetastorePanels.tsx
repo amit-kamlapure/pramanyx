@@ -17,12 +17,13 @@ import { previewKind, TEXT_SHOWN, type PreviewKind } from "@/lib/filePreview";
 import {
   createVolume, listVolumes, listVolumeObjects, uploadVolumeObject,
   deleteVolumeObject, volumeObjectContentUrl,
-  getWorkspaces, listWorkspaceGrants, grantWorkspaceCatalog, revokeWorkspaceCatalog,
-  type MetastoreVolume, type MetastoreVolumeObject, type Workspace,
+  catalogAccess, renameCatalog, grantWorkspaceCatalog, revokeWorkspaceCatalog,
+  type MetastoreVolume, type MetastoreVolumeObject, type CatalogAccess,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { askConfirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toast";
 
 function fmtBytes(n: number): string {
@@ -181,62 +182,97 @@ export function ObjectPreview({ url, name, kind }: { url: string; name: string; 
 
 // ── Permissions (grants) ────────────────────────────────────────────────────────
 
-export function PermissionsPanel({ catalogId }: { catalogId: string }) {
-  const [rows, setRows] = useState<{ ws: Workspace; member: boolean; granted: boolean }[]>([]);
-  const [busy, setBusy] = useState("");
+export function PermissionsPanel({ catalogId, onChanged }: { catalogId: string; onChanged?: () => void }) {
+  const [data, setData] = useState<CatalogAccess>();
+  const [refresh, setRefresh] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [label, setLabel] = useState<string>();
+  const reload = () => setRefresh(v => v + 1);
 
-  const load = async () => {
-    const wss = await getWorkspaces();
-    const out = await Promise.all(wss.map(async ws => {
-      const granted = (await listWorkspaceGrants(ws.id).catch((): string[] => [])).includes(catalogId);
-      return { ws, member: (ws.connection_ids || []).includes(catalogId), granted };
-    }));
-    setRows(out);
-  };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [catalogId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setData(undefined);
+    setFailed(false);
+    catalogAccess(catalogId, signal)
+      .then(result => { if (!signal.aborted) setData(result); })
+      .catch(() => { if (!signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [catalogId, refresh]);
 
-  const toggle = async (wsId: string, granted: boolean) => {
-    setBusy(wsId);
+  const update = async (action: () => Promise<unknown>, refreshTree = false) => {
+    setBusy(true);
     try {
-      if (granted) await revokeWorkspaceCatalog(wsId, catalogId);
-      else await grantWorkspaceCatalog(wsId, catalogId);
-      await load();
-    } catch (e) {
-      // A silent failure skipped load() and the grant appeared unchanged.
-      toast.error("The grant was not changed", { description: e instanceof Error ? e.message : undefined });
-    } finally { setBusy(""); }
+      await action();
+      setLabel(undefined);
+      if (refreshTree) onChanged?.();
+    } catch (error) {
+      toast.error("Check the latest catalog settings", { description: (error as Error).message });
+    } finally {
+      setBusy(false);
+      reload();
+    }
   };
 
+  const access = data?.id === catalogId ? data : undefined;
   return (
-    <div style={{ flex: 1, overflowY: "auto", padding: "16px 20px" }}>
-      <p style={{ fontSize: 12, color: "var(--t2)", marginBottom: 16, maxWidth: 620, lineHeight: 1.5 }}>
-        Which workspaces can access this catalog. The gate is <b style={{ color: "var(--t1)" }}>membership ∪ explicit grants</b> —
-        a member sees it via its connection list; an <b style={{ color: "var(--t1)" }}>explicit grant</b> adds access beyond membership and is durable across membership edits.
-      </p>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 160px 110px", padding: "5px 4px", borderBottom: "0.5px solid var(--b1)" }}>
-        {["Workspace", "Access", ""].map(h => (
-          <span key={h} style={{ fontSize: 11, color: "var(--t3)", fontWeight: 600 }}>{h}</span>
-        ))}
+    <section aria-label="Catalog permissions" className="aug-fs-sm"
+      style={{ flex: 1, overflowY: "auto", padding: "16px 20px", lineHeight: 1.55, overflowWrap: "anywhere" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+        <strong>Effective access</strong>
+        <Button variant="outline" size="xs" disabled={busy} onClick={reload}>Refresh access</Button>
       </div>
-      {rows.map(({ ws, member, granted }) => (
-        <div key={ws.id} style={{ display: "grid", gridTemplateColumns: "1fr 160px 110px", padding: "11px 4px", borderBottom: "0.5px solid var(--b0)", alignItems: "center" }}>
-          <span className="aug-fs-chrome" style={{ color: "var(--t1)" }}>{ws.name}{ws.is_default ? " (default)" : ""}</span>
-          <span style={{ display: "flex", gap: 6 }}>
-            {member && <span className="aug-tag aug-tag-blue" style={{ fontSize: 11 }}>Member</span>}
-            {granted && <span className="aug-tag aug-tag-green" style={{ fontSize: 11 }}>Granted</span>}
-            {!member && !granted && <span style={{ fontSize: 11, color: "var(--t3)" }}>No access</span>}
-          </span>
-          <span style={{ justifySelf: "end" }}>
-            {granted ? (
-              <Button variant="ghost" size="xs" disabled={busy === ws.id} onClick={() => toggle(ws.id, true)}>Revoke</Button>
-            ) : (
-              <Button variant="default" size="xs" disabled={busy === ws.id} onClick={() => toggle(ws.id, false)}>Grant</Button>
-            )}
-          </span>
-        </div>
-      ))}
-      {rows.length === 0 && <p style={{ padding: "16px 4px", fontSize: 12, color: "var(--t3)" }}>No workspaces.</p>}
-    </div>
+      {failed ? <p role="alert">Access could not be verified. Refresh to try again.</p>
+        : !access ? <p role="status">Checking access…</p> : <>
+          <div>{access.actor} · {access.roles.join(", ") || "Role unavailable"}</div>
+          <div style={{ color: "var(--t2)" }}>{access.source_identity} · {access.engine} · <code>{access.id}</code></div>
+          {access.holdings.map((reason, i) => reason !== access.actor &&
+            <div key={i} style={{ color: "var(--t2)" }}>{reason}</div>)}
+          {access.unavailable.length > 0 && <p role="alert">Incomplete policy check for {access.unavailable.join(", ")}. Refresh before making changes.</p>}
+          <div style={{ marginTop: 20 }}><strong>Workspace visibility</strong></div>
+          <p style={{ color: "var(--t2)", marginBottom: 12 }}>Membership and explicit grants each make this catalog visible. Source permissions and row rules still apply.</p>
+          {!access.workspace && <p>No workspace selected. This session uses organization scope.</p>}
+          {access.paths.map(row => {
+            const reason = row.granted === null
+              ? row.member ? "Member · Grant check unavailable" : "Access unknown · Grant check unavailable"
+              : row.member && row.granted ? "Member and explicit grant · Revoking the grant keeps membership"
+              : row.member ? "Visible through membership" : row.granted ? "Visible through an explicit grant" : "No workspace access";
+            return <div key={row.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 0", borderTop: "1px solid var(--b1)" }}>
+              <div style={{ flex: 1 }}>
+                <strong>{row.name}</strong>{row.current && <span style={{ color: "var(--t2)" }}> · Current</span>}
+                <div style={{ color: "var(--t2)" }}>{reason}</div>
+              </div>
+              {access.manage && row.granted !== null && <Button variant="outline" size="xs" disabled={busy}
+                aria-label={(row.granted ? "Revoke grant for " : "Grant access to ") + row.name}
+                onClick={async () => {
+                  const verb = row.granted ? "Revoke" : "Grant";
+                  const body = row.granted
+                    ? row.member ? "Access will remain through workspace membership." : "This removes the last workspace access path."
+                    : "Everyone in this workspace will be able to see the catalog, subject to their permissions.";
+                  if (await askConfirm({ title: verb + " access for " + row.name + " to " + access.label + "?", body, confirm: verb }))
+                    await update(() => (row.granted ? revokeWorkspaceCatalog : grantWorkspaceCatalog)(row.id, catalogId),
+                      row.current && !!row.granted && !row.member);
+                }}>{row.granted ? "Revoke" : "Grant"}</Button>}
+            </div>;
+          })}
+          <div style={{ borderTop: "1px solid var(--b1)", paddingTop: 16, marginBottom: 8 }}>
+            <strong>Catalog identity</strong> · {access.authority}
+          </div>
+          <div>External name <code>{access.external_name}</code></div>
+          {label === undefined ? <div>Display label {access.label} {access.rename &&
+            <Button variant="ghost" size="xs" onClick={() => setLabel(access.label)}>Rename</Button>}</div>
+            : access.rename && <form style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}
+              onSubmit={e => { e.preventDefault(); void update(() => renameCatalog(catalogId, access.label, label.trim()), true); }}>
+              <Input aria-label="Display label" maxLength={128} value={label} onChange={e => setLabel(e.target.value)} />
+              <Button type="submit" size="xs" disabled={busy || !label.trim() || label.trim() === access.label}>Save label</Button>
+              <Button type="button" variant="outline" size="xs" onClick={() => setLabel(undefined)}>Cancel</Button>
+            </form>}
+          <div style={{ marginTop: 14 }}><strong>External catalog API</strong></div>
+          <div>{access.supported.join(" · ")}</div>
+          <div style={{ color: "var(--t2)" }}>Unsupported operations include {access.unsupported.join(", ")}.</div>
+        </>}
+    </section>
   );
 }
 

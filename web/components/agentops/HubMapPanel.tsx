@@ -8,9 +8,10 @@ import {
   probationDetail, probationText, stateColor,
 } from "@/lib/hubMap";
 import { formatDateTime } from "@/lib/format";
+import styles from "./Ops.module.css";
 import { Term } from "@/components/agentops/Term";
 import { Button } from "@/components/ui/button";
-import { ChromeActions, ChromeFacts, useInShell } from "@/components/shell/PageChrome";
+import { ChromeActions, useInShell } from "@/components/shell/PageChrome";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonRows } from "@/components/ui/motion";
 import {
@@ -28,8 +29,7 @@ const RUN_COLOR: Record<string, string> = {
 function Mono({ children, tint }: { children: React.ReactNode; tint?: string }) {
   return (
     <span className="aug-fs-chrome" style={{
-      fontFamily: "var(--font-mono, monospace)",
-      color: tint || "var(--t2)", whiteSpace: "nowrap",
+      color: tint || "var(--t2)", overflowWrap: "anywhere",
     }}>{children}</span>
   );
 }
@@ -91,34 +91,20 @@ export function HubMapPanel({ connId, onOpenAgent, onOpenAutomation }: {
   const rows = data?.rows ?? [];
   const totals = data?.totals;
   const hubTotals = totals && (
-    <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
+    <span className={styles.totals}>
       {totals.automations} automations · {totals.monitors ?? 0} monitors · {totals.live} live · {totals.probation} on probation
-      · cost over {data?.window_days}d is a floor
+      · Costs are lower bounds for {data?.window_days} days
     </span>
   );
   const refresh = <Button variant="outline" size="xs" onClick={load}>Refresh</Button>;
 
   return (
-    <div style={{ flex: 1, background: "var(--bg-0)", display: "flex", flexDirection: "column", minHeight: 0 }}>
-      {/* What the layer is, its totals and Refresh. Inside the app the totals stand beside the title and Refresh is one of
-          the page's actions (2026-11-10, ROADMAP §6 item 64); the line saying what the layer is stays its first line. */}
-      <div style={{
-        display: "flex", alignItems: "baseline", gap: 14, padding: "12px 16px 12px",
-      }}>
-        <span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>Every automation and monitor, one screen</span>
-        {inShell ? (
-          <>
-            {hubTotals && <ChromeFacts>{hubTotals}</ChromeFacts>}
-            <ChromeActions>{refresh}</ChromeActions>
-          </>
-        ) : (
-          <>
-            {hubTotals}
-            <span style={{ flex: 1 }} />
-            {refresh}
-          </>
-        )}
+    <div className={styles.ledger}>
+      <div className={styles.tools}>
+        <h2 className={styles.heading}>Automations and monitors</h2>
+        {inShell ? <ChromeActions>{refresh}</ChromeActions> : refresh}
       </div>
+      {hubTotals}
 
       {rows.length === 0 ? (
         <EmptyState icon="flow" title="Nothing on the map yet">
@@ -126,8 +112,8 @@ export function HubMapPanel({ connId, onOpenAgent, onOpenAutomation }: {
           function pack.
         </EmptyState>
       ) : (
-        <div style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
-          <Table>
+        <div className={styles.scroll}>
+          <Table layout="fixed" className={styles.map}>
             <TableHeader>
               <TableRow>
                 <TableHead>Automation</TableHead>
@@ -138,6 +124,7 @@ export function HubMapPanel({ connId, onOpenAgent, onOpenAutomation }: {
                 <TableHead>Owner</TableHead>
                 <TableHead className="num">Cost</TableHead>
                 <TableHead><Term id="probation">Probation</Term></TableHead>
+                <TableHead aria-label="Details" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -157,20 +144,21 @@ function MapRow({ row, onOpenAgent, onOpenAutomation }: {
   onOpenAgent?: (agentId: string) => void;
   onOpenAutomation?: (automationId: string) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const caveat = costCaveat(row.cost);
   const lastAt = formatDateTime(row.last_run.at);
   return (
-    <TableRow>
+    <TableRow data-expanded={expanded}>
       <TableCell>
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
           <span title={row.state} className="aug-fs-xs" style={{ color: stateColor(row.state) }}>●</span>
           {onOpenAutomation && row.kind !== "monitor" ? (
             <Button variant="link" size="xs" onClick={() => onOpenAutomation(row.id)}
-              title={row.description || row.name} style={{ padding: 0, height: "auto" }}>
+              title={row.description || row.name} style={{ padding: 0, height: "auto", textAlign: "left", whiteSpace: "normal", justifyContent: "flex-start" }}>
               {row.name}
             </Button>
           ) : (
-            <span className="aug-fs-chrome" style={{ color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            <span className="aug-fs-chrome" style={{ color: "var(--t1)" }}
                   title={row.description || row.name}>
               {row.name}
             </span>
@@ -198,19 +186,22 @@ function MapRow({ row, onOpenAgent, onOpenAutomation }: {
         )}
       </TableCell>
       <TableCell>
+        <span className={styles.fieldLabel}>Trigger</span>
         <Mono>
           <span title={row.trigger.join(" · ")}
-                style={{ display: "block", maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis" }}>
+                style={{ display: "block" }}>
             {row.trigger.join(" · ")}
           </span>
         </Mono>
       </TableCell>
       <TableCell>
+        <span className={styles.fieldLabel}>Destinations</span>
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {!row.destinations.length && "—"}
           {row.destinations.map((d, i) => (
             <Mono key={i} tint={d.routed_about ? "var(--cyn3)" : undefined}>
               <span title={d.resolved?.map(x => x.principal).join(", ") || d.target}
-                    style={{ display: "block", maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis" }}>
+                    style={{ display: "block" }}>
                 {destinationText(d)}
               </span>
             </Mono>
@@ -218,6 +209,7 @@ function MapRow({ row, onOpenAgent, onOpenAutomation }: {
         </div>
       </TableCell>
       <TableCell>
+        <span className={styles.fieldLabel}>Grant</span>
         {row.grants.length === 0 ? <Mono tint="var(--t3)">—</Mono> : (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {row.grants.map(g => (
@@ -231,6 +223,7 @@ function MapRow({ row, onOpenAgent, onOpenAutomation }: {
         )}
       </TableCell>
       <TableCell>
+        <span className={styles.fieldLabel}>Owner</span>
         <Mono tint={row.owner.declared_by.startsWith("pack:") ? "var(--vio3)" : undefined}>
           {ownerText(row.owner)}
         </Mono>
@@ -257,6 +250,10 @@ function MapRow({ row, onOpenAgent, onOpenAutomation }: {
               className="aug-fs-chrome" style={{ color: row.probation.on ? "var(--amb3)" : "var(--t3)" }}>
           {probationText(row.probation)}
         </span>
+      </TableCell>
+      <TableCell>
+        <Button variant="outline" size="xs" aria-expanded={expanded} aria-label={`${expanded ? "Hide details" : "Details"} for ${row.name}`}
+          onClick={() => setExpanded(value => !value)}>{expanded ? "Hide" : "Details"}</Button>
       </TableCell>
     </TableRow>
   );

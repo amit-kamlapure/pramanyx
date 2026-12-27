@@ -82,72 +82,97 @@ def revalidate_finding(dossier: dict, conn) -> dict:
     stored_cells = dossier.get("result_cells") or ""
     if not sql:
         return {"status": "error", "error": "no SQL recorded for this finding"}
-    res = conn.execute("__revalidate__", sql)
+    from pramanyx.ontology.security_sql import policy_said
+    denied = {"status": "error", "evidence": "withheld", "reproduced": None,
+              "error": "Current access does not permit comparing this historical result."}
+    try:
+        res = conn.execute("__revalidate__", sql)
+    except PermissionError:
+        return denied
+    if policy_said(res)[0] or isinstance(res.error, PermissionError):
+        return denied
     if res.error:
         return {"status": "error", "error": res.error}
     rows = res.rows or []
     fresh_cells = numeric_cells_block(rows)
     g = verify_finding(finding, rows)
-    status = "confirmed" if g.grounded else "drifted"
-    cells_changed = fresh_cells != stored_cells
+    from pramanyx.explorer.dossier import row_digest
+    original = dossier.get("row_digest")
+    cells_changed = fresh_cells != stored_cells or bool(original and row_digest(rows) != original)
+    # The prose guard skips small counts. A change from 30 to 60 used to
+    # produce a green confirmation because zero numbers were checked.
+    status = "drifted" if cells_changed or not g.grounded else "confirmed"
 
-    # Snapshot-pinned attribution: compare the data version this finding ran against (pinned
-    # in the dossier) with the data version NOW. This is what tells a moved dataset apart from
-    # a mis-derived finding — the ambiguity a bare cells_changed flag can't resolve.
+    # Current-data validation and historical reproduction are independent.
     pinned_version = dossier.get("data_version")
     current_version = None
     data_moved = None
-    reproduced = None   # True/False when we could re-run AT the pinned snapshot (DuckLake); else None
+    reproduced = None
+    evidence = "unavailable"
     if pinned_version:
         try:
             from pramanyx.db.snapshot import (
-                data_version, as_of_supported, execute_as_of, native_version_id,
+                data_version, execute_as_of, native_version_id, snapshot_status,
             )
             from pramanyx.explorer.scope import tables_in_sql
-            current_version = data_version(conn, tables_in_sql(sql))
-            if current_version is not None:
-                data_moved = (current_version != pinned_version)
-            # EXACT proof when the storage is version-aware: re-run the finding's SQL AT its
-            # pinned snapshot. If the stored number reproduces there, the finding was correctly
-            # computed and any live drift is genuinely new data; if it doesn't, it was mis-derived.
+            tables = tables_in_sql(sql)
+            current_version = data_version(conn, tables)
+            if current_version and current_version.partition(":")[0] == pinned_version.partition(":")[0]:
+                data_moved = current_version != pinned_version
             vid = native_version_id(pinned_version)
-            if vid is not None and as_of_supported(conn):
-                repro = execute_as_of(conn, sql, vid)
-                if repro is not None and not getattr(repro, "error", None):
-                    reproduced = (numeric_cells_block(repro.rows or []) == stored_cells)
-        except Exception as _exc:
+            if vid is not None:
+                evidence = snapshot_status(conn, pinned_version, tables)
+                if evidence == "pinned":
+                    repro = execute_as_of(conn, sql, vid)
+                    if repro is None:
+                        evidence = "unavailable"
+                    elif policy_said(repro)[0] or isinstance(repro.error, PermissionError):
+                        return denied
+                    elif repro.error:
+                        evidence = "unavailable"
+                    elif original:
+                        replay = row_digest(repro.rows or [])
+                        reproduced = replay == original if replay else None
+                        if not replay:
+                            evidence = "unavailable"
+                    elif stored_cells and stored_cells != "(no numeric values in the result)":
+                        reproduced = numeric_cells_block(repro.rows or []) == stored_cells
+                    else:
+                        evidence = "unavailable"
+            elif pinned_version.startswith("mixed:"):
+                evidence = "mixed"
+            elif pinned_version.startswith("fp:"):
+                evidence = "fingerprint"
+        except PermissionError:
+            return denied
+        except Exception as exc:
             from pramanyx.kernel.errors import tolerate
-            tolerate(_exc, "snapshot data-version comparison is best-effort", counter="snapshot.revalidate")
+            tolerate(exc, "snapshot data-version comparison is best-effort", counter="snapshot.revalidate")
 
-    if not cells_changed:
-        interpretation = "stable — the finding's numbers are unchanged"
+    if evidence == "expired":
+        interpretation = "The original snapshot expired or was removed. Only current data was checked."
+    elif evidence == "mixed":
+        interpretation = "The snapshot does not cover every input. Only current data was checked."
     elif reproduced is True:
-        interpretation = (
-            "CONFIRMED correct as computed — it reproduces exactly at its pinned snapshot; the "
-            "data has since moved, so the live number is new data, not a mis-derivation"
-        )
+        interpretation = ("The original snapshot reproduced the recorded rows." if original else
+                          "CONFIRMED correct for the recorded numeric cells at the original snapshot.")
     elif reproduced is False:
-        interpretation = (
-            "the finding does NOT reproduce even at its own pinned snapshot — it was mis-derived "
-            "or non-deterministic (a trust issue, not a data update)"
-        )
+        interpretation = "The recorded evidence does NOT reproduce at its original snapshot."
+    elif not cells_changed:
+        interpretation = "The recorded numbers are stable on current data."
     elif data_moved is True:
+        interpretation = "The data has moved since this finding was computed. The original result was not reproduced."
+    elif data_moved is False and evidence == "fingerprint":
         interpretation = (
-            "the underlying data has moved since this finding was computed (as of "
-            f"{dossier.get('generated_at') or 'emit'}); the change likely reflects new data, not a mis-derivation"
+            "The fingerprint still matches. An in-place edit can change values without changing "
+            "row counts, so this check cannot tell whether the result was mis-derived."
         )
-    elif data_moved is False:
-        interpretation = (
-            "the result changed with NO change to the underlying data — the finding's SQL is "
-            "non-deterministic or was mis-derived (a trust issue, not a data update)"
-        )
+    elif evidence == "unavailable" and current_version:
+        interpretation = "Historical replay was unavailable. Only current data was checked."
     elif pinned_version:
-        # GM-4 — the pin is there; today's version could not be read (a table the probe cannot reach). Whether
-        # the data moved is unknown, which is not the same as "no pin".
-        interpretation = ("the numbers changed; the finding is pinned to a data version, but the current version "
-                          "could not be read, so whether the data moved is unknown")
+        interpretation = "The current version could not be read, so whether the data moved is unknown."
     else:
-        interpretation = "the numbers changed; no data-version pin was available to attribute the cause"
+        interpretation = "The numbers changed. There was no data-version pin to check."
 
     return {
         "status": status,
@@ -163,6 +188,7 @@ def revalidate_finding(dossier: dict, conn) -> dict:
         "current_version": current_version,
         "data_moved": data_moved,
         "reproduced": reproduced,
+        "evidence": evidence,
         "interpretation": interpretation,
     }
 

@@ -51,8 +51,8 @@ On top of the depths:
   that runs the candidate readings and asks only when their results differ, each reading offered with its
   result preview. A request may pause for this unless it sends `allow_clarify: false` (headless doors do);
   `skip_clarify` on a single turn answers anyway.
-  *Limit:* in Slack the clarifying question and its readings are posted, but the reading a person picks is
-  not carried back to the run — they ask again with the reading in their words.
+  In Slack, the same sender can reply with `choose 2` in the original thread within ten minutes. A new
+  question or a bot restart clears the pending choice. Without a sender and thread, restate the question.
 - **The Ambiguity Ledger** (`pramanyx/semantic/ambiguity_ledger.py`) — a settled ambiguity (by a probe, by
   the person's choice, or by a reviewer's verdict) is kept per connection and read back as a plan-time
   prior (`pramanyx/feedback/priors.py`), with human decisions outranking machine ones. `GET /learning/summary`
@@ -73,8 +73,9 @@ On top of the depths:
     "Last month" is the calendar month before this one and "last quarter" the whole quarter before this one,
     counted from today in that clock. Every answer states the dates its relative period was read as.
     A governed metric's period is bounded in that clock too (Q3 2026 read from India runs from
-    `TIMESTAMP(DATE '2026-07-01', 'Asia/Calcutta')`). *Limit:* a statement the model writes itself is not checked
-    for this; its day boundaries may be the source's own timestamps as stored.
+    `TIMESTAMP(DATE '2026-07-01', 'Asia/Calcutta')`). Quick SQL prompts include UTC boundaries for instants. A
+    receipt flags direct, unzoned date casts against the named dates. Arbitrary SQL expressions and the
+    storage zone of naive timestamps cannot be verified in general.
   - *The model.* Each answer and receipt names the model that actually answered, and says so when it was the
     fallback (`pramanyx/kernel/metering.py`).
   - *An empty period* is answered in a sentence: no data for that day yet, with the latest day that has data.
@@ -185,9 +186,9 @@ Deterministic, execution-grounded guards over model-written SQL. A guard that fi
   answers 404 exactly as a missing one does. `GET /receipt/{receipt_id}/sources` and
   `GET /receipt/{receipt_id}/trace` open what it read and how. In the app a receipt reads through
   `web/components/WhyThisNumber.tsx`.
-  *Limits (audit of 2026-12-08):* a quick answer's stream reported three guards where its receipt listed
-  one; and `GET /chat/{connection_id}/{turn_id}/receipt` answered 404 for stored chat turns, because the
-  conversation list keys them by session.
+  Quick receipts include distinct interventions recorded before the receipt was written. Read
+  `GET /chat/{connection_id}/{turn_id}/receipt` with the individual saved turn ID. A session may have
+  several answers. For a versioned link, use the receipt ID carried by the saved answer.
 - **Evidence ledger** (`pramanyx/evidence/`, `pramanyx/kernel/ledger.py`) — what deep analyses claimed and
   the query behind each, reviewed as validated, disputed or needing context.
 - **Finding detail is a read** — drilling into a finding reads its captured derivation; it is not a second
@@ -196,6 +197,14 @@ Deterministic, execution-grounded guards over model-written SQL. A guard that fi
   `GET /investigations/{inv_id}/outcomes` record what became of a recommendation.
 
 ## 4. Business intelligence layer (ontology · metrics · glossary)
+
+**Query History** follows SQL Editor in Analytics. Choose a connection and a run to see SQL,
+timings and, when captured, an interactive operator profile. Search the graph, compare row counts
+and time, then jump to a costly operation. Opening a profile never executes the statement.
+
+**Stock transfer** in Business Fabric models a private replenishment route. Inspect changes in
+balances and shortages, then recheck and pin a simulation for historical comparison.
+[Stock transfer walkthrough](docs/BUSINESS_FABRIC.md#stock-transfer-preview).
 
 **Business Fabric** lives in Catalog. Connect a read-only field or record a reported event, review
 identity links and select which source governs a disputed field. Compare the current assessment
@@ -274,8 +283,8 @@ inspect related objects and compare two policies against the same historical evi
   recorded as failed, not fired; a step that posts to a Slack bot that does not exist is refused on save.
 - **Asking about a Briefing** — the Ask control on the Briefing (`web/components/BriefingPanel.tsx`) opens
   the Ask panel on the Briefing's connection (`web/lib/askPanel.ts`).
-  *Limit:* that conversation is not pinned to the quick depth, to the Briefing's schema or to the cached
-  edition; "Ask about this" on a block is what points a question at one part.
+  A dated edition passes its saved period key and schema. An undated view opens the connection.
+  "Ask about this" on a block points the question at one part.
 - **Slack** — a bot's reply carries the sentence that answers, its figures and body; a refusal, an error or
   a post that failed says so in the thread. A bot's card says which permissions its Slack app is missing
   against its manifest (`POST /slack-bots/{bot_id}/permissions/check`). The daily report compares
@@ -343,8 +352,8 @@ given.
 - **Agent Ops** (`web/components/AgenticOpsWorkspace.tsx`) — Overview · Roster · Attention · Automations ·
   Hub · Departures · By duty · Action centre · Developer.
   `GET /agents/custom/{agent_id}/observability` returns an agent's run history, with trace statistics when
-  MLflow tracing is configured. *Limit:* the page draws only a p90 latency tile from those statistics and
-  does not say when tracing is not configured.
+  MLflow tracing is configured. Activity distinguishes missing configuration from unavailable statistics
+  and shows p90 latency when present.
 - **Tracing** (`pramanyx/telemetry.py`) — one seam, three backends, each turned on by its own address and
   off when it is unset: OTLP (`PRAMANYX_OTLP_ENDPOINT`), Langfuse (its keys) and a self-hosted MLflow server
   (`PRAMANYX_MLFLOW_TRACKING_URI`; `docker-compose.yml` brings one up on localhost). Guarded SQL executions

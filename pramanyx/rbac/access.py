@@ -73,7 +73,7 @@ def securable_chain(securable: str, parents: Sequence[str] = (),
     return out
 
 
-def _grants_on(org_id: str, securables: Iterable[str]) -> list:
+def _grants_on(org_id: str, securables: Iterable[str], issues: list[str] | None = None) -> list:
     """Every LEVEL grant on any of ``securables`` in the org. USAGE and any other
     non-ladder privilege belong to the catalog-access plane and are not read here."""
     from pramanyx.metastore.store import list_grants
@@ -86,12 +86,15 @@ def _grants_on(org_id: str, securables: Iterable[str]) -> list:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "grant lookup failed — contributes nothing (fail-closed)",
                      counter="rbac.access.grants")
+            if issues is not None:
+                issues.append("grants")
     return rows
 
 
 def holdings(principal_str: Optional[str], securable: str, org_id: str,
              parents: Sequence[str] = (),
-             tags: Optional[Mapping[str, str]] = None) -> list[tuple[str, str]]:
+             tags: Optional[Mapping[str, str]] = None, *,
+             issues: list[str] | None = None) -> list[tuple[str, str]]:
     """Every (level, why) ``principal_str`` holds on ``securable`` — the union's raw
     material, shared by :func:`may` and the router. Empty principal → empty (the
     identity-off allowance is :func:`may`'s, not a holding)."""
@@ -111,6 +114,8 @@ def holdings(principal_str: Optional[str], securable: str, org_id: str,
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "role lookup failed — role defaults contribute nothing",
                      counter="rbac.access.roles")
+            if issues is not None:
+                issues.append("roles")
             roles = []
         kind = securable_kind(securable)
         for role in roles:
@@ -126,9 +131,11 @@ def holdings(principal_str: Optional[str], securable: str, org_id: str,
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "membership lookup failed — groups contribute nothing",
                  counter="rbac.access.groups")
+        if issues is not None:
+            issues.append("groups")
         member_of = []
     mine = {principal_str} | {group_principal(g) for g in member_of}
-    for g in _grants_on(org_id, chain):
+    for g in _grants_on(org_id, chain, issues):
         if g.principal in mine:
             via = "" if g.principal == principal_str else f" (member of {g.principal})"
             on = "" if g.securable == securable else f" on {g.securable}"

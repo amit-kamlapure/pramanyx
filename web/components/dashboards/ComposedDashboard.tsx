@@ -29,6 +29,7 @@
  * The Briefing draws a person's dashboards with it (`BriefingDashboards`).
  */
 import { ReportContent } from "./ReportContent";
+import { usePublication, usePublishedRead, visualSource, VisualSource } from "./PublishedVisuals";
 import {
   Children, Component, createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject,
@@ -1302,7 +1303,12 @@ function Cell({ type, props, size, testid, extra, children }: {
   extra?: { attrs?: Record<string, string | undefined>; style?: Record<string, unknown> };
   children: (key: string | null) => ReactNode;
 }) {
-  const { doors, selected, steppers, reads } = useDashboard();
+  const { doors, selected, steppers, reads, spec, elements, cards } = useDashboard();
+  const publication = usePublication();
+  const card = type === "Card" ? cards.get(String(props.card))?.card : undefined;
+  const source = publication && (type === "Card" && !card?.sql?.trim()
+    ? (card ? "No live query" : "Card unavailable")
+    : visualSource(type, props, (spec as { queries?: Record<string, DashboardQueryDef> } | null)?.queries, elements));
   const { columns, grid: gridded, stacked } = useContext(SectionKeys);
   const key = useElementKey(type, props);
   // Arc AP-6 — what this cell's element read, as what it draws marks it: refused, still reading, or read cleanly
@@ -1408,9 +1414,13 @@ function Cell({ type, props, size, testid, extra, children }: {
         step(d[0], d[1]);
       } : undefined}
       style={{ position: "relative", borderRadius: "var(--r3)", minWidth: 0, outline: ring, outlineOffset: 2,
+        ...(source ? { display: "grid", gridTemplateRows: "minmax(0, 1fr) auto", gridTemplateColumns: "minmax(0, 1fr)" } : {}),
         // on the grid a piece's own place and size win over its type's "the whole row" off the grid
         ...(gridded ? { ...extra?.style, ...style } : { ...style, ...extra?.style }) }}>
-      <ReadSlotContext.Provider value={slot}><CellBoxContext.Provider value={box}>{children(key)}</CellBoxContext.Provider></ReadSlotContext.Provider>
+      <ReadSlotContext.Provider value={slot}><CellBoxContext.Provider value={box}>
+        {source ? <div style={{ minWidth: 0, minHeight: 0 }}>{children(key)}</div> : children(key)}
+      </CellBoxContext.Provider></ReadSlotContext.Provider>
+      {source && <VisualSource source={source} />}
       {/* off the grid a drag draws where the element would land, until the section moves onto the grid on release */}
       {preview && !gridded && ghostColumn > 0 && (
         <span data-testid="grid-ghost" aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, zIndex: 2, pointerEvents: "none",
@@ -1438,6 +1448,8 @@ function useValuedRun(cs: CardState | undefined, range: BriefingRange | null | u
   cs: CardState | undefined; waits: QueryWaiting | null; onRefresh: (() => void) | null;
 } {
   const { valueOf, wire } = usePieces();
+  const publication = usePublication();
+  const checked = usePublishedRead();
   const { focus, spec } = useDashboard();
   const uncut = !!cs && notFiltered(spec, cs.card.id);
   const focusSent = cs ? JSON.stringify(focusOfCard(spec, focus, cs.card.id)) : "[]";
@@ -1451,18 +1463,18 @@ function useValuedRun(cs: CardState | undefined, range: BriefingRange | null | u
   const filtersSent = JSON.stringify(filters);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick(t => t + 1), []);
-  const key = cs && sent ? `${cs.card.id}|${sent}|${filtersSent}|${focusSent}|${changes}|${JSON.stringify(range ?? null)}|${tick}` : "";
+  const key = cs && sent ? `${cs.card.id}|${JSON.stringify(cs.card.publication)}|${sent}|${filtersSent}|${focusSent}|${changes}|${JSON.stringify(range ?? null)}|${tick}` : "";
   const [got, setGot] = useState<{ key: string; run?: CardRunResult; failed?: boolean } | null>(null);
   useEffect(() => {
     if (!key || !cs) return;
     let alive = true;
-    runCard(cs.card.id, range, { values: JSON.parse(sent) as ValuesSent, filters: JSON.parse(filtersSent) as QueryNarrowing[],
-      focus: JSON.parse(focusSent) })
+    checked(() => runCard(cs.card.id, range, { publication: publication?.card ?? cs.card.publication, values: JSON.parse(sent) as ValuesSent, filters: JSON.parse(filtersSent) as QueryNarrowing[],
+      focus: JSON.parse(focusSent) }))
       .then(run => { if (alive) setGot({ key, run }); })
       .catch(() => { if (alive) setGot({ key, failed: true }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what it is sent
-  }, [key]);
+  }, [key, checked, publication]);
   if (!cs || !now) return { cs, waits: null, onRefresh: null };
   const onRefresh = refresh;
   const card = cs.card;
@@ -1875,7 +1887,7 @@ function DashboardCustomApp({ element }: ComponentRenderProps<{ app: string; lab
   const { connectionId, focus, dashboardId } = useDashboard();
   const p = element.props;
   // a canvas another person published is read as theirs, and so is the app it places (`shared:<owner>:<dashboard>`)
-  const owner = dashboardId?.startsWith("shared:") ? dashboardId.split(":")[1] ?? null : null;
+  const owner = usePublication()?.card.owner ?? (dashboardId?.startsWith("shared:") ? dashboardId.split(":")[1] ?? null : null);
   const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
   return (
     <Cell type="CustomApp" props={p as Record<string, unknown>} size={p.size ?? "full"} testid="dashboard-piece-cell">

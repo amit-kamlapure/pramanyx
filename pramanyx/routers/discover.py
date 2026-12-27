@@ -23,8 +23,7 @@ router = APIRouter(tags=["discover"], dependencies=[Depends(connection_owner_gua
 
 
 def _every_workspace() -> dict[str, list[str]]:
-    """Each connection the organisation's workspaces hold, with the names of the workspaces that hold it (S1). A
-    workspace has no members of its own: what a person may read is decided per connection and per thing, as in one."""
+    """Group connections by permitted workspaces. Object-level checks still apply."""
     from pramanyx.metastore import accessible_catalog_ids
     from pramanyx.org.context import current_org_id
     from pramanyx.workspace.store import list_workspaces

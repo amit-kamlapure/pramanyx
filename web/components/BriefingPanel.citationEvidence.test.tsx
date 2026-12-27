@@ -76,7 +76,7 @@ describe("the paper's lead", () => {
     headline_theme: "Conversion fell", citations: [MOVE], generated_at: null, available: true,
   };
   const CTX = {
-    insightById: new Map(), connectionId: "c1", schema: "luxexperience", triggers: [],
+    findingById: new Map(), connectionId: "c1", schema: "luxexperience", triggers: [],
     onEvidence: () => {}, onTriggersHint: () => {}, onDismissed: () => {}, onInvestigate: () => {},
   };
   const errors = vi.spyOn(console, "error");

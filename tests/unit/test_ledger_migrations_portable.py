@@ -34,6 +34,39 @@ from pramanyx.kernel.ledger import _MIGRATIONS, _SCHEMA, Ledger, _add_session_ev
 PG_URL = os.environ.get("PRAMANYX_PG_TEST_URL", "postgres://postgres:pramanyx@localhost:5544/pramanyx")
 
 
+def test_sparse_prefix_read_after_v14_upgrade_and_restart(tmp_path, monkeypatch):
+    """Bound SQLite work under the ledger lock, including a full batch of misses."""
+    from pramanyx.db.migrations import run_migrations
+
+    path = tmp_path / "ledger.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(_SCHEMA)
+        run_migrations(conn, [m for m in _MIGRATIONS if m.version <= 14], store="test")
+        conn.executemany(
+            "INSERT INTO artifacts(id, kind, natural_key, version, payload, created_at, org_id, superseded_by) "
+            "VALUES (?, ?, ?, 1, '{}', '2026-01-01', ?, ?)",
+            [(str(i), "claim", f"unrelated:{i}", "a", None) for i in range(2000)] + [
+                ("1a", "claim", "deep:1:x", "a", None),
+                ("2a", "claim", "deep:2:x", "a", "newer"),
+                ("3a", "receipt", "deep:3:x", "a", None),
+                ("4b", "claim", "deep:4:x", "b", None),
+            ],
+        )
+    conn.close()
+    monkeypatch.setattr("pramanyx.kernel.ledger.current_org_id", lambda: "a")
+    for _ in range(2):
+        led = Ledger(path)
+        # Abort a scan per prefix without a wall-clock threshold on CI.
+        led._conn.set_progress_handler(lambda: 1, 50000)
+        try:
+            assert led.populated_prefixes([f"deep:{i}:" for i in range(128)], kind="claim") == {"deep:1:"}
+            assert [r["id"] for r in led.artifacts_by_key_prefix("deep:")] == ["1a", "3a"]
+            assert [r["id"] for r in led.artifacts_by_key_prefix("deep:", kind="claim")] == ["1a"]
+        finally:
+            led._conn.set_progress_handler(None, 0)
+            led._conn.close()
+
+
 def _pg_available() -> bool:
     try:
         import psycopg2

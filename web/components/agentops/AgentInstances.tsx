@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useReaderWorkspace } from "@/lib/useReaderWorkspace";
 import type { UserAgent } from "@/lib/api";
-import { formatTableNumber, formatTimestamp } from "@/lib/format";
-import { instanceClient, type InstanceResult } from "@/lib/record";
+import { formatTableNumber, formatTimestamp, formatTimestampWithOffset as stamp } from "@/lib/format";
+import { instanceClient, type InstanceResult, type PublishedMetric, type ReaderCalculation } from "@/lib/record";
 import { Gate, Section, useLoad } from "@/components/record/kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,42 @@ function result(r: InstanceResult) {
   return [r.metric, formatTableNumber(r.value), r.unit].filter(Boolean).join(" · ");
 }
 
+function Publication({ entry, calculate }: {
+  entry: PublishedMetric; calculate: (id: string) => Promise<ReaderCalculation>;
+}) {
+  const [latest, display] = useState<ReaderCalculation>();
+  const [busy, wait] = useState(false);
+  const [error, report] = useState("");
+  const reading = latest ?? entry.calculation;
+  async function refresh() {
+    display(undefined);
+    report("");
+    wait(true);
+    try { display(await calculate(entry.id)); }
+    catch (e) { report(e instanceof Error ? e.message : "Could not calculate this metric."); }
+    finally { wait(false); }
+  }
+  return <section className="aug-item grid gap-1" aria-label={entry.label}>
+    <strong>{entry.label}</strong>
+    <span>Published by {entry.publication_owner.replace(/^(user|local):/, "")} · {stamp(entry.published_at)}</span>
+    {entry.original ? <span>Your archived result · {result(entry.original)} · Measured {stamp(entry.original.measured)}</span>
+      : <div style={row}>
+        {reading && !busy && !error && <span>{formatTableNumber(reading.value)} {reading.unit} · Calculated for you {stamp(reading.calculated_at)}</span>}
+        <Button size="xs" variant="outline" disabled={busy} onClick={refresh}>
+          {busy ? "Calculating…" : reading && !error ? "Recalculate" : "Calculate for me"}
+        </Button>
+      </div>}
+    {error && <span role="alert">{error}</span>}
+  </section>;
+}
+
 export function AgentInstances({ agent }: { agent: UserAgent }) {
+  const workspace = useReaderWorkspace();
+  if (workspace === null) return null;
+  return <ReaderInstances key={JSON.stringify([workspace, agent.id, agent.connection_id, agent.config_rev])} agent={agent} />;
+}
+
+function ReaderInstances({ agent }: { agent: UserAgent }) {
   const api = instanceClient(agent.id, agent.connection_id);
   const load = useLoad(api.list, [agent.id, agent.connection_id, agent.config_rev]);
   const [name, setName] = useState("");
@@ -31,7 +67,7 @@ export function AgentInstances({ agent }: { agent: UserAgent }) {
     finally { setBusy(false); }
   }
   return <Section label="Metric instances" meta={`Current revision ${agent.config_rev}`}>
-    <Gate load={load} what="agent instances">{data => {
+    <Gate load={load.loading ? { ...load, data: null } : load} what="agent instances">{data => {
       const current = data.instances.find(i => i.id === selected) ?? data.instances[0];
       const choice = data.metrics.find(m => m.id === metric);
       return <div className="aug-fs-sm" style={{ display: "grid", gap: 10 }}>
@@ -59,7 +95,7 @@ export function AgentInstances({ agent }: { agent: UserAgent }) {
                 await api.run(current.id, metric, choice?.revision ?? "", note); setNote("");
               })}>Run session</Button>
             </div>}
-          <span>Publish shares only the displayed result and measurement time with eligible workspace readers.</span>
+          <span>Readers see your name and publication time. Each person calculates the metric with their own access.</span>
           {data.sessions.filter(s => s.instance === current.id).map(s => <div className="aug-item" key={s.id}>
             <div>{formatTimestamp(s.at)} · Session {s.id} · Revision {s.revision}</div>
             {s.result ? <div style={row}>
@@ -77,7 +113,7 @@ export function AgentInstances({ agent }: { agent: UserAgent }) {
         </>}
         <strong>Published to this workspace</strong>
         {data.publications.length === 0 && <span>No results visible under your current access and definition.</span>}
-        {data.publications.map(r => <div key={r.id}>{result(r)} · {formatTimestamp(r.measured)}</div>)}
+        {data.publications.map(r => <Publication key={r.id} entry={r} calculate={api.calculate} />)}
         {error && <span role="alert">{error}</span>}
       </div>;
     }}</Gate>

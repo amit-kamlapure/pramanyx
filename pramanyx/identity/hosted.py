@@ -51,8 +51,11 @@ def _redirect(url):
 
 
 def _client():
-    return [oidc.issuer(), oidc.audience(), os.getenv("PRAMANYX_DEPLOYMENT_ORG"),
-            os.getenv("PRAMANYX_OIDC_ORG_CLAIM"), os.getenv("PRAMANYX_OIDC_REDIRECT_URI")]
+    from pramanyx.cloud.recovery_gate import generation
+    client = [oidc.issuer(), oidc.audience(), os.getenv("PRAMANYX_DEPLOYMENT_ORG"),
+              os.getenv("PRAMANYX_OIDC_ORG_CLAIM"), os.getenv("PRAMANYX_OIDC_REDIRECT_URI")]
+    epoch = generation()
+    return client + [epoch] if epoch else client
 
 
 @router.get("/login")

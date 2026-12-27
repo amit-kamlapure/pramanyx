@@ -12,6 +12,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { previewDashboardQuery, type QueryNarrowing } from "@/lib/api";
+import { usePublishedRead, VisualSource } from "./PublishedVisuals";
 import { fmtDate, formatCount } from "@/lib/format";
 
 export interface FilterColumn { column: string; label: string; grain?: string | null }
@@ -66,6 +67,7 @@ const valueName = (value: string, grain?: string | null) => (grain === "month" ?
 const LISTED = { month: 240, values: 40 };
 
 function Facet({ connectionId, table, column }: { connectionId: string; table: string; column: FilterColumn }) {
+  const checked = usePublishedRead();
   const { narrowing, chosen, toggle, changes } = useQueryNarrowing();
   const listed = column.grain === "month" ? LISTED.month : LISTED.values;
   const others = useMemo(() => narrowing.filter(n => n.column !== column.column), [narrowing, column.column]);
@@ -77,14 +79,14 @@ function Facet({ connectionId, table, column }: { connectionId: string; table: s
     const target = column.grain === "month" ? `strftime(${ident(column.column)}, '%Y-%m')` : ident(column.column);
     const order = column.grain === "month" ? "value DESC" : "n DESC";     // the newest month first: what a reader most often wants
     const sql = `SELECT ${target} AS value, COUNT(*) AS n FROM ${ident(table)} WHERE ${ident(column.column)} IS NOT NULL GROUP BY 1 ORDER BY ${order} LIMIT ${listed + 1}`;
-    previewDashboardQuery(connectionId, { sql, shown: { as: "table" }, filters: JSON.parse(sent) as QueryNarrowing[] }).then(p => {
+    checked(() => previewDashboardQuery(connectionId, { sql, shown: { as: "table" }, filters: JSON.parse(sent) as QueryNarrowing[] })).then(p => {
       if (!live) return;
       if (p.refused?.length) { setProblem(p.refused[0]); return; }
       setProblem("");
       setRows((p.rows ?? []).map(r => ({ value: String(r[0]), n: Number(r[1]) || 0 })));
     }).catch(e => { if (live) setProblem(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
-  }, [connectionId, table, column.column, column.grain, sent, changes, listed]);
+  }, [connectionId, table, column.column, column.grain, sent, changes, listed, checked]);
   const picked = chosen(column.column);
   const more = (rows?.length ?? 0) > listed;
   const shown = (rows ?? []).slice(0, listed);
@@ -124,6 +126,7 @@ function Facet({ connectionId, table, column }: { connectionId: string; table: s
 
 /** How many rows the filters leave, of how many the sheet holds. */
 function SetSize({ connectionId, table }: { connectionId: string; table: string }) {
+  const checked = usePublishedRead();
   const { narrowing, clear, changes } = useQueryNarrowing();
   const sent = JSON.stringify(narrowing);
   const [left, setLeft] = useState<number | null>(null);
@@ -131,12 +134,12 @@ function SetSize({ connectionId, table }: { connectionId: string; table: string 
   useEffect(() => {
     let live = true;
     const sql = `SELECT COUNT(*) AS n FROM ${ident(table)}`;
-    const read = (filters: QueryNarrowing[]) => previewDashboardQuery(connectionId, { sql, shown: { as: "table" }, filters })
+    const read = (filters: QueryNarrowing[]) => checked(() => previewDashboardQuery(connectionId, { sql, shown: { as: "table" }, filters }))
       .then(p => Number(p.rows?.[0]?.[0] ?? 0));
     read(JSON.parse(sent) as QueryNarrowing[]).then(n => { if (live) setLeft(n); }).catch(() => { if (live) setLeft(null); });
     read([]).then(n => { if (live) setWhole(n); }).catch(() => { if (live) setWhole(null); });
     return () => { live = false; };
-  }, [connectionId, table, sent, changes]);
+  }, [connectionId, table, sent, changes, checked]);
   return (
     <div>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
@@ -155,6 +158,7 @@ export function QueryFiltersPiece({ connectionId, table, columns }: { connection
       display: "flex", flexDirection: "column", gap: 14, alignSelf: "start", position: "sticky", top: 12,
     }}>
       <SetSize connectionId={connectionId} table={table} />
+      <VisualSource source="Live counts" />
       {columns.map(c => <Facet key={c.column} connectionId={connectionId} table={table} column={c} />)}
     </aside>
   );

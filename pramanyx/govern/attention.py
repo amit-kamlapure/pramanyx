@@ -21,6 +21,9 @@ or the slots are wrong. Nothing here is a model.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -30,6 +33,8 @@ DEFAULT_SLOTS_PER_WEEK = 10
 KV_STORE = "attention_slots"
 #: The departures ledger state of a departure the budget held.
 HELD_BUDGET = "held_budget"
+HOLD_MESSAGE = "Unattended delivery is on hold because the weekly limit could not be verified."
+_MISSING = object()
 
 #: The four terms, with their weights (summing to 1) and how each is read today.
 TERMS: tuple[dict[str, Any], ...] = (
@@ -57,25 +62,89 @@ def _ledger():
     return Ledger.default()
 
 
-def slots_for(addressee: str) -> int:
-    """The week's slots for an addressee: the override a person set, else the default."""
+def _slots_store() -> str:
+    """Separate overrides and eviction limits. Only the local operator owns the old keys."""
+    from pramanyx.org.context import DEFAULT_ORG_ID, current_org_id
+    from pramanyx.security.authz import require_identity_enabled
+
+    org = current_org_id()
+    if org == DEFAULT_ORG_ID and not require_identity_enabled():
+        return KV_STORE
+    return f"{KV_STORE}:{org}"
+
+
+@dataclass(frozen=True)
+class _Limit:
+    slots: int
+    protected: bool = False
+    pending: bool = False
+    unavailable: bool = False
+
+
+class ReviewChanged(Exception):
+    """The first organization-specific setting needs a fresh, explicit review."""
+
+
+def _review_key(addressee: str) -> str:
+    # A precondition, never a credential. Do not encode or hash the old limit.
+    return hashlib.sha256(json.dumps([_slots_store(), addressee]).encode()).hexdigest()
+
+
+def _limit(addressee: str, now: Optional[datetime] = None) -> _Limit:
+    from pramanyx.govern.departure_store import unassigned_use_exhausts_limit
+    from pramanyx.security.authz import require_identity_enabled
+
+    signed = require_identity_enabled()
     try:
-        raw = _ledger().kv_get(KV_STORE, addressee or "", None)
+        ledger = _ledger()
+        raw = ledger.kv_get(_slots_store(), addressee, _MISSING)
+        # Only existence matters. Zero, null and a positive number are equally
+        # unattributable. Never infer an owner from the target or recent sends.
+        protected = signed and ledger.kv_get(KV_STORE, addressee, _MISSING) is not _MISSING
+        if raw is _MISSING:
+            if signed and not protected:
+                protected = unassigned_use_exhausts_limit(
+                    addressee, since=week_start(now), slots=DEFAULT_SLOTS_PER_WEEK)
+            return _Limit(0, protected=True, pending=True) if protected else _Limit(DEFAULT_SLOTS_PER_WEEK)
+        if signed and (type(raw) is not int or raw < 0):
+            return _Limit(0, unavailable=True)
         if raw is not None and int(raw) >= 0:
-            return int(raw)
-    except Exception as exc:  # noqa: BLE001 — an unreadable override is the default, said by the view
+            return _Limit(int(raw), protected=protected)
+    except Exception as exc:
         from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "an addressee's slots could not be read; the default applies", counter="attention.slots")
-    return DEFAULT_SLOTS_PER_WEEK
+        tolerate(exc, "Weekly delivery limit unavailable", counter="attention.slots")
+        if signed:
+            return _Limit(0, unavailable=True)
+    return _Limit(DEFAULT_SLOTS_PER_WEEK)
 
 
-def set_slots(addressee: str, slots: int) -> int:
+def slots_for(addressee: str) -> int:
+    """Effective slots. Unverified signed limits cannot authorize a send."""
+    return _limit(addressee or "").slots
+
+
+def set_slots(addressee: str, slots: int, *, admin: bool = False, review: str = "") -> int:
+    from pramanyx.security.authz import require_identity_enabled
+
     if not addressee:
         raise ValueError("slots are set for an addressee")
     n = int(slots)
     if n < 0:
         raise ValueError("slots are a count")
-    _ledger().kv_put(KV_STORE, addressee, n, max_entries=5000)
+    if not require_identity_enabled():
+        _ledger().kv_put(_slots_store(), addressee, n, max_entries=5000)
+        return n
+    limit = _limit(addressee)
+    if limit.unavailable or ((limit.protected or review) and not admin):
+        raise PermissionError("Delivery limit cannot be changed.")
+    if limit.pending:
+        if review != _review_key(addressee) or not _ledger().kv_put_if_absent(_slots_store(), addressee, n):
+            raise ReviewChanged()
+    elif review:
+        raise ReviewChanged()
+    else:
+        # Evicting an unrelated signed limit could silently remove a zero-slot hold.
+        _ledger().kv_put(_slots_store(), addressee, n)
     return n
 
 
@@ -113,7 +182,8 @@ def charge(*, addressee: str, kind: str, size: float = 0.0, novelty: float = 1.0
     written by the gate, is the count. ``mission`` is the bearing term the gate read from the
     missions people wrote (phase 5)."""
     now = now or datetime.now(timezone.utc)
-    slots = slots_for(addressee)
+    limit = _limit(addressee, now)
+    slots = limit.slots
     used = used_this_week(addressee, now)
     ranked = score(kind=kind, size=size, novelty=novelty, mission=mission)
     start = datetime.strptime(week_start(now), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -123,6 +193,8 @@ def charge(*, addressee: str, kind: str, size: float = 0.0, novelty: float = 1.0
            if allowed else
            f"attention budget: all {slots} slots to {addressee or 'this place'} are used this week "
            f"(they reset {resets}); held with score {ranked['score']:.2f} — listed on the departures screen")
+    if limit.pending or limit.unavailable:
+        allowed, why = False, HOLD_MESSAGE
     return {"allowed": allowed, "used": used, "slots": slots, "score": ranked["score"], "terms": ranked["terms"],
             "why": why, "resets": resets}
 
@@ -142,14 +214,26 @@ def held_this_week(addressee: Optional[str] = None, now: Optional[datetime] = No
     return out
 
 
-def budget_view(addressee: str, now: Optional[datetime] = None) -> dict:
+def budget_view(addressee: str, now: Optional[datetime] = None, *, admin: bool = False) -> dict:
     now = now or datetime.now(timezone.utc)
-    slots, used = slots_for(addressee), used_this_week(addressee, now)
+    limit = _limit(addressee, now)
+    slots, used = limit.slots, used_this_week(addressee, now)
     held = held_this_week(addressee, now)
-    return {"addressee": addressee, "week_start": week_start(now)[:10], "slots": slots, "used": used,
-            "left": max(slots - used, 0), "held": held, "held_count": len(held),
-            "note": ("the budget is per place until identity resolves a channel's members; a person the gate "
-                     "addresses directly is their own addressee")}
+    result = {"addressee": addressee, "week_start": week_start(now)[:10], "slots": slots, "used": used,
+              "left": max(slots - used, 0), "held": held, "held_count": len(held),
+              "note": ("the budget is per place until identity resolves a channel's members; a person the gate "
+                       "addresses directly is their own addressee")}
+    if limit.protected or limit.unavailable:
+        result["can_set"] = admin and not limit.unavailable
+    if limit.pending or limit.unavailable:
+        result.update(on_hold=True, note=HOLD_MESSAGE)
+        if admin and limit.pending:
+            result.update(review=_review_key(addressee),
+                          note="The earlier budget has no verified organization. Confirm a weekly limit for "
+                               "this organization only. Enter 0 to keep unattended delivery on hold.")
+        elif admin:
+            result["note"] = "Delivery is on hold. Check the budget store and reload before setting a limit."
+    return result
 
 
 def size_for_alert(current: Optional[float], threshold: Optional[float]) -> float:

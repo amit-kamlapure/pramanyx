@@ -19,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -72,8 +73,8 @@ def refusal_said(error: str, channel: str = "") -> str:
 
 def post_as_bot(bot_token: str, channel: str, text: str,
                 thread_ts: Optional[str] = None, *, delivery_key: str = "",
-                departure_id: str = "") -> tuple[bool, dict]:
-    """``(ok, info)``. Never raises; the caller turns this into an EffectOutcome.
+                departure_id: str = "", before_send: Callable[[], None] | None = None) -> tuple[bool, dict]:
+    """``(ok, info)``. A caller's optional authorization may raise to hold its departure.
 
     ``info`` carries ``ts`` on success — the thread root a reply will land in, and the id
     that becomes the Pramanyx conversation for everything that follows.
@@ -127,17 +128,27 @@ def post_as_bot(bot_token: str, channel: str, text: str,
     # waterfall after it. `OutboundBlocked` is caught here because this function
     # promises never to raise and already has an honest failure shape to return.
     from pramanyx.govern.outbound import OutboundBlocked, external_call
+    checking = False
     try:
         with external_call("slack", "chat.postMessage",
                            attributes={"channel": channel, "threaded": bool(thread_ts)}):
+            if before_send is not None:
+                checking = True
+                before_send()
+                checking = False
             with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:
                 data = json.loads(resp.read().decode("utf-8") or "{}")
-    except OutboundBlocked as blocked:
-        # Not "uncertain": nothing was sent, so a retry is legitimate once the window
-        # rolls over. Saying uncertain here would suppress a send that never happened.
-        _ended(sent_once.NOT_DELIVERED)
-        return False, {"error": blocked.reason, "blocked": True}
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+    except Exception as exc:
+        if checking:
+            # A refusal can itself be a ValueError. No request started and the
+            # caller still needs to amend the original departure as held.
+            sent_once.settle(scope, delivery_key, sent_once.NOT_DELIVERED)
+            raise
+        if isinstance(exc, OutboundBlocked):
+            _ended(sent_once.NOT_DELIVERED)
+            return False, {"error": exc.reason, "blocked": True}
+        if not isinstance(exc, (urllib.error.URLError, TimeoutError, ValueError)):
+            raise
         # Distinguished from a Slack refusal on purpose: a transport failure MAY have
         # delivered, and the engine treats "uncertain" differently from "failed" —
         # a retried maybe-delivered message is the duplicate that layer exists to stop.
@@ -159,8 +170,9 @@ def _report(departure_id: str, outcome: str) -> None:
 
 
 def upload_file(bot_token: str, channel_id: str, *, data: bytes, filename: str,
-                title: str = "", thread_ts: Optional[str] = None) -> tuple[bool, dict]:
-    """Put one file into a channel (or a thread). ``(ok, info)``; never raises.
+                title: str = "", thread_ts: Optional[str] = None,
+                private: bool = False, before_send: Callable[[], None] | None = None) -> tuple[bool, dict]:
+    """Put one file into a channel (or a thread). Authorization may stop any of the three hops.
 
     Three hops, because the one-shot `files.upload` Slack retired in 2025 is gone:
     ask for an upload URL, PUT the bytes at it, then complete — and only the third
@@ -173,7 +185,9 @@ def upload_file(bot_token: str, channel_id: str, *, data: bytes, filename: str,
     """
     if not (bot_token or "").strip():
         return False, {"error": "no bot token"}
-    if not (channel_id or "").strip():
+    if private and (channel_id or thread_ts):
+        return False, {"error": "private uploads cannot name a destination"}
+    if not private and not (channel_id or "").strip():
         return False, {"error": "no channel"}
     if not data:
         return False, {"error": "no bytes"}
@@ -182,6 +196,15 @@ def upload_file(bot_token: str, channel_id: str, *, data: bytes, filename: str,
 
     name = (filename or "file").strip() or "file"
     from pramanyx.govern.outbound import OutboundBlocked, external_call
+    checking = False
+
+    def authorize():
+        nonlocal checking
+        if before_send is not None:
+            checking = True
+            before_send()
+            checking = False
+
     try:
         # ── 1. where to put it ────────────────────────────────────────────────────
         # Form-encoded, not JSON: this one endpoint rejects an application/json body,
@@ -194,6 +217,7 @@ def upload_file(bot_token: str, channel_id: str, *, data: bytes, filename: str,
         )
         with external_call("slack", "files.getUploadURLExternal",
                            attributes={"bytes": len(data)}):
+            authorize()
             with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:
                 ticket = json.loads(resp.read().decode("utf-8") or "{}")
         if not ticket.get("ok"):
@@ -208,12 +232,14 @@ def upload_file(bot_token: str, channel_id: str, *, data: bytes, filename: str,
                                      headers={"Content-Type": content_type})
         with external_call("slack", "files.upload.bytes",
                            attributes={"bytes": len(data)}):
+            authorize()
             with urllib.request.urlopen(put, timeout=_UPLOAD_TIMEOUT_S) as resp:
                 resp.read()
 
         # ── 3. post it ────────────────────────────────────────────────────────────
-        payload: dict = {"files": [{"id": file_id, "title": title or name}],
-                         "channel_id": channel_id}
+        payload: dict = {"files": [{"id": file_id, "title": title or name}]}
+        if not private:
+            payload["channel_id"] = channel_id
         if thread_ts:
             payload["thread_ts"] = thread_ts
         done = urllib.request.Request(
@@ -223,11 +249,14 @@ def upload_file(bot_token: str, channel_id: str, *, data: bytes, filename: str,
         )
         with external_call("slack", "files.completeUploadExternal",
                            attributes={"channel": channel_id, "threaded": bool(thread_ts)}):
+            authorize()
             with urllib.request.urlopen(done, timeout=_TIMEOUT_S) as resp:
                 data_out = json.loads(resp.read().decode("utf-8") or "{}")
     except OutboundBlocked as blocked:
         return False, {"error": blocked.reason, "blocked": True}
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        if checking:
+            raise
         # Same distinction `post_as_bot` draws, and it matters more here: hop 2 may
         # have landed. A retry that re-runs all three hops uploads a second copy.
         logger.warning("slack file upload unreachable: %s", exc)

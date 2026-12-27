@@ -50,7 +50,7 @@ beforeEach(() => {
     if (path === privatePath) return Response.json(inbox);
     const chat = inbox.channels.find(c => path === privatePath + "/" + c.id);
     if (chat) return Response.json({ ...data, mission: chat.id, reader: chat.reader, members: chat.members,
-      channels: [{ id: chat.id, name: chat.name }], posts: [] });
+      channels: [{ id: chat.id, name: chat.name }], posts: data.posts.filter(p=>p.channel === chat.name) });
     if (path.endsWith("/mission-channels")) {
       expect(new URL(url).searchParams.get("connection_id")).toBe("orders");
       return Response.json({ channels: data.channels.map(c => ({ ...c, title: "Order delays",
@@ -467,6 +467,27 @@ it("keeps an unsent reply only in its own room while browsing Collab", async () 
 const auto = { id: "coworker", name: "Coworker", handle: "Coworker", purpose: "Route questions" };
 const returnsAgent = { id: "ret", name: "Returns", handle: "Returns", purpose: "Refunds" };
 const agentDM = { ...direct, agent: auto, title: "Coworker", id: "auto", mission: "auto", members: ["user:ana"] };
+
+it("opens the imported root privately, protects the draft and restores the whole DM", async () => {
+  inbox.channels = [agentDM];
+  window.history.replaceState({}, "", "/coworker?view=channels&missionChannel=auto&missionMessage=auto.root");
+  data.posts = [
+    {...first, channel:"General", slack_root:true, text:"Executive briefing"},
+    {...first, channel:"General", id:"a", reply_to:"root", text:"Saved reading"},
+    {...first, channel:"General", id:"other", text:"Another question"},
+  ];
+  render(<Channels conn="orders" />);
+  expect(await screen.findByText("Saved reading")).toBeVisible();
+  expect(screen.queryByText("Another question")).toBeNull();
+  fill("Private message","Which day?");
+  expect(button("All messages")).toBeDisabled();
+  fireEvent.click(button("Post reply"));
+  await waitFor(()=>expect(writes[0]).toMatchObject({destination:"private", subject:"auto", reply_to:"root"}));
+  await waitFor(()=>expect(button("All messages")).toBeEnabled());
+  fireEvent.click(button("All messages"));
+  expect(await screen.findByText("Another question")).toBeVisible();
+  expect(location.search).not.toContain("missionMessage");
+});
 
 it("selects an agent with the keyboard and asks in the current room only", async () => {
   inbox.channels = [agentDM, { ...agentDM, id: "returns", mission: "returns", agent: returnsAgent, title: "Returns" }];

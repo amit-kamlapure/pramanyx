@@ -126,14 +126,13 @@ export function MissedQuestions({ connId }: { connId: string }) {
   };
 
   return (
-    <Card label="Questions that missed every declared term" testId="missed-questions"
+    <Card label="Unmatched questions" testId="missed-questions"
       right={read && read.misses > 0 && (
         <span style={NUM}>{read.misses > listed ? `${missedWords(read.misses)} · the newest ${listed} listed` : missedWords(read.misses)}</span>
       )}>
-      <p className="aug-fs-sm" style={{ ...MUTED, margin: "-2px 0 10px" }}>
-        A question here was framed on none of this connection&apos;s rules or process stages. Add the words it used as a
-        synonym, and the next question worded so is framed on the term they mean.
-      </p>
+      {read && read.misses > 0 && <p className="aug-fs-chrome" style={{ ...MUTED, margin: "0 0 10px" }}>
+        Add a synonym to match future questions to a business rule or process stage.
+      </p>}
       {added && <p className="aug-fs-sm" role="status" style={{ color: "var(--grn4)", margin: "0 0 8px" }}>{added}</p>}
       {readErr && <ReadFailed what="the missed questions" error={readErr} onRetry={load} />}
       {!read && !readErr && <Loading what="missed questions" />}
@@ -145,8 +144,8 @@ export function MissedQuestions({ connId }: { connId: string }) {
       )}
       {rows.map((row, i) => (
         <div key={row.key} data-testid="missed-question"
-          style={{ ...ROW, flexWrap: "nowrap", alignItems: "flex-start", gap: 12, padding: "8px 0", ...(i ? RULE : {}) }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
+          style={{ ...ROW, flexWrap: "wrap", alignItems: "flex-start", gap: 12, padding: "8px 0", ...(i ? RULE : {}) }}>
+          <div style={{ flex: "1 1 280px", minWidth: 0 }}>
             {row.question !== null ? (
               <div className="aug-fs-chrome" style={{ color: "var(--t1)", overflowWrap: "anywhere" }}>&ldquo;{row.question}&rdquo;</div>
             ) : (
@@ -155,7 +154,7 @@ export function MissedQuestions({ connId }: { connId: string }) {
                 runs have aged out of it.
               </div>
             )}
-            <div className="aug-fs-xs" style={{ ...MUTED, ...NUM, marginTop: 2 }}>{whenWords(row)}</div>
+            <div className="aug-fs-chrome" style={{ ...MUTED, ...NUM, marginTop: 2 }}>{whenWords(row)}</div>
           </div>
           {row.scheduled && (
             <Chip title="The ask of a scheduled run, with the context the schedule adds taken off">scheduled</Chip>

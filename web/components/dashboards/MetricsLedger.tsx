@@ -14,6 +14,7 @@ import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "reac
 import { rangeOf, useAskWhy, useOpenMetric, whyQuestion } from "@/components/brief/MetricDetail";
 import { Chip, Dot, MUTED, NUM, ONE_LINE, ROW } from "@/components/clarity/kit";
 import { useLoad } from "@/components/record/kit";
+import { usePublishedRead } from "./PublishedVisuals";
 import { useMeasured } from "@/components/dashboards/cellBox";
 import { Drivers, TargetCell, Tiles, Watch, shortOfTarget } from "@/components/dashboards/LedgerParts";
 import type { LedgerColumn } from "@/lib/dashboards/catalog";
@@ -55,6 +56,7 @@ type Trends = Record<string, MetricTrend | undefined>;
 
 function useTrends(connectionId: string, schema: string | undefined, block: BriefingRangeBlock) {
   const [trends, setTrends] = useState<Trends>({});
+  const checked = usePublishedRead();
   const [done, setDone] = useState(false);
   const metrics = block.measured.map(m => m.metric).join("\n");
   useEffect(() => {
@@ -67,7 +69,7 @@ function useTrends(connectionId: string, schema: string | undefined, block: Brie
     const work = async () => {
       for (let metric = queue.shift(); metric !== undefined && alive; metric = queue.shift()) {
         const name = metric;
-        const got = await readMetricTrend(connectionId, name, range, schema, undefined, count)
+        const got = await checked(() => readMetricTrend(connectionId, name, range, schema, undefined, count))
           .catch((e: unknown) => ({ metric: name, series: [], why: e instanceof Error ? e.message : String(e) }) as unknown as MetricTrend);
         if (alive) setTrends(t => ({ ...t, [name]: got }));
       }
@@ -75,7 +77,7 @@ function useTrends(connectionId: string, schema: string | undefined, block: Brie
     void Promise.all(Array.from({ length: TRENDS_AT_ONCE }, work)).then(() => { if (alive) setDone(true); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a period is its key; its object changes on every read
-  }, [connectionId, schema, block.key, metrics]);
+  }, [connectionId, schema, block.key, metrics, checked]);
   return { trends, done };
 }
 
@@ -255,11 +257,12 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock, opti
   const block = useMemo(() => ownFigures(measuredBlock), [measuredBlock]);
   const { trends, done } = useTrends(connectionId, schema, block);
   // Reading these books the period's expected-next bands as predictions, the first time it is read.
-  const expected = useLoad(() => readExpectedNext(connectionId, rangeOf(block), schema), [connectionId, schema, block.key]);
+  const checked = usePublishedRead();
+  const expected = useLoad(() => checked(() => readExpectedNext(connectionId, rangeOf(block), schema)), [connectionId, schema, block.key, checked]);
   // A read: the Briefing last written for this range and this person's reader. It never writes one.
-  const read = useLoad(() => readBriefingEdition(connectionId, briefingRangeOf(rangeOf(block)), undefined, schema), [connectionId, schema, block.key]);
+  const read = useLoad(() => checked(() => readBriefingEdition(connectionId, briefingRangeOf(rangeOf(block)), undefined, schema)), [connectionId, schema, block.key, checked]);
   const edition = editionFor(read.data, block);
-  const coverage = useLoad(() => getMetricCoverage(connectionId, schema), [connectionId, schema]);
+  const coverage = useLoad(() => checked(() => getMetricCoverage(connectionId, schema)), [connectionId, schema, checked]);
 
   const [frame, { width: frameWidth }] = useMeasured<HTMLDivElement>();
   const narrow = frameWidth > 0 && frameWidth < TABLE_MIN;

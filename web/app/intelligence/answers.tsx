@@ -703,9 +703,10 @@ function Evidence({ answer: a, ask, suggest, assurance, context }: { context?: A
           <small key={i}>{typeof x === "string" ? x : JSON.stringify(x)}</small>
         ))}
         {!!a.tables?.length && <small>From {a.tables.join(" · ")}</small>}
+        {a.reproduction && <small>{a.reproduction}</small>}
         {!a.source_version && <small className={s.warn}>No saved snapshot</small>}
         {mayWrite && <div className={s.tools}>
-          {current && bound && a.source_version && a.value != null && <Protect open={assurance} key={a.id} answer={a} />}
+          {current && bound && a.source_version && (a.grouped || a.value != null) && <Protect open={assurance} key={a.id} answer={a} />}
           <Button variant="secondary" onClick={() => suggest(a.question, current?.label || a.metric?.replaceAll('_', ' ') || '')}>
             Review wording
           </Button>

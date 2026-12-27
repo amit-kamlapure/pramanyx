@@ -211,7 +211,7 @@ def _build_user_prompt(
         prefix = f"Business: {biz} | " if (multi_schema and biz) else ""
         lines.append(f"[{i}] {prefix}Domain: {domain} | Angle: {angle}\n    \"{finding}\"")
 
-    # Full-coverage digest: a per-domain fold of ALL findings (not just the cited top-N) so the
+    # Full-coverage briefing: a per-domain fold of ALL findings (not just the cited top-N) so the
     # narrator's synthesis reflects everything. Context only — it carries no citation numbers.
     if coverage_digest:
         lines.append("")
@@ -260,14 +260,14 @@ def _build_user_prompt(
     return "\n".join(lines)
 
 
-# ── Coverage digest (deterministic per-domain listing) ────────────────────────
+# ── Coverage briefing (deterministic per-domain listing) ────────────────────────
 # The narrative cites only the top-N findings; when more exist, the rest are listed here so the
 # synthesis reflects the full picture instead of silently dropping findings N+1..
 #
 # This WAS an LLM tree-reduce (pack → summarize → recurse, fanout 8). Measured on a real brief it
 # spent ~5 model calls compressing 1,291 characters into ~3 sentences — for a narrator whose context
 # window holds 32k+ tokens. That trade only makes sense when the source cannot fit; here it cost
-# latency and quota (a free tier's whole per-minute allowance went on the digest alone, so the brief
+# latency and quota (a free tier's whole per-minute allowance went on the briefing alone, so the brief
 # died before the narrator ran), added a failure mode, and DISCARDED detail the narrator could have
 # used. Listing the findings verbatim is cheaper, faster, and strictly more faithful.
 #
@@ -304,7 +304,7 @@ def _is_truncation(exc: BaseException) -> bool:
 
 
 _DIGEST_MAX_PER_DOMAIN = 12     # findings listed per domain before the tail is counted, not shown
-_DIGEST_MAX_CHARS = 4000        # whole-digest budget; the narrator's window is far larger
+_DIGEST_MAX_CHARS = 4000        # whole-briefing budget; the narrator's window is far larger
 
 
 def _coverage_digest(domain_data: dict[str, list[dict]], cited_ids: set[str]) -> str:
@@ -661,9 +661,9 @@ def generate_narrative(
             empty["period"] = period
         return empty
 
-    # Full-coverage digest: when trusted findings were dropped from the top-8, fold them (per
+    # Full-coverage briefing: when trusted findings were dropped from the top-8, fold them (per
     # domain, tree-reduced) so the narrative reflects the whole TRUSTED picture. Built from the
-    # trusted set only — a suppressed/demoted finding must not leak back in as digest context.
+    # trusted set only — a suppressed/demoted finding must not leak back in as briefing context.
     trusted_by_domain: dict[str, list[dict]] = {}
     for ins in trusted:
         trusted_by_domain.setdefault(ins.get("domain", ""), []).append(ins)

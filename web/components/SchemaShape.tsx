@@ -405,6 +405,11 @@ export function SchemaShape({
     </div>
   );
 
+  const accessNote = profile?.withheld?.length ? (
+    <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>Whole-table statistics are hidden for restricted tables.</p>
+  ) : null;
+  if (!profile?.available && accessNote) return accessNote;
+
   if (!profile?.available) return (
     <div style={{ padding: "48px 20px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 8, color: "var(--t3)" }}>
       <span style={{ fontSize: 28, opacity: 0.2 }}>◫</span>
@@ -459,6 +464,7 @@ export function SchemaShape({
 
   return (
     <div style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: 12, flex: 1, minHeight: 0, overflowY: "auto" }}>
+      {accessNote}
       <div style={{ display: "flex", gap: 16, padding: "10px 14px", background: "var(--bg-1)", borderRadius: 6, flexWrap: "wrap" }}>
         <span style={{ fontSize: 11, color: "var(--t2)" }}><strong>{tablesToShow.length}</strong> tables</span>
         <span style={{ fontSize: 11, color: "var(--t2)" }}><strong>{totalCols}</strong> columns</span>

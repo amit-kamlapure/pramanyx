@@ -324,7 +324,14 @@ def set_governance(agent_id: str, *, scope: Optional[str] = None,
     An undeclared knob or an out-of-range value raises ValueError naming what is
     allowed — the same sentence on every door (route, inbox accept, Spotlight)."""
     sc = scope or _APP_SCOPE
-    cur = _override(sc, agent_id)
+    ledger = _ledger()
+    key = f"{sc}:{agent_id}"
+    before = ledger.kv_get(_GOV_STORE, key)
+    cur = dict(before or {})
+    if agent_id == RESPONDER_ID and model is not None and str(model).strip() != (cur.get("model") or ""):
+        if (cur.get("mlflow_version") or str(model).strip().startswith("pramanyx-own-")
+                or (cur.get("model") or "").startswith("pramanyx-own-")):
+            raise ValueError("Use the independently reviewed model release workflow for trained Responder models.")
     if limits:
         c = get_charter(agent_id)
         known = {k.id: k for k in (c.knobs if c else ())}
@@ -351,7 +358,10 @@ def set_governance(agent_id: str, *, scope: Optional[str] = None,
         # was never a way to keep one true. A wrong id fails as a config error on the
         # next call rather than silently — see NoModelConfigured in llm/provider.py.
         cur["model"] = str(model).strip()   # "" clears it (treated as 'inherit' on read)
-    _ledger().kv_put(_GOV_STORE, f"{sc}:{agent_id}", cur)
+    written = (ledger.kv_put_if_absent(_GOV_STORE, key, cur) if before is None else
+               ledger.kv_replace_if(_GOV_STORE, key, before, cur))
+    if not written:
+        raise ValueError("Agent settings changed. Refresh before saving.")
     return effective_governance(agent_id, None if sc == _APP_SCOPE else sc)
 
 

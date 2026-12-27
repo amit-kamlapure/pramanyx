@@ -17,6 +17,7 @@ it("adds Frappe from Applications with both token parts masked and a scoped sele
   const post = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/connectors/types")) return Response.json({ types: [CONNECTORS.frappe] });
+    if (url.endsWith("/connections?include_checks=true")) return Response.json([]);
     if (url.endsWith("/connections") && init?.method === "POST") {
       post(JSON.parse(String(init.body)));
       return Response.json({ id: "mycrm" });

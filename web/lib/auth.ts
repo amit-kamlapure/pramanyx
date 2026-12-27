@@ -13,6 +13,7 @@
    `claimsOf` decodes a token for DISPLAY only — trusting a claim client-side would be
    decorating, not authenticating; the server verifies it before any session exists. */
 
+import { isApiTarget } from "./apiTarget";
 import { installClockHeader } from "@/lib/clock";
 
 const WHO_KEY = "pramanyx_signed_in";            // the email shown in the chip; never a token
@@ -64,7 +65,7 @@ export function authHeaderFor(
   url: string, apiBase: string, token: string | null,
   existing?: HeadersInit,
 ): { Authorization: string } | null {
-  if (!token || !apiBase || !url.startsWith(apiBase)) return null;
+  if (!token || !isApiTarget(url, apiBase)) return null;
   if (existing) {
     const h = new Headers(existing);
     if (h.has("Authorization")) return null;
@@ -80,7 +81,7 @@ export function credentialsFor(
   url: string, apiBase: string, existing?: RequestCredentials,
 ): RequestCredentials | undefined {
   if (existing) return existing;
-  if (!apiBase || !url.startsWith(apiBase)) return undefined;
+  if (!isApiTarget(url, apiBase)) return undefined;
   return "include";
 }
 

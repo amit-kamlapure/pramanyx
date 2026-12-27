@@ -127,6 +127,18 @@ def test_freeze_route_returns_the_pin_and_its_mode(client, _frz, monkeypatch):
 
     save_draft(KIND, NK, {"a": 1})
     _storage(monkeypatch, token="dl:cat:3", as_of=True)
+    # The fixture must establish both retention and physical table coverage.
+    from pramanyx.db import snapshot
+    monkeypatch.setattr(snapshot, "_ducklake_catalog", lambda conn: "cat")
+
+    def metadata(conn, sql):
+        if "ducklake_snapshots('cat')" in sql and "snapshot_id=3" in sql:
+            return (1,)
+        if "duckdb_tables()" in sql and "lower('t')" in sql:
+            return (1, 1)
+        return None
+
+    monkeypatch.setattr(snapshot, "_meta_row", metadata)
 
     r = client.post(f"/lifecycle/{KIND}/freeze", params={"natural_key": NK},
                     json={"connection_id": "c", "version": 1, "tables": ["t"]})
@@ -135,6 +147,11 @@ def test_freeze_route_returns_the_pin_and_its_mode(client, _frz, monkeypatch):
 
     got = client.get(f"/lifecycle/{KIND}/freeze", params={"natural_key": NK}).json()
     assert got["status"] == "ok" and got["as_of"]
+
+    monkeypatch.setattr(snapshot, "_meta_row", lambda conn, sql: None)
+    missing = client.get(f"/lifecycle/{KIND}/frozen-content", params={"natural_key": NK})
+    assert missing.status_code == 410
+    assert "could not be verified" in missing.json()["detail"]["reason"]
 
 
 def test_refused_freeze_is_a_409_carrying_the_reason(client, _frz, monkeypatch):
@@ -209,3 +226,42 @@ def test_gone_pin_is_a_410_carrying_the_as_of(client, _frz, monkeypatch):
     assert r.status_code == 410, r.text
     detail = r.json()["detail"]
     assert detail["as_of"] and "no longer supports AS-OF" in detail["reason"]
+
+
+def test_publication_records_acting_person_on_each_revision(client, _pub, monkeypatch):
+    from types import SimpleNamespace
+
+    from pramanyx.kernel.lifecycle import save_draft
+    from pramanyx.routers import lifecycle
+
+    save_draft(KIND, NK, {"t": "approved"})
+    actor = SimpleNamespace(user_id="ana")
+    monkeypatch.setattr(lifecycle, "get_principal", lambda request: actor)
+    params = {"natural_key": NK, "by": "user:outside"}
+    wrong = client.post("/lifecycle/other/publish", params=params)
+    assert wrong.status_code == 404
+    first = client.post(f"/lifecycle/{KIND}/publish", params=params)
+    assert first.json()["publication_owner"] == "user:ana"
+    actor.user_id = "bea"
+    second = client.post(f"/lifecycle/{KIND}/revert", params={**params, "to_version": 1, "publish_now": True})
+    assert second.json()["publication_owner"] == "user:bea"
+    rows = client.get(f"/lifecycle/{KIND}/history", params=params).json()["revisions"]
+    assert [row["publication_owner"] for row in rows] == ["user:bea", "user:ana", ""]
+
+
+def test_publish_returns_own_revision_even_if_another_writer_publishes(_pub, monkeypatch):
+    from pramanyx.kernel import lifecycle
+
+    lifecycle.save_draft(KIND, NK, {"t": "approved"})
+    ledger = lifecycle._ledger()
+    write = ledger.artifact_write
+
+    def interleave(kind, key, payload, **kwargs):
+        first = write(kind, key, payload, **kwargs)
+        write(kind, key, {"_body": {}, "_lifecycle": lifecycle.stamp("published", by="user:bea")})
+        return first
+
+    monkeypatch.setattr(ledger, "artifact_write", interleave)
+    receipt = lifecycle.publish(KIND, NK, by="user:ana")
+    assert receipt.version == 2 and receipt.by == "user:ana"
+    assert lifecycle.resolve(KIND, NK, audience="viewer").by == "user:bea"

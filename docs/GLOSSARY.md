@@ -323,6 +323,8 @@ tell Profile, Health or Record from their names).
 | **Data Canvas** | A named working space over chosen tables, where questions are asked within that scope. | — |
 | **Apps** | The dashboards and custom apps you keep watching, each built from pieces on one canvas. | — |
 | **SQL Editor** | Write and run SQL, or build a query visually, and save it to find again. | "Query Builder" (the same page, by an older name) |
+| **Query History** | Find your recent queries and inspect the work behind each run. | — |
+| **Saved queries** | Preview saved queries on this connection and open a draft in SQL Editor. | — |
 | **Spreadsheets** | Tables you make and edit: from a file, a query, or by hand. | — |
 | **Monitors** | Rules that watch a metric and raise an alert when it crosses a line. | — |
 | **Schedules & alerts** | Metric checks, monitors, automations, Briefing schedules, app subscriptions and Delivery triggers. | "Operations ▸ Delivery" for where a schedule lives |

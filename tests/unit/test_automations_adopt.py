@@ -84,7 +84,7 @@ def test_monitor_effect_appends_the_same_alert_the_monitor_produces(monkeypatch)
 
     appended: list = []
     monkeypatch.setattr("pramanyx.monitors.runner.check_monitor", fake_check_monitor)
-    monkeypatch.setattr("pramanyx.monitors.store.append_alert", lambda a: appended.append(a))
+    monkeypatch.setattr("pramanyx.monitors.store.append_alert", lambda a, *, monitor: appended.append(a))
     monkeypatch.setattr("pramanyx.db.connection.open_connection_for",
                         lambda cid: type("D", (), {"close": lambda self: None})())
 
@@ -101,7 +101,7 @@ def test_monitor_effect_appends_nothing_when_the_check_is_quiet(monkeypatch):
     appended: list = []
     from pramanyx.monitors.runner import MonitorRun
     monkeypatch.setattr("pramanyx.monitors.runner.check_monitor", lambda m, db, suppress=True: MonitorRun())
-    monkeypatch.setattr("pramanyx.monitors.store.append_alert", lambda a: appended.append(a))
+    monkeypatch.setattr("pramanyx.monitors.store.append_alert", lambda a, *, monitor: appended.append(a))
     monkeypatch.setattr("pramanyx.db.connection.open_connection_for",
                         lambda cid: type("D", (), {"close": lambda self: None})())
     from pramanyx.automations.engine import _dispatch_monitor
@@ -145,7 +145,7 @@ def test_adopted_monitor_fires_its_effect_through_run_automation(monkeypatch):
     appended: list = []
     from pramanyx.monitors.runner import MonitorRun
     monkeypatch.setattr("pramanyx.monitors.runner.check_monitor", lambda m, db, suppress=True: MonitorRun(alert=alert))
-    monkeypatch.setattr("pramanyx.monitors.store.append_alert", lambda a: appended.append(a))
+    monkeypatch.setattr("pramanyx.monitors.store.append_alert", lambda a, *, monitor: appended.append(a))
     monkeypatch.setattr("pramanyx.db.connection.open_connection_for",
                         lambda cid: type("D", (), {"close": lambda self: None})())
 

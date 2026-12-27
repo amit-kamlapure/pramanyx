@@ -10,6 +10,20 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from pramanyx import files
+from pramanyx.metastore.sync import require_visible
+
+
+def _check_volume(volume_id: str, object_id: str | None = None) -> None:
+    from pramanyx.files import store
+    volume = store.get_volume(volume_id)
+    if volume is None:
+        raise HTTPException(404, "Volume unavailable.")
+    require_visible(volume.catalog_id)
+    if object_id:
+        obj = store.get_object(object_id)
+        if obj is None or obj.volume_id != volume_id:
+            raise HTTPException(404, "Object unavailable.")
+
 
 router = APIRouter(prefix="/metastore", tags=["volumes"])
 
@@ -20,6 +34,7 @@ class CreateVolumeRequest(BaseModel):
 
 @router.post("/catalogs/{catalog_id}/volumes")
 def create_volume(catalog_id: str, req: CreateVolumeRequest) -> dict:
+    require_visible(catalog_id)
     try:
         return files.create_volume(catalog_id, req.name).model_dump()
     except ValueError as e:
@@ -28,11 +43,13 @@ def create_volume(catalog_id: str, req: CreateVolumeRequest) -> dict:
 
 @router.get("/catalogs/{catalog_id}/volumes")
 def list_volumes(catalog_id: str) -> dict:
+    require_visible(catalog_id)
     return {"volumes": [v.model_dump() for v in files.list_volumes(catalog_id)]}
 
 
 @router.post("/volumes/{volume_id}/objects")
 async def put_object(volume_id: str, file: UploadFile) -> dict:
+    _check_volume(volume_id)
     data = await file.read()
     try:
         obj = files.put_object(volume_id, file.filename or "object", data,
@@ -44,11 +61,13 @@ async def put_object(volume_id: str, file: UploadFile) -> dict:
 
 @router.get("/volumes/{volume_id}/objects")
 def list_objects(volume_id: str) -> dict:
+    _check_volume(volume_id)
     return {"objects": [o.model_dump() for o in files.list_objects(volume_id)]}
 
 
 @router.get("/volumes/{volume_id}/objects/{object_id}/content")
 def get_object_content(volume_id: str, object_id: str) -> Response:
+    _check_volume(volume_id)
     from pramanyx.files import store as vol_store
     obj = vol_store.get_object(object_id)
     if obj is None or obj.volume_id != volume_id:
@@ -83,4 +102,5 @@ def object_headers(name: str, mime_type: str) -> dict:
 
 @router.delete("/volumes/{volume_id}/objects/{object_id}")
 def delete_object(volume_id: str, object_id: str) -> dict:
+    _check_volume(volume_id, object_id)
     return {"deleted": files.delete_object(object_id)}

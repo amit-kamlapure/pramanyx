@@ -21,6 +21,7 @@ import {
 } from "@/lib/record";
 import { Absent, Gate, Ledger, Page, Section, day, useLoad, type LedgerColumn } from "@/components/record/kit";
 import { FilingsSection, ProbationSection } from "@/components/operations/FilingsSection";
+import { SectionJump } from "@/components/ui/section-jump";
 import { Button } from "@/components/ui/button";
 
 interface DutyRow {
@@ -110,13 +111,13 @@ export function WorkPanel({ onOpenRuns, onOpenDepartures, onOpenOverview, onOpen
 
   const dutyColumns: LedgerColumn<DutyRow>[] = [
     { head: "Duty", cell: d => d.duty, width: 110 },
-    { head: "Carried today by", cell: d => d.today },
+    { head: "Handled by", cell: d => d.today },
     { head: "Runs", cell: d => (d.runs === null ? "—" : d.runs), num: true, width: 70 },
     { head: "Booked", cell: d => d.entries, num: true, width: 80 },
     { head: "Warranted", cell: d => d.warranted, num: true, width: 100 },
     { head: "Failed", cell: d => d.failed, num: true, width: 70 },
     {
-      head: "Tokens per warranted entry", width: 260,
+      head: "Tokens per warranted entry", width: 175,
       cell: d => (
         <span title={d.cost.note}>
           {d.cost.per_warranted != null ? compactNumber(d.cost.per_warranted) : d.runs === null ? "not metered for this duty" : d.cost.note}
@@ -141,7 +142,7 @@ export function WorkPanel({ onOpenRuns, onOpenDepartures, onOpenOverview, onOpen
 
   return (
     <Page wide>
-      <Section label="The week by duty" meta={week.data ? `since ${day(week.data.since)} · every connection` : undefined}>
+      <Section label="Usage by duty" action={<SectionJump />} meta={week.data ? `since ${day(week.data.since)} · every connection` : undefined}>
         <Gate load={week} what="the week by duty">
           {w => (
             <>
@@ -216,7 +217,7 @@ export function WorkPanel({ onOpenRuns, onOpenDepartures, onOpenOverview, onOpen
         </Gate>
       </Section>
 
-      <Section label="The live events and traces" action={<Button size="xs" variant="outline" onClick={onOpenOverview}>Open Overview</Button>}>
+      <Section label="Live events and traces" action={<Button size="xs" variant="outline" onClick={onOpenOverview}>Open Overview</Button>}>
         <Absent>What is running now, each run&apos;s trace and a deep run&apos;s phases are on the Overview.</Absent>
       </Section>
     </Page>

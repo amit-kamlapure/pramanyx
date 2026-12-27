@@ -10,7 +10,7 @@ This module stamps a ``data_version`` token at emit so that gap closes:
   • native  — when the connection's storage is version-aware (DuckLake snapshot id, or a
     warehouse's time-travel token), that id IS the version. Exact, and pairs with an
     ``AT (VERSION => n)`` reproduction. ``_native_snapshot`` is the forward-compat seam;
-    it returns None until a DuckLake/warehouse lane is wired.
+    it checks every input against the same catalog.
   • fingerprint — the portable fallback that works on a plain DuckDB file TODAY: a cheap
     per-table signature over just the finding's tables. It moves when rows are appended,
     deleted, or the table is reloaded — the dominant real-world "data moved" cases. (A
@@ -18,12 +18,12 @@ This module stamps a ``data_version`` token at emit so that gap closes:
     id catches everything. The fingerprint trades that for being free + dialect-portable.)
 
 Either way the receipt carries a token, and re-validate compares pinned-vs-current to
-report ``data_moved`` honestly. OPT-IN (``PRAMANYX_SNAPSHOT_RECEIPTS=1``, default off): the
-per-table COUNT touches the DB, so an operator turns it on deliberately.
+report ``data_moved`` honestly. Mixed inputs carry a detect-only token. Counts can miss in-place edits.
 """
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Iterable, Optional
 
 
@@ -58,7 +58,8 @@ def _meta_row(conn: Any, sql: str) -> Optional[tuple]:
 
 def _quote(table: str) -> str:
     """Quote a (possibly schema-qualified) table name for safe interpolation."""
-    return ".".join(f'"{p.strip().strip(chr(34))}"' for p in str(table).split(".") if p.strip())
+    return ".".join('"' + p.strip().strip('"').replace('"', '""') + '"'
+                    for p in str(table).split(".") if p.strip())
 
 
 def _table_signature(conn: Any, table: str) -> Optional[str]:
@@ -82,18 +83,65 @@ def _native_snapshot(conn: Any) -> Optional[str]:
     cat = _ducklake_catalog(conn)
     if not cat:
         return None
-    row = _meta_row(conn, f"SELECT max(snapshot_id) FROM ducklake_snapshots('{cat}')")
+    row = _meta_row(conn, f"SELECT max(snapshot_id) FROM ducklake_snapshots({_literal(cat)})")
     return f"dl:{cat}:{row[0]}" if row and row[0] is not None else None
 
 
 def native_version_id(token: Optional[str]) -> Optional[int]:
-    """The numeric snapshot id inside a native ``dl:<catalog>:<id>`` token, else None."""
-    if token and token.startswith("dl:"):
-        try:
-            return int(token.rsplit(":", 1)[1])
-        except (ValueError, IndexError):
-            return None
-    return None
+    """Accept only complete DuckLake tokens."""
+    match = re.fullmatch(r"dl:([^:]+):([0-9]{1,19})", token or "")
+    return int(match[2]) if match else None
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _covers(conn: Any, catalog: str, tables: Iterable[str]) -> bool:
+    """Require physical tables in the same DuckLake. Reject ambiguous names and views."""
+    names = set(tables)
+    if not names:
+        return False
+    for name in names:
+        parts = [part.strip().strip('"') for part in name.split(".")]
+        if len(parts) > 3 or not all(parts):
+            return False
+        if len(parts) == 3 and parts[0].casefold() != catalog.casefold():
+            return False
+        # Require a unique match when a name omits its catalog/schema. This also
+        # excludes a temp table or view shadowing an otherwise replayable name.
+        where = f"lower(object_name)=lower({_literal(parts[-1])})"
+        if len(parts) >= 2:
+            where += f" AND lower(schema_name)=lower({_literal(parts[-2])})"
+        if len(parts) == 3:
+            where += f" AND database_name={_literal(catalog)}"
+        match = _meta_row(conn, f"""
+            SELECT count(*), count(*) FILTER (WHERE physical AND database_name={_literal(catalog)})
+            FROM (
+                SELECT database_name, schema_name, table_name AS object_name, true AS physical FROM duckdb_tables()
+                UNION ALL
+                SELECT database_name, schema_name, view_name AS object_name, false AS physical FROM duckdb_views()
+            ) AS objects WHERE {where}
+        """)
+        if not match or tuple(map(str, match)) != ("1", "1"):
+            return False
+    return True
+
+
+def snapshot_status(conn: Any, token: str, tables: Iterable[str]) -> str:
+    """Check retention separately from catalog ownership and lack of metadata."""
+    vid = native_version_id(token)
+    if vid is None:
+        return "unavailable"
+    catalog = _ducklake_catalog(conn)
+    if not catalog or token.split(":")[1] != catalog:
+        return "unavailable"
+    row = _meta_row(conn, f"SELECT count(*) FROM ducklake_snapshots({_literal(catalog)}) WHERE snapshot_id={vid}")
+    if not row:
+        return "unavailable"
+    if str(row[0]) == "0":
+        return "expired"
+    return "pinned" if _covers(conn, catalog, tables) else "mixed"
 
 
 def data_version(conn: Any, tables: Iterable[str]) -> Optional[str]:
@@ -105,18 +153,23 @@ def data_version(conn: Any, tables: Iterable[str]) -> Optional[str]:
     stood for the other tables alone — the same token as a finding over those tables only. When the left-out
     table's data moved, revalidation compared equal tokens and told the reader the finding was mis-derived.
     A version that cannot cover every table is no version, and the callers say so."""
+    names = sorted({str(x) for x in (tables or [])})
+    if not names:
+        return None
     native = _native_snapshot(conn)
-    if native:
+    if native and _covers(conn, native.split(":")[1], names):
         return native
     sigs: list[str] = []
-    for t in sorted({str(x) for x in (tables or [])}):
+    for t in names:
         sig = _table_signature(conn, t)
         if sig is None:
             return None
         sigs.append(sig)
     if not sigs:
         return None
-    return "fp:" + hashlib.sha256("|".join(sigs).encode()).hexdigest()[:16]
+    if native:
+        sigs.append(native)
+    return ("mixed:" if native else "fp:") + hashlib.sha256("|".join(sigs).encode()).hexdigest()[:16]
 
 
 def as_of_supported(conn: Any) -> bool:
@@ -134,17 +187,31 @@ def execute_as_of(conn: Any, sql: str, version: int) -> Any:
     try:
         import sqlglot
         from sqlglot import exp
-        tree = sqlglot.parse_one(sql, read="duckdb")
+        from sqlglot.optimizer.scope import traverse_scope
+        statements = sqlglot.parse(sql, read="duckdb")
+        if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+            return None
+        tree = statements[0]
+        sources = [source for scope in traverse_scope(tree)
+                   for _, source in scope.selected_sources.values() if isinstance(source, exp.Table)]
+        if any(not isinstance(t.this, exp.Identifier) or t.args.get("when") for t in tree.find_all(exp.Table)):
+            return None
+        names = [".".join(part.name for part in t.parts) for t in sources]
+        catalog = _ducklake_catalog(conn)
+        if not catalog or snapshot_status(conn, f"dl:{catalog}:{version}", names) != "pinned":
+            return None
         # DuckDB time-travel parses into Table.args["when"] (a HistoricalData AT/VERSION node).
         when = sqlglot.parse_one(
             f"SELECT 1 FROM _t AT (VERSION => {int(version)})", read="duckdb"
         ).find(exp.Table).args["when"]
         pinned = 0
-        for tbl in tree.find_all(exp.Table):
+        for tbl in sources:
             tbl.set("when", when.copy())
             pinned += 1
         if not pinned:
             return None
         return conn.execute("__asof__", tree.sql(dialect="duckdb"))
+    except PermissionError:
+        raise
     except Exception:
         return None

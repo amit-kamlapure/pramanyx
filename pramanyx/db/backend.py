@@ -490,6 +490,12 @@ def insert_returning_id(conn, sql: str, params: Sequence = (), *, pk: str = "id"
 # ── SQL translation (sqlite dialect → executable-on-postgres) ─────────────────
 
 _XLATE_CACHE: dict[str, str] = {}
+# Both stores understand named savepoints. Parsing them as SELECT expressions
+# turns SAVEPOINT history_capture into a column alias and aborts the audit write.
+_SAVEPOINT_RX = re.compile(
+    r"\s*(?:SAVEPOINT|(?:ROLLBACK\s+TO|RELEASE)(?:\s+SAVEPOINT)?)\s+[a-z_][a-z0-9_]*\s*;?\s*",
+    re.I | re.ASCII,
+)
 _OR_REPLACE_RX = re.compile(r"^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+", re.I)
 _OR_IGNORE_RX = re.compile(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+", re.I)
 # Any bare/quoted `rowid` reference — no store declares a column of that name, so
@@ -595,6 +601,9 @@ def translate(sql: str) -> str:
     hit = _XLATE_CACHE.get(sql)
     if hit is not None:
         return hit
+
+    if _SAVEPOINT_RX.fullmatch(sql):
+        return sql.strip()
 
     import sqlglot
 

@@ -170,6 +170,13 @@ def run(connection_id: str, html: str, *, schema_name: Optional[str] = None,
     started = time.monotonic()
     fingerprint = _page.page_hash(html)
     verdict: dict[str, Any] = {"hash": fingerprint, "ran_at": _now(), "findings": [], "queries": [], "controls": 0}
+    # The native Live data panel sits outside the iframe. A successful page
+    # query says nothing about whether the saved sheet link still works.
+    from pramanyx.apps.release import sheet_check
+    check = sheet_check(html)
+    if check["finding"]:
+        return {**verdict, "status": NOT_TESTED if check["status"] == "unchecked" else FAILED,
+                "findings": [check["finding"]]}
     exe = browser or browser_path()
     try:
         from playwright.sync_api import sync_playwright

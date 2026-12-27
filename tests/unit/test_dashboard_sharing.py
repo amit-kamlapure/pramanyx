@@ -211,6 +211,9 @@ def _as(org: str, user: str) -> dict:
 
 @needs_rules
 def test_publish_read_as_a_reader_and_copy_over_http(client, monkeypatch):
+    from pramanyx.metastore.store import add_grant
+    from pramanyx.workspace.store import list_workspaces
+
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     monkeypatch.setenv("PRAMANYX_TIER", "enterprise")
     o = Office()
@@ -218,6 +221,11 @@ def test_publish_read_as_a_reader_and_copy_over_http(client, monkeypatch):
     # Priya reads as a viewer; to start a dashboard of her own she needs to write, as an editor does.
     with using_org(o.org):
         assign_role(o.org, PRIYA, "analyst")
+        ws = next(space.id for space in list_workspaces() if space.is_default)
+        # All three can read this workspace. Only Sales can read the publication.
+        for person in (AMIT, PRIYA, SAM):
+            add_grant(user_principal(person), "workspace:" + ws, "catalog_read")
+    monkeypatch.setitem(client.headers, "X-Pramanyx-Workspace", ws)
     q = {"connection_id": o.connection}
     me = client.get("/dashboards/audiences", params=q, headers=_as(o.org, AMIT))
     assert me.status_code == 200, me.text
@@ -235,6 +243,9 @@ def test_publish_read_as_a_reader_and_copy_over_http(client, monkeypatch):
     assert [c["title"] for c in shared] == ["Returns"] and shared[0]["owner"] == AMIT
     read = client.get(f"/dashboards/shared/{AMIT}/{o.home.cockpit_id}", params=q, headers=_as(o.org, PRIYA))
     assert read.status_code == 200, read.text
+    assert read.headers["cache-control"] == "private, no-store"
+    assert read.json()["reader_access"] == shared[0]["reader_access"]
+    assert read.json()["reader_access"]["reader"] == PRIYA
     assert read.json()["published_by"] == f"user:{AMIT}" and read.json()["cockpit"]["spec"]
     assert client.get(f"/dashboards/shared/{AMIT}/{o.home.cockpit_id}", params=q, headers=_as(o.org, SAM)).status_code == 404
 

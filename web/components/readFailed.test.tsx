@@ -12,6 +12,7 @@
  * live API from jsdom (the repo's own trap), and a test that passes because :8000 answered
  * is not a test.
  */
+import { Theme } from "@radix-ui/themes";
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -108,7 +109,7 @@ describe("a rejected read is said, never rendered as the empty state", () => {
     stubs.getAgents = boom;
     stubs.listUserAgents = quiet;
     stubs.getFleetOverview = () => Promise.resolve(overviewFixture());
-    render(<AgenticAgentsPanel range={range} />);
+    render(<Theme><AgenticAgentsPanel range={range} /></Theme>);
     await screen.findByText(/Could not read the agent roster/);
     expect(screen.queryByText(/Loading built-in agents/)).toBeNull();
   });
@@ -117,7 +118,7 @@ describe("a rejected read is said, never rendered as the empty state", () => {
     stubs.getAgents = quiet;
     stubs.listUserAgents = quiet;
     stubs.getFleetOverview = boom;
-    render(<AgenticAgentsPanel range={range} />);
+    render(<Theme><AgenticAgentsPanel range={range} /></Theme>);
     await screen.findByText(/Could not read the roster's run figures/);
   });
 
@@ -125,7 +126,7 @@ describe("a rejected read is said, never rendered as the empty state", () => {
     // What needs a person left the Overview for the one list and the Attention layer (audit R9): only the chart is read.
     stubs.getFleetOverview = () => Promise.resolve(overviewFixture());
     stubs.getObsTimeseries = boom;
-    render(<FleetOverviewPanel range={range} onBrush={() => {}} onClearBrush={() => {}} />);
+    render(<Theme><FleetOverviewPanel range={range} onBrush={() => {}} onClearBrush={() => {}} /></Theme>);
     await screen.findByText(/Could not read the run chart/);
     // The empty state this section draws (CLARITY's one muted line) — absent when the read failed.
     expect(screen.queryByText(/No agent runs in this range/)).toBeNull();
@@ -137,7 +138,7 @@ describe("a rejected read is said, never rendered as the empty state", () => {
     stubs.getFleetOverview = () => Promise.resolve(fixture);
     stubs.getObsTimeseries = () => Promise.resolve({ measured: true, window: fixture.window, edges: [], group: "agent",
       measure: "runs", series: [], scanned: 0, attributed: 0, coverage: null });
-    render(<FleetOverviewPanel range={range} onBrush={() => {}} onClearBrush={() => {}} />);
+    render(<Theme><FleetOverviewPanel range={range} onBrush={() => {}} onClearBrush={() => {}} /></Theme>);
     await screen.findByText(/No agent runs in this range/);
   });
 

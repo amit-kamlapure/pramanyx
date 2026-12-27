@@ -17,6 +17,7 @@
  * Test reports the number AND the population, including when nothing fired. "It did not
  * cross" is not an answer on its own; "it did not cross — 0.12 over 41 runs" is.
  */
+import styles from "./Ops.module.css";
 import { useCallback, useEffect, useState } from "react";
 
 import { StatusChip } from "@/components/brief/StatusChip";
@@ -146,11 +147,10 @@ export function AgentAlertRulesPanel({ agentId = "", agentName = "" }: {
   };
 
   return (
-    <div style={{ marginBottom: 16, background: "var(--bg-2)",
-      borderRadius: "var(--r3)", padding: "12px 14px" }}>
+    <div style={{ marginBottom: 24 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <div className="aug-fs-ui" style={{ flex: 1, color: "var(--t1)" }}>
-          Alert rules{agentId ? ` for ${agentName || agentId}` : ""}
+        <div className={styles.ruleHeader}>
+          <h2 className={styles.heading}>Alert rules{agentId ? ` for ${agentName || agentId}` : ""}</h2>
           <span className="aug-fs-sm" style={{ color: "var(--t3)", marginLeft: 8 }}>
             {rules.length === 0
               ? (agentId ? "none yet — nothing about this agent is being watched"
@@ -158,7 +158,7 @@ export function AgentAlertRulesPanel({ agentId = "", agentName = "" }: {
               : `${rules.filter(r => r.enabled).length} of ${rules.length} enabled`}
           </span>
         </div>
-        <Button variant="secondary" size="xs" onClick={() => setOpen(o => !o)}>
+        <Button variant="secondary" size="xs" aria-expanded={open} onClick={() => setOpen(o => !o)}>
           {open ? "Cancel" : "New rule"}
         </Button>
       </div>

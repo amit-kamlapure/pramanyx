@@ -142,6 +142,13 @@ export function askAbout(subject: AskSubject): void {
   openAskPanelOn(subject.connectionId);
 }
 
+/** A dated paper uses the exact cache key returned by the range reader. */
+export function paperSubject(connectionId: string, schema: string | undefined,
+  block: { key: string; covers: string } | null): AskSubject | null {
+  return block?.key ? { kind: "edition", connectionId, noun: ["part", "parts"], period: block.key,
+    covers: block.covers, schema: schema ?? null } : null;
+}
+
 /** Ask `text` about `subject` in the Ask panel at once (2026-11-19: a chart's own prompt): the conversation in front sends it,
  *  with the subject, where its steps and any change it drafts are shown. */
 export function askInPanel(subject: AskSubject, text: string): void {

@@ -27,6 +27,7 @@ dependencies = [
     "anthropic>=0.40.0,<1",
     "instructor>=1.4.0",
     "duckdb>=1.1.0",
+    "openpyxl>=3.1.5,<4",
     # scipy stays: `tools/stats.py` imports it at module level and is imported at module
     # level by agent/explore.py, nodes.py and investigate.py — it is on the ANALYSIS path,
     # even though it is absent from the API's boot closure.
@@ -181,6 +182,7 @@ knowledge-sync = [
 ]
 dev = [
     "pytest>=8.0.0",
+    "xlsxwriter>=3.2.9,<4",
     "httpx>=0.27.0",
     "pytest-anyio>=0.0.0",
 ]

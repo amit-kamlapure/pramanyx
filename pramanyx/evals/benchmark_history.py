@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import closing
 from dataclasses import dataclass
 
@@ -48,6 +49,7 @@ def _public_answer(answer: dict) -> dict:
 class Access:
     scope: tuple[str, str, str, str]
     traces: bool
+    personal_release: bool = False
 
 
 def access(request: Request) -> Access:
@@ -195,6 +197,13 @@ def read(reader: Access, conn: str, run_id: str) -> dict:
 
 def _save(reader, report, pii):
     run, score = report["run"], report["summary"]
+    # Keep correlation inside the sealed final evaluation. An idempotent replay
+    # under another trace must never attribute the original fit to that replay.
+    if pii == "private" and "predictions" in report and re.fullmatch(RELIABILITY_PREFIX + r"[0-9a-f]{64}", run["id"]):
+        from pramanyx.telemetry import current_trace_id
+        trace = current_trace_id()
+        if isinstance(trace, str) and re.fullmatch(r"[0-9a-f]{8}|(?:eval-)?[0-9a-f]{12}|[0-9a-f]{32}", trace):
+            report = dict(report, trace_id=trace)
     payload = encrypt_secret(json.dumps({"scope": reader.scope, "report": report, "pii": pii}, default=str))
     if not is_encrypted(payload):
         raise ValueError("Report encryption unavailable")

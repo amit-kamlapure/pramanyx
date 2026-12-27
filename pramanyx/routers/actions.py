@@ -452,7 +452,7 @@ async def create_federated_connection(req: _FederateRequest):
 async def get_federation_members(conn_id: str):
     loop = asyncio.get_running_loop()
     try:
-        conn = open_connection_for(conn_id)
+        conn = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     if not hasattr(conn, "federation_members"):
@@ -489,7 +489,7 @@ async def trigger_sync(conn_id: str, incremental: bool = True):
         if not resources.enter_context(reserve("fabric-mirror:" + conn_id)):
             raise HTTPException(409, "A sync is already running for this connection.")
         try:
-            conn = open_connection_for(conn_id)
+            conn = await asyncio.to_thread(open_connection_for, conn_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Connection not found") from None
         resources.callback(conn.close)
@@ -514,7 +514,7 @@ async def trigger_sync(conn_id: str, incremental: bool = True):
 async def get_sync_status(conn_id: str):
     loop = asyncio.get_running_loop()
     try:
-        conn = open_connection_for(conn_id)
+        conn = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     if not hasattr(conn, "sync_status"):

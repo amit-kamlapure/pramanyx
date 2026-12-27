@@ -19,6 +19,7 @@ interface Revision {
   state: string;
   created_at: string;
   published_at?: string | null;
+  publication_owner?: string;
 }
 
 interface FreezeState {
@@ -168,6 +169,7 @@ export function LifecyclePanel({
                 ? (r.version === newest ? "in use" : "earlier")
                 : (r.version === published ? "published" : r.state)}
               {" · "}{formatTimestamp(r.created_at)}
+              {!applyVersion && r.state === "published" && ` · Owner ${r.publication_owner || "not recorded"}`}
             </span>
             {!applyVersion && r.version !== published && (
               <Button variant="ghost" size="xs" disabled={busy} onClick={() => publish(r.version)}

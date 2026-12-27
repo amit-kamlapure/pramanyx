@@ -1,4 +1,5 @@
 "use client";
+import { usePublishedRead } from "./PublishedVisuals";
 
 /**
  * What the Metrics ledger offers as a module on a canvas (2026-12-03, the user: "Add more features to Metrics ledger… All
@@ -97,12 +98,13 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
   connectionId: string; schema?: string; m: BriefingRangeMeasure; block: BriefingRangeBlock; focus?: unknown[];
 }) {
   const [dims, setDims] = useState<{ path: string; label: string }[] | null>(null);
+  const checked = usePublishedRead();
   const [why, setWhy] = useState("");
   const [dim, setDim] = useState("");
   const [got, setGot] = useState<{ key: string; rows: Driver[]; problem: string } | null>(null);
   useEffect(() => {
     let alive = true;
-    getMetricDimensions(m.metric, connectionId, schema).then(d => {
+    checked(() => getMetricDimensions(m.metric, connectionId, schema)).then(d => {
       if (!alive) return;
       if (!d.groupable) { setWhy(d.why || "it cannot be grouped"); setDims([]); return; }
       const list = d.dimensions.filter(groupsOf).sort((a, b) => rankOf(a.path) - rankOf(b.path))
@@ -111,7 +113,7 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
       setDim(list[0]?.path ?? "");
     }).catch((e: unknown) => { if (alive) { setWhy(e instanceof Error ? e.message : String(e)); setDims([]); } });
     return () => { alive = false; };
-  }, [m.metric, connectionId, schema]);
+  }, [m.metric, connectionId, schema, checked]);
   const key = dim ? JSON.stringify([m.metric, dim, block.key, focus ?? []]) : "";
   useEffect(() => {
     if (!key) return;
@@ -119,7 +121,7 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
     const ask = (start: string, end: string, as_of?: string) => appCall(connectionId, "metric", {
       metric: m.metric, by: [dim], start, end, limit: 500, ...(as_of ? { as_of } : {}), ...(focus?.length ? { focus } : {}),
     });
-    void Promise.all([ask(block.start, block.end), ask(block.previous_start, block.previous_end, sameAge(block, block.previous_end))]).then(([now, then]) => {
+    void checked(() => Promise.all([ask(block.start, block.end), ask(block.previous_start, block.previous_end, sameAge(block, block.previous_end))])).then(([now, then]) => {
       if (!alive) return;
       if (!now.ok || !then.ok) { setGot({ key, rows: [], problem: now.error || then.error || "It could not be read." }); return; }
       const rowsOf = (r: unknown) => {
@@ -132,10 +134,10 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
         return { group: g, now: n, then: t, moved: (n ?? 0) - (t ?? 0) };
       }).sort((x, y) => Math.abs(y.moved) - Math.abs(x.moved));
       setGot({ key, rows, problem: "" });
-    });
+    }).catch(() => { if (alive) setGot({ key, rows: [], problem: "Cannot verify access to these figures." }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again when what it reads changes, keyed above
-  }, [key]);
+  }, [key, checked]);
   const shown = got && got.key === key ? got : null;
   const unit = spoken(m.unit);
   const u = unitOf(unit);
@@ -272,13 +274,14 @@ export function Tiles({ rows, previous, spark, onOpen, picked }: {
 export function useCut(connectionId: string, block: BriefingRangeBlock | null, focus: unknown[] | undefined):
   { block: BriefingRangeBlock | null; whole: string[]; reading: boolean; problem: string } {
   const [structured, setStructured] = useState<Set<string> | null>(null);
+  const checked = usePublishedRead();
   useEffect(() => {
     if (!focus?.length) return;
     let alive = true;
-    getMetrics(connectionId).then(ms => { if (alive) setStructured(new Set(ms.filter(m => m.structured).map(m => m.name))); })
+    checked(() => getMetrics(connectionId)).then(ms => { if (alive) setStructured(new Set(ms.filter(m => m.structured).map(m => m.name))); })
       .catch(() => { if (alive) setStructured(new Set()); });
     return () => { alive = false; };
-  }, [connectionId, focus?.length]);
+  }, [connectionId, focus?.length, checked]);
   const names = useMemo(() => (block && structured ? block.measured.map(m => m.metric).filter(n => structured.has(n)) : []), [block, structured]);
   const key = focus?.length && block && structured ? JSON.stringify([block.key, focus, names]) : "";
   const [got, setGot] = useState<{ key: string; values: Record<string, Record<string, unknown>>; problem: string } | null>(null);
@@ -290,8 +293,8 @@ export function useCut(connectionId: string, block: BriefingRangeBlock | null, f
       ...(block.last_year_start && block.last_year_end
         ? [["last_year", block.last_year_start, block.last_year_end, sameAge(block, block.last_year_end)] as [string, string, string, string | undefined]] : [])];
     if (!names.length) { setGot({ key, values: {}, problem: "" }); return; }
-    void Promise.all(windows.map(([, start, end, as_of]) => appCall(connectionId, "metric",
-      { metrics: names, start, end, focus, ...(as_of ? { as_of } : {}) }))).then(outs => {
+    void checked(() => Promise.all(windows.map(([, start, end, as_of]) => appCall(connectionId, "metric",
+      { metrics: names, start, end, focus, ...(as_of ? { as_of } : {}) })))).then(outs => {
       if (!alive) return;
       const bad = outs.find(o => !o.ok);
       if (bad) { setGot({ key, values: {}, problem: bad.error ?? "The figures could not be cut by the filter." }); return; }
@@ -302,10 +305,10 @@ export function useCut(connectionId: string, block: BriefingRangeBlock | null, f
         values[windows[i][0]] = Object.fromEntries((r.columns ?? []).map((c, j) => [c, row[j]]));
       });
       setGot({ key, values, problem: "" });
-    });
+    }).catch(() => { if (alive) setGot({ key, values: {}, problem: "Cannot verify access to these figures." }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed above
-  }, [key]);
+  }, [key, checked]);
   if (!focus?.length || !block) return { block, whole: [], reading: false, problem: "" };
   const now = got && got.key === key ? got : null;
   if (!now) return { block: null, whole: [], reading: true, problem: "" };

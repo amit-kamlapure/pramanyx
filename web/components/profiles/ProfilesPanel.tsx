@@ -92,28 +92,32 @@ function Directory({ data, edit, query, retired }: {
     const next = row.draft && !row.retired ? assignments(row.draft, data.groups) : "";
     const audience = [live, next && next !== live && (live ? `Draft · ${next}` : next)].filter(Boolean).join(" → ");
     const review = !row.retired && [row.published, row.draft].some(p => p && outsideRoster(p, data.members).length);
+    const tools = plural(value.sections.flatMap(section => section.items).filter(id => !value.hidden.includes(id)).length, "tool");
     const detail = [review && "Review users", audience === "Starter" ? "" : audience, modes[value.mode],
-      plural(value.sections.flatMap(section => section.items).filter(id => !value.hidden.includes(id)).length, "tool"),
       row.revision > 0 && `v${row.revision}`].filter(Boolean).join(" · ");
-    if (term && ![value.name, row.published?.name, detail, row.draft && "draft", row.retired && "retired"]
+    if (term && ![value.name, row.published?.name, detail, tools, `${detail} · ${tools}`, row.draft && "draft", row.retired && "retired"]
       .some(text => text && text.toLowerCase().includes(term))) return [];
     const group = row.retired ? "Retired" : current ? "In use by you" : starter(row) ? "Starter profiles" : "Team profiles";
-    return [{ row, value, current, group, detail }];
+    return [{ row, value, current, group, detail, tools }];
   });
   if (!entries.length) return <Empty>{term ? "No matching profiles" : "Create your first profile."}</Empty>;
   return <>{["In use by you", "Team profiles", "Starter profiles", "Retired"].map(group => {
     const items = entries.filter(entry => entry.group === group);
     return items.length > 0 && <section key={group} aria-label={group}>
-      <h3 className={`aug-fs-sm ${s.group}`}>{group}</h3>
-      <div className={s.list}>{items.map(({ row, value, current, detail }) =>
+      <div className={s.group}>
+        <h3 className="aug-section-title">{group}</h3>
+        {items.length > 1 && <span>{plural(items.length, "profile")}</span>}
+      </div>
+      <div className={s.list}>{items.map(({ row, value, current, detail, tools }) =>
         <Button variant="ghost" style={{ justifyContent: "flex-start" }} key={row.id} onClick={() => edit(value, row)} className={s.entry}
           aria-current={current || undefined}>
-          <span className={s.symbol}><Icon name={starter(row) ? icons[row.id] : "users"} size={18} /></span>
+          <span className={s.symbol}><Icon name={starter(row) ? icons[row.id] : "users"} size={16} /></span>
           <span className={s.text}>
             <strong className="aug-fs-chrome" style={ONE_LINE} title={value.name}>{value.name}</strong>
-            <span className="aug-fs-sm" style={ONE_LINE} title={detail}>{detail}</span>
+            <span className={s.description} title={detail}>{detail}</span>
           </span>
           {!row.retired && row.draft && <Chip tone="amber">{row.published ? "Draft changes" : "Draft"}</Chip>}
+          <span className={s.tools}>{tools}</span>
           <Icon name="chevr" size={15} />
         </Button>)}</div>
     </section>;
@@ -142,14 +146,15 @@ function MyPins() {
 
   return (
     <Stack>
-      <div style={ROW}>
-        <strong className="aug-fs-chrome" style={ONE_LINE}>{base.name}</strong>
+      <div className={s.group}>
+        <strong className="aug-section-title" style={ONE_LINE}>{base.name}</strong>
         <Chip>{modes[base.mode]}</Chip>
       </div>
       {base.mode === "locked" ? (
         <Empty>Your administrator manages these pins.</Empty>
       ) : (
         <>
+          <Note>Your pins apply only to you. Reset to profile restores the shared layout.</Note>
           <div inert={busy}>
             <ProfileEditor personal value={value} onChange={setValue} groups={[]} workspace={workspace} usage={{}} />
           </div>
@@ -203,7 +208,7 @@ function ProfileList({ data, edit, reload }: {
           leading={<Icon name="search" size={15} />} style={{ flex: "1 1 200px", maxWidth: 360, minWidth: 0 }}
           trailing={query && <Button variant="ghost" size="icon-xs" aria-label="Clear search" onClick={() => setQuery("")}>
             <Icon name="close" size={13} /></Button>}
-          onChange={e => setQuery(e.target.value)} />
+          onKeyDown={e => { if (e.key === "Escape") setQuery(""); }} onChange={e => setQuery(e.target.value)} />
         <Button variant="ghost" size="icon-xs" style={{ marginRight: "auto" }} aria-label="Reload profiles" onClick={reload}>
           <Icon name="refresh" size={13} />
         </Button>
@@ -526,7 +531,7 @@ export default function ProfilesPanel() {
   return (
     <Stack>
       {canManage && <div className={s.title}>
-        <h2 className="aug-fs-h1">Profiles</h2>
+        <h2 className="aug-section-title">Profiles</h2>
         <TabStrip label="Profile settings" value={tab} onChange={setTab} tabs={[
           { id: "profiles", label: "Manage" }, { id: "mine", label: "My pins" },
         ]} />

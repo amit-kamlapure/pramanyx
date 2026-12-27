@@ -2,8 +2,8 @@
 
 /**
  * Pramanyx's mark and its colours (the user, 2026-11-18: "see how you incorporate the color elements across the platform too.. not
- * too flashy"). The shapes and colours are the supplied artwork's (`brandArt.ts`). Beyond the logo the colours mark one thing: where a
- * person talks to the model. They stay thin, an edge or a small icon, and never fill a surface, a button or a chart.
+ * too flashy"). The shapes and colours are the supplied artwork's (`brandArt.ts`). Shell accents
+ * use the same hues for selection, agent identities and composer focus.
  */
 import { useId, type CSSProperties } from "react";
 
@@ -67,6 +67,48 @@ export function PramanyxLogo({ height = 18, gap = 7 }: { height?: number; gap?: 
       <span data-testid="brand-logo-mark" style={{ display: "inline-flex", marginBottom: Number(foot.toFixed(2)) }}><PramanyxMark size={height} /></span>
       <PramanyxName height={height} />
     </span>
+  );
+}
+
+/** Four people sharing one outline, with the Ask spark in the space between them. */
+export function CoworkerMark({ size = 20 }: { size?: number }) {
+  const id = useId();
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flex: "none" }}>
+      <defs>
+        <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="20" y2="20"><Stops /></linearGradient>
+      </defs>
+      <g fill={`url(#${id})`}>
+        <circle cx="12" cy="2.3" r="2.2" />
+        <circle cx="21.7" cy="12" r="2.2" />
+        <circle cx="12" cy="21.7" r="2.2" />
+        <circle cx="2.3" cy="12" r="2.2" />
+      </g>
+      <path d="M5 5Q12 11.5 19 5Q12.5 12 19 19Q12 12.5 5 19Q11.5 12 5 5Z"
+        stroke={`url(#${id})`} strokeWidth="2.7" strokeLinejoin="round" fill="none" />
+    </svg>
+  );
+}
+
+/** Letter outlines in the same units as NAME_BOX. Both names share a cap line,
+ *  x-height, and 250.4 baseline. Coworker has no descenders. */
+export function CoworkerName({ height = 18 }: { height?: number }) {
+  const width = 1910;
+  const o = "M115 45C186 45 229 85 229 150S186 256 115 256 1 215 1 150 44 45 115 45ZM115 88C76 88 54 111 54 150S76 213 115 213 176 190 176 150 154 88 115 88Z";
+  const r = "M0 250V50H51V84Q74 44 136 46V95Q53 90 53 161V250Z";
+  return (
+    <svg width={Math.round(height * width / NAME_BOX.h)} height={height * NAME_BASELINE / NAME_BOX.h}
+      viewBox={`0 0 ${width} ${NAME_BASELINE}`} overflow="visible" role="img" aria-label="Coworker"
+      fill="currentColor" fillRule="evenodd" style={{ flex: "none" }}>
+      <path d="M277 84H219Q205 41 143 41C88 41 56 73 56 125S88 210 143 210Q204 210 220 165H278Q260 256 143 256C55 256 0 205 0 125S55 -5 143 -5Q259 -5 277 84Z" />
+      <path transform="translate(296)" d={o} />
+      <path transform="translate(535)" d="M0 50H56L100 191 147 50H201L248 191 292 50H347L277 250H220L174 116 128 250H70Z" />
+      <path transform="translate(892)" d={o} />
+      <path transform="translate(1152)" d={r} />
+      <path transform="translate(1312)" d="M0 250V0H53V139L149 50H218L125 133 225 250H157L87 166 53 195V250Z" />
+      <path transform="translate(1530)" d="M227 166H54Q60 216 118 216Q156 216 170 192H224Q202 256 116 256C44 256 0 215 0 150S44 45 115 45Q232 45 227 166ZM54 130H174Q167 85 115 85T54 130Z" />
+      <path transform="translate(1774)" d={r} />
+    </svg>
   );
 }
 

@@ -57,6 +57,12 @@ export function CardSql({ cs, readsValues = false }: { cs?: CardState; readsValu
           : "It has not run here yet, so here is its statement as kept"}
         {ran && cs.run?.scoped?.covers ? `, for ${cs.run.scoped.covers}` : ""}.
       </div>
+      {cs.card.query_ref && (
+        <a className="aug-fs-sm" target="_blank" rel="noopener noreferrer"
+          href={`/?tab=query&conn=${encodeURIComponent(cs.card.connection_id)}&query=${encodeURIComponent(cs.card.query_ref)}`}>
+          Open saved query ↗
+        </a>
+      )}
       <SqlView sql={ran?.sql ?? cs.card.sql ?? ""} style={{ maxHeight: 360, overflow: "auto" }} />
       {params && (
         <div className="aug-fs-sm" data-testid="card-sql-params" style={{ color: "var(--t2)" }}>

@@ -32,6 +32,10 @@ class AthenaConnection(DbApiWarehouse):
             work_group=meta.get("work_group") or None, schema_name=self._schema_name,
         )
 
+    def _statement_profile(self, cur, result) -> str | None:
+        from pramanyx.db.query_profile import driver_id, driver_profile
+        return driver_profile(self._NAME, driver_id(cur, "query_id"))
+
     def _columns_sql(self) -> str:
         return ("SELECT table_name, column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
                 f"WHERE table_schema = {literal(self._schema_name)} ORDER BY table_name, ordinal_position")

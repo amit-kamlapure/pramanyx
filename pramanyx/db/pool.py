@@ -62,16 +62,21 @@ class ConnectionPool:
         if _DISABLED:
             return factory()
 
-        now = time.time()
-        with self._lock:
-            bucket = self._idle.get(key)
-            while bucket:
+        # Removing a candidate gives this caller exclusive ownership. A remote
+        # SELECT 1 or socket close must never serialize unrelated warehouses.
+        while True:
+            with self._lock:
+                bucket = self._idle.get(key)
+                if not bucket:
+                    break
                 idle_since, conn = bucket.pop()
-                if now - idle_since < _TTL and self._healthy(conn):
-                    self._mark_out(conn, key)
-                    return conn
-                # too old or dead → physically close and try the next idle one
-                self._real_close(conn)
+            if time.time() - idle_since < _TTL and self._healthy(conn):
+                with self._lock:
+                    # An eviction during the probe invalidates the old bucket.
+                    if self._idle.get(key) is bucket:
+                        self._mark_out(conn, key)
+                        return conn
+            self._real_close(conn)
 
         conn = factory()
         if not getattr(conn, "poolable", True):
@@ -93,10 +98,10 @@ class ConnectionPool:
             return
         with self._lock:
             bucket = self._idle.setdefault(key, [])
-            if len(bucket) >= _MAX_IDLE:
-                self._real_close(conn)
-            else:
+            if len(bucket) < _MAX_IDLE:
                 bucket.append((time.time(), conn))
+                return
+        self._real_close(conn)
 
     # ── helpers ───────────────────────────────────────────────────────────────
     def _mark_out(self, conn: "DatabaseConnection", key: str) -> None:
@@ -139,12 +144,10 @@ class ConnectionPool:
         """Physically close idle connections (all, or one key). Returns count closed."""
         with self._lock:
             keys = list(self._idle) if key is None else [key]
-            n = 0
-            for k in keys:
-                for _, conn in self._idle.pop(k, []):
-                    self._real_close(conn)
-                    n += 1
-            return n
+            idle = [conn for k in keys for _, conn in self._idle.pop(k, [])]
+        for conn in idle:
+            self._real_close(conn)
+        return len(idle)
 
     def clear_conn(self, conn_id: str) -> int:
         """Evict every pooled connection for a conn_id (any schema). Call after
@@ -152,12 +155,10 @@ class ConnectionPool:
         with self._lock:
             prefix = f"{conn_id}|"
             keys = [k for k in self._idle if k == conn_id or k.startswith(prefix)]
-            n = 0
-            for k in keys:
-                for _, conn in self._idle.pop(k, []):
-                    self._real_close(conn)
-                    n += 1
-            return n
+            idle = [conn for k in keys for _, conn in self._idle.pop(k, [])]
+        for conn in idle:
+            self._real_close(conn)
+        return len(idle)
 
     def stats(self) -> dict:
         with self._lock:

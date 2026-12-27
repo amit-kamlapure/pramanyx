@@ -1,5 +1,4 @@
-"""Persist-a-fix helpers — see pramanyx/explorer/fix_persist.py.
-(The full persist_fixed_finding path is DB+LLM integration, live-verified separately.)"""
+"""Activity log repair helpers. Guarded reads and receipts live in test_fix_persist_guarded."""
 from pramanyx.explorer.fix_persist import _parse_think, _is_domain_intel
 
 

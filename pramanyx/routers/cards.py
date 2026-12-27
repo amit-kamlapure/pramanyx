@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from pramanyx.cards import doors
@@ -38,6 +38,27 @@ def _layout_user_id(request: Request) -> str:
         return "default"
 
 
+def _own_scope(scope: str, ref: str) -> bool:
+    from pramanyx.org.context import current_user_id
+    from pramanyx.security.authz import require_identity_enabled
+    return scope != "user" or not require_identity_enabled() or bool(ref and ref == current_user_id())
+
+
+def _check_scope(scope: str, ref: str) -> None:
+    if not _own_scope(scope, ref):
+        raise HTTPException(404, "Card not found")
+
+
+def _direct_card(card_id: str) -> StoredCard:
+    from pramanyx.metastore.sync import require_visible
+    card = get_card(card_id)
+    if not card:
+        raise HTTPException(status_code=404, detail="Card not found")
+    _check_scope(card.scope, card.scope_ref)
+    require_visible(card.connection_id)
+    return card
+
+
 @router.get("/cards")
 def list_cards_route(
     connection_id: Optional[str] = None,
@@ -46,9 +67,12 @@ def list_cards_route(
 ) -> list[dict]:
     """Cards matching the filters (any left unset is ignored), newest-updated first.
     Fetch a canvas dashboard with `?scope=canvas&scope_ref=<canvas_id>`."""
+    from pramanyx.metastore.sync import visible_ids
+    visible = visible_ids()
     return [
         c.model_dump()
         for c in list_cards(connection_id=connection_id, scope=scope, scope_ref=scope_ref)
+        if _own_scope(c.scope, c.scope_ref) and (visible is None or c.connection_id in visible)
     ]
 
 
@@ -102,14 +126,12 @@ def put_viz_config_route(request: Request, req: VizConfigRequest) -> dict:
 
 @router.get("/cards/{card_id}")
 def get_card_route(card_id: str) -> dict:
-    c = get_card(card_id)
-    if not c:
-        raise HTTPException(status_code=404, detail="Card not found")
-    return c.model_dump()
+    return _direct_card(card_id).model_dump()
 
 
 @router.post("/cards", status_code=201)
 def create_card_route(card: StoredCard) -> dict:
+    _check_scope(card.scope, card.scope_ref)
     # The store owns id + timestamps; ignore any client-supplied values.
     card = card.model_copy(update={"id": "", "created_at": "", "updated_at": ""})
     return upsert_card(card).model_dump()
@@ -117,13 +139,14 @@ def create_card_route(card: StoredCard) -> dict:
 
 @router.put("/cards/{card_id}")
 def update_card_route(card_id: str, card: StoredCard) -> dict:
-    if not get_card(card_id):
-        raise HTTPException(status_code=404, detail="Card not found")
+    _direct_card(card_id)
+    _check_scope(card.scope, card.scope_ref)
     return upsert_card(card.model_copy(update={"id": card_id})).model_dump()
 
 
 @router.delete("/cards/{card_id}", status_code=204)
 def delete_card_route(card_id: str) -> None:
+    _direct_card(card_id)
     if not delete_card(card_id):
         raise HTTPException(status_code=404, detail="Card not found")
 
@@ -210,6 +233,7 @@ def pin_insight_route(req: PinInsightRequest) -> dict:
     )
 
     # 3) Build + store the card, linked to the source finding (graph edge) + its receipt.
+    _check_scope(req.scope, req.scope_ref)
     saved = upsert_card(doors.card_from_finding(
         req.connection_id, insight, kind=req.kind, title=req.title,
         scope=req.scope, scope_ref=req.scope_ref))
@@ -253,6 +277,7 @@ def pin_query_route(req: PinQueryRequest) -> dict:
         req.connection_id, sql, query_id="pin-query", schema=req.schema_name or None
     )
 
+    _check_scope(req.scope, req.scope_ref or req.connection_id)
     saved = upsert_card(StoredCard(
         connection_id=req.connection_id,
         scope=req.scope,
@@ -289,9 +314,7 @@ def graduate_card_route(card_id: str, req: GraduateCardRequest) -> dict:
     from pramanyx.monitors.models import Monitor
     from pramanyx.monitors.store import upsert_monitor
 
-    card = get_card(card_id)
-    if not card:
-        raise HTTPException(status_code=404, detail="Card not found")
+    card = _direct_card(card_id)
     if not (card.sql or "").strip():
         raise HTTPException(status_code=422, detail="This card has no query to monitor")
     if req.warning_threshold is None and req.critical_threshold is None:
@@ -369,9 +392,7 @@ def card_field_route(card_id: str, body: CardField) -> dict:
     """What a click on a card's chart stands for: the table and column its ``column`` is read from, traced off the
     card's own statement — or why a click on it filters nothing (`dashboards.focus.field_of`)."""
     from pramanyx.dashboards import focus as F
-    card = get_card(card_id)
-    if not card:
-        raise HTTPException(status_code=404, detail="Card not found")
+    card = _direct_card(card_id)
     metric = _governed_metric_of(card)
     sql = _metric_statement(metric) or card.sql or ""
     try:
@@ -417,12 +438,54 @@ def run_card_route(card_id: str, preset: Optional[str] = None, start: Optional[s
     It is at equal age only when the range is final: a cut does not bound a cohort's outcomes to
     an as-of the way a metric's own measurement does, so before then part of any difference is
     age, and `previous` says so."""
+    card = _direct_card(card_id)
+    return _run_card(card, preset, start, end, workspace_id, compare, body, remember=True)
+
+
+@router.post("/cards/{card_id}/published")
+def read_published_card(request: Request, card_id: str, connection_id: str, owner: str, dashboard_id: str,
+                        version: int, preset: Optional[str] = None, start: Optional[str] = None,
+                        end: Optional[str] = None, compare: bool = False, body: Optional[CardRunValues] = None,
+                        response: Response = None) -> dict:
+    """Calculate only a placed, visible card. Never read or mutate the publisher's KPI history."""
+    from pramanyx.dashboards import cards, sharing
+    from pramanyx.dashboards.home import person_of
+    from pramanyx.db.connection import result_cache_tenancy
+    from pramanyx.metastore.sync import require_visible
+    from pramanyx.security.authz import require_identity_enabled
+    from pramanyx.workspace.context import current_workspace_id
+
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
+    reader = person_of(request)
+    if require_identity_enabled() and reader == "default":
+        raise HTTPException(401, "Sign in to read this dashboard.")
+
+    def resolve():
+        require_visible(connection_id)
+        try:
+            got = sharing.read_shared(connection_id, owner, dashboard_id, reader=reader)
+        except sharing.Refused as exc:
+            raise HTTPException(404, "Published card unavailable.") from exc
+        kept = got["cockpit"]
+        if kept["version"] == version:
+            for card in cards.published_cards(got["home"], kept.get("spec") or {}):
+                if card.id == card_id:
+                    return card, result_cache_tenancy()
+        raise HTTPException(404, "Published card unavailable.")
+
+    card, scope = resolve()
+    result = _run_card(card, preset, start, end, current_workspace_id(), compare, body, remember=False)
+    if resolve() != (card, scope):
+        raise HTTPException(409, "The card or your access changed. Reload the dashboard.")
+    return result
+
+
+def _run_card(card: StoredCard, preset=None, start=None, end=None, workspace_id=None,
+              compare=False, body=None, *, remember: bool) -> dict:
     from pramanyx.dashboards import focus as F
     from pramanyx.sql.executor import execute_guarded
 
-    card = get_card(card_id)
-    if not card:
-        raise HTTPException(status_code=404, detail="Card not found")
     try:
         focus = F.parsed(body.focus) if body and body.focus else []
     except ValueError as e:
@@ -491,7 +554,7 @@ def run_card_route(card_id: str, preset: Optional[str] = None, start: Optional[s
         # Arc AP-7 — a card of a person's own query, shown as they asked
         try:
             out = _run_shown(db, card, shown, unread, sql, scoped, values=body.values if body else {},
-                             filters=body.filters if body else [], focused=bool(focus_cut and focus_cut.get("by")))
+                             filters=body.filters if body else [], focused=not remember or bool(focus_cut and focus_cut.get("by")))
             return {**out, **({"cut": focus_cut} if focus else {})}
         finally:
             try:
@@ -500,7 +563,7 @@ def run_card_route(card_id: str, preset: Optional[str] = None, start: Optional[s
                 tolerate(exc, "dashboard: connection close failed after a query card run", counter="dashboard.db_close")
     previous = None
     try:
-        result = execute_guarded(db, sql, query_id=f"card:{card_id}", schema=None)
+        result = execute_guarded(db, sql, query_id=f"card:{card.id}", schema=None)
         if compare and cut_on is not None and _scalar(result) is not None:
             previous = _previous_figure(db, card, spec, *cut_on, execute_guarded, sql=base)
     finally:
@@ -517,7 +580,8 @@ def run_card_route(card_id: str, preset: Optional[str] = None, start: Optional[s
     # A range's figure is the range's; the tracked value and its history stay the standing card's.
     # a figure cut by a reader's focus is theirs, never the card's standing value
     focused = bool(focus_cut and focus_cut.get("by"))
-    card = _recorded(card, None if (scoped is not None and not scoped["standing"]) or focused else value)
+    if remember:
+        card = _recorded(card, None if (scoped is not None and not scoped["standing"]) or focused else value)
     return {
         "columns": result.columns or [],
         "rows": (result.rows or [])[:200],       # raw values so the client can detect a time series

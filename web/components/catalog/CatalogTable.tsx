@@ -18,7 +18,7 @@
  * grants exist to show, and an empty view is a promise the page cannot keep.
  */
 import { useOnPage } from "@/lib/askSubject";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Card, Chip, Dot, Empty, Facts, Figure, Figures, Label, MUTED, NotSet, NUM, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
@@ -79,7 +79,8 @@ function Written({ text, byModel }: { text: string; byModel: boolean }) {
   return <span style={{ display: "inline-flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>{text}<ByModel /></span>;
 }
 
-export function CatalogTable({ connId, catalogName, schemaName, table, view, onAsk, onRemoved, onProgramChanged }: {
+export function CatalogTable({ fieldLink, connId, catalogName, schemaName, table, view, onAsk, onRemoved, onProgramChanged }: {
+  fieldLink?:{name:string};
   connId: string;
   catalogName: string;
   schemaName: string;
@@ -90,6 +91,18 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
   onProgramChanged: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
+  const [field,focusField]=useState("");
+  const root=useRef<HTMLDivElement>(null);
+  const [compact,resize]=useState(false);
+  useEffect(()=>{
+    if(!root.current || typeof ResizeObserver==="undefined")return;
+    const observer=new ResizeObserver(entries=>resize(entries[0].contentRect.width<940));
+    observer.observe(root.current);
+    return ()=>observer.disconnect();
+  },[]);
+  useEffect(()=>{
+    if(fieldLink){setTab("columns");setColsMode("list");focusField(fieldLink.name);}
+  },[fieldLink]);
   const inShell = useInShell();
   // the Ask panel asks about the table open here
   useOnPage({ kind: "table", connectionId: connId, noun: ["row", "rows"], table: schemaName ? `${schemaName}.${table.name}` : table.name });
@@ -200,7 +213,7 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
   const identifier = table.name.includes(".") || !schemaName ? table.name : `${schemaName}.${table.name}`;
   const openInQuery = useOpenInQuery();
   const openInSql = openInQuery
-    ? () => openInQuery({ sql: tableStarter(identifier), connId, mode: "sql", name: bare(table.name) })
+    ? () => openInQuery({ sql: tableStarter(identifier), connId, schemaName, mode: "sql", name: bare(table.name) })
     : undefined;
   const copyIdentifier = () => {
     try { void navigator.clipboard?.writeText(identifier); toast.success(`Copied ${identifier}`); }
@@ -250,11 +263,9 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
   }, [connId, schemaName, table.name]);
 
   const tools: ToolItem[] = [
-    { label: "Copy identifier", onSelect: copyIdentifier, title: identifier, testId: "tool-copy-identifier" },
     { label: "Edit column types", onSelect: () => { setTab("columns"); setColsMode("list"); }, title: "Click a column's type to change it", apart: true },
     { label: "Profile its columns", onSelect: () => { setTab("columns"); setColsMode("profile"); },
       title: "Each column's empty share, distinct values and shape" },
-    { label: fav.on ? "Remove from favorites" : "Add to favorites", onSelect: fav.toggle, apart: true },
     { label: "Remove table…", danger: true, apart: true, hidden: !onRemoved, testId: "tool-remove-table", onSelect: async () => {
       if (!(await askConfirm({ title: `Remove table “${table.name}” from the workspace?`, confirm: "Remove", destructive: true,
         body: "This drops the table and deletes its uploaded file. It cannot be undone." }))) return;
@@ -280,14 +291,20 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
     { id: "activity", label: "Activity" },
   ];
 
+  const secondary=TABS.filter(t=>["usage","findings","docs","activity"].includes(t.id));
+  const visibleTabs=compact?TABS.filter(t=>!secondary.includes(t)):TABS;
+  const more=compact && <ToolsMenu label={secondary.find(t=>t.id===tab)?.label || "More"} testId="more-table-views"
+    items={secondary.map(t=>({label:t.label,onSelect:()=>setTab(t.id)}))}/>;
+  const owners=Array.from(new Set((readers??[]).map(m=>m.owner).filter(Boolean)));
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "var(--bg-0)" }}>
+    <div ref={root} style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "var(--bg-0)" }}>
       <PanelHead testId="catalog-table-head" crumbs={[catalogName, schemaName]} name={table.name} mono
         chips={<>
           {objectName
             ? <Chip title={`The business object read from ${table.name}`} testId="catalog-table-object">{objectName}</Chip>
             : graph !== undefined && <Chip title="No business object is read from this table">Not mapped</Chip>}
           {/* the organisation's word on the table — the planner reads it under the table's name (2026-11-17) */}
+          {owners.length>0 && <details><summary>Metric owners · {owners.length}</summary>{owners.join(", ")}</details>}
           <CertificationMark target={{ kind: "table", ref: bare(table.name), connectionId: connId, schema: schemaName }} />
           {areas && areas.areas.length > 0 && (
             <AreaPlacement connId={connId} schema={schemaName} table={bare(table.name)} areas={areas.areas}
@@ -296,6 +313,8 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
           )}
         </>}
         actions={<>
+          <Button size="icon-xs" variant="ghost" title={identifier} aria-label="Copy identifier" data-testid="tool-copy-identifier" onClick={copyIdentifier}><Icon name="copy" size={14}/></Button>
+          <Button size="icon-xs" variant="ghost" aria-label={fav.on?"Remove from favorites":"Add to favorites"} aria-pressed={fav.on} onClick={fav.toggle}><Icon name={fav.on?"starred":"star"} size={14}/></Button>
           {openInSql && (
             <Button variant="outline" size="xs" data-testid="catalog-open-in-sql" onClick={openInSql}
               title={`Open ${tableStarter(identifier)} in a new SQL Editor tab, on ${catalogName}`}>
@@ -307,13 +326,13 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
         </>} />
       {/* the views: inside the app, the shell's toolbar row (2026-11-10, ROADMAP §6 item 64) */}
       {inShell
-        ? <ChromeToolbar><TabStrip label={`${table.name} views`} value={tab} onChange={setTab} className="aug-layer-tabs" tabs={TABS} /></ChromeToolbar>
-        : <TabStrip label={`${table.name} views`} value={tab} onChange={setTab} style={{ padding: "0 14px", flexShrink: 0 }} tabs={TABS} />}
+        ? <ChromeToolbar><TabStrip label={`${table.name} views`} value={tab} onChange={setTab} className="aug-layer-tabs" tabs={visibleTabs} />{more}</ChromeToolbar>
+        : <><TabStrip label={`${table.name} views`} value={tab} onChange={setTab} style={{ padding: "0 14px", flexShrink: 0 }} tabs={visibleTabs} />{more}</>}
 
       {tab === "docs" ? (
         <GlossaryPanel table={bare(table.name)} columns={cols.map(c => c.name)} schema={schemaName} connectionId={connId} />
       ) : tab === "preview" ? (
-        <SampleGrid connId={connId} tableName={table.name} schemaName={schemaName} />
+        <SampleGrid key={JSON.stringify([connId, schemaName, table.name])} connId={connId} tableName={table.name} schemaName={schemaName} />
       ) : tab === "columns" && colsMode === "profile" ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
           <div style={{ padding: "12px 22px 0" }}><ColumnsMode value={colsMode} onChange={setColsMode} /></div>
@@ -337,6 +356,13 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
                     : dt ? (dt.maturity.questions.note === "no question on its own" ? "none asked of it alone" : dt.maturity.questions.note)
                     : view === undefined ? "reading…" : "not read"} />
               </Figures>
+              {cols.length>0 && <section aria-label="Field types" style={{...ROW,flexWrap:"wrap",gap:6}}>
+                {cols.slice(0,8).map(c => <Button key={JSON.stringify([identifier,c.name])} variant="soft" size="xs"
+                  onClick={()=>{setTab("columns");setColsMode("list");focusField(c.name);}}>
+                  {c.name} <span style={MUTED}>{c.type}</span>
+                </Button>)}
+                {cols.length>8 && <Button variant="link" size="xs" onClick={()=>{setTab("columns");setColsMode("list");focusField("");}}>All columns</Button>}
+              </section>}
               <Card label="About" testId="catalog-table-about">
                 <Facts rows={[
                   ["Identifier", <span key="id" style={{ ...ROW, flexWrap: "nowrap", minWidth: 0 }}>
@@ -369,7 +395,12 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
             </>
           )}
           {tab === "columns" && (
-            <ColumnsList cols={cols} rows={rows} loading={colsLoading} distMap={distMap} onSave={handleSave} use={columnUse}
+            <ColumnsList field={field} link={name=>{
+              focusField(name);
+              const url=new URL("/",window.location.origin);
+              url.search=new URLSearchParams({tab:"catalog",conn:connId,schema:schemaName,table:table.name,field:name}).toString();
+              navigator.clipboard.writeText(url.href).then(()=>toast.success("Field link copied"),()=>toast.error("Could not copy the link"));
+            }} cols={cols} rows={rows} loading={colsLoading} distMap={distMap} onSave={handleSave} use={columnUse}
               mode={<ColumnsMode value={colsMode} onChange={setColsMode} />} />
           )}
           {tab === "lineage" && <LineageView connId={connId} table={table.name} schemaName={schemaName} catalogName={catalogName} />}
@@ -645,7 +676,8 @@ function ColumnsMode({ value, onChange }: { value: "list" | "profile"; onChange:
 
 // ── Columns: the list, its type editor and each numeric column's distribution ────────────────────────────────────
 
-function ColumnsList({ cols, rows, loading, distMap, onSave, mode, use }: {
+function ColumnsList({ field,link,cols, rows, loading, distMap, onSave, mode, use }: {
+  field:string; link:(name:string)=>void;
   cols: SchemaColumn[];
   /** How often each column is used in the warehouse's own history (C2, 2026-11-25); undefined while it is read. */
   use?: ColumnUse | null;
@@ -657,6 +689,10 @@ function ColumnsList({ cols, rows, loading, distMap, onSave, mode, use }: {
   onSave: (col: string, type: string) => Promise<void>;
   mode: React.ReactNode;
 }) {
+  const activeField=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(field && !loading) activeField.current?.scrollIntoView?.({block:"center"});
+  },[field,loading,cols]);
   const [filter, setFilter] = useState("");
   const [byUse, setByUse] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -712,7 +748,7 @@ function ColumnsList({ cols, rows, loading, distMap, onSave, mode, use }: {
           const r = marks.get(c.name);
           const means = r?.means || c.description || "";
           return (
-            <div key={key} style={i ? RULE : undefined}>
+            <div key={key} ref={field===c.name?activeField:null} style={{...(i?RULE:{}),background:field===c.name?"var(--bg-sel)":undefined}}>
               <div style={{ display: "grid", gridTemplateColumns: counted ? "minmax(0, 1fr) 110px 150px auto" : "minmax(0, 1fr) 150px auto",
                 alignItems: "center", padding: "6px 2px", columnGap: 8 }}>
                 <div style={{ ...ROW, flexWrap: "nowrap", minWidth: 0 }} title={means}>
@@ -724,6 +760,7 @@ function ColumnsList({ cols, rows, loading, distMap, onSave, mode, use }: {
                       </Button>
                     )}
                   </span>
+                  <Button variant="ghost" size="icon-xs" aria-label={"Copy link to "+c.name} title="Copy field link" onClick={()=>link(c.name)}><Icon name="link" size={13}/></Button>
                   <ColumnTypeIcon type={c.type} size={13} />
                   <span className="aug-fs-chrome" style={{ fontFamily: "var(--font-mono)", color: "var(--t1)", ...ONE_LINE }}>{c.name}</span>
                   {means && <span className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE, maxWidth: 360 }}>{means}</span>}

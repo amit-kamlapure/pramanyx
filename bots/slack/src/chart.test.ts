@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createChartRenderer } from "./chart.js";
+import { createChartRenderer, slackCharts } from "./chart.js";
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("IHDR…")]);
 
@@ -52,5 +52,35 @@ describe("createChartRenderer", () => {
 
     const failed = createChartRenderer({}, async () => new Response("boom", { status: 500 }));
     expect(await failed(request)).toBeNull();
+  });
+});
+
+describe("native Slack charts", () => {
+  const block = { type: "data_visualization", title: "Revenue", chart: { type: "bar" } };
+  for (const thread of ["slack:D123:", "slack:C123:100.25"]) {
+    it("uses the exact Slack destination and separates credentials for " + thread, async () => {
+      const calls: [string, RequestInit | undefined][] = [];
+      const render = slackCharts({PRAMANYX_API_URL:"http://local",PRAMANYX_API_KEY:"api"}, "bot", async (url, init) => {
+        calls.push([String(url), init]);
+        return Response.json(calls.length === 1 ? block : {ok:true});
+      });
+      expect(await render(request, thread)).toBeNull();
+      expect(calls.map(([u]) => u)).toEqual(["http://local/charts/slack","https://slack.com/api/chat.postMessage"]);
+      expect(calls[0][1]?.headers).not.toHaveProperty("authorization");
+      expect(calls[1][1]?.headers).not.toHaveProperty("x-api-key");
+      expect(JSON.parse(String(calls[1][1]?.body))).toMatchObject({channel: thread.split(":")[1], blocks:[block]});
+      expect(JSON.parse(String(calls[1][1]?.body)).thread_ts).toBe(thread.split(":")[2] || undefined);
+    });
+  }
+  it("falls back on unsupported forms or a definite rejection only", async () => {
+    for (const mode of ["unsupported","rejected","timeout"]) {
+      const render = slackCharts({}, "bot", async url => {
+        if (String(url).endsWith("/charts/slack")) return Response.json(mode === "unsupported" ? null : block);
+        if (String(url).endsWith("/charts/png")) return new Response(PNG);
+        if (mode === "timeout") throw Error("unknown send state");
+        return Response.json({ok:false,error:"invalid_blocks"});
+      });
+      expect(await render(request, "slack:D123:")).toEqual(mode === "timeout" ? null : PNG);
+    }
   });
 });

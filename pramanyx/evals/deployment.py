@@ -29,6 +29,20 @@ class Route:
     version: str
     pin: str
     scope: str
+    release: dict | None = None
+
+
+def _resolve(backend, model, endpoint, pin, scope, *, verify=False):
+    release = None
+    if backend == "ollama" and model.startswith("pramanyx-own-"):
+        from pramanyx.training import serve
+        try:
+            release = serve.release(model, endpoint=endpoint, verify=verify)
+        except serve.ServingUnavailable as exc:
+            raise HTTPException(409, str(exc)) from exc
+    parts = (backend, model, endpoint)
+    version = _digest(*parts, release) if release else _digest(*parts)
+    return Route(backend, model, version, pin, scope, release)
 
 
 def route(conn, candidate=""):
@@ -39,10 +53,10 @@ def route(conn, candidate=""):
         raise HTTPException(409, "The Responder is disabled.")
     pin = candidate or gov.model or ""
     backend, model, endpoint = provider.resolve_binding("coder", model=pin or None)
-    return Route(backend, model, _digest(backend, model, endpoint), pin, scope)
+    return _resolve(backend, model, endpoint, pin, scope)
 
 
-def binding_current(org, target):
+def binding_current(org, target, *, verify_runtime=True):
     """The shared router can fail open to deployment defaults. Require the
     persisted organization stamp and backend to agree before spending or releasing.
     No secret columns are needed for this check.
@@ -59,7 +73,8 @@ def binding_current(org, target):
             return False
         stamp = (row[1] or "") if row else ""
         return (stamp == org_config.config_stamp(org)
-                and _digest(*provider.resolve_binding("coder", model=target.pin or None)) == target.version)
+                and _resolve(*provider.resolve_binding("coder", model=target.pin or None),
+                             target.pin, target.scope, verify=verify_runtime) == target)
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "Cannot confirm production routing", counter="evals.production.binding")
@@ -118,7 +133,12 @@ def choices(conn, *, personal=False):
     for label, model in options:
         if not model or model == live.model:
             continue
-        target = route(conn, model)
+        try:
+            target = route(conn, model)
+        except HTTPException as exc:
+            if exc.status_code == 409 and model.startswith("pramanyx-own-"):
+                continue  # A withdrawn option need not prevent evaluating other versions.
+            raise
         if target.backend == live.backend and target.model == model:
             result.setdefault(target.version, (label, target))
     return result
@@ -176,7 +196,8 @@ def verification(trace, target, path):
             return "mismatch"
         if target and (call.get("provider") != target.backend or
                        (role == "coder" and (call.get("model") != target.model
-                                             or payload.get("bound_model", target.model) != target.model))):
+                                             or payload.get("bound_model", target.model) != target.model
+                                             or (call.get("ok") is True and payload.get("release") != target.release)))):
             return "mismatch"
         if (not role or call.get("fallback") is not False or payload.get("fallback") is not False
                 or role != payload.get("role") or not call.get("model") or not call.get("provider")):
@@ -258,8 +279,10 @@ def describe(reader, conn, *, local=False):
     can_undo = bool(not manual and prior.get("restore") and prior["active"] == live.version)
     workspace = get_workspace(ws)
     blocked = "Personal routes allow manual evaluations only. Live changes are disabled." if manual else _scope(ws, conn)
+    from pramanyx.evals import release_review
     options = choices(conn, personal=manual and local)
     return dict(stamp=stamp, live=live.version, blocked=blocked, workspace_id=ws,
+                trained=bool(live.release), review=release_review.visible(reader, conn, stamp),
                 workspace=workspace.name, connections=len(workspace.connection_ids),
                 rollback=can_undo, events=log[-6:][::-1],
                 release_report=(_active_report(live, prior) if prior.get("audit")
@@ -268,7 +291,7 @@ def describe(reader, conn, *, local=False):
                 options=[dict(version=v, label=label) for v, (label, _) in options.items()])
 
 
-def change(reader, conn, stamp, *, target=None, report_id=""):
+def change(reader, conn, stamp, *, target=None, report_id="", gate=None, review_id=""):
     """Compare and swap the existing governance row, rollback image and history together."""
     org, ws, owner, _ = reader.scope
     live, key, raw, prior, actual = _state(reader, conn)
@@ -277,10 +300,13 @@ def change(reader, conn, stamp, *, target=None, report_id=""):
     blocked = _scope(ws, conn)
     if blocked or actual != stamp:
         raise HTTPException(409, blocked or "The workspace route changed. Refresh before making a change.")
-    if not binding_current(org, target or live):
+    # A failed live tag must not strand a workspace. For rollback, verify its
+    # recorded binding and require the destination itself to be up and verified.
+    ready = (binding_current(org, live, verify_runtime=False) if not target and live.release
+             else binding_current(org, target or live))
+    if not ready or (target and live.release and not binding_current(org, live)):
         raise HTTPException(409, "Cannot confirm workspace routing. Review inference settings before changing versions.")
     updated = dict(raw or {})
-    events = prior.get("events", [])
     if target:
         if target.scope != ws or target.backend != live.backend or target.version == live.version:
             raise HTTPException(409, "Candidate routing has changed.")
@@ -297,14 +323,76 @@ def change(reader, conn, stamp, *, target=None, report_id=""):
             updated.pop("model", None)
         pin = updated.get("model", agents.effective_governance(agents.RESPONDER_ID).model)
         backend, model, url = provider.resolve_binding("coder", model=pin or None)
-        version = _digest(backend, model, url)
+        previous = _resolve(backend, model, url, pin, ws, verify=True)
+        version = previous.version
         if version != restore["version"]:
             raise HTTPException(409, "The previous routing changed in Settings. Review it before rollback.")
         restore = None
     event = dict(id=uuid.uuid4().hex, at=datetime.now(timezone.utc).isoformat(),
                  action="Promoted" if target else "Rolled back", previous=live.version, version=version)
-    record = dict(scope=[org, ws], restore=restore, active=version, events=events + [event],
-                  audit=prior.get("audit", []) + [dict(id=event["id"], actor=owner, report=report_id)])
+    destination = target or previous
+    audit = dict(id=event["id"], actor=owner, report=report_id)
+    if destination.release or live.release:
+        from pramanyx.evals import model_registry, release_review
+        if not destination.release or not live.release:
+            raise HTTPException(409, "The pilot requires two registered trained builds for a reversible switch.")
+        if target and (not report_id or not gate or gate.get("verdict") != "Passed"):
+            raise HTTPException(409, "The trained candidate requires a passing report.")
+        if not reader.personal_release or not reader.traces or not owner.startswith("user:"):
+            raise HTTPException(403, "Request a release from a signed administrator account.")
+        with model_registry.registry(org, ws) as registry:
+            _recover_alias(registry, key, [org, ws])
+            expected = prior.get("registered", "")
+            if registry.current() != expected:
+                raise HTTPException(409, "The MLflow alias differs from the recorded deployment.")
+            versions = registry.stage(live), registry.stage(destination)
+            if expected and versions[0] != expected:
+                raise HTTPException(409, "The live MLflow version does not match this model.")
+            if not target and versions[1] != prior["restore"].get("registered"):
+                raise HTTPException(409, "The previous MLflow version is unavailable.")
+            review = release_review.request_or_confirm(
+                reader, conn, stamp, live, destination, versions,
+                "Promote" if target else "Roll back", report_id, gate or {}, review_id)
+            if not review:
+                return {"action": "Review requested"}
+            if (not binding_current(org, live, verify_runtime=bool(target))
+                    or not binding_current(org, destination)):
+                raise HTTPException(409, "The local runtime changed during release verification.")
+            event.update(release=destination.release, previous_release=live.release, registered=versions[1])
+            audit.update(review=review["id"], reviewer=review["reviewer"], decided=review["decided"])
+            if restore:
+                restore["registered"] = versions[0]
+            if _scope(ws, conn) or routing_stamp(reader, conn) != stamp:
+                raise HTTPException(409, "Refresh and review the updated workspace route.")
+            # Keep the recovery marker until both stores agree, including on a first release.
+            ledger = agents._ledger()
+            marker = encrypt_secret(json.dumps({
+                "scope": [org, ws], "before": expected, "after": versions[1], "event": event["id"],
+                "prior": _digest((raw or {}).get("eval_release")),
+            }))
+            if not is_encrypted(marker) or not ledger.kv_put_if_absent(_PENDING, key, marker):
+                raise HTTPException(409, "Reconcile the earlier model change before retrying.")
+            try:
+                release_review.revalidate(reader, conn, stamp, review)
+                registry.move(expected, versions[1])
+                release_review.revalidate(reader, conn, stamp, review)
+                result = _commit([org, ws], prior, restore, key, raw, updated, event, audit)
+            except Exception:
+                _recover_alias(registry, key, [org, ws])
+                raise
+            ledger.kv_delete_if(_PENDING, key, marker)
+            return result
+    if review_id:
+        raise HTTPException(409, "The reviewed release is no longer selected.")
+    return _commit([org, ws], prior, restore, key, raw, updated, event, audit)
+
+
+def _commit(scope, prior, restore, key, raw, updated, event, audit):
+    record = dict(scope=scope, restore=restore, active=event["version"], events=prior.get("events", []) + [event],
+                  audit=prior.get("audit", []) + [audit])
+    if event.get("registered"):
+        record["registered"] = event["registered"]
+        updated["mlflow_version"] = event["registered"]
     sealed = encrypt_secret(json.dumps(record))
     if not is_encrypted(sealed):
         raise HTTPException(503, "Cannot secure deployment history.")
@@ -315,3 +403,59 @@ def change(reader, conn, stamp, *, target=None, report_id=""):
     if not wrote:
         raise HTTPException(409, "Another administrator changed the route. Refresh and review.")
     return event
+
+
+_PENDING = "ml_release_pending"
+
+
+def _recover_alias(registry, key, scope):
+    """Under the registry lock, unwind only our own interrupted, uncommitted move."""
+    ledger = agents._ledger()
+    marker = ledger.kv_get(_PENDING, key)
+    if not marker:
+        return
+    pending = json.loads(decrypt_secret(marker))
+    row = ledger.kv_get(agents._GOV_STORE, key) or {}
+    sealed = row.get("eval_release")
+    committed = json.loads(decrypt_secret(sealed)) if sealed else {}
+    alias = registry.current()
+    if pending["scope"] != scope or alias not in (pending["before"], pending["after"]):
+        raise HTTPException(409, "Review the interrupted MLflow change. The registry diverged.")
+    if pending["prior"] == _digest(sealed) and row.get("mlflow_version", "") == pending["before"]:
+        if alias != pending["before"]:
+            registry.move(alias, pending["before"])
+    elif (committed.get("scope") != scope or not committed.get("events")
+          or committed["events"][-1]["id"] != pending["event"]
+          or alias != pending["after"] or row.get("mlflow_version") != alias):
+        raise HTTPException(409, "Reconcile the interrupted deployment before running this model.")
+    if not ledger.kv_delete_if(_PENDING, key, marker):
+        raise HTTPException(409, "Deployment recovery changed. Refresh before retrying.")
+
+
+def verify_job_release(conn):
+    """For registry-managed workspaces, fail closed before running the Responder."""
+    from pramanyx.evals import model_registry
+    from pramanyx.org.context import current_org_id
+
+    ws = workspace_for_connection(conn)
+    if not ws:
+        return
+    key = f"{ws}:{agents.RESPONDER_ID}"
+    ledger = agents._ledger()
+    row = ledger.kv_get(agents._GOV_STORE, key) or {}
+    if not row.get("mlflow_version") and not ledger.kv_get(_PENDING, key):
+        return
+    org = current_org_id()
+    with model_registry.registry(org, ws) as registry:
+        _recover_alias(registry, key, [org, ws])
+        row = ledger.kv_get(agents._GOV_STORE, key) or {}
+        if not row.get("mlflow_version"):
+            return
+        prior = json.loads(decrypt_secret(row["eval_release"]))
+        active = route(conn)
+        if (prior["scope"] != [org, ws] or prior["active"] != active.version
+                or prior["registered"] != row["mlflow_version"] or not active.release
+                or registry.current() != prior["registered"]):
+            raise HTTPException(409, "The MLflow alias and the active Responder release disagree.")
+        registry.verify(prior["registered"], active.release, files=False)
+        return active

@@ -25,11 +25,22 @@ _DEFAULT_OBJECTS = ["charges", "customers", "subscriptions", "invoices", "paymen
 _PAGE_SIZE = 100
 
 
+def _without_secrets(value):
+    """Apply the provider exclusion before any nested value becomes opaque JSON."""
+    if isinstance(value, dict):
+        return {k: _without_secrets(v) for k, v in value.items() if k != "client_secret"}
+    if isinstance(value, list):
+        return [_without_secrets(v) for v in value]
+    return value
+
+
 class StripeConnector(ScopedApiSync):
     """Stripe REST API → DuckDB mirror."""
 
     provider = "Stripe"
     allowed_objects = tuple(_DEFAULT_OBJECTS)
+    _json_fields = ("metadata",)
+    _column_translation = str.maketrans(".", "_")
     # created[gte] misses updates to existing invoices, refunds and cancellations.
     # Reconcile complete lists, including canceled subscriptions, on every run.
     supports_incremental = False
@@ -74,21 +85,7 @@ class StripeConnector(ScopedApiSync):
         next_cursor = records[-1]["id"] if data["has_more"] else None
         return records, next_cursor
 
-    def _flatten(self, record: dict, prefix: str = "") -> dict:
-        """Strip nested dicts to scalars; expand metadata dict."""
-        import json as _json
-        flat: dict = {}
-        for k, v in record.items():
-            if k == "client_secret":
-                continue
-            key = f"{prefix}{k}".replace(".", "_")
-            if k == "metadata" and isinstance(v, dict):
-                # Keep metadata as JSON string
-                flat[key] = _json.dumps(v)
-            elif isinstance(v, dict):
-                flat.update(self._flatten(v, prefix=f"{key}_"))
-            elif isinstance(v, list):
-                flat[key] = _json.dumps(v)
-            else:
-                flat[key] = str(v) if v is not None else None
-        return flat
+    def _flatten(self, record: dict, prefix: str = "", *, origins=None, path=()) -> dict:
+        if not path:
+            record = _without_secrets(record)
+        return super()._flatten(record, prefix, origins=origins, path=path)

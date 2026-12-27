@@ -32,6 +32,20 @@ from typing import Any, Optional
 KIND = "briefing"
 
 
+def generation() -> dict:
+    """The registered Briefing producer. Generating an edition confers no human sign-off."""
+    from pramanyx.briefing.approval import publication
+    from pramanyx.kernel.agents import charter_for_kind
+    producer = charter_for_kind("brief")
+    return {"generated_by": f"agent:{producer.id}" if "brief" in producer.job_kinds else None,
+            "publication_owner": None, "approved_by": None, **publication()}
+
+
+def attribution(payload: dict) -> dict:
+    """Read only the version's own stamp. Older versions can predate attribution."""
+    return {key: payload.get(key) for key in ("generated_by", "publication_owner", "approved_by")}
+
+
 def natural_key(conn_id: str, *, scope_key: str, range_key: str, recipe: str = "") -> str:
     """One Briefing's identity: its scope, its range and the recipe that wrote it.
 
@@ -105,6 +119,8 @@ def record(conn_id: str, briefing: dict, *, scope_key: str, range_key: str,
     caller still gets the version the reader should be shown. Observability must not break the
     Briefing it observes, so every failure returns an empty verdict instead of propagating.
     """
+    from pramanyx.briefing.approval import recheck
+    recheck()
     key = natural_key(conn_id, scope_key=scope_key, range_key=range_key, recipe=recipe)
     now = as_of or _now()
     try:
@@ -118,17 +134,21 @@ def record(conn_id: str, briefing: dict, *, scope_key: str, range_key: str,
             if not moved:
                 # The same figures. The as-of belongs to the day they are FROM, not to this
                 # visit, so nothing is written and the reader keeps the original stamp.
-                return {"kept": False, "version": latest.get("version"),
+                return {**attribution(latest.get("payload") or {}), "kept": False, "version": latest.get("version"),
                         "artifact_id": latest.get("id"), "as_of": _as_of_of(latest),
                         "revisions": [], "first_as_of": _first_as_of(ledger, key)}
         else:
             moved = revisions({}, current)
+        stamp = generation()
+        # A rebuild may start from a prior edition. Only this run can attest schedule approval.
+        body = {k: v for k, v in briefing.items()
+                if k not in ("schedule_scope", "schedule_approved_by", "schedule_approved_at", "subscription_id")}
         art_id = ledger.artifact_write(
-            KIND, key, {"briefing": briefing, "as_of": now, "revisions": moved,
+            KIND, key, {**stamp, "briefing": {**body, **stamp}, "as_of": now, "revisions": moved,
                         "scope_key": scope_key, "range_key": range_key, "recipe": recipe},
             conn_id=conn_id,
             lineage=[("supersedes", latest["id"], "figures moved")] if latest else None)
-        return {"kept": True, "version": (latest.get("version", 0) if latest else 0) + 1,
+        return {**stamp, "kept": True, "version": (latest.get("version", 0) if latest else 0) + 1,
                 "artifact_id": art_id, "as_of": now, "revisions": moved,
                 "first_as_of": _first_as_of(ledger, key) or now}
     except Exception as exc:  # noqa: BLE001 — a Briefing must render even if its history cannot

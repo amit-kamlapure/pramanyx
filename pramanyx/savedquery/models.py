@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 class SavedQuery(BaseModel):
     id: str
     connection_id: str
+    owner: str = ""
+    schema_name: str = ""
     name: str
     sql: str = ""
     spec: Dict[str, Any] = Field(default_factory=dict)  # opaque visual-builder state

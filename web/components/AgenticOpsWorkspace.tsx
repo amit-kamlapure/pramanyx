@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useVisiblePoll } from "@/lib/useVisiblePoll";
 import dynamic from "next/dynamic";
 
+import styles from "./agentops/Ops.module.css";
 import { RangePicker } from "@/components/agentops/RangePicker";
 import { Button } from "@/components/ui/button";
 import { ChromeActions, useInShell } from "@/components/shell/PageChrome";
@@ -238,10 +239,10 @@ export function AgenticOpsWorkspace({
   // asks for — and it brings the hover and focus states an inline `background` would silently drop.
   const createAgent = canWrite && (
     <Button variant="default" size="xs"
-      title="Create a custom agent — a scope and a stance"
+      title="Create a custom agent"
       onClick={() => { onLayerChange("agents"); setCreateSignal(n => n + 1); }}
-      style={{ whiteSpace: "nowrap", marginLeft: "auto" }}>
-      + Create agent
+      style={{ whiteSpace: "nowrap", marginLeft: "auto", minHeight: 28 }}>
+      <Glyph name="plus" size={14} /> Create agent
     </Button>
   );
 
@@ -250,7 +251,7 @@ export function AgenticOpsWorkspace({
       layers={layer === "workflows" || !allows("schedules") ? LAYERS : LAYERS.filter(item => item.id !== "workflows")}
       layer={layer}
       onLayerChange={onLayerChange}
-      ariaLabel="Agent Ops views"
+      ariaLabel="Agent Ops views" className={styles.ops} tabsClassName={styles.tabs}
       badges={{ attention, departures: departuresOwed }}
       // AO-4 — the "?" opens Spotlight on the arc's own help topic: what the layers are,
       // what each number means, what to do here. Deterministic platform help, not a model call.
@@ -269,7 +270,7 @@ export function AgenticOpsWorkspace({
         </label>
       ) : undefined}
       toolbar={<>
-        {(layer === OVERVIEW_LAYER || layer === "agents") && <RangePicker range={range} onKey={setKey} onClearBrush={clearBrush} />}
+        {layer === "agents" && <RangePicker range={range} onKey={setKey} onClearBrush={clearBrush} />}
         {/* The one action: inside the app, with the page's actions in the title row (2026-11-10, ROADMAP §6 item 64);
             outside it, at the right end of the filter row. */}
         {inShell ? <ChromeActions>{createAgent}</ChromeActions> : createAgent}
@@ -278,13 +279,15 @@ export function AgenticOpsWorkspace({
       renderLayer={id => {
         if (id === "traces") return (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-            {openWorkspaceRuns && <Button size="xs" variant="ghost" style={{ alignSelf: "flex-start" }} onClick={openWorkspaceRuns}>
-              Back to workspace runs
-            </Button>}
-            {traceFocus?.runId && (
-              <Button size="xs" variant="soft" style={{ alignSelf: "flex-start" }} onClick={() => setTraceFocus(null)}>
-                Filtered to one investigation · Show all
-              </Button>
+            {(openWorkspaceRuns || traceFocus?.runId) && (
+              <div className={styles.traceLinks}>
+                {openWorkspaceRuns && <Button size="xs" variant="ghost" onClick={openWorkspaceRuns}>Workspace runs</Button>}
+                {traceFocus?.runId && (
+                  <Button size="xs" variant="soft" onClick={() => setTraceFocus(null)}>
+                    Filtered to one investigation · Show all
+                  </Button>
+                )}
+              </div>
             )}
             <TraceExplorer focusAnalysisId={traceFocus?.runId} focusTraceId={traceFocus?.traceId} />
           </div>
@@ -292,7 +295,7 @@ export function AgenticOpsWorkspace({
         if (id === "agents") return (
           <AgenticAgentsPanel workspaceId={workspaceId} workspaceName={workspaceName}
             focusAgent={agentFocus} onOpenTrace={openAnalysisTrace} onOpenRuns={openWorkspaceRuns} range={range}
-            createSignal={createSignal}
+            headerHasCreate={canWrite} createSignal={createSignal}
             // DS-5 — a node on an agent's Map opens the surface that owns it. The chains
             // live one layer over, so that one is a layer switch; the rest belong to the
             // app and are only offered when the shell passes them down.
@@ -343,6 +346,7 @@ export function AgenticOpsWorkspace({
         );
         return (
           <FleetOverviewPanel
+            rangeControl={<RangePicker range={range} onKey={setKey} onClearBrush={clearBrush} />}
             range={range} onBrush={setBrush} onClearBrush={clearBrush} connections={connections ?? []}
             onOpenAgent={(id, kind) => openAgent(id, kind)} onOpenTrace={traceId => { setTraceFocus({ traceId }); onLayerChange("traces"); }} />
         );

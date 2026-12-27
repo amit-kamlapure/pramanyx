@@ -10,9 +10,9 @@ client pinned to them keeps working for one release.
 from __future__ import annotations
 
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from pramanyx.licensing import Capability, gate
@@ -32,6 +32,13 @@ def _brief_owner_guard(request: Request) -> None:
             raise HTTPException(404, "Subscription not found")
         principal = get_principal(request)
         check_owner("brief", sid, principal)
+        if sub and sub.content == "dashboard":
+            from pramanyx.metastore.sync import require_visible
+            require_visible(sub.conn_id)
+            if (sub.workspace_id and current_workspace_id() != sub.workspace_id) or (
+                principal and sub.reader != f"user:{principal.user_id}"
+            ):
+                raise HTTPException(404, "Subscription not found")
         if principal and request.url.path.endswith("/test"):
             # A preview or manual delivery must not open another user's app
             # through that user's still-valid subscription.
@@ -195,12 +202,14 @@ def list_briefing_subscriptions(conn_id: Optional[str] = None):
     from pramanyx.security.authz import org_visible_conn_ids
     from pramanyx.workspace.context import current_workspace_id
     workspace = current_workspace_id()
+    from pramanyx.org.context import current_user_id
     org_conns = org_visible_conn_ids()  # DATA-06: only this org's subscriptions
     from pramanyx.metastore import scoped_to_workspace
     subs = [
         s for s in list_subscriptions(conn_id)
         if (org_conns is None or s.conn_id in org_conns)
         and (not s.workspace_wide or s.workspace_id == workspace)
+        and (s.content != "dashboard" or org_conns is None or s.reader == f"user:{current_user_id()}")
     ]
     subs = scoped_to_workspace(subs, key="conn_id")  # …then to the active workspace
     return {"subscriptions": [s.to_dict() for s in subs]}
@@ -219,32 +228,47 @@ def list_brief_subscriptions(conn_id: Optional[str] = None):
 def create_briefing_subscription(body: _SubscriptionBody, request: Request):
     from pramanyx.briefing.models    import BriefSubscription
     from pramanyx.briefing.store     import save_subscription
-    from pramanyx.security.authz   import check_owner, get_principal
+    from pramanyx.security.authz   import acting_person, caller, check_owner, get_principal, require_identity_enabled
 
-    check_owner("connection", body.conn_id, get_principal(request))  # DATA-06: no cross-org subscribe
+    principal = get_principal(request)
+    check_owner("connection", body.conn_id, principal)  # DATA-06: no cross-org subscribe
+    from pramanyx.workspace.context import current_workspace_id
+    if body.content == "dashboard":
+        from pramanyx.metastore.sync import require_visible
+        require_visible(body.conn_id)
     if body.workspace_wide:
         from pramanyx.briefing.workspace import connections
-        from pramanyx.workspace.context import current_workspace_id
         if current_workspace_id() != body.workspace_id or body.conn_id not in connections(body.workspace_id):
             raise HTTPException(403, "Choose a connection in this workspace.")
     _validate_period(body.period, body.content)
     _validate_destination(body)
-    owner, reader = _dashboard_reader(body, request) if body.content == "dashboard" else ("", "")
+    if body.content == "dashboard":
+        from pramanyx.dashboards.versions import publication_owner
+        owner, reader = _dashboard_reader(body, request)
+        scheduled_by = publication_owner(reader, acting_person(principal))
+        if not scheduled_by:
+            raise HTTPException(422, "A dashboard schedule needs a named subscriber.")
     if body.briefing_group:
         from pramanyx.briefing.guide import function_groups
         if body.content != "briefing" or body.briefing_group not in {g["id"] for g in function_groups()}:
             raise HTTPException(422, "Select an existing Briefing team.")
     sub = BriefSubscription(
         conn_id=body.conn_id, name=body.name, trigger_id=body.trigger_id,
-        workspace_wide=body.workspace_wide, workspace_id=body.workspace_id if body.workspace_wide else "",
+        workspace_wide=body.workspace_wide,
+        workspace_id=body.workspace_id if body.workspace_wide else
+        (current_workspace_id() or "") if body.content == "dashboard" else "",
         period=body.period, send_cron=body.send_cron, enabled=body.enabled,
         content=body.content, bot_id=body.bot_id, channel=body.channel.strip(),
         schema_name=body.schema_name, supersedes=body.supersedes,
         **({"dashboard": body.dashboard, "dashboard_owner": owner, "file_format": body.file_format,
+            "scheduled_by": scheduled_by,
             "email_to": body.email_to.strip(), "reader": f"user:{reader}"} if body.content == "dashboard" else
            {"reader": f"group:{body.briefing_group}"} if body.briefing_group else {}),
     )
-    saved = save_subscription(sub)
+    # Without sign-in the request represents the install's local operator. A missing
+    # principal in signed mode must never fall back to the account running the server.
+    creator = principal.user_id if principal else ("" if require_identity_enabled() else caller())
+    saved = save_subscription(sub, created_by=creator)
     # No scheduler sync: the automation heartbeat reads the subscription store live
     # each tick (virtual adoption), so a saved row is already scheduled.
     return {**saved.to_dict(), **_first_send(saved, body.first_copy_now)}
@@ -283,6 +307,108 @@ def create_brief_subscription(body: _SubscriptionBody, request: Request):
     return create_briefing_subscription(body, request)
 
 
+class _ApprovalChange(BaseModel):
+    action: Literal["assign", "approve"]
+    revision: str
+    owner: str = ""
+
+
+def _review_subject(sub_id: str, request: Request):
+    from pramanyx.briefing.store import get_subscription
+    from pramanyx.metastore.sync import require_visible
+    from pramanyx.security.authz import get_principal, require_identity_enabled
+    from pramanyx.workspace.context import current_workspace_id
+
+    principal = get_principal(request)
+    if principal is None and require_identity_enabled():
+        raise HTTPException(403, "Sign in to review this schedule.")
+    sub = get_subscription(sub_id)
+    if not sub or (sub.workspace_id and sub.workspace_id != current_workspace_id()):
+        raise HTTPException(404, "Subscription not found")
+    require_visible(sub.conn_id)
+    if sub.content != "briefing":
+        raise HTTPException(422, "Choose a generated Briefing schedule.")
+    return sub, principal
+
+
+def _review(sub, principal, request: Request) -> dict:
+    from pramanyx.briefing.approval import approval_status
+    from pramanyx.briefing.workspace import sources_for
+    from pramanyx.db.registry import list_connections
+    from pramanyx.notifications.store import get_trigger
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.rbac.permissions import Permission
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.security.authz import local_operator
+
+    status = approval_status(sub)
+    if sub.workspace_wide:
+        try:
+            sources = [s.label + (" · " + ", ".join(s.tables) if s.tables else "")
+                       for s in sources_for(sub.workspace_id)]
+        except LookupError as exc:
+            raise HTTPException(409, "Check the workspace sources and review again.") from exc
+    else:
+        name = next((c["name"] for c in list_connections() if c["id"] == sub.conn_id), sub.conn_id)
+        sources = [" · ".join(filter(None, [name, sub.schema_name]))]
+    if sub.bot_id:
+        audience = f"Slack · {sub.channel} · {sub.bot_id}"
+    elif sub.trigger_id:
+        trigger = get_trigger(sub.trigger_id)
+        # Names and routing labels only. Trigger URLs and headers can contain credentials.
+        audience = (" · ".join(filter(None, [trigger.name, trigger.type, trigger.channel, trigger.project]))
+                    if trigger else "Destination unavailable")
+    else:
+        audience = "In app only"
+    if sub.reader:
+        audience += " · " + sub.reader
+    if sub.supersedes:
+        audience += " · replaces " + sub.supersedes
+    person = principal.user_id if principal else local_operator()
+    human = not is_agent_request(request)
+    state = status["state"]
+    message = {
+        "legacy": "Owner unknown. This schedule can continue unchanged. Once an administrator appoints "
+                  "an owner, that owner must approve publication.",
+        "unassigned": "Schedule saved. Publication requires an administrator to appoint an owner and that owner to approve.",
+        "pending": "Publication is waiting for the appointed owner's approval.",
+        "approved": "Approved for this scope and audience.",
+        "reapproval_required": "Scope or audience changed. The owner must approve again.",
+    }[state]
+    if status["owner_id"] and not status["scope"]:
+        message = "Approval unavailable. Check the owner, sources and destination."
+    if status != approval_status(sub):
+        raise HTTPException(409, "The schedule changed. Review it again.")
+    return dict(owner=status["owner_id"], owner_unknown=state == "legacy",
+                approved=state == "approved", approved_at=status["approved_at"],
+                can_assign=human and has_permission(principal, Permission.ADMIN_MANAGE_ORG),
+                can_approve=human and bool(status["scope"]) and person == status["owner_id"],
+                revision=status["scope"], scope=sources, audience=audience, period=sub.period,
+                schedule=sub.resolved_cron(), message=message, local_operator=person if principal is None else "")
+
+
+@router.get("/briefing/subscriptions/{sub_id}/approval")
+def review_briefing_schedule(sub_id: str, request: Request, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    sub, principal = _review_subject(sub_id, request)
+    return _review(sub, principal, request)
+
+
+@router.post("/briefing/subscriptions/{sub_id}/approval", dependencies=[gate(Capability.SCHEDULED_BRIEFS)])
+def change_briefing_approval(sub_id: str, body: _ApprovalChange, request: Request, response: Response) -> dict:
+    from pramanyx.briefing.approval import approve_schedule, assign_owner
+    from pramanyx.rbac.agent_gate import refuse_an_agents_verdict
+
+    response.headers["Cache-Control"] = "no-store"
+    refuse_an_agents_verdict(request)
+    _, principal = _review_subject(sub_id, request)
+    if body.action == "assign":
+        saved = assign_owner(sub_id, body.owner, principal=principal, expected_scope=body.revision)
+    else:
+        saved = approve_schedule(sub_id, principal=principal, expected_scope=body.revision)
+    return _review(saved, principal, request)
+
+
 @router.put("/briefing/subscriptions/{sub_id}", dependencies=[gate(Capability.SCHEDULED_BRIEFS)])
 def update_briefing_subscription(sub_id: str, body: _SubscriptionBody):
     from pramanyx.briefing.store     import get_subscription, save_subscription
@@ -290,6 +416,10 @@ def update_briefing_subscription(sub_id: str, body: _SubscriptionBody):
     existing = get_subscription(sub_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Subscription not found")
+    if "dashboard" in (existing.content, body.content) and (
+        body.content != existing.content or body.conn_id != existing.conn_id
+    ):
+        raise HTTPException(422, "Create a new subscription to change the dashboard source or content.")
     if existing.workspace_wide and (body.conn_id != existing.conn_id or body.content != "briefing"):
         raise HTTPException(422, "A workspace schedule cannot change owners or content.")
     if (body.period, body.content) != (existing.period, existing.content):
@@ -297,6 +427,15 @@ def update_briefing_subscription(sub_id: str, body: _SubscriptionBody):
         # paused or renamed (branch review, 2026-09-24)
         _validate_period(body.period, body.content)
 
+    if existing.content == "briefing" and body.content != existing.content:
+        raise HTTPException(422, "Create a separate schedule for other content.")
+    if "briefing_group" in body.model_fields_set:
+        from pramanyx.briefing.guide import function_groups
+        if body.briefing_group and (body.content != "briefing"
+                                    or body.briefing_group not in {g["id"] for g in function_groups()}):
+            raise HTTPException(422, "Select an existing Briefing team.")
+        if body.content == "briefing":
+            existing.reader = f"group:{body.briefing_group}" if body.briefing_group else ""
     existing.conn_id    = body.conn_id
     existing.name       = body.name
     existing.trigger_id = body.trigger_id

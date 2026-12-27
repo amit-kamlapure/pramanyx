@@ -201,7 +201,9 @@ def project(events, clock=None):
     agents, objections = {}, []
     for event in events:
         kind = event["kind"]
-        if kind in ("Refresh started", "Refresh stopped"):
+        # Invoice attribution is a separate ledger. Adding a receipt must not
+        # invalidate a decision made on the fields of the review.
+        if kind in ("Refresh started", "Refresh stopped", "Invoice", "Stock location", "Transfer preview"):
             continue
         if kind == "Assigned":
             agents[event["field"]] = event

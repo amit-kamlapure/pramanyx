@@ -16,12 +16,14 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 #: A staged file older than this is removed the next time a file is staged.
 STAGED_TTL_S = 24 * 3600
 
 _TOKEN = re.compile(r"^[0-9a-f]{16}$")
+_NAME_LIMIT = 80
 
 
 def _org() -> str:
@@ -30,7 +32,7 @@ def _org() -> str:
 
 
 def _safe(part: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", part or "")[:80] or "_"
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", part or "")[:_NAME_LIMIT] or "_"
 
 
 def root(org_id: str = "") -> Path:
@@ -65,7 +67,14 @@ def stage(data: bytes | Path, filename: str) -> str:
     token = uuid.uuid4().hex[:16]
     folder = root() / "_staged" / token
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / _safe(Path(filename).name)
+    # The reader chooses its format from the staged suffix. Shorten only the
+    # stem so a long upload name still opens with the original reader.
+    name = Path(filename)
+    suffix = name.suffix
+    basename = name.name
+    if len(basename) > _NAME_LIMIT and 0 < len(suffix) < _NAME_LIMIT:
+        basename = name.stem[:_NAME_LIMIT - len(suffix)] + suffix
+    target = folder / _safe(basename)
     if isinstance(data, Path):
         shutil.copyfile(data, target)
     else:
@@ -115,36 +124,44 @@ def remove(sheet_id: str) -> None:
     shutil.rmtree(sheet_dir(sheet_id), ignore_errors=True)
 
 
-def uploaded_files() -> list[dict]:
-    """The files already uploaded to the Workspace connection, offered as the place to start a sheet. Read from the
-    upload folders by name — the Workspace's own database is never built for this."""
+def _workspace_uploads(wanted: tuple[str, str] | None = None) -> Iterator[tuple[Path, int]]:
+    """Resolve picker entries by their exact on-disk names, including on case-insensitive volumes.
+
+    Recheck upload deletion markers on each lookup. A surviving file or a stale
+    picker selection alone does not establish that the upload is still present.
+    """
     from pramanyx.connectors.file.local_upload import is_data_file
     from pramanyx.control_plane.vending import vend_storage
     from pramanyx.db.registry import WORKSPACE_ID
-    base = vend_storage(WORKSPACE_ID).root
-    out: list[dict] = []
+    from pramanyx.sheets.imports import READERS
+
+    base = vend_storage(WORKSPACE_ID).root.resolve()
     if not base.is_dir():
-        return out
-    for schema in sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))):
+        return
+    for schema in sorted(base.iterdir()):
+        if wanted is not None and schema.name != wanted[0]:
+            continue
+        if schema.name.startswith((".", "_")) or schema.is_symlink() or not schema.is_dir():
+            continue
         for f in sorted(schema.iterdir()):
-            # the upload door's own test: a data file, not its ``.import.json`` sidecar or the tombstone
-            if is_data_file(f):
-                try:
-                    size = f.stat().st_size
-                except OSError as exc:
-                    from pramanyx.kernel.errors import tolerate
-                    tolerate(exc, "an uploaded file that cannot be read is not offered", counter="sheets.uploads_list")
-                    continue
-                out.append({"schema": schema.name, "file": f.name, "size": size})
-    return out
+            if wanted is not None and f.name != wanted[1]:
+                continue
+            if f.suffix.lower() not in READERS or f.is_symlink() or not is_data_file(f):
+                continue
+            try:
+                size = f.stat().st_size
+            except OSError as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "an uploaded file that cannot be read is not offered", counter="sheets.uploads_list")
+                continue
+            yield f, size
+
+
+def uploaded_files() -> list[dict]:
+    """Files offered for starting a sheet, without building the Workspace database."""
+    return [{"schema": path.parent.name, "file": path.name, "size": size} for path, size in _workspace_uploads()]
 
 
 def upload_path(schema: str, filename: str) -> Path | None:
-    """An uploaded Workspace file by schema and name, or None — never a path outside the upload folder."""
-    from pramanyx.control_plane.vending import vend_storage
-    from pramanyx.db.registry import WORKSPACE_ID
-    base = vend_storage(WORKSPACE_ID).root.resolve()
-    candidate = (base / schema / filename).resolve()
-    if base not in candidate.parents or not candidate.is_file():
-        return None
-    return candidate
+    """An existing picker entry. Never interpret either request field as a path."""
+    return next((path for path, _ in _workspace_uploads((schema, filename))), None)

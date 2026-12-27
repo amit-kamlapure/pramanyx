@@ -138,3 +138,22 @@ def test_the_connector_no_longer_relies_on_the_base_implementation():
     from pramanyx.db.connection import DatabaseConnection
 
     assert BigQueryConnection.interrupt is not DatabaseConnection.interrupt
+
+
+def test_only_monitors_bound_submission_retries():
+    pytest.importorskip("google.cloud.bigquery")
+    job = _Job()
+    conn = _conn(job)
+    options = []
+
+    def query(sql, job_config, **kwargs):
+        options.append(kwargs)
+        return job
+
+    conn._client.query = query
+    conn._run_job("__monitor__", "SELECT 1")
+    conn._run_job("editor", "SELECT 1")
+    assert options[0]["timeout"] == 10
+    assert options[0]["retry"].timeout == 30
+    assert options[0]["job_retry"].timeout == 45
+    assert options[1] == {}
