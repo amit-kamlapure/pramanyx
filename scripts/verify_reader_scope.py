@@ -165,6 +165,9 @@ for who in sys.argv[1:]:
                             time.sleep(1.1)
                             # One isolated identity may need both an app and its linked sheet open.
                             context = browser.new_context(viewport={"width": 1460, "height": 970})
+                            context.add_init_script(
+                                f"localStorage.setItem('pramanyx.apiBase', 'http://localhost:{PORT}')"
+                            )
                             page = pages[region] = context.new_page()
                             page.set_default_timeout(14000)
                             page.goto(ORIGIN + "/?tab=home", timeout=55000)

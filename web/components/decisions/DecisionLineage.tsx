@@ -24,7 +24,7 @@ function label(node: string) {
     case "metric": return `Metric · ${ref}`;
     case "transformation": return `SQL transformation · ${ref}`;
     case "answer": return `Answer · ${ref}`;
-    case "investigation": return `Investigation for answer · ${ref}`;
+    case "investigation": return `Analysis behind the answer · ${ref}`;
     case "finding": return `Finding for answer · ${ref}`;
     case "delivery": return ({ team: "Team conversation", mission: "Mission conversation", slack_post: "Slack post",
       finding_share: "Shared finding", answer_correction: "Slack answer correction",
@@ -47,7 +47,7 @@ function Links({ edges }: { edges: LineageEdge[] }) {
         {e.relation === "slack_direct" && " · Linked Slack direct message"}
         {e.relation === "correction_direct" && " · Linked Slack correction"}
         {e.relation === "confirmed_delivery" && " · Transport confirmed"}
-        {e.relation === "investigation_delivery" && " · Email cites the investigation"}
+        {e.relation === "investigation_delivery" && " · Email cites the analysis"}
       </li>
     ))}
   </ul>;
@@ -128,7 +128,7 @@ function ReaderTrace({ id }: { id: string }) {
         </li>)}</ul>
           : <span>No eligible recipients found in the records available to you.</span>}
         {reverse.withheld && <span>Some recipients or delivery links are unavailable.</span>}
-        <small>A sealed reply identifies the answer. Delivery records cite an investigation or finding and may omit the audience. Neither proves readership.</small>
+        <small>A sealed reply identifies the answer. Delivery records cite an analysis or finding and may omit the audience. Neither proves readership.</small>
       </div>}
       <small>Missing links can reflect access limits or incomplete records. Arrows run from evidence to its use.</small>
       <Links edges={reverse?.edges ?? trace.edges} />

@@ -33,6 +33,7 @@ export function DecisionReview({ decision: d, source, band }: {
   const workspace = useReaderWorkspace();
   const corrected = d.outcome && Array.isArray(d.extra.reopened)
     && d.extra.reopened.some(event => event?.outcome === d.outcome);
+  const measured = d.outcome_record?.extra?.measurement_scope && d.outcome_record.baseline != null;
   const scope = JSON.stringify([d.id, workspace]);
   async function save() {
     setBusy(true);
@@ -71,9 +72,9 @@ export function DecisionReview({ decision: d, source, band }: {
         <strong>{d.question}</strong>
         <div>{option?.description || d.chosen}</div>
         <div>Expected · {band || "No target recorded"}</div>
-        {corrected ? open && (workspace === null
+        {corrected || measured ? open && (workspace === null
           ? <span role="alert">Sign in again to compare outcomes.</span>
-          : <OutcomeEvidence key={scope} id={d.id} />) : <>
+          : <OutcomeEvidence key={scope} id={d.id} originalReason={d.outcome_record?.why} />) : <>
           <div>Actual · {d.outcome_record?.actual ?? "No value recorded"} {d.expectation?.statement.unit}</div>
           {d.outcome_record?.why && <div>{d.outcome_record.why}</div>}
         </>}

@@ -7,9 +7,9 @@ fix should be saved like any successful explorer query:
 
   1. **Heal the episode** — append a resolved turn so the Activity log reflects the
      fix as a successful query (append-only; never rewrites history).
-  2. **Store a finding** — for domain-intelligence queries, interpret the result and
-     store it as an insight that flows into Briefing / Hub / Domains — but through the
-     *same* questions-pass guards (degenerate / grounding / de-temporalisation). A fix that
+  2. **Store a finding** — for domain-intelligence queries, apply the same questions-pass
+     guards (degenerate / grounding / de-temporalisation) before sharing the finding
+     with Briefing, Hub and Domains. A fix that
      trips a guard is still stored (the user made the effort) but flagged
      ``unverified`` with a note, so it is visible yet down-weighted and never
      auto-promotable. A genuinely empty (degenerate) result has no finding to store.
@@ -306,13 +306,13 @@ def _save_finding(ctx: _RepairContext, out, stamp: _FindingStamp, schema, intent
     unverified = bool(flags)
 
     state = _store.load_canvas(canvas_id) if canvas_id else _store.load(conn_id)
-    insights = state.setdefault("insights", [])
+    findings = state.setdefault(_store.FINDINGS, [])
     # Canvas and connection findings share one ledger namespace. A local list length is not a unique key.
-    insight_id = _store.fresh_finding_id(state, f"{domain}__{angle}__fix{uuid4().hex[:12]}")
+    finding_id = _store.fresh_finding_id(state, f"{domain}__{angle}__fix{uuid4().hex[:12]}")
     signature = signature_fields(fixed_sql, dialect)
-    insight = {
+    finding = {
         "policy_scope": stamp.reader,
-        "id": insight_id,
+        "id": finding_id,
         "domain": domain,
         "angle": angle,
         "entities_involved": [],
@@ -340,7 +340,7 @@ def _save_finding(ctx: _RepairContext, out, stamp: _FindingStamp, schema, intent
     tables = tables_in_sql(fixed_sql)
     dossier = build_dossier(
         question=question, sql=fixed_sql, finding=interp.finding, rationale="", rows=rows,
-        grounding=g, tables=tables, state=state, generated_at=insight["generated_at"],
+        grounding=g, tables=tables, state=state, generated_at=finding["generated_at"],
         data_fingerprint=state.get("schema_fingerprint"), data_version=stamp.version,
     )
     if dossier["policy_scope"] != stamp.reader:
@@ -354,15 +354,15 @@ def _save_finding(ctx: _RepairContext, out, stamp: _FindingStamp, schema, intent
     if not unverified:
         lineage.append(("validated_by", "guard:numeric_grounding", "all magnitudes matched result cells"))
     lineage.append(("derivation", "dossier", "captured at emit time"))
-    payload = {**insight, "dossier": dossier}
+    payload = {**finding, "dossier": dossier}
     if edges:
         payload["columns"] = payload_columns(edges)
     ctx.recheck()
     receipt_id = Ledger.default().artifact_write(
-        "finding", receipt_key(conn_id, insight_id), payload, conn_id=conn_id, canvas_id=canvas_id,
+        "finding", receipt_key(conn_id, finding_id), payload, conn_id=conn_id, canvas_id=canvas_id,
         created_by_job=current_job_id(), lineage=lineage,
     )
-    insights.append(insight)
+    findings.append(finding)
     if canvas_id:
         _store.save_canvas(canvas_id, state)
         saved = _store.load_canvas(canvas_id)
@@ -371,14 +371,14 @@ def _save_finding(ctx: _RepairContext, out, stamp: _FindingStamp, schema, intent
         saved = _store.load(conn_id)
 
     # Store writes are best-effort. A ledger row alone is not a published finding.
-    if not any(item.get("id") == insight_id for item in saved.get("insights", [])):
+    if not any(item.get("id") == finding_id for item in saved.get(_store.FINDINGS, [])):
         out["reason"] = "Query fixed, but the saved finding could not be confirmed."
         return
 
     out.update(stored=True, receipt_id=receipt_id, insight={
-        "id": insight_id, "domain": domain, "angle": angle,
+        "id": finding_id, "domain": domain, "angle": angle,
         "finding": interp.finding, "unverified": unverified,
-        "verification_note": insight["verification_note"],
+        "verification_note": finding["verification_note"],
     })
     out["reason"] = (
         "saved as a finding (UNVERIFIED — " + "; ".join(flags) + ")" if unverified

@@ -114,23 +114,27 @@ def query(page, sql, keyboard):
 
 def chart(page):
     page.get_by_test_id("results-view-chart").click()
-    svg = (
-        page.locator("svg:visible")
-        .filter(has=page.locator(".mark-rect.role-mark"))
-        .first
-    )
-    expect(svg).to_be_visible()
-    marks = svg.locator(".mark-rect.role-mark path")
-    expect(marks).to_have_count(2)
+    # Vega replaces its SVG during layout. Wait for two drawn bars, reading
+    # both labels and rectangles in the same frame. Check correctness below.
+    chart_marks = page.wait_for_function(
+        """() => {
+            const svg = [...document.querySelectorAll('svg')].find(node =>
+                node.checkVisibility() && node.querySelector('.mark-rect.role-mark'));
+            if (!svg) return false;
+            const marks = [...svg.querySelectorAll('.mark-rect.role-mark path')];
+            if (marks.length !== 2) return false;
+            const rows = marks.map(m => [m.getAttribute('aria-label') || '',
+                                         m.getBoundingClientRect().toJSON()]);
+            return rows.every(([, b]) => b.width > 0 && b.height > 0) && rows;
+        }""",
+        timeout=5000,
+    ).json_value()
     boxes = {}
-    for item in marks.all():
-        label = item.get_attribute("aria-label") or ""
+    for label, box in chart_marks:
         for key, value in (("East", 17), ("West", 22)):
             if key in label and str(value) in label:
-                boxes[key] = item.bounding_box()
-    assert set(boxes) == {"East", "West"}, marks.evaluate_all(
-        "ms=>ms.map(m=>m.getAttribute('aria-label'))"
-    )
+                boxes[key] = box
+    assert set(boxes) == {"East", "West"}, chart_marks
     a, b = boxes["East"], boxes["West"]
     axis = "height" if abs(a["x"] - b["x"]) > abs(a["y"] - b["y"]) else "width"
     assert abs(a[axis] / b[axis] - 17 / 22) < 0.015, boxes

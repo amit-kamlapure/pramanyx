@@ -7,6 +7,7 @@
  * two components, so a test of either alone could not have seen it.
  */
 import { act, fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { render } from "./renderChatForTest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -56,6 +57,21 @@ const pairs = () => screen.queryAllByLabelText("Helpful").length;
 const glyphs = (c: HTMLElement) => c.querySelectorAll('button[aria-label="Helpful"]').length;
 
 describe("a finished quick answer", () => {
+  it("opens the latest source with Tab and Enter from the composer and retains the draft", async () => {
+    const user = userEvent.setup();
+    render(<ChatPanel connectionId="c1" />);
+    const box = await screen.findByLabelText("Your question");
+    await user.type(box, "Unsent draft");
+    await user.tab();
+    const shortcut = screen.getByRole("button", { name: "Show source for latest answer" });
+    expect(shortcut).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("region", { name: "Answer source" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(shortcut).toHaveFocus();
+    expect(box).toHaveValue("Unsent draft");
+  });
+
   it("asks for feedback once — and still once with its details open", async () => {
     const { container } = render(<ChatPanel connectionId="c1" />);
     await act(async () => {});

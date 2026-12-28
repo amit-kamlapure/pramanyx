@@ -17,11 +17,12 @@ type Snapshot = {
 };
 type Partition = { day: string; version: string; row_count: number; revenue: string; captured_at: string };
 type Check = { name: string; status: string; violations?: number; checked_at?: string; check_id?: string };
-type Release = Snapshot & {
+type RepairGaps = { missing_selected_days?: string[]; missing_retained_days?: string[] };
+type Release = Snapshot & RepairGaps & {
   revision: number; release_id: string; status: "held" | "published"; checked_at: string;
   action: string; metric: string; checks: Check[];
 };
-type Plan = {
+type Plan = RepairGaps & {
   plan_id: string; owner: string; metric: string; captured_at: string; expected_revision: number;
   raw_id: string; inputs: string[]; days: string[]; delivery_suppressed: boolean; alerts_suppressed: boolean;
   impacted_outputs: { day: string; action: string; previous_version?: string; previous_rows: number }[];
@@ -93,18 +94,36 @@ function rows(n: number, kind = "") {
   return formatCount(n) + " " + kind + (n === 1 ? "row" : "rows");
 }
 
+function RepairGapNotice({ gaps }: { gaps: RepairGaps }) {
+  const selected = gaps.missing_selected_days ?? [];
+  const retained = gaps.missing_retained_days ?? [];
+  if (!selected.length && !retained.length) return null;
+  return <div className="grid gap-1">
+    <strong>This snapshot lacks rows needed for the repair.</strong>
+    <div className="max-h-32 overflow-auto">
+      {selected.length > 0 && <p>Selected dates without rows · {selected.join(", ")}</p>}
+      {retained.length > 0 && <p>Published dates missing outside the selection · {retained.join(", ")}</p>}
+    </div>
+    <p>Check the dates or choose another snapshot. If the source intentionally removed a day,
+      use “Check and publish” to rebuild all days from the verified snapshot.</p>
+  </div>;
+}
+
 function RepairReview({ plan, confirm }: { plan: Plan; confirm: () => void }) {
   const work = plan.estimated_work;
   const safe = plan.delivery_suppressed && plan.alerts_suppressed;
   return <section aria-label="Repair review" className="grid gap-2" style={panel}>
     <strong>{plan.metric} · Revision {formatCount(plan.expected_revision)} · {plan.owner}</strong>
     <p>{plan.inputs.join(" + ")} · Captured {stamp(plan.captured_at)}</p>
-    <p>Check {rows(work.fact_rows, "fact ")} and {rows(work.dimension_rows, "dimension ")}.
-      Rebuild {formatCount(work.partitions_to_rebuild)} days and keep {formatCount(work.partitions_to_retain)} unchanged.</p>
-    {plan.impacted_outputs.map(row => <div key={row.day}>{row.day} · {row.action}
-      {row.previous_version && " · " + rows(row.previous_rows) + " · " + row.previous_version.slice(0, 8)}</div>)}
-    <p>{safe ? "Alerts and deliveries are suppressed for this repair." : "Cannot verify delivery suppression."}</p>
-    <div><Button disabled={!safe} onClick={confirm}>Confirm repair</Button></div>
+    {plan.missing_selected_days?.length || plan.missing_retained_days?.length ?
+      <div role="alert"><RepairGapNotice gaps={plan} /></div> : <>
+        <p>Check {rows(work.fact_rows, "fact ")} and {rows(work.dimension_rows, "dimension ")}.
+          Rebuild {formatCount(work.partitions_to_rebuild)} days and keep {formatCount(work.partitions_to_retain)} unchanged.</p>
+        {plan.impacted_outputs.map(row => <div key={row.day}>{row.day} · {row.action}
+          {row.previous_version && " · " + rows(row.previous_rows) + " · " + row.previous_version.slice(0, 8)}</div>)}
+        <p>{safe ? "Alerts and deliveries are suppressed for this repair." : "Cannot verify delivery suppression."}</p>
+        <div><Button disabled={!safe} onClick={confirm}>Confirm repair</Button></div>
+      </>}
   </section>;
 }
 
@@ -137,6 +156,7 @@ function Checks({ release, summary = false }: { release: Release; summary?: bool
       !failed.has(c.name.replace("quality_", "null_"));
   }) : release.checks;
   return <div className="grid gap-1">
+    <RepairGapNotice gaps={release} />
     {checks.map(check => <div key={check.check_id ?? check.name}>
       {check.name.replaceAll("_", " ")} · {check.status}
       {check.violations != null && check.violations > 0 && " · " + formatCount(check.violations) + (check.violations === 1 ? " violation" : " violations")}

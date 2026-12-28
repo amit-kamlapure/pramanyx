@@ -149,9 +149,12 @@ def test_a_cached_story_citing_a_table_turned_off_since_is_rewritten(monkeypatch
     from pramanyx.knowledge import briefing as B
     conn = _conn()
 
+    from pramanyx.knowledge.standing import Reading
+    cached = Reading.bind(conn, f"{conn}:luxexperience", {}, None).seal(ENTRY, [], {})
+
     class Cache:
         def get(self, key):
-            return dict(ENTRY)
+            return dict(cached)
 
         def put(self, key, value):
             raise AssertionError("not reached")

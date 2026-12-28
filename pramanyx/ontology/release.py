@@ -65,9 +65,9 @@ def _snapshot(conn: str, schema: str) -> dict:
     out = {}
     for ov in _published(conn, schema):
         key = history.element_key(conn, schema, ov.target_kind, ov.target_id)
-        kept = [r for r in lifecycle.history(history.KIND, key, limit=50) if r.state != "draft"]
+        kept = next(lifecycle.effective_revisions(history.KIND, key), None)
         out[key] = {"kind": ov.target_kind, "target_id": ov.target_id, "hash": _hash(declaration_content(ov)),
-                    "version": kept[0].version if kept else None}
+                    "version": kept.version if kept else None}
     return out
 
 

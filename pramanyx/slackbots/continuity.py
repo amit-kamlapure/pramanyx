@@ -21,10 +21,12 @@ from pramanyx.rbac import Permission
 from pramanyx.rbac.deps import require_permission
 from pramanyx.record import buzz, collab_agents
 from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
-from pramanyx.slackbots import weekly
+from pramanyx.slackbots import trading, weekly
 from pramanyx.workspace.context import current_workspace_id
 
 CLICKS = "slack.collab.click.v1"
+INCOMPLETE = "Incomplete result. Some requested data could not be included."
+UNKNOWN_COVERAGE = "Coverage unknown. This saved reply doesn’t say whether all requested data was included."
 
 
 class Click(BaseModel):
@@ -119,8 +121,11 @@ def _answer(inv_id, access):
     # A reviewed snapshot includes warnings. Preserve missing coverage without
     # forwarding the private gap narrative (which can name tables and questions).
     warnings = list(env.get("caveats") or [])
-    if str(env.get("gaps") or "").strip():
-        warnings.insert(0, "Incomplete result. Some requested data could not be included.")
+    gaps = env.get("gaps")
+    if isinstance(gaps, str):
+        info["coverage"] = "partial" if gaps.strip() else "no_gaps_reported"
+    if str(gaps or "").strip() and INCOMPLETE not in warnings:
+        warnings.insert(0, INCOMPLETE)
     answer = collab.compose(dict(text=env.get("headline") or text, details=env.get("body") or "",
                                 grid=grid, warnings=warnings,
                                 receipt=provenance.get("receipt_id"), origin=info,
@@ -228,8 +233,8 @@ def _import(room, key, claim, event, identifier, access):
         sender=room.who, channel="General", question=question, text=question,
         addressed=room.agent["id"], ask_connection=room.connection, slack_root=True), room.subject, claim=claim)
     answer["origin"].update(schema=access["schema"], connection=room.connection)
-    if event.card and (digest := access["metrics"]["revenue"].get("digest")):
-        answer["origin"]["revenue_digest"] = digest
+    if event.card and (definition_hash := access["metrics"]["revenue"].get(trading.DEFINITION_HASH_KEY)):
+        answer["origin"]["revenue_digest"] = definition_hash
     room._write("mission_post", "answer-" + key, dict(
         **answer, sender="agent:" + room.agent["name"], channel="General", agent=room.agent["id"],
         answer_to=root, reply_to=root), room.subject, claim=claim)
@@ -267,11 +272,19 @@ def _snapshot(post):
         # Enable a separate, explicit team watch. Never transfer a private grant or thread ID.
         extra["monitor"] = dict(agent=post["agent"], schema=origin["schema"], filters=origin["filters"],
                                 versions=origin.get("versions", {}), revenue_digest=origin.get("revenue_digest"))
+    # An old import could lose the gap notice. Do not reopen a private run
+    # or silently treat an empty warning list as proof of full coverage.
+    warnings = list(post.get("warnings") or [])
+    if origin.get("source") == "Slack" and INCOMPLETE not in warnings:
+        if origin.get("coverage") == "partial":
+            warnings.insert(0, INCOMPLETE)
+        elif origin.get("coverage") != "no_gaps_reported" and UNKNOWN_COVERAGE not in warnings:
+            warnings.insert(0, UNKNOWN_COVERAGE)
     return dict(at=origin["at"], figures=figures, columns=grid.get("columns") or [], rows=rows, **extra,
                 revision=origin.get("revision"), versions=origin.get("versions", {}),
                 period=origin.get("period"), comparison=origin.get("comparison"),
                 scope=origin["question"] if origin.get("revision") else "",
-                warnings=post.get("warnings") or [])
+                warnings=warnings)
 
 
 def share(connection, body, request, response):

@@ -31,9 +31,11 @@ const Ev = ({ children }: { children: React.ReactNode }) =>
 function stateWords(r: BriefingGuideResponse): string {
   const read = r.editions_read;
   if (!read) return "";
-  return read.state === "published"
-    ? `Editions read version ${read.version}, published.`
-    : `Editions read version ${read.version}, a draft no person has published yet.`;
+  if (read.state === "published") {
+    const by = r.versions.find(v => v.version === read.version)?.by;
+    return `Editions read version ${read.version}, published${by ? " by " + by : ""}.`;
+  }
+  return `Editions read version ${read.version}, a draft no person has published yet.`;
 }
 
 export function BriefingGuidePanel({ connectionId, schema, guide, onChange, readerId, teams = [] }: {
@@ -89,7 +91,7 @@ export function BriefingGuidePanel({ connectionId, schema, guide, onChange, read
       </p>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
         {ver.state !== "published" && (
-          <Button size="sm" disabled={!!busy} onClick={() => run("publish", () => publishBriefingGuide(connectionId, schema))}>
+          <Button size="sm" disabled={!!busy || !!editing} onClick={() => run("publish", () => publishBriefingGuide(connectionId, schema, ver.version))}>
             {busy === "publish" ? "Publishing…" : "Publish this version"}
           </Button>
         )}
@@ -244,7 +246,7 @@ export function BriefingGuidePanel({ connectionId, schema, guide, onChange, read
 
       <H>History</H>
       <Button size="sm" variant="ghost" onClick={() => setHistory(!history)}>
-        {history ? "Hide" : `${guide.versions.length} versions`}
+        {history ? "Hide" : `${guide.versions.length} versions shown`}
       </Button>
       {history && (
         <ol className="aug-fs-chrome" style={{ margin: "4px 0 0", paddingLeft: 16, color: "var(--t2)" }}>

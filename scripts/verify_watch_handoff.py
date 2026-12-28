@@ -83,7 +83,7 @@ def seed():
         analyst = create_agent("Daily revenue", connection_id=cid, schema_scope="main", owner="default")
         revenue = trading.definitions(cid, "main")[trading.REVENUE]
         monitor = dict(connection=cid, schema="main", agent=analyst.id, filters={},
-                       versions={"Revenue": revenue["version"]}, revenue_digest=revenue["digest"])
+                       versions={"Revenue": revenue["version"]}, revenue_digest=revenue[trading.DEFINITION_HASH_KEY])
         snapshot = dict(at=now.isoformat(), scope="Daily revenue in USD", warnings=[], columns=[], rows=[],
                         figures=[dict(label="Revenue", value="$120", note="Latest completed UTC day")],
                         monitor=monitor)

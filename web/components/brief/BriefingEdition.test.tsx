@@ -18,7 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BriefingEdition as Edition, BriefingGuideResponse, EditionSource } from "@/lib/api";
 
 const api = vi.hoisted(() => ({
-  readBriefingEdition: vi.fn(), writeBriefingEdition: vi.fn(), writeWorkspaceEdition: vi.fn(), readBriefingGuide: vi.fn(), draftBriefingGuide: vi.fn(),
+  readBriefingEdition: vi.fn(), writeBriefingEdition: vi.fn(), writeWorkspaceEdition: vi.fn(), readBriefingGuide: vi.fn(), publishBriefingGuide: vi.fn(), draftBriefingGuide: vi.fn(),
   measureRange: vi.fn(), getBriefingDesk: vi.fn(),
   getGroups: vi.fn(), putMyPreference: vi.fn(), drillBriefingEdition: vi.fn(), giveBriefingDecision: vi.fn(),
 }));
@@ -168,6 +168,28 @@ describe("BriefingEdition", () => {
     expect(panel.getByText("Review daily order volume")).toBeTruthy();
     expect(panel.getByText(/The guide has changed/)).toBeTruthy();
     expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
+  it("shows the publisher without asking for a rewrite after an unpublished edit", async () => {
+    const published = { ...GUIDE.version!, state: "published" as const, by: "user:publisher" };
+    api.readBriefingEdition.mockResolvedValue({ ...WRITTEN, guide: { version: 5, state: "published" } });
+    api.readBriefingGuide.mockResolvedValue({ ...GUIDE, version: { ...GUIDE.version!, version: 106 },
+      published_version: 5, editions_read: { version: 5, state: "published" }, versions: [published] });
+    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    await screen.findByTestId("edition-lead");
+    fireEvent.click(screen.getByRole("button", { name: "Sources & guide" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Guide" }));
+    expect(await screen.findByTestId("guide-editions-read")).toHaveTextContent("version 5, published by user:publisher");
+    expect(screen.queryByText(/The guide has changed/)).toBeNull();
+    const guide = within(screen.getByTestId("briefing-guide"));
+    const publish = guide.getByRole("button", { name: "Publish this version" });
+    fireEvent.click(guide.getByRole("button", { name: "Edit" }));
+    expect(publish).toBeDisabled();
+    fireEvent.click(guide.getByRole("button", { name: "Cancel" }));
+    api.publishBriefingGuide.mockResolvedValue({ ...GUIDE, version: { ...published, version: 108 } });
+    fireEvent.click(publish);
+    expect(api.publishBriefingGuide).toHaveBeenCalledWith("dcc63d83", "luxexperience", 106);
+    await waitFor(() => expect(publish).not.toBeInTheDocument());
   });
 
   it("keeps the written daily lead and actions together with evidence available on demand", async () => {

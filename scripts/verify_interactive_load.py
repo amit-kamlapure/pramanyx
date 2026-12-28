@@ -63,7 +63,32 @@ BASE = f"http://127.0.0.1:{PORT}"
 clock = time.perf_counter
 
 
-async def run(ids, tokens, out, sizes, revision):
+def summarize_queues(records, backfills):
+    """A later submission finishing before this start is a full overtake.
+
+    Do not infer FIFO from request order. A workspace may admit a group of
+    tickets together. Worker dispatch includes thread scheduling time.
+    """
+    for span in [*backfills, *(r["server"] for r in records)]:
+        assert span["arrived"] <= span["submitted"] <= span["started"] <= span["finished"], span
+    for row in records:
+        span = row["server"]
+        assert span["surface"] == row["surface"]
+        if span["surface"] == "sql":
+            assert span["active"] + span["ahead"] <= span["limit"]
+        row["queue_ms"] = round((span["started"] - span["submitted"]) / 1e6, 3)
+        row["server_overlap"] = any(
+            b["started"] < span["finished"] and b["finished"] > span["started"]
+            for b in backfills
+        )
+        row["overtakes"] = sum(
+            other["server"]["submitted"] > span["submitted"]
+            and other["server"]["finished"] < span["started"]
+            for other in records if other["surface"] == row["surface"]
+        )
+
+
+async def run(ids, tokens, out, sizes, revision, root):
     headers = [
         {"Authorization": "Bearer " + token, "X-Pramanyx-Workspace": "default"}
         for token in tokens
@@ -84,9 +109,22 @@ async def run(ids, tokens, out, sizes, revision):
                     raise RuntimeError(path, r.status_code, r.text[:140])
                 return r, head, end
 
+        cold = []
+        for cid, table in zip(ids, ("main.orders", "lab.load_orders")):
+            before = clock()
+            response, head, end = await call(0, "/query/run", dict(
+                conn_id=cid, source="query_workbench", format="typed",
+                sql=f"SELECT SUM(amount) AS cold_total FROM {table}",
+            ))
+            assert not response.json().get("cached")
+            assert int(response.json()["rows"][0][0]) == 800
+            cold.append(dict(table=table, server=json.loads(response.headers["x-lab-span"]),
+                             stages=response.headers["server-timing"],
+                             total_ms=1000 * (end - before), body_ms=1000 * (end - head)))
         prefix = f"/pipelines/{ids[0]}/data-products/load"
         raw = (await call(-1, prefix + "/capture", DEFINITION))[0].json()["raw_id"]
         busy = []
+        backfills = []
 
         async def rebuild():
             nonlocal revision
@@ -97,24 +135,26 @@ async def run(ids, tokens, out, sizes, revision):
             revision += 1
             assert r.json()["revision"] == revision, r.json().keys()
             busy.append((start, end))
+            backfills.append(json.loads(r.headers["x-lab-span"]))
 
         await rebuild()
         print("First backfill published", revision, flush=True)
         records = []
         runs = {}
 
-        async def read(source, surface, n, i):
+        async def read(source, surface, n, i, mixed=0):
             cid = ids[source]
             start = clock()
             if surface == "sql":
                 table = ["main.orders", "lab.load_orders"][source]
+                alias = f"mixed_{mixed}" if mixed else "reader"
                 r, head, end = await call(
                     i,
                     "/query/run",
                     dict(
                         conn_id=cid,
                         source="query_workbench",
-                        sql=f"SELECT SUM(amount) AS total, {i} AS reader FROM {table}",
+                        sql=f"SELECT SUM(amount) AS total, {i} AS {alias} FROM {table}",
                         format="typed",
                     ),
                 )
@@ -122,7 +162,7 @@ async def run(ids, tokens, out, sizes, revision):
                 assert not data.get("cached") and not data.get("error"), data.get(
                     "error"
                 )
-                runs[source, n, i] = data["run_id"]
+                runs[source, -mixed if mixed else n, i] = data["run_id"]
                 assert list(map(int, data["rows"][0])) == [800, i], data["rows"][0]
             elif surface == "history":
                 r, head, end = await call(i, f"/query/history/{cid}")
@@ -160,6 +200,8 @@ async def run(ids, tokens, out, sizes, revision):
                     surface=surface,
                     n=n,
                     reader=i,
+                    mixed=mixed,
+                    server=json.loads(r.headers["x-lab-span"]),
                     start=start,
                     end=end,
                     total=round((end - start) * 1000, 2),
@@ -168,19 +210,38 @@ async def run(ids, tokens, out, sizes, revision):
                 )
             )
 
+        async def burst(plan):
+            # Wait for an actual rebuild handler. Previously the publisher
+            # could still be waiting for a worker when all readers finished.
+            marker = root / "backfill.started"
+            marker.unlink(missing_ok=True)
+            first = asyncio.create_task(rebuild())
+            try:
+                async with asyncio.timeout(30):
+                    while not marker.exists():
+                        if first.done():
+                            await first
+                            raise AssertionError("missing publisher start marker")
+                        await asyncio.sleep(0.002)
+                pending = asyncio.gather(*(read(*item) for item in plan))
+                try:
+                    await first
+                    while not pending.done():
+                        await rebuild()
+                    await pending
+                finally:
+                    if not pending.done():
+                        pending.cancel()
+            finally:
+                if not first.done():
+                    first.cancel()
+                    await asyncio.gather(first, return_exceptions=True)
+
+        surfaces = ("sql", "history", "coworker")
         for source in range(2):
             for n in sizes:
-                for surface in ("sql", "history", "coworker"):
-                    pending = asyncio.gather(
-                        *(read(source, surface, n, i) for i in range(n))
-                    )
-                    try:
-                        while not pending.done():
-                            await rebuild()
-                        await pending
-                    finally:
-                        if not pending.done():
-                            pending.cancel()
+                for surface in surfaces:
+                    await burst([(source, surface, n, i) for i in range(n)])
                     rows = records[-n:]
                     print(
                         source,
@@ -192,6 +253,12 @@ async def run(ids, tokens, out, sizes, revision):
                         revision,
                         flush=True,
                     )
+        # Rotate concurrent readers across all three surfaces. Each history
+        # request still checks the reader's own earlier SQL statement.
+        n = max(sizes)
+        for turn in range(1, 4):
+            await burst([((i + turn) % 2, surfaces[(i + turn) % 3], n, i, turn)
+                         for i in range(n)])
         for r in records:
             r["overlap"] = any(a < r["end"] and b > r["start"] for a, b in busy)
             r["offset"] = round(1000 * (r.pop("start") - busy[0][0]), 2)
@@ -200,8 +267,16 @@ async def run(ids, tokens, out, sizes, revision):
         assert all(
             "connector" in r and "admission" in r
             for r in records
-            if r["surface"] == "sql"
+            if r["surface"] == "sql" and not r["mixed"]
         )
+        summarize_queues(records, backfills)
+        for source in ("duckdb", "postgres"):
+            for surface in surfaces:
+                for n in sizes:
+                    group = [r for r in records if not r["mixed"] and r["source"] == source
+                             and r["surface"] == surface and r["n"] == n]
+                    assert sorted(r["reader"] for r in group) == list(range(n))
+                    assert any(r["server_overlap"] for r in group), (source, surface, n)
         failures = []
         for cid, table in zip(ids, ("main.orders", "lab.load_orders")):
             # Bad conversion is a read-only engine error, not a validation error.
@@ -247,7 +322,9 @@ async def run(ids, tokens, out, sizes, revision):
             json.dumps(
                 dict(
                     results=records,
+                    cold=cold,
                     during_api=completed,
+                    backfill_spans=backfills,
                     failures=failures,
                     backfill_ms=[round((b - a) * 1000, 2) for a, b in busy],
                 ),
@@ -265,6 +342,7 @@ def chrome(ids, token, out):
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 1440, "height": 950})
+        page.add_init_script(f"localStorage.setItem('pramanyx.apiBase', 'http://localhost:{PORT}')")
         page.set_default_timeout(18000)
         page.goto(ORIGIN + "/?tab=home")
         page.get_by_role("button", name="Sign in", exact=True).first.click()
@@ -365,6 +443,7 @@ def main(out, sizes):
             root / "pramanyx",
             ignore=shutil.ignore_patterns("__pycache__", "*.db*", "*.duckdb*"),
         )
+        shutil.copy("tests/fixtures/interactive_timing.py", root / "fixture_app.py")
         (root / "data").mkdir()
         people = [f"reader{i}@example.invalid" for i in range(max(sizes))] + [
             "publisher@example.invalid"
@@ -393,7 +472,7 @@ def main(out, sizes):
         revision = 0
         with local_signing_keys(root) as (issuer, credential):
             for cycle in ["initial", "restart"]:
-                with service(root, PORT, issuer=issuer, scim_token=key):
+                with service(root, PORT, issuer=issuer, scim_token=key, app="fixture_app:app"):
                     if not revision:
                         with httpx.Client(
                             base_url=BASE, trust_env=False, timeout=30
@@ -412,8 +491,21 @@ def main(out, sizes):
                             out / (cycle + ".json"),
                             sizes,
                             revision,
+                            root,
                         )
                     )
+
+                # Close the service first. FastAPI releases dependencies after the
+                # response, so these observations cannot travel in that response.
+                released = dict(json.loads(line) for line in (root / "released.jsonl").read_text().splitlines())
+                path = out / (cycle + ".json")
+                data = json.loads(path.read_text())
+                for row in data["results"] + data["cold"]:
+                    span = row["server"]
+                    if span["surface"] == "sql":
+                        span["released"] = released[span["arrived"]]
+                        assert span["released"] >= span["finished"]
+                path.write_text(json.dumps(data, indent=2))
 
 
 if __name__ == "__main__":

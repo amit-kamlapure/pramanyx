@@ -1,15 +1,15 @@
-"""Is this chat message asking for a COCKPIT, not a figure? (Arc CT leftovers, PENDING: Dashboard.)
+"""Recognise requests to create or change a dashboard in chat.
 
-A dashboard is drafted in the Briefing — its Dashboards tab takes the area a person names and runs
-the one drafting model there (CT-9, `cockpit/ask.py`); since CT-7 the chat drafts none. So a
+The dashboard drafter takes the area a person names and runs the model
+(CT-9, `pramanyx/dashboards/ask.py`). Since CT-7 the chat drafts none. So a
 request typed into the chat — "Build me a returns dashboard" — was read as a question about data:
 the clarify gate asked "which metric, and over what time period?" of two of the ten asks in the
 CT receipt, and the rest were answered as queries, with nothing anywhere saying where dashboards
 are made. The door now recognises the request and says where.
 
-Deterministic and conservative: the word must be there (dashboard, dashboard, board) AND it must
-be asked for — a verb that makes or changes one, or a bare noun phrase that orders one
-("Cockpit with revenue, units and AOV."). "Which dashboard metrics moved?" is a question.
+The message must name a dashboard (including a recognised alias) and ask for one
+with a verb or a phrase like "Dashboard with revenue, units and AOV."
+"Which dashboard metrics moved?" is a question about data.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ _ORDERED = re.compile(r"^\s*(?:an?\s+|my\s+|the\s+)?(?:\w+\s+)?(cockpit|dashboar
 
 
 def is_dashboard_ask(question: str) -> bool:
-    """True when the message asks for a dashboard (or a dashboard, a board) to be made or changed."""
+    """True when the message asks for a dashboard to be made or changed."""
     q = question or ""
     return bool(_THING.search(q) and (_ASKED.search(q) or _ORDERED.match(q)))
 

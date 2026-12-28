@@ -321,13 +321,12 @@ def verify_corrections(page, root, port, capture):
     with duckdb.connect(str(fixture)) as db:
         db.execute("CREATE SCHEMA IF NOT EXISTS thelook")
         db.execute("CREATE TABLE thelook.editable AS SELECT * FROM (VALUES (1,10),(2,20)) t(id,amount)")
-    endpoint = f"http://localhost:{port}"
+    # Workspace discovery runs before Settings can mount. Bind this disposable
+    # context to its isolated service before the first navigation.
+    page.context.add_init_script(
+        f"localStorage.setItem('pramanyx.apiBase', 'http://localhost:{port}')"
+    )
     with service(root, port):
-        page.goto(ORIGIN + "/?tab=settings&layer=system&conn=fixture")
-        page.get_by_role("tab", name="System").click()
-        page.get_by_label("Backend URL", exact=True).fill(endpoint)
-        button("Save").first.click()
-        page.wait_for_timeout(900)
         page.goto(ORIGIN + "/pipelines?conn=fixture")
         for mode in ("Mutable", "Immutable"):
             if mode == "Immutable":

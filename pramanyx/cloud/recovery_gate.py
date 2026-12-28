@@ -1,7 +1,7 @@
 """Offline access reconciliation after a hosted state restore.
 
-The local generation is excluded from backup. Only an approved generation
-admits service startup. Never use a snapshot's own roster as the reference.
+The local generation is excluded from backup. A fresh disk is bound once.
+Restores require approval. Never use a snapshot's own roster as the reference.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -19,6 +20,17 @@ from pramanyx.db.paths import state_dir
 
 MARKER = ".hosted-recovery"
 BLOCKED = "Hosted restore requires administrator reconciliation before startup."
+
+
+def _volume():
+    # The AWS launcher supplies the independently checked EBS ID. Non-EBS
+    # installations without this identity still use the offline restore gate.
+    value = os.getenv("PRAMANYX_STATE_VOLUME_ID")
+    if value is None:
+        return {}
+    if not re.fullmatch(r"vol-[0-9a-f]{8}(?:[0-9a-f]{9})?", value):
+        raise RuntimeError(BLOCKED)
+    return {"volume": value}
 
 
 def _read(root: Path):
@@ -35,7 +47,8 @@ def _read(root: Path):
         or len(data["generation"]) != 48
         or type(data.get("started")) is not int
         or data["started"] <= 0
-        or data.get("status") not in ("restoring", "pending", "approved")
+        or data.get("status") not in ("bound", "restoring", "pending", "approved")
+        or ("volume" in data and not isinstance(data["volume"], str))
     ):
         raise RuntimeError(BLOCKED)
     return data
@@ -88,7 +101,11 @@ def begin(root: Path, manifest: dict):
     """Called under the volume lock by the offline restore operation."""
     if not requires_review(root, manifest):
         return None
+    volume = _volume()
+    if not volume and "volume" in (_read(root) or {}):
+        raise RuntimeError(BLOCKED)
     record = {
+        **volume,
         "generation": secrets.token_hex(24),
         "started": int(time.time()),
         "status": "restoring",
@@ -125,7 +142,13 @@ def quarantine_snapshot():
     root = state_dir()
     with _exclusive(root):
         current = _read(root)
-        if current and current["status"] != "approved":
+        if current and (
+            current["status"] == "restoring"
+            or (
+                current["status"] == "pending"
+                and current.get("volume") == _volume().get("volume")
+            )
+        ):
             raise RuntimeError(BLOCKED)
         record = begin(root, {"sources": {}})
         boundary.verify_installation()
@@ -139,26 +162,67 @@ def generation():
     return record["generation"] if record else ""
 
 
-def check_startup():
-    record = _read(state_dir())
-    if record and (
-        record.get("status") != "approved"
+def check_startup(*, initializing=False):
+    root = state_dir()
+    record = _read(root)
+    volume = _volume()
+    if not record:
+        if volume and not (
+            initializing and not (root / ".cloud-organization").exists()
+        ):
+            raise RuntimeError(BLOCKED)
+        return
+    if os.getenv("PRAMANYX_HOSTED") != "1" or record.get("volume") != volume.get(
+        "volume"
+    ):
+        raise RuntimeError(BLOCKED)
+    if record["status"] == "bound" and volume:
+        return  # The installation and ledger must also match in boundary.bind().
+    if (
+        record["status"] != "approved"
         or not record.get("reviewer")
         or record.get("org") != os.getenv("PRAMANYX_DEPLOYMENT_ORG")
     ):
         raise RuntimeError(BLOCKED)
 
 
-def verify_receipt(root, ledger):
+def verify_receipt(root, ledger, *, fresh=False):
     receipt = ledger.kv_get("cloud_install", "approved_recovery")
     record = _read(root)
-    if not record and not receipt:
+    volume = _volume()
+    if not record and not receipt and not volume:
+        if ledger.kv_get("cloud_install", "initial_volume"):
+            raise RuntimeError(BLOCKED)
+        return
+    if fresh and volume and not record and not receipt:
+        # Only the process which created the organization in a new ledger
+        # can register a new disk. Upgrades of populated disks require review.
+        with _exclusive(root):
+            record = {
+                **volume,
+                "status": "bound",
+                "started": int(time.time()),
+                "generation": secrets.token_hex(24),
+            }
+            if _read(root) or not ledger.kv_put_if_absent(
+                "cloud_install", "initial_volume", record
+            ):
+                raise RuntimeError(BLOCKED)
+            _write(root, record)
+    if not record or record.get("volume") != volume.get("volume"):
+        raise RuntimeError(BLOCKED)
+    if record["status"] == "bound":
+        if (
+            not volume
+            or receipt
+            or ledger.kv_get("cloud_install", "initial_volume") != record
+        ):
+            raise RuntimeError(BLOCKED)
         return
     if (
-        not record
-        or not isinstance(receipt, dict)
+        not isinstance(receipt, dict)
         or set(receipt)
-        != {"generation", "org", "reviewer", "approved_at", "inventory_sha256"}
+        != {"generation", "org", "reviewer", "approved_at", "inventory_sha256", *volume}
         or record.get("status") != "approved"
         or any(record.get(key) != value for key, value in receipt.items())
     ):
@@ -168,7 +232,7 @@ def verify_receipt(root, ledger):
 def check_issued(issued):
     if os.getenv("PRAMANYX_HOSTED") == "1":
         record = _read(state_dir())
-        if record and issued <= record["started"]:
+        if record and record["status"] != "bound" and issued <= record["started"]:
             raise PermissionError("Sign in again after recovery.")
 
 
@@ -247,6 +311,7 @@ def _approve(review, token):
         or serving_pid()
         or not record
         or record["status"] != "pending"
+        or record.get("volume") != _volume().get("volume")
         or review.get("generation") != record["generation"]
     ):
         raise PermissionError(
@@ -290,6 +355,7 @@ def _approve(review, token):
             "Current access differs from the restored directory or grants. Keep the service offline."
         )
     receipt = {
+        **_volume(),
         "org": org,
         "reviewer": actor.user_id,
         "approved_at": now,

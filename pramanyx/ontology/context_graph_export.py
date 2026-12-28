@@ -110,6 +110,8 @@ def build_pack_payload(
     and tags — it does not load a graph library). Provenance is carried verbatim, so a
     consumer can audit an edge (J4) exactly as the live read-back can.
     """
+    from pramanyx.ontology.context_graph_store import without_briefs
+    graph = without_briefs(graph)  # reader-private synthesis never travels in a shared pack
     nodes = [n.model_dump() for _, n in sorted(graph.nodes.items())]
     edges = [e.model_dump() for _, e in sorted(graph.edges.items())]
     return {
@@ -401,6 +403,9 @@ def export_pack(
     """
     org = org_id or _current_org()
     cg = graph if graph is not None else _load_graph(org, connection_id, schema_name)
+    from pramanyx.ontology.context_graph_store import without_briefs
+    if cg is not None:
+        cg = without_briefs(cg)
     if cg is None or not cg.nodes:
         return None
 

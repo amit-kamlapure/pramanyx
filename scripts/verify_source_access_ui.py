@@ -27,21 +27,25 @@ team = mission_review.TeamChannels(cid, scope, lambda value: value == cid)
 room = collab_agents.AgentChat(team, collab_agents.directory(cid)[0])
 room._write("collab_started", "dm", {}, room.subject)
 question = "Revenue by country?"
-root = room._write("mission_post", "sample", dict(sender=room.who, channel="General", question=question,
-   text=question, addressed=room.agent["id"], ask_connection=cid, slack_root=True), room.subject)
-room._write("mission_post", "sample-answer", dict(
-    text="France led.", sender="agent:Coworker", channel="General", agent=room.agent["id"],
-    answer_to=root, reply_to=root, warnings=["Incomplete result. Some requested data could not be included."],
-    grid=dict(columns=["country","revenue"], rows=[["France",12],["UK",4]]),
-    origin=dict(source="Slack", at="2026-04-30T10:00:00Z", question=question, connection=cid,
-        schema="main", figures=[], chart=dict(chart_type="bar"))), room.subject)
-print(cid,room.subject,root)
+def sample(key, warnings):
+    root = room._write("mission_post", key, dict(sender=room.who, channel="General", question=question,
+       text=question, addressed=room.agent["id"], ask_connection=cid, slack_root=True), room.subject)
+    room._write("mission_post", key + "-answer", dict(
+        text="France led.", sender="agent:Coworker", channel="General", agent=room.agent["id"],
+        answer_to=root, reply_to=root, warnings=warnings,
+        grid=dict(columns=["country","revenue"], rows=[["France",12],["UK",4]]),
+        origin=dict(source="Slack", at="2026-04-30T10:00:00Z", question=question, connection=cid,
+            schema="main", figures=[], chart=dict(chart_type="bar"))), room.subject)
+    return root
+current = sample("sample", ["Incomplete result. Some requested data could not be included."])
+legacy = sample("legacy", [])
+print(cid,room.subject,current,legacy)
 """,
 )
 
 
 def check(page, seed, reader, expected, out):
-    cid, room, root = seed.split()
+    cid, room, current, legacy = seed.split()
     mobile = out.name == "restart"
     if mobile:
         page.set_viewport_size({"width": 390, "height": 844})
@@ -51,10 +55,17 @@ def check(page, seed, reader, expected, out):
     box.press("Enter")
     expect(page.get_by_text("160 USD", exact=False).last).to_be_visible(timeout=22000)
     source = page.get_by_test_id("answer-foot-source").last
-    if mobile:
-        source.click()
-    else:
-        source.press("Enter")
+    expect(source).to_be_visible()
+    # Start at the real post-submit position. Locator.press would move focus
+    # to the answer first and hide the cost of reaching it by keyboard.
+    expect(page.get_by_label("Your question", exact=True)).to_be_focused()
+    shortcut = page.get_by_role("button", name="Show source for latest answer")
+    page.screenshot(path=out / "answered.png")
+    page.keyboard.press("Tab")
+    expect(shortcut).to_be_focused()
+    expect(shortcut).to_be_in_viewport(ratio=1)
+    page.screenshot(path=out / "shortcut.png")
+    page.keyboard.press("Enter")
     drawer = page.get_by_test_id("result-source")
     expect(drawer).to_be_visible()
     panel = drawer.get_by_role("region", name="Answer source")
@@ -67,15 +78,21 @@ def check(page, seed, reader, expected, out):
         "node => node.clientWidth >= node.scrollWidth && node.clientHeight >= node.scrollHeight"
     )
     page.screenshot(path=out / "source.png")
-    print("Visible in one action", terms.inner_text(), flush=True)
-    if mobile:
-        panel.get_by_role("button", name="Close", exact=True).click()
-    else:
-        page.keyboard.press("Escape")
+    print("Tab and Enter from the composer", terms.inner_text(), flush=True)
+    page.keyboard.press("Escape")
     expect(drawer).to_be_hidden()
-    if not mobile:
-        expect(source).to_be_focused()
+    expect(shortcut).to_be_focused()
+    if mobile:
+        source.click()
+        expect(terms).to_be_in_viewport(ratio=1)
+        panel.get_by_role("button", name="Close", exact=True).click()
+        expect(drawer).to_be_hidden()
 
+    review(page, cid, room, current, "Incomplete result", out / "review.png")
+    review(page, cid, room, legacy, "Coverage unknown", out / "legacy.png")
+
+
+def review(page, cid, room, root, warning, screenshot):
     # No confirmation or delivery. Review only the isolated synthetic snapshot.
     page.goto(
         f"{ORIGIN}/coworker?view=channels&workspace_id=default&conn={cid}"
@@ -90,13 +107,14 @@ def check(page, seed, reader, expected, out):
     dialog.get_by_role("button", name="Review post").click()
     limits = dialog.get_by_role("note", name="Result limitations")
     expect(limits).to_be_focused()
-    expect(limits).to_contain_text("Incomplete result")
+    expect(limits).to_contain_text(warning)
     expect(limits).to_be_in_viewport(ratio=1)
     expect(dialog.get_by_role("cell", name="France")).to_be_visible()
-    page.screenshot(path=out / "review.png")
+    assert limits.evaluate("node => !!(node.compareDocumentPosition(node.parentElement.querySelector('table')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+    page.screenshot(path=screenshot)
     dialog.get_by_role("button", name="Cancel").click()
     expect(dialog).to_be_hidden()
-    print("Snapshot warning visible before figures. Cancelled.", flush=True)
+    print(warning, "visible before figures. Cancelled.", flush=True)
 
 
 if __name__ == "__main__":

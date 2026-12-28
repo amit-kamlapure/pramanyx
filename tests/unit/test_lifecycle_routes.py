@@ -265,3 +265,21 @@ def test_publish_returns_own_revision_even_if_another_writer_publishes(_pub, mon
     receipt = lifecycle.publish(KIND, NK, by="user:ana")
     assert receipt.version == 2 and receipt.by == "user:ana"
     assert lifecycle.resolve(KIND, NK, audience="viewer").by == "user:bea"
+
+
+@pytest.mark.parametrize("kind", ["sheet", "own_model", "ontology_release"])
+def test_specialized_publications_keep_their_own_release_checks(client, _pub, kind):
+    from pramanyx.kernel import lifecycle
+
+    key = f"{kind}:fixture"
+    original = lifecycle.record(kind, key, {"name": "example"}, "published", by="user:original")
+    latest = lifecycle.record(kind, key, {"name": "withdrawn"}, "archived", by="user:owner")
+    for route, args in (("publish", {"version": original.version}),
+                        ("revert", {"to_version": original.version, "publish_now": True}),
+                        ("revert", {"to_version": original.version, "publish_now": False})):
+        response = client.post(f"/lifecycle/{kind}/{route}", params={"natural_key": key, **args})
+        assert response.status_code == 409
+        assert lifecycle.resolve(kind, key, audience="editor") == latest
+    history = client.get(f"/lifecycle/{kind}/history", params={"natural_key": key})
+    assert history.status_code == 200 and history.json()["published_version"] is None
+    assert history.json()["editor_version"] == latest.version

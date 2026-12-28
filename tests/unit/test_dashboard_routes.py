@@ -39,13 +39,13 @@ def client():
 
 
 class Desk:
-    """A person's cockpit-to-be on a connection of its own, with three cards of theirs."""
+    """A new dashboard on its own connection, with three cards belonging to its owner."""
 
     def __init__(self, with_cards: bool = True, connection: str = ""):
         tag = uuid.uuid4().hex[:6]
         self.connection = connection or f"conn{tag}"
-        self.cockpit_id = f"returns-{tag}"
-        self.home = Home(self.connection, ME, self.cockpit_id)
+        self.dashboard_id = f"returns-{tag}"
+        self.home = Home(self.connection, ME, self.dashboard_id)
         self.rate, self.net, self.chart = f"rate{tag}", f"net{tag}", f"cat{tag}"
         if with_cards:
             for cid, kind, title in ((self.rate, "kpi", "Return rate"), (self.net, "kpi", "Net merchandise revenue"),
@@ -56,7 +56,7 @@ class Desk:
 
     @property
     def path(self) -> str:
-        return f"/dashboards/{self.cockpit_id}"
+        return f"/dashboards/{self.dashboard_id}"
 
     @property
     def q(self) -> dict:
@@ -71,7 +71,7 @@ def desk() -> Desk:
 # ── the person's dashboards ─────────────────────────────────────────────────────
 
 @needs_rules
-def test_the_list_is_the_persons_cockpits_and_what_they_may_start_from(client, desk):
+def test_the_list_shows_the_persons_dashboards_and_what_they_can_start_from(client, desk):
     card_store.upsert_card(StoredCard(connection_id=desk.connection, scope="connection",
                                          scope_ref=desk.connection, kind="kpi", title="Pinned"))
     empty = client.get("/dashboards", params=desk.q).json()
@@ -80,11 +80,11 @@ def test_the_list_is_the_persons_cockpits_and_what_they_may_start_from(client, d
     client.put(desk.path, params=desk.q, json={"spec": desk.spec})
     listed = client.get("/dashboards", params=desk.q).json()["cockpits"]
     assert [(c["cockpit_id"], c["title"], c["version"], c["retired"]) for c in listed] == [
-        (desk.cockpit_id, "Returns", 1, False)]
+        (desk.dashboard_id, "Returns", 1, False)]
     assert client.get("/dashboards", params={"connection_id": "elsewhere"}).json()["cockpits"] == []
 
 
-def test_a_cockpit_never_kept_is_404(client, desk):
+def test_a_dashboard_never_kept_is_404(client, desk):
     assert client.get(desk.path, params=desk.q).status_code == 404
     assert client.get("/dashboards/Not An Id", params=desk.q).status_code == 404
 
@@ -124,7 +124,7 @@ def test_a_card_reads_with_the_record_it_was_made_from_and_its_metrics_unit(clie
 
 
 @needs_rules
-def test_a_range_is_read_for_the_cockpits_connection(client):
+def test_a_range_is_read_for_the_dashboard_connection(client):
     desk = Desk(connection="thelook")
     client.put(desk.path, params=desk.q, json={"spec": desk.spec})
     r = client.get(desk.path, params={**desk.q, "preset": "last_month"})
@@ -177,17 +177,18 @@ def test_the_host_says_only_words_the_web_declares():
 def test_a_spec_is_kept_and_then_read(client, desk):
     r = client.put(desk.path, params=desk.q, json={"spec": desk.spec, "note": "the first cut"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"status": "kept", "kept": True, "version": 1, "cockpit_id": desk.cockpit_id,
+    assert r.json() == {"status": "kept", "kept": True, "version": 1, "cockpit_id": desk.dashboard_id,
                         "artifact_id": r.json()["artifact_id"], "sentences": []}
 
     body = client.get(desk.path, params=desk.q).json()
-    assert (body["connection_id"], body["owner"], body["cockpit_id"]) == (desk.connection, ME, desk.cockpit_id)
-    assert body["cockpit"]["version"] == 1 and body["cockpit"]["spec"] == desk.spec
+    assert (body["connection_id"], body["owner"], body["cockpit_id"]) == (desk.connection, ME, desk.dashboard_id)
+    dashboard = body["cockpit"]
+    assert dashboard["version"] == 1 and dashboard["spec"] == desk.spec
     # identity is off in the suite: the version is kept in the name of the login the request acts for
     from pramanyx.security.authz import local_operator
-    assert body["cockpit"]["approved_by"] == f"user:{local_operator()}"
-    assert body["cockpit"]["source"] == "a person's own hand"
-    assert body["cockpit"]["note"] == "the first cut"
+    assert dashboard["approved_by"] == f"user:{local_operator()}"
+    assert dashboard["source"] == "a person's own hand"
+    assert dashboard["note"] == "the first cut"
     assert [h["version"] for h in body["history"]] == [1] and "spec" not in body["history"][0]
     assert sorted(c["id"] for c in body["cards"]) == sorted([desk.rate, desk.net, desk.chart])
     assert all(c["own"] is True for c in body["cards"])
@@ -240,13 +241,14 @@ class _C:
         self.id, self.kind, self.title = id, kind, title
 
 
-def test_the_first_cockpit_groups_the_cards_by_kind_in_a_fixed_order():
+def test_the_first_dashboard_groups_the_cards_by_kind_in_a_fixed_order():
     spec = compose.default_spec("Returns", [
         _C("n1", "note", "Read me"), _C("k2", "kpi", "Net revenue"), _C("c1", "chart", "By category"),
         _C("k1", "kpi", "Return rate"), _C("w1", "watch", "Rate over 12%"), _C("x1", "sankey", "Flows"),
     ])
-    root = spec["elements"]["cockpit"]
-    assert spec["root"] == "cockpit" and root["props"] == {"title": "Returns"}
+    assert spec["root"] == "cockpit"
+    root = spec["elements"][spec["root"]]
+    assert root["props"] == {"title": "Returns"}
     assert root["children"] == ["sec-figures", "sec-charts", "sec-watches", "sec-notes"]
     el = spec["elements"]
     assert el["sec-figures"] == {"type": "Section", "props": {"title": "Figures", "columns": 2},
@@ -256,14 +258,14 @@ def test_the_first_cockpit_groups_the_cards_by_kind_in_a_fixed_order():
     assert "state" not in spec                                                  # no tabs, so nothing to open
 
 
-def test_the_first_cockpit_keeps_the_order_the_person_arranged():
+def test_the_first_dashboard_keeps_the_order_the_person_arranged():
     spec = compose.default_spec("My dashboard", [_C("k1", "kpi", "Alpha"), _C("k2", "kpi", "Beta"),
                                                _C("k3", "kpi", "Gamma")], order=["k3", "k1"])
     assert spec["elements"]["sec-figures"]["children"] == ["card-k3", "card-k1", "card-k2"]
 
 
 @needs_rules
-def test_my_cockpit_is_started_from_the_pinned_cards_in_the_persons_order(client):
+def test_my_dashboard_starts_with_pinned_cards_in_the_persons_order(client):
     desk = Desk(with_cards=False)
     pins = [card_store.upsert_card(StoredCard(connection_id=desk.connection, scope="connection",
                                                  scope_ref=desk.connection, kind="kpi", title=t, sql="SELECT 1"))
@@ -277,8 +279,9 @@ def test_my_cockpit_is_started_from_the_pinned_cards_in_the_persons_order(client
     kept = client.get(f"/dashboards/{FIRST}", params=desk.q).json()["cockpit"]
     assert kept["source"] == "started from the cards pinned in the Briefing"
     assert kept["written_by_model"] is False
-    assert kept["spec"]["elements"]["cockpit"]["props"]["title"] == "My dashboard"
-    assert kept["spec"]["elements"]["sec-figures"]["children"] == [
+    spec = kept["spec"]
+    assert spec["elements"][spec["root"]]["props"]["title"] == "My dashboard"
+    assert spec["elements"]["sec-figures"]["children"] == [
         f"card-{pins[2].id}", f"card-{pins[0].id}", f"card-{pins[1].id}"]     # top row left to right, then down
 
     again = client.post("/dashboards/start", params=desk.q)
@@ -313,7 +316,8 @@ def test_going_back_and_retiring_over_http(client, desk):
     gone = client.post(f"{desk.path}/retire", params=desk.q, json={"note": "replaced"})
     assert gone.status_code == 200 and gone.json()["version"] == 4
     body = client.get(desk.path, params=desk.q).json()
-    assert body["cockpit"]["retired"] is True and body["cockpit"]["spec"] is None
+    dashboard = body["cockpit"]
+    assert dashboard["retired"] is True and dashboard["spec"] is None
     assert [h["version"] for h in body["history"]] == [4, 3, 2, 1]
 
 
@@ -410,7 +414,7 @@ class Canvas:
 
 
 @needs_rules
-def test_a_canvas_cockpit_is_offered_and_moved_in_one_act(client, desk):
+def test_a_canvas_dashboard_is_offered_and_moved_in_one_act(client, desk):
     cv = Canvas(desk)
     offered = client.get("/dashboards", params=desk.q).json()["from_canvases"]
     assert [(o["canvas_id"], o["title"], o["version"]) for o in offered] == [(cv.id, "Returns", 3)]
@@ -480,7 +484,7 @@ def test_no_route_but_the_draft_calls_a_model(client, monkeypatch):
     first = f"/dashboards/{FIRST}"
     assert client.get(first, params=desk.q).status_code == 200
     spec = client.get(first, params=desk.q).json()["cockpit"]["spec"]
-    spec["elements"]["cockpit"]["props"]["title"] = "Mine"
+    spec["elements"][spec["root"]]["props"]["title"] = "Mine"
     assert client.put(first, params=desk.q, json={"spec": spec}).status_code == 200
     assert client.post(f"{first}/restore", params=desk.q, json={"version": 1}).status_code == 200
     assert client.post(f"{first}/retire", params=desk.q, json={}).status_code == 200
@@ -488,9 +492,9 @@ def test_no_route_but_the_draft_calls_a_model(client, monkeypatch):
     assert client.post("/dashboards/move", params=desk.q, json={"canvas_id": cv.id}).status_code == 200
 
 
-# ── renamed 2026-10-23: dashboards were dashboards ──────────────────────────────────────
+# ── dashboard bookmarks from before the 2026-10-23 rename ─────────────────────────────
 
-def test_an_old_cockpits_path_is_served_as_the_dashboards_one(client, desk):
+def test_the_legacy_path_serves_the_same_dashboard_list(client, desk):
     """A bookmark, a script or a cached page that still says /cockpits lands on the same route, before routing — so
     the answer, its RBAC policy and its guards are the new route's (PENDING 54)."""
     new = client.get("/dashboards", params=desk.q)

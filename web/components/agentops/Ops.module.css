@@ -207,4 +207,3 @@
   .agentBody :global(.aug-rail-head) { gap: 12px; }
   .agentBody :global(.aug-rail-head) > span:empty { height: 1px; background: var(--b1); }
 }
-

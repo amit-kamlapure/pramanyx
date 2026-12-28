@@ -169,3 +169,89 @@ def test_read_timing_does_not_duplicate_sql_or_claim_cache_execution():
                 )
         finally:
             registry.delete_connection(cid)
+
+
+@pytest.mark.anyio
+async def test_sqlite_waits_in_submission_order_without_consuming_workers(monkeypatch):
+    """A later write cannot seize the SQLite writer while the first is busy."""
+    import threading
+
+    monkeypatch.setattr(admission, "is_postgres", lambda: False)
+    entered = threading.Event()
+    resume = threading.Event()
+    writes = []
+
+    def write(i):
+        if i == 0:
+            entered.set()
+            assert resume.wait(5)
+        writes.append(i)
+
+    first = asyncio.create_task(admission._ticket_write(write, 0))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        pending = [asyncio.create_task(admission._ticket_write(write, i)) for i in range(1, 8)]
+        await asyncio.sleep(0)
+        pending[2].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending.pop(2)
+        assert not writes
+    finally:
+        resume.set()
+    await asyncio.wait_for(asyncio.gather(first, *pending), 5)
+    assert writes == [0, 1, 2, 4, 5, 6, 7]
+
+
+@pytest.mark.anyio
+async def test_cancel_during_sqlite_insert_cannot_leave_orphan(local, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(admission, "is_postgres", lambda: False)
+    entered = threading.Event()
+    resume = threading.Event()
+    acquire = admission.Ticket.acquire
+    events = []
+    release = admission.Ticket.release
+
+    def insert(ticket, first):
+        entered.set()
+        assert resume.wait(5)
+        result = acquire(ticket, first)
+        events.append("inserted")
+        return result
+
+    def remove(ticket):
+        release(ticket)
+        events.append("released")
+
+    monkeypatch.setattr(admission.Ticket, "acquire", insert)
+    monkeypatch.setattr(admission.Ticket, "release", remove)
+
+    async def read():
+        async with admission._admit(local, "d" * 64, 1, time.monotonic()):
+            pytest.fail("cancelled reader ran")
+
+    task = asyncio.create_task(read())
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 3)
+    assert events == ["inserted", "released"]
+    with admission.policy_store() as db:
+        assert not db.execute("SELECT ticket FROM read_slots").fetchall()
+
+
+@pytest.mark.anyio
+async def test_postgres_independent_writes_still_run_concurrently(monkeypatch):
+    import threading
+
+    monkeypatch.setattr(admission, "is_postgres", lambda: True)
+    writers = threading.Barrier(2, timeout=3)
+    results = await asyncio.gather(
+        admission._ticket_write(writers.wait), admission._ticket_write(writers.wait)
+    )
+    assert sorted(results) == [0, 1]

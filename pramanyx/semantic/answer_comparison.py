@@ -236,7 +236,7 @@ def _evidence(a):
     plan = p.get("semantic_plan") or {}
     saved = Ledger.default().kv_get("answer_values_" + receipt_owner(), a["id"])
     if saved and saved.get("grouped"):
-        from pramanyx.db.metric_snapshot import load
+        from pramanyx.semantic.metric_snapshot import load
         fixture = load(receipt_owner(), saved.get("version"))
         if fixture is None:
             saved = None
@@ -278,7 +278,7 @@ def saved_metric_sources(connection, schema, wanted, limit=250):
 
 
 def frozen_source(item):
-    from pramanyx.db.metric_snapshot import load
+    from pramanyx.semantic.metric_snapshot import load
     return load(receipt_owner(), item["source_version"]) if item.get("source_version") else None
 
 

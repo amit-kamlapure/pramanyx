@@ -404,6 +404,14 @@ def load_declarations(connection_id: str, ontology) -> list[dict]:
     return declaration_rows(graph, published, release=release.current_id(connection_id, schema))
 
 
+def project_reader_brief(graph) -> None:
+    """Attach only this reader's current connection story, never a saved graph's copy."""
+    from pramanyx.ontology.context_graph import add_briefs, stamp_observed
+    if graph.org_id == current_org_id():
+        if add_briefs(graph, _safe(lambda: load_briefs(graph.connection_id), "briefs", [])):
+            stamp_observed(graph)
+
+
 def note_brief(
     connection_id: str,
     brief: dict,
@@ -411,42 +419,10 @@ def note_brief(
     org_id: Optional[str] = None,
     schema_name: Optional[str] = None,
 ) -> bool:
-    """Add/refresh ONE brief on the connection's committed graph, in place.
-
-    The brief twin of :func:`note_finding` — same gating, same lock, same
-    decline-rather-than-guess rule, and the same projector the full build uses
-    (``context_graph.add_briefs``), so the incremental and rebuilt nodes agree.
-    """
-    if _suppressed_for_measurement():
+    """Compatibility for incremental callers. The private cache is the only writer."""
+    if _suppressed_for_measurement() or (org_id and org_id != current_org_id()):
         return False
-    from pramanyx.ontology.context_graph import add_briefs
-    from pramanyx.ontology.context_graph_store import (
-        load_graph, load_graphs_for_connection, save_graph,
-    )
-
-    resolved_org = org_id or current_org_id()
-    try:
-        with _WRITE_LOCK:
-            cg = None
-            if schema_name is not None:
-                cg = load_graph(resolved_org, connection_id, schema_name)
-            if cg is None:
-                built = load_graphs_for_connection(resolved_org, connection_id)
-                if len(built) != 1:
-                    return False
-                cg = built[0]
-
-            # A regenerated brief reuses its node id, so a node COUNT cannot tell an
-            # update from a rejection — the emitted-ids list can.
-            if not add_briefs(cg, [brief]):
-                return False
-            save_graph(cg)
-            return True
-    except Exception as exc:
-        tolerate(exc, "incremental brief write is best-effort; the next full build "
-                      "projects the brief from the cache",
-                 counter="context_graph.note_brief")
-        return False
+    return brief in load_briefs(connection_id)
 
 
 def _has_dossier(connection_id: str, insight_id: str) -> bool:
@@ -549,7 +525,6 @@ def build_context_graph(
     findings = merge_finding_sources(
         record, legacy, withdrawn=_safe(lambda: withdrawn_investigations(connection_id), "record", set()))
 
-    briefs = _safe(lambda: load_briefs(connection_id), "briefs", [])
     # Arc FA, FA-1 — the published declarations.
     declarations = _safe(lambda: load_declarations(connection_id, ontology), "declarations", [])
 
@@ -564,7 +539,6 @@ def build_context_graph(
         merged_glossary=merged_glossary,
         resolutions=resolutions,
         findings=findings,
-        briefs=briefs,
         declarations=declarations,
         definitions=definitions,
     )
@@ -577,6 +551,7 @@ def build_context_graph(
             tolerate(exc, "context-graph persistence is best-effort; the built graph "
                           "is still returned to the caller",
                      counter="context_graph.persist")
+    project_reader_brief(cg)
     return cg
 
 

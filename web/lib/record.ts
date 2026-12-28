@@ -272,6 +272,7 @@ export interface Decision {
 export type OutcomeVerdict = "as_expected" | "better" | "worse" | "missed" | "cannot_tell";
 
 export interface Outcome {
+  extra?: { measurement_scope?: string };
   id: string;
   of: string;
   measured_on: string;

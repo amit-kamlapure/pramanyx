@@ -5,7 +5,8 @@ import json
 from fractions import Fraction
 from itertools import permutations, product
 
-from pramanyx.db.metric_snapshot import load, parts
+from pramanyx.db.metric_snapshot import parts
+from pramanyx.semantic.metric_snapshot import load
 from pramanyx.kernel.errors import tolerate
 
 FACTORS = ("definition", "filters", "data")

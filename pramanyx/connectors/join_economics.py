@@ -143,14 +143,21 @@ class TransferRefused(Exception):
     """Do not swallow an exhausted budget as an optional reconciliation miss."""
 
 
-def projection_stamp(alias: str, dialect: str) -> str:
+def projection_stamp(alias: str, dialect: str, *, fields: tuple[str, str] | None = None) -> str:
     """One scalar per projection on DuckDB and PostgreSQL. Sort fixed-width
     row checksums so order is immaterial and duplicate multiplicity survives.
     Compare only on the same engine. This is change detection, not a snapshot.
     """
     # A bare table alias can resolve to a same-named scalar column. Select
     # the entire record explicitly. Each aggregate has one input projection.
-    record = f"{alias}.*" if dialect == "postgres" else "struct_pack(*COLUMNS(*))"
+    if fields:
+        # The guided join knows both columns. A wildcard here would require
+        # permission to see unrelated columns on a partially masked table.
+        quoted = (name.replace('"', '""') for name in fields)
+        args = ", ".join(f'{alias}."{name}"' for name in quoted)
+        record = f"ROW({args})"
+    else:
+        record = f"{alias}.*" if dialect == "postgres" else "struct_pack(*COLUMNS(*))"
     row = f"md5(CAST(row_to_json({record}) AS VARCHAR))"
     return f"md5(coalesce(string_agg({row}, '' ORDER BY {row}), ''))"
 

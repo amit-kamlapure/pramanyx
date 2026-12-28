@@ -46,10 +46,16 @@ _BUILTIN_IDS = frozenset({BUILTIN_ID, POSTGRES_BUILTIN_ID, SAMPLES_ID, WORKSPACE
 
 
 def is_live(conn_id: str) -> bool:
-    """Whether a connection is LIVE: people edit its rows, at any age, so none of its days ever settles and no reading of
-    it may stand in for reading it again (Arc SH, SH-6: "a sheet is live: it never settles, and caches read it fresh").
-    The Sheets connection, alone. The one answer the result cache, the Briefing's range and its measures read."""
-    return conn_id == SHEETS_ID
+    """A sheet can be edited at any age. Never keep a second result or settled
+    reading beyond the connector's own export, even for historical dates.
+    """
+    if conn_id == SHEETS_ID:
+        return True
+    try:
+        return get_conn_type(conn_id) == "gsheets"
+    except KeyError:
+        # Internal callers also use symbolic, unregistered connection names.
+        return False
 
 
 def _pramanyx_ops_available() -> bool:

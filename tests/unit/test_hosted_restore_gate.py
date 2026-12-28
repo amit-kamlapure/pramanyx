@@ -97,3 +97,99 @@ def test_local_restore_stays_local(root, monkeypatch):
     assert gate.begin(root, {"sources": {".cloud-organization": {}}})
     with pytest.raises(RuntimeError):
         gate.check_startup()
+
+
+class VolumeLedger:
+    def __init__(self):
+        self.rows = {}
+
+    def kv_get(self, store, key):
+        return self.rows.get((store, key))
+
+    def kv_put_if_absent(self, store, key, value):
+        if (store, key) in self.rows:
+            return False
+        self.rows[store, key] = value
+        return True
+
+
+VOLUME = "PRAMANYX_STATE_VOLUME_ID"
+
+
+def test_first_mount_is_not_a_recovery_approval(root, monkeypatch):
+    monkeypatch.setenv(VOLUME, "vol-0123456789abcdef0")
+    ledger = VolumeLedger()
+    with pytest.raises(RuntimeError):
+        gate.check_startup()
+    gate.check_startup(initializing=True)
+    gate.verify_receipt(root, ledger, fresh=True)
+    first = gate._read(root)
+    assert first["status"] == "bound"
+    assert "reviewer" not in first
+    gate.check_issued(first["started"])
+    gate.check_startup()
+    gate.verify_receipt(root, ledger)
+    assert first == gate._read(root)
+    with pytest.raises(RuntimeError):
+        gate.verify_receipt(root, VolumeLedger())
+    monkeypatch.setenv(VOLUME, "vol-12345678")
+    with pytest.raises(RuntimeError):
+        gate.check_startup(initializing=True)
+    with pytest.raises(RuntimeError):
+        gate.verify_receipt(root, ledger)
+    monkeypatch.delenv(VOLUME)
+    with pytest.raises(RuntimeError):
+        gate.check_startup()
+    with pytest.raises(RuntimeError):
+        gate.begin(root, {"sources": {}})
+    assert first == gate._read(root)
+
+
+def test_existing_installation_cannot_silently_adopt_a_volume(root, monkeypatch):
+    ledger = VolumeLedger()
+    monkeypatch.setenv(VOLUME, "vol-01234567")
+    with pytest.raises(RuntimeError):
+        gate.verify_receipt(root, ledger)
+    (root / ".cloud-organization").write_text("preexisting")
+    with pytest.raises(RuntimeError):
+        gate.check_startup(initializing=True)
+    assert not ledger.rows and gate._read(root) is None
+
+
+@pytest.mark.parametrize("invalid", ["", "vol-x", "vol-12345678\n", "vol-123456789"])
+def test_bad_volume_id_refused_before_registration(root, monkeypatch, invalid):
+    monkeypatch.setenv(VOLUME, invalid)
+    with pytest.raises(RuntimeError):
+        gate.check_startup(initializing=True)
+    assert gate._read(root) is None
+
+
+def test_approval_cannot_follow_another_mount(root, monkeypatch):
+    ledger = VolumeLedger()
+    monkeypatch.setenv(VOLUME, "vol-aaaaaaaa")
+    gate.verify_receipt(root, ledger, fresh=True)
+    initial = gate._read(root)
+    monkeypatch.setenv(VOLUME, "vol-bbbbbbbb")
+    entry = gate.begin(root, {"sources": {}})
+    gate.staged(root, entry)
+    assert entry["generation"] != initial["generation"]
+    receipt = {
+        "generation": entry["generation"],
+        "org": "example",
+        "reviewer": "admin",
+        "approved_at": int(time.time()),
+        "inventory_sha256": "1" * 64,
+    }
+    gate._write(root, {**entry, **receipt, "status": "approved"})
+    ledger.rows["cloud_install", "approved_recovery"] = receipt
+    with pytest.raises(RuntimeError):
+        gate.verify_receipt(root, ledger)
+    receipt["volume"] = entry["volume"]
+    gate.verify_receipt(root, ledger)
+    gate.check_startup()
+    monkeypatch.setenv(VOLUME, "vol-aaaaaaaa")
+    with pytest.raises(RuntimeError):
+        gate.check_startup()
+    gate._write(root, initial)
+    with pytest.raises(RuntimeError):
+        gate.verify_receipt(root, ledger)

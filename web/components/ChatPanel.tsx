@@ -25,8 +25,8 @@ import { useStickToBottom } from "@/lib/useStickToBottom";
 import { brandEdge } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/brief/StatusChip";
-import { SourcePanel, type SourcePanelData } from "./ChatMessage";
-import { SourceFoot } from "@/components/chat/AnswerFoot";
+import { sourceOf, SourcePanel, type SourcePanelData } from "./ChatMessage";
+import { SourceFoot, sourcesOf } from "@/components/chat/AnswerFoot";
 import { PartsMessage } from "./chat/PartsMessage";
 import { ThreadPeople } from "./chat/ThreadPeople";
 import { isShared, readThreadPeople, type ThreadPeople as People } from "@/lib/threads";
@@ -206,6 +206,7 @@ interface InputBoxProps {
   mode: ChatMode;
   setMode: (m: ChatMode) => void;
   onSend: () => void;
+  onLatestSource?: () => void;
   onStop: () => void;
   onClear: () => void;
   attachedFile?: File | null;
@@ -246,7 +247,7 @@ interface ComposerAssistSources {
   onWantObjects: () => void;
 }
 
-function InputBox({ landing, textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, fileTypes, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
+function InputBox({ landing, textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onLatestSource, onStop, onClear, attachedFile, onAttach, fileTypes, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
   const [focused, setFocused] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // what the composer offers at the caret, and where a walk through the questions already asked stands
@@ -411,6 +412,10 @@ function InputBox({ landing, textareaRef, quickNext, multiline, input, setInput,
                  fontSize: COMPOSER_TEXT, lineHeight: 1.5 }}
       />
 
+      {onLatestSource && (
+        <Button type="button" size="xs" variant="outline" className="self-start not-focus:sr-only"
+          onClick={onLatestSource}>Show source for latest answer</Button>
+      )}
       {/* Toggle row — mode buttons left, actions right */}
       <div className="flex items-center justify-between px-3 pb-2">
         {/* Mode toggle — Quick answers, Agent runs a deep analysis. Agent is the default. The one conversation's composer has none:
@@ -1095,6 +1100,7 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
   const [dragging, setDragging] = useState(false);
   const turnTopRefs             = useRef<Map<string, HTMLElement>>(new Map());
   const textareaRef             = useRef<HTMLTextAreaElement>(null);
+  const restoreComposer = useRef(false);
   const wasStreamingRef         = useRef(false);
 
   // ── Keyboard shortcut: ⌘⇧L toggles debug log ──────────────────────────────
@@ -1544,6 +1550,7 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
     // came back was about whatever else was in scope, with nothing on screen saying
     // the file never arrived.
     if (attachedFile && !await takeFile(attachedFile)) { setInput(question); return; }
+    restoreComposer.current = document.activeElement === textareaRef.current;
     sendQuestion(question, m ?? mode, opts ?? {}, q === undefined && !attachedFile && !sheetHere);
     textareaRef.current?.focus();
   }, [input, sendQuestion, mode, attachedFile, takeFile, sheetHere, setInput]);
@@ -1577,6 +1584,14 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
   ));
 
   const isEmpty = messages.length === 0 && sheetAssist.entries.length === 0;
+  // The first submission replaces the landing input. Restore keyboard focus
+  // only if that replacement lost it and the reader has not moved elsewhere.
+  useEffect(() => {
+    if (!isEmpty && restoreComposer.current && document.activeElement === document.body) {
+      textareaRef.current?.focus({ preventScroll: true });
+    }
+    restoreComposer.current = false;
+  }, [isEmpty]);
   // Source warnings, owner details and wrapped questions change the floating
   // composer's height. Keep the final answer's controls above it.
   const composer = useRef<HTMLDivElement>(null);
@@ -1678,6 +1693,10 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
     mode,
     setMode,
     onSend: () => sendFromComposer(),
+    onLatestSource: !busy && last?.status === "done" && sourcesOf(last) > 0 ? () => {
+      const data = sourceOf(last);
+      if (data) { setSourcePage(null); setSourcePanel(data); }
+    } : undefined,
     onStop: stop,
     onClear: clear,
     assist,

@@ -4,8 +4,10 @@ from types import SimpleNamespace
 import pytest
 
 from pramanyx.db import snapshot
+from pramanyx.explorer.dossier import receipt_key
 from pramanyx.explorer.grounding import numeric_cells_block
 from pramanyx.explorer.revalidate import revalidate_finding
+from pramanyx.explorer.store import FINDINGS
 from pramanyx.semantic.definition_report import population_of
 
 
@@ -162,7 +164,7 @@ def test_scope_change_filters_both_finding_lists_and_pattern_cache(monkeypatch, 
     item = dict(id="one", finding="Restricted total", policy_scope="sales", sql="select sum(amt) from orders")
     monkeypatch.setattr(connection, "result_cache_tenancy", lambda: "restricted")
     monkeypatch.setattr(_shared, "canonical_schema", lambda *_: None)
-    monkeypatch.setattr(api, "_load_state", lambda *_: {"insights": [item]})
+    monkeypatch.setattr(api, "_load_state", lambda *_: {FINDINGS: [item]})
     monkeypatch.setattr(period_brief, "findings_for", lambda *_: ({"Sales": [item]}, []))
     store = KeyedJsonStore(tmp_path / "patterns.json", max_entries=50)
     monkeypatch.setattr(patterns, "_store", lambda: store)
@@ -232,7 +234,7 @@ def test_pinned_question_cannot_reuse_another_readers_result_or_old_snapshot(lak
     from pramanyx.kernel.ledger import Ledger
 
     agent = SchemaExplorer("dl", lake)
-    key = "insight:dl:" + agent._finding_id("pinned__0")
+    key = receipt_key("dl", agent._finding_id("pinned__0"))
     item = receipt(snapshot.data_version(lake, ["orders"]))
     Ledger.default().artifact_write("finding", key, {**item, "dossier": dict(item, policy_scope="west")}, conn_id="dl")
     monkeypatch.setattr(connection, "result_replay_allowed", lambda *args: True)
@@ -255,7 +257,7 @@ def test_access_change_during_interpretation_drops_pinned_finding(lake, monkeypa
     scope = ["west"]
     monkeypatch.setattr(connection, "result_cache_tenancy", lambda: scope[0])
     agent = SchemaExplorer(uuid4().hex, lake)
-    key = f"insight:{agent.connection_id}:" + agent._finding_id("pinned__0")
+    key = receipt_key(agent.connection_id, agent._finding_id("pinned__0"))
     assert not Ledger.default().receipt(key)
     profile = SimpleNamespace(key_questions=["What was total revenue?"],
                               key_question_sql=["select sum(amt) as total from orders"])
@@ -268,5 +270,5 @@ def test_access_change_during_interpretation_drops_pinned_finding(lake, monkeypa
 
     monkeypatch.setattr(provider, "get_provider", lambda *_: SimpleNamespace(complete=interpret))
     assert asyncio.run(agent._pass_pinned_questions(profile, writer, "")) == 0
-    assert scope == ["east"] and not agent._state.get("insights")
+    assert scope == ["east"] and not agent._state.get(FINDINGS)
     assert not Ledger.default().receipt(key)

@@ -328,3 +328,44 @@ def test_edit_between_batches_never_joins_two_versions(sources, size, monkeypatc
     print(size, "distinct keys", refused.economics["keys_sent"], "keys before hold",
           retry.economics["batches"], "retry batches", retry.row_count, "retry rows",
           f"refused in {held-start:.3f}s, retried in {done-held:.3f}s")
+
+
+@pytest.mark.parametrize("side", ["facts", "lookup"])
+def test_total_requires_the_same_visible_projection_as_the_match_check(selection, monkeypatch, side):
+    body, _ = selection
+    body.stage = "check"
+    checked = guided.combine(body)
+    assert checked["matched"] == 3
+    version = checked["checked_version"]
+    body.stage = "sum"
+    assert guided.combine(body, if_match=version)["groups"] == [["East", "0.30"], ["West", "44.70"]]
+    db = connection.open_connection_for(getattr(body, side).connection_id)
+    try:
+        if side == "lookup":
+            db._conn.execute("""CREATE TEMP TABLE areas AS SELECT id,
+                CASE id WHEN 1 THEN 'West' ELSE 'East' END AS region FROM main.areas""")
+        else:
+            db._conn.execute("""CREATE TEMP TABLE sales AS SELECT region_id,
+                CASE amount WHEN 0.10 THEN 44.70 WHEN 44.70 THEN 0.10 ELSE amount END AS amount
+                FROM main.sales""")
+    finally:
+        db.close()
+    original = guided._read
+    reads = []
+
+    def observe(cid, sql, limit):
+        reads.append(sql)
+        return original(cid, sql, limit)
+
+    monkeypatch.setattr(guided, "_read", observe)
+    with pytest.raises(HTTPException, match="changed") as exc:
+        guided.combine(body, if_match=version)
+    assert exc.value.status_code == 412
+    assert len(reads) == 2 and all(sql.startswith("SELECT count(*)") for sql in reads)
+    body.stage = "check"
+    fresh = guided.combine(body)["checked_version"]
+    assert fresh != version
+    body.stage = "sum"
+    expected = [["East", "44.70"], ["West", "0.30"]] if side == "lookup" else [
+        ["East", "44.90"], ["West", "0.10"]]
+    assert guided.combine(body, if_match=fresh)["groups"] == expected

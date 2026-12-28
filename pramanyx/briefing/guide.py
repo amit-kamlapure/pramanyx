@@ -187,8 +187,9 @@ def versions(conn_id: str, schema: Optional[str] = None, *, limit: int = 50) -> 
 def current(conn_id: str, schema: Optional[str] = None) -> tuple[Optional[BriefingGuide], Optional[Any]]:
     """The guide an edition reads, and its version: the newest PUBLISHED version once there is one —
     a later draft never replaces what a person confirmed — else the newest draft."""
-    revs = versions(conn_id, schema)
-    rev = next((r for r in revs if r.is_published), None) or (revs[0] if revs else None)
+    from pramanyx.kernel import lifecycle
+    key = natural_key(conn_id, schema)
+    rev = lifecycle.resolve(KIND, key, draft_if_never_published=True)
     return (_parse(rev.body), rev) if rev else (None, None)
 
 
@@ -212,8 +213,9 @@ def save(conn_id: str, schema: Optional[str], guide: BriefingGuide, *, by: str, 
 def publish(conn_id: str, schema: Optional[str], *, by: str, version: Optional[int] = None):
     """Publish a version (the newest, unless named) by writing it forward as published under ``by``."""
     from pramanyx.kernel import lifecycle
-    revs = versions(conn_id, schema)
-    src = next((r for r in revs if r.version == version), None) if version is not None else (revs[0] if revs else None)
+    key = natural_key(conn_id, schema)
+    src = (lifecycle.revision(KIND, key, version=version) if version is not None
+           else lifecycle.resolve(KIND, key, audience="editor"))
     if src is None:
         return None
     guide = _parse(src.body)

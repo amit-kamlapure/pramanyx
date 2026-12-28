@@ -2148,11 +2148,12 @@ class PostgresConnection(DatabaseConnection):
         except Exception as e:
             # A cancelled statement or SQL error leaves an autocommit session usable.
             # Recover a lost socket for the next read without replaying this one.
-            if getattr(self._conn, "closed", False):
-                try:
+            try:
+                if getattr(self._conn, "closed", False):
                     self._connect()
-                except Exception:
-                    pass
+            except Exception:
+                # Neither probing the socket nor reconnecting may mask the statement error.
+                pass
             result = QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[], row_count=0, error=str(e),
                                  error_kind=classify_error(e))
 
@@ -2378,7 +2379,7 @@ class PostgresConnection(DatabaseConnection):
             if type(self) is PostgresConnection:
                 cur.execute("""
                     SELECT c.column_name, c.data_type
-                    FROM information_schema.columns c
+                    FROM INFORMATION_SCHEMA.COLUMNS c
                     JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema
                     JOIN pg_catalog.pg_class t ON t.relnamespace = n.oid AND t.relname = c.table_name
                     WHERE c.table_schema = %s
@@ -2390,7 +2391,7 @@ class PostgresConnection(DatabaseConnection):
                     return False, "Connected. No readable columns. Check schema USAGE and column SELECT access."
             else:
                 # Other wire-compatible engines need not implement PostgreSQL's ACL functions.
-                cur.execute("SELECT column_name, data_type FROM information_schema.columns "
+                cur.execute("SELECT column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
                             "WHERE table_schema = %s LIMIT 1", (self._schema_name,))
                 if not cur.fetchone():
                     return False, "Connected. No visible columns in the selected schema."

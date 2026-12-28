@@ -39,7 +39,7 @@ function setUp(spec: DashboardSpec, selected: string) {
   return onChange;
 }
 
-function cockpit(extra: Record<string, unknown> = {}): DashboardSpec {
+function ordersDashboard(extra: Record<string, unknown> = {}): DashboardSpec {
   return {
     root: "cockpit",
     elements: {
@@ -60,7 +60,7 @@ beforeEach(() => {
 
 describe("an objects table", () => {
   it("lists the entity's properties and its customer's, ticks its columns in their order, and keeps the link it reads", async () => {
-    setUp(cockpit(), "table");
+    setUp(ordersDashboard(), "table");
     const cols = await screen.findByTestId("setup-columns");
     const ticked = within(cols).getAllByRole("checkbox").filter(c => c.getAttribute("aria-checked") === "true")
       .map(c => c.getAttribute("aria-label"));
@@ -72,7 +72,7 @@ describe("an objects table", () => {
   });
 
   it("adds a column at the end and takes one off, each as the next spec", async () => {
-    const onChange = setUp(cockpit(), "table");
+    const onChange = setUp(ordersDashboard(), "table");
     fireEvent.click(within(await screen.findByTestId("setup-columns")).getByLabelText("Shipped at"));
     expect(onChange.mock.calls[0][0].elements.table.props.columns).toEqual(["status", "order_to_user.country", "shipped_at"]);
     expect(onChange.mock.calls[0][1]).toBe("a table's columns chosen by hand");
@@ -81,7 +81,7 @@ describe("an objects table", () => {
   });
 
   it("lists a segment, or every object again, and sorts newest first once it sorts at all", async () => {
-    const onChange = setUp(cockpit(), "table");
+    const onChange = setUp(ordersDashboard(), "table");
     await screen.findByTestId("setup-columns");
     await choose(screen.getByLabelText("Segment"), "returned_orders");
     expect(onChange.mock.calls[0][0].elements.table.props.segment).toBe("returned_orders");
@@ -92,7 +92,7 @@ describe("an objects table", () => {
 
 describe("a chart", () => {
   it("is split by a category its objects hold, and how many values it draws is chosen", async () => {
-    const onChange = setUp(cockpit(), "chart");
+    const onChange = setUp(ordersDashboard(), "chart");
     await screen.findByTestId("setup-split");
     await choose(screen.getByLabelText("Split by"), "status");
     const [next, note] = onChange.mock.calls[0];
@@ -102,12 +102,12 @@ describe("a chart", () => {
   });
 
   it("measures a sum of a number, written as money when its unit is a currency, and counts again with no measure said", async () => {
-    const onChange = setUp(cockpit(), "chart");
+    const onChange = setUp(ordersDashboard(), "chart");
     await screen.findByTestId("setup-split");
     await choose(screen.getByLabelText("Measure"), "sum");
     expect(onChange.mock.calls[0][0].elements.chart.props).toMatchObject({ agg: "sum", path: "revenue", format: "money" });
     onChange.mockClear();
-    const counted = cockpit({ agg: "sum", path: "revenue", format: "money" });
+    const counted = ordersDashboard({ agg: "sum", path: "revenue", format: "money" });
     render(<PieceSetup spec={counted} selected="chart" onChange={onChange} connectionId={`conn-${++conn}`} />);
     await waitFor(() => expect(screen.getAllByLabelText("Measure")).toHaveLength(2));
     await choose(screen.getAllByLabelText("Measure")[1], "count");
@@ -118,14 +118,14 @@ describe("a chart", () => {
   });
 
   it("offers no split while it measures what does not add up", async () => {
-    setUp(cockpit({ agg: "avg", path: "num_of_item" }), "chart");
+    setUp(ordersDashboard({ agg: "avg", path: "num_of_item" }), "chart");
     await screen.findByTestId("setup-split");
     expect(screen.getByLabelText("Split by")).toBeDisabled();
     expect(screen.getByTestId("setup-split")).toHaveTextContent("A split stacks its bars");
   });
 
   it("splits only what adds up: once split, its measures are a count or a sum", async () => {
-    setUp(cockpit({ split: "status" }), "chart");
+    setUp(ordersDashboard({ split: "status" }), "chart");
     await screen.findByTestId("setup-split");
     fireEvent.keyDown(screen.getByLabelText("Measure"), { key: "ArrowDown" });
     const offered = screen.getAllByRole("option").map(o => o.getAttribute("data-value"));
@@ -136,14 +136,14 @@ describe("a chart", () => {
 
 describe("a figure", () => {
   it("averages money first once its measure is an average — the order's average value — and any number when chosen", async () => {
-    const onChange = setUp(cockpit(), "figure");
+    const onChange = setUp(ordersDashboard(), "figure");
     await waitFor(() => expect(screen.getByLabelText("Measure")).toBeInTheDocument());
     await choose(screen.getByLabelText("Measure"), "avg");
     expect(onChange.mock.calls[0][0].elements.figure.props).toMatchObject({ agg: "avg", path: "revenue", format: "money" });
     onChange.mockClear();
-    render(<PieceSetup spec={{ ...cockpit(), elements: { ...cockpit().elements, figure: { type: "ObjectFigure", props:
-      { entity: "order", label: "Items", agg: "avg", path: "revenue", format: "money" }, children: [] } } }}
-      selected="figure" onChange={onChange} connectionId={`conn-${++conn}`} />);
+    const spec = ordersDashboard();
+    spec.elements.figure.props = { entity: "order", label: "Items", agg: "avg", path: "revenue", format: "money" };
+    render(<PieceSetup spec={spec} selected="figure" onChange={onChange} connectionId={`conn-${++conn}`} />);
     await waitFor(() => expect(screen.getAllByLabelText("Of")).toHaveLength(1));
     await choose(screen.getByLabelText("Of"), "num_of_item");
     expect(onChange.mock.calls[0][0].elements.figure.props).toMatchObject({ agg: "avg", path: "num_of_item" });
@@ -153,7 +153,7 @@ describe("a figure", () => {
 
 describe("the filter column", () => {
   it("adds a category, moves one, and keeps at least one", async () => {
-    const onChange = setUp(cockpit(), "filters");
+    const onChange = setUp(ordersDashboard(), "filters");
     const list = await screen.findByTestId("setup-filters");
     await choose(within(list).getByLabelText("Add a filter"), "placed_by.country");
     expect(onChange.mock.calls[0][0].elements.filters.props.properties.at(-1)).toEqual(
@@ -253,7 +253,7 @@ describe("the pieces the picker adds (Arc AP-4)", () => {
   it("names a drawer, and opens it on an object a click chooses — never moved into a section", async () => {
     const spec = app();
     spec.elements.list.props.chooses = "chosen-order";
-    spec.elements.cockpit.children.push("drawer");
+    spec.elements[spec.root].children.push("drawer");
     spec.elements.drawer = { type: "Drawer", props: { title: "The order", opens_on: "chosen-order" }, children: [] };
     const onChange = setUp(spec, "drawer");
     await screen.findByTestId("setup-opens-on");

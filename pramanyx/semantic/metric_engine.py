@@ -558,7 +558,7 @@ def runner(connection_id: str, schema_name: Optional[str], graph: Any, *,
                                     resolve=resolve, overlay=overlay, **ask)
         else:
             compiled = compile_metric(metric, graph, dialect=dialect, resolve=resolve, overlay=overlay, **ask)
-        from pramanyx.db.metric_snapshot import pin
+        from pramanyx.semantic.metric_snapshot import pin
         from contextlib import nullcontext
         if snapshot is not None and compiled.semantic_plan and ask.get("by"):
             from pramanyx.semantic.metric_roles import paired

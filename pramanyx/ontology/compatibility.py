@@ -399,7 +399,8 @@ def replay(limit: int = 5000) -> dict[str, Any]:
         except ValueError:
             out["unread"] += 1
             continue
-        seen = [r for r in reversed(lifecycle.history(KIND, key, limit=500)) if r.state in ("published", "archived")]
+        seen = list(lifecycle.effective_revisions(KIND, key))
+        seen.reverse()
         for older, newer in zip(seen, seen[1:]):
             before = None if older.state == "archived" else dict(older.body.get("fields") or {})
             after = None if newer.state == "archived" else dict(newer.body.get("fields") or {})

@@ -13,7 +13,7 @@ class TestCollab46(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         script = Path(__file__).resolve().parents[2] / "scripts/verify_roadmap_46.py"
-        with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="test-46-") as folder:
+        with tempfile.TemporaryDirectory(prefix="test-46-") as folder:
             env = dict(PATH="/usr/bin:/bin", HOME=folder, TMPDIR=folder, PRAMANYX_SKIP_DOTENV="1",
                        PRAMANYX_DISABLE_SCHEDULERS="1", PRAMANYX_EMBED_BACKEND="disabled")
             result = subprocess.run([sys.executable, "-I", "-S", "-B", str(script)], env=env, cwd=folder,

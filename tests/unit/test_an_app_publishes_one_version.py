@@ -251,14 +251,26 @@ def _as(org: str, user: str) -> dict:
 def test_over_http_a_reader_reads_the_published_version_and_the_owner_is_told_which(client, monkeypatch):
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     monkeypatch.setenv("PRAMANYX_TIER", "enterprise")
+    from pramanyx.metastore.store import add_grant
+    from pramanyx.workspace.store import list_workspaces
+
     o = Office()
     q = {"connection_id": o.connection}
+    with using_org(o.org):
+        workspace = next(space.id for space in list_workspaces() if space.is_default)
+        add_grant(user_principal(AMIT), "workspace:" + workspace, "catalog_read")
+    monkeypatch.setitem(client.headers, "X-Pramanyx-Workspace", workspace)
     assert o.keep().kept
     to = {"to": [{"kind": "group", "name": "Sales team"}]}
     pub = client.post(f"/dashboards/{o.id}/publish", params=q, headers=_as(o.org, AMIT), json=to)
     assert pub.status_code == 200 and pub.json()["version"] == 2, pub.text
     assert o.keep("At a glance").kept
 
+    # A publication audience cannot grant access to its workspace.
+    denied = client.get(f"/dashboards/shared/{AMIT}/{o.id}", params=q, headers=_as(o.org, PRIYA))
+    assert denied.status_code == 404 and "Headline" not in denied.text
+    with using_org(o.org):
+        add_grant(user_principal(PRIYA), "workspace:" + workspace, "catalog_read")
     read = client.get(f"/dashboards/shared/{AMIT}/{o.id}", params=q, headers=_as(o.org, PRIYA))
     assert read.status_code == 200, read.text
     assert app_in(read.json())["version"] == 2 and headline_of(app_in(read.json())) == "Headline"

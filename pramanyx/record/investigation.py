@@ -228,7 +228,7 @@ def explain_days(source, point, dimension, agent_id, connection, schema):
     try:
         metric = trading.definitions(connection, schema)["revenue"]
         if metric["version"] != meta["versions"]["Revenue"] or (
-                meta.get("revenue_digest") and metric["digest"] != meta["revenue_digest"]):
+                meta.get("revenue_digest") and metric[trading.DEFINITION_HASH_KEY] != meta["revenue_digest"]):
             raise ValueError("Definition changed")
         with ContextThreadPoolExecutor(max_workers=2, thread_name_prefix="point-read") as workers:
             jobs = [workers.submit(trading.read, connection, schema, "revenue", (day, day + trading.DAY),

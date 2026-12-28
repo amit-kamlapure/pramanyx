@@ -40,10 +40,11 @@ for user, role in [(owner,"owner"), ("admin@example.invalid","owner"),
 home = Home(cid, owner, "reports")
 spec = json.loads(Path("premise.fixture.json").read_text())
 elements = spec["elements"]
-elements["cockpit"]["props"]["title"] = "Regional orders"
+root = spec["root"]
+elements[root]["props"]["title"] = "Regional orders"
 elements["tabs"]["children"] = ["tab-overview"]
 for name in list(elements):
-    if name not in ("cockpit","tabs","tab-overview","sec-headline"):
+    if name not in (root, "tabs", "tab-overview", "sec-headline"):
         del elements[name]
 elements["sec-headline"]["children"] = []
 for index, kind in enumerate(KINDS):
@@ -59,7 +60,7 @@ actor = "user:" + owner
 saved = versions.keep(home, spec, approved_by=actor, source="fixture", written_by_model=False)
 assert saved.kept, saved.sentences
 assert versions.publish(home,[{"kind":"group","id":"sales","name":"Sales"}],approved_by=actor).kept
-elements["cockpit"]["props"]["title"] = "Draft only"
+elements[root]["props"]["title"] = "Draft only"
 assert versions.keep(home, spec, approved_by=actor, source="fixture", written_by_model=False).version == 3
 print(cid)
 """.replace("KINDS", repr(KINDS))

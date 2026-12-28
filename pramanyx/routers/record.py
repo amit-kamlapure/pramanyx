@@ -1816,6 +1816,15 @@ def decision_outcome_evidence(decision_id: str, request: Request, response: Resp
     return {"review": view["review"]} if status_only else view
 
 
+@router.post("/record/decisions/{decision_id}/outcome/recheck",
+             dependencies=[gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE),
+                           gate_permission(Permission.ANALYSIS_RUN)])
+def recheck_decision_outcome(decision_id: str, request: Request, response: Response) -> dict:
+    """Remeasure the original period on explicit request by its signed owner."""
+    from pramanyx.record.outcome_evidence import remeasure
+    return remeasure(decision_id, request, response)
+
+
 @router.post("/record/decisions/{decision_id}/outcome/open",
              dependencies=[gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE)])
 def open_decision_outcome_review(decision_id: str, request: Request, response: Response) -> dict:

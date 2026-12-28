@@ -73,6 +73,10 @@ class FreezeIn(BaseModel):
 #: what its door measured and wrote to the tree; a publish or a revert here would add a version the tree never
 #: held — so the generic doors read its history and refuse to write it.
 _OWN_DOORS: dict[str, str] = {
+    "sheet": "Edit or restore the workbook in Spreadsheets so its data and sharing stay in sync.",
+    "own_model": "Use AI Factory to manage trained models and verify the running model.",
+    "ontology_release": "Use the ontology release review to publish a checked set of declarations.",
+    "ontology_release_handoff": "Assign the current owner from the active ontology release.",
     "ontology_declaration": "an ontology declaration changes only through the ontology's own doors, which "
                             "measure it before it is written",
     # Audit 2026-12-08, R7a: a version written here never reached the canvas — Revert recorded a revision while the
@@ -123,6 +127,8 @@ def get_history(kind: str, natural_key: str = Query(...)):
     revs = history(kind, natural_key)
     viewer = resolve(kind, natural_key, audience="viewer")
     editor = resolve(kind, natural_key, audience="editor")
+    if viewer and all(r.version != viewer.version for r in revs):
+        revs.append(viewer)
     return HistoryOut(
         natural_key=natural_key,
         revisions=[_rev_out(r) for r in revs],

@@ -133,10 +133,10 @@ def test_workspace_withdrawal_while_reading_dated_totals(readers, monkeypatch):
     _, path, permitted, _ = readers
     with _client("first") as reader:
         head = _publish(reader, path)
-        digest = dp._digest
+        original_hash = dp._digest
 
         def withdraw(parts):
-            value = digest(parts)
+            value = original_hash(parts)
             permitted.discard("first")
             return value
 

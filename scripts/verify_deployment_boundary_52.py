@@ -88,9 +88,10 @@ def capture():
     try:
         point = recovery.run("backup", "", "")
         assert point["status"] == "taken", point.get("problem")
-        result = recovery.run("verify", point["name"], point["digest"])
+        manifest_sha256 = point["digest"]
+        result = recovery.run("verify", point["name"], manifest_sha256)
         assert result["status"] == "passed", result.get("problem")
-        exported = archive.export(point["digest"])
+        exported = archive.export(manifest_sha256)
         assert result["checked"] == exported["entries"] > 0
         return {"archive": exported["key"], "verified": result["checked"]}
     finally:
@@ -128,8 +129,8 @@ def apply_point(info):
     root = state_dir()
     assert {p.name for p in root.iterdir()} == {"backups"}
     backup = backups.resolve(info["name"])
-    manifest, digest = recovery._manifest(backup)
-    assert digest + ".pax" == info["point"]["archive"]
+    manifest, manifest_sha256 = recovery._manifest(backup)
+    assert manifest_sha256 + ".pax" == info["point"]["archive"]
 
     def confirm(plan):
         return (plan["backup"] == backup.name and set(plan["restored"]) == manifest["sources"].keys()
@@ -345,6 +346,8 @@ def review(org, info):
     with patch.object(oidc, "_signing_key", return_value=signing.public_key()):
         refused(expected, signed(iat=record["started"]), "Sign in again")
         refused(dict(expected, generation="wrong"), signed(), "pending")
+        with patch.dict(os.environ, PRAMANYX_STATE_VOLUME_ID="vol-fefefefe"):
+            refused(expected, signed(), "pending")
         if not info["deleted"]:
             refused(dict(expected, reviewer=READER), signed(READER), "administrator")
             refused(expected, signed(), "Current access differs")
@@ -401,6 +404,7 @@ def worker(phase, org, info):
     origin = f"https://{org}.invalid"
     other = next(name for name in ORGS if name != org)
     os.environ.update(
+        PRAMANYX_STATE_VOLUME_ID=info.get("volume", f"vol-{ORGS[org]:017x}"),
         PRAMANYX_HOSTED="1", PRAMANYX_REQUIRE_IDENTITY="1", PRAMANYX_IDENTITY_FROM_PROXY="0",
         PRAMANYX_SCIM_REQUIRED="1", PRAMANYX_SCIM_TOKEN=info["token"], PRAMANYX_SECRET_KEY=info["key"],
         PRAMANYX_DEPLOYMENT_ORG=org, PRAMANYX_RBAC_AUTO_BOOTSTRAP="0", PRAMANYX_RBAC_DEFAULT_ROLE="viewer",
@@ -418,8 +422,19 @@ def worker(phase, org, info):
     authz.check_deployment_org()
     if phase == "snapshot":
         from pramanyx.cloud import recovery_gate
+        from fastapi.testclient import TestClient
+
+        from pramanyx.api import app
+        try:
+            _initialize_installation(org, OWNER)
+        except RuntimeError as exc:
+            assert str(exc) == recovery_gate.BLOCKED
+        else:
+            raise AssertionError("Unreviewed volume replacement accepted")
+        with closing(TestClient(app, base_url=origin)) as client:
+            assert client.get(ME, headers=info["owner"]).status_code == 503
         recovery_gate.quarantine_snapshot()
-        return review(org, info)
+        return {"before_quarantine_http": 503, **review(org, info)}
     if phase == "review":
         return review(org, info)
     _initialize_installation(org, OWNER)
@@ -442,6 +457,9 @@ def rehearse(lab):
     for org in ORGS:
         installation(lab / org)
         before[org] = run(lab / org, "onboard", org, **configs[org])
+        snapshot = lab / (org + "-snapshot")
+        installation(snapshot)
+        shutil.copytree(lab / org / "data", snapshot / "data")
     for org in ORGS:
         other = next(name for name in ORGS if name != org)
         cfg = configs[org]
@@ -467,13 +485,12 @@ def rehearse(lab):
                            owner=session(first["owner"]),
                            cookies=[session(h) for h in [*first["cookies"], last["fresh"]]])
             restored[period] = dict(**point, restored=count, other_key_rejected=True, **checked, **reopened)
-        # A volume replacement outside the backup tool requires explicit offline quarantine.
+        # The raw copy still contains a reader who was subsequently offboarded.
         snapshot = lab / (org + "-snapshot")
-        installation(snapshot)
-        shutil.copytree(lab / org / "data", snapshot / "data")
-        checked = run(snapshot, "snapshot", org, **cfg, owner=first["owner"],
-                      deleted=True, reference=last["reference"])
-        reopened = run(snapshot, "reopen", org, **cfg, delegated=first["delegated"],
+        volume = f"vol-{ORGS[org]+1:017x}"
+        checked = run(snapshot, "snapshot", org, **cfg, owner=first["owner"], uid=first["uid"],
+                      volume=volume, deleted=False, reference=last["reference"])
+        reopened = run(snapshot, "reopen", org, **cfg, volume=volume, delegated=first["delegated"],
                        owner=session(first["owner"]),
                        cookies=[session(h) for h in [*first["cookies"], last["fresh"]]])
         restored["volume_copy"] = {**checked, **reopened}

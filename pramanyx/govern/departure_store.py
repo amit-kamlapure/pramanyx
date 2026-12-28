@@ -121,6 +121,13 @@ CREATE TABLE IF NOT EXISTS dashboard_authorizations (
     checked_at        TEXT,
     authorized_at     TEXT
 );
+CREATE TABLE IF NOT EXISTS alert_summary_deliveries (
+    departure_id  TEXT PRIMARY KEY REFERENCES departures(id) ON DELETE CASCADE,
+    conn_id       TEXT NOT NULL,
+    action_log_id TEXT NOT NULL UNIQUE,
+    workspace     TEXT NOT NULL,
+    scheduled_by  TEXT NOT NULL
+);
 """
 
 #: Ledger files already brought up to the current columns in this process.
@@ -184,6 +191,35 @@ def retain_dashboard_authorization(*, subscription_id: str, conn_id: str, dashbo
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "The dashboard authorization could not be retained",
                  counter="departures.dashboard_authorization_unrecorded")
+
+
+def retain_alert_summary_creator(*, departure_id: str, action_log_id: str, subscription_id: str,
+                                 conn_id: str, trigger_id: str, workspace: str, scheduled_by: str) -> None:
+    """Link a confirmed alert send to its creator without adding identities to shared receipts."""
+    from pramanyx.org.context import current_org_id
+
+    if not (departure_id and action_log_id and subscription_id and scheduled_by.strip()):
+        return
+    try:
+        with _LOCK:
+            conn = _connect()
+            try:
+                conn.execute(
+                    """INSERT OR IGNORE INTO alert_summary_deliveries
+                       (departure_id, conn_id, action_log_id, workspace, scheduled_by)
+                       SELECT id, conn_id, ?, ?, ? FROM departures
+                       WHERE id = ? AND org_id = ? AND conn_id = ? AND target = ?
+                       AND kind = 'briefing' AND source_kind = 'briefing' AND source_id = ? AND actor = ?
+                       AND state = 'departed' AND delivery = 'delivered'""",
+                    (action_log_id, workspace, scheduled_by, departure_id, current_org_id(), conn_id,
+                     trigger_id, subscription_id, f"briefing:{subscription_id}"))
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "The alert summary creator could not be retained",
+                 counter="departures.alert_summary_creator_unrecorded")
 
 
 def record_delivery(departure_id: str, outcome: str) -> None:

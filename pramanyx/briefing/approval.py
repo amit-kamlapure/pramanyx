@@ -322,3 +322,34 @@ def publication() -> dict:
         return {}
     return {"publication_owner": record["owner_id"], "schedule_approved_by": record["approved_by"],
             "schedule_approved_at": record["approved_at"], "schedule_scope": scope, "subscription_id": sub.id}
+
+
+def retain_workspace_issue(issue_id: str, parts: list) -> None:
+    """Keep run attribution even when unchanged figures reuse an older edition.
+
+    This is a private record of an in-app update. It grants no access and
+    makes no claim about transport. Never copy a report or its audience.
+    """
+    run = _active.get()
+    if not run:
+        return
+    sub, scope = run
+    if not sub.workspace_wide:
+        return
+    try:
+        from pramanyx.kernel.ledger import Ledger
+
+        stamp = publication()
+        record = dict(workspace_id=sub.workspace_id, subscription_id=sub.id, updated_at=now_iso_z(),
+                      scheduled_by=sub.scheduled_by or None, schedule_scope=scope,
+                      publication_owner=stamp.get("publication_owner"),
+                      schedule_approved_by=stamp.get("schedule_approved_by"),
+                      schedule_approved_at=stamp.get("schedule_approved_at"),
+                      versions=[entry["version"].get("artifact_id") or None for _, _, entry in parts])
+        if not Ledger.default().kv_put_if_absent(
+                "workspace_briefing_issues:" + current_org_id(), issue_id, record):
+            raise ValueError("Duplicate workspace issue")
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "The workspace issue was saved but its separate attribution could not be retained.",
+                 counter="briefing.workspace.issue_attribution")

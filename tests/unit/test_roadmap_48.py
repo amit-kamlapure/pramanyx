@@ -68,14 +68,15 @@ def signed48(monkeypatch):
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     monkeypatch.setenv("PRAMANYX_RBAC_AUTO_BOOTSTRAP", "0")
     monkeypatch.setattr("pramanyx.rbac.resolver.has_permission",
-                        lambda _, perm: perm in (Permission.RESOURCE_READ, Permission.RESOURCE_WRITE))
+                        lambda _, perm: perm in (Permission.RESOURCE_READ, Permission.RESOURCE_WRITE,
+                                                Permission.ANALYSIS_RUN))
     monkeypatch.setattr("pramanyx.routers.profiles.allowed_tools", lambda *_: {"catalog", "record"})
 
 
 def test_private_outcome_evidence_at_read_and_open(signed48, measured, monkeypatch):
     from types import SimpleNamespace
 
-    from fastapi import Depends, FastAPI
+    from fastapi import Depends, FastAPI, Request
     from fastapi.testclient import TestClient
 
     from pramanyx.metastore import store
@@ -96,6 +97,14 @@ def test_private_outcome_evidence_at_read_and_open(signed48, measured, monkeypat
     app = FastAPI(dependencies=[Depends(bind_catalog_access)])
     app.include_router(record.router)
 
+    @app.get("/fixture-inbox")
+    def inbox(request: Request):
+        from pramanyx.record.outcome_evidence import inbox_reviews
+        # Keep the original connection list even during withdrawal. A warm
+        # candidate list alone must never entitle its reader to a notice.
+        scope = SimpleNamespace(workspace_id=workspace.id, connections={d.connection_id: "Private source"})
+        return inbox_reviews(request, scope)
+
     @app.middleware("http")
     async def identity(request, call_next):
         user = request.headers.get("who", "reviewer48")
@@ -109,12 +118,46 @@ def test_private_outcome_evidence_at_read_and_open(signed48, measured, monkeypat
 
     token = set_workspace_id(workspace.id)
     try:
-        corrected = review.apply_reading(d.id, read())
-        current = D.latest_decision(d.source)
+        initial_path = f"/record/decisions/{d.id}/outcome"
+        with TestClient(app) as client:
+            shared_reading = read()
+            action = initial_path + "/recheck"
+            assert client.get(initial_path).json()["can_recheck"]
+            assert client.post(action, headers={"who": "other48"}).status_code == 404
+            assert client.post(action, headers={"X-Pramanyx-Workspace": "other"}).status_code == 404
+            with monkeypatch.context() as denied:
+                denied.setattr("pramanyx.db.connection.result_replay_allowed", lambda *_: False)
+                assert client.post(action).status_code == 404
+            with monkeypatch.context() as lost:
+                checks = iter([True, False])
+                lost.setattr("pramanyx.db.connection.result_replay_allowed", lambda *_: next(checks))
+                assert client.post(action).status_code == 404
+            with monkeypatch.context() as readonly:
+                readonly.setattr("pramanyx.rbac.resolver.has_permission", lambda _, perm: perm.value == "resource.read")
+                assert not client.get(initial_path).json()["can_recheck"]
+                assert client.post(action).status_code == 403
+            assert D.latest_decision(d.source).id == d.id
+            assert not client.get("/fixture-inbox").json()
+            response = client.post(action)
+            assert response.status_code == 200, response.text
+            current = D.latest_decision(d.source)
+            corrected = current.outcome
+            assert corrected != d.outcome
+            assert not claims.get(shared_reading).superseded_by
+            assert current.reopened_by != shared_reading
+            assert response.json() == {"changed": True, "decision_id": current.id}
+            assert client.post(action).status_code == 409
+            assert client.post(f"/record/decisions/{current.id}/outcome/recheck").status_code == 409
         key = "outcome_review:" + corrected
         path = f"/record/decisions/{current.id}/outcome"
         with TestClient(app) as client:
+            for _ in range(2):
+                item, = client.get("/fixture-inbox").json()
+                assert item["key"] == key and item["resolve"]["id"] == current.id
+                assert item["lane"] == "for_you" and not item["line"] and not item["connection_name"]
+                assert d.question not in str(item) and "actual" not in item and "versions" not in item
             for user in ("other48", ""):
+                assert not client.get("/fixture-inbox", headers={"who": user}).json()
                 assert client.get(path, headers={"who": user}).status_code == 404
                 assert client.post(path + "/open", headers={"who": user}).status_code == 404
             assert client.get(path + "?status_only=true").json() == {"review": "pending"}
@@ -131,17 +174,20 @@ def test_private_outcome_evidence_at_read_and_open(signed48, measured, monkeypat
             assert "SELECT" not in response.text and "measurement_scope" not in response.text
             assert not D._ledger().artifact_latest(key)
             grant = grants.pop(0)
+            assert not client.get("/fixture-inbox").json()
             assert client.get(path).status_code == client.post(path + "/open").status_code == 404
             assert client.get(path + "?status_only=true").status_code == 404
             assert not D._ledger().artifact_latest(key)
             grants.append(grant)
             with monkeypatch.context() as denied:
                 denied.setattr("pramanyx.db.connection.result_replay_allowed", lambda *_: False)
+                assert not client.get("/fixture-inbox").json()
                 assert client.get(path).status_code == client.post(path + "/open").status_code == 404
                 assert not D._ledger().artifact_latest(key)
             for _ in range(2):
                 assert client.post(path + "/open").json()["review"] == "opened"
             assert len(D._ledger().artifact_versions(key)) == 1
+            assert not client.get("/fixture-inbox").json()
             assert client.get(path).json()["review"] == "opened"
             assert client.get(path + "?status_only=true").json() == {"review": "opened"}
             with review.review_lease(current):
@@ -153,8 +199,10 @@ def test_private_outcome_evidence_at_read_and_open(signed48, measured, monkeypat
             assert client.post(path + "/open").status_code == 409
             closed_path = f"/record/decisions/{closed.id}/outcome"
             assert client.get(closed_path).json()["review"] == "history"
+            assert client.post(closed_path + "/recheck").json() == {"changed": False, "decision_id": closed.id}
+            assert not client.get("/fixture-inbox").json()
             db.execute("INSERT INTO payments VALUES ('2026-04-30',5)")
-            review.apply_reading(closed.id, read())
+            assert client.post(closed_path + "/recheck").json()["changed"]
             next_path = f"/record/decisions/{D.latest_decision(d.source).id}/outcome"
             assert client.get(next_path).json()["review"] == "pending"
             assert len(client.get(next_path).json()["versions"]) == 3
@@ -358,3 +406,38 @@ def test_new_refund_correction_gets_its_own_review_and_rejects_stale_closure(mea
     assert review.take_review(current.id) == revised
     assert review.take_review(current.id) is None
     assert D.latest_decision(d.source).id == current.id
+
+
+def test_owner_recheck_retries_the_exact_interrupted_receipt(measured, monkeypatch):
+    from pramanyx.knowledge.period_brief import connection_runner
+
+    d, _, _, _ = measured
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(D, "book_decision", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            review.recheck(d.id, connection_runner)
+    assert D.latest_decision(d.source).id == d.id
+    prior = D.outcome_by_id(d.outcome)
+    written = D._ledger().artifact_latest(prior.key)
+    assert written["id"] != prior.id
+    assert review.recheck(d.id, connection_runner)["changed"]
+    final = D.latest_decision(d.source)
+    assert final.outcome == written["id"]
+    assert final.reopened_by == written["payload"]["extra"]["reading"]
+    assert len(final.extra["reopened"]) == 1
+    assert [o.actual for o in review.versions(final.id)] == [85, 120]
+
+
+def test_owner_recheck_no_rows_keeps_previous_result(measured):
+    from pramanyx.knowledge.period_brief import connection_runner
+
+    d, _, db, _ = measured
+    db.execute("DELETE FROM payments WHERE posted >= '2026-04-01'")
+    with pytest.raises(ValueError, match="No confirmed reading"):
+        review.recheck(d.id, connection_runner)
+    assert D.latest_decision(d.source).id == d.id
+    assert [o.actual for o in review.versions(d.id)] == [120]

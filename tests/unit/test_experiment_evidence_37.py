@@ -66,7 +66,7 @@ def test_exact_fit_and_held_out_results_survive_another_run(reader):
     assert reopened == {"evidence": a, "artifact": original["model"]}
     assert "private-" not in json.dumps(reopened)
     assert not benchmark_history.recent(reader)
-    # Cross a valid run ID with a different valid digest.
+    # Pair one run’s ID with another run’s evaluation fingerprint.
     for bad in (second.run_id + "." + a["receipt_id"].split(".")[1], first.run_id,
                 a["receipt_id"] + "0", a["fit_id"], None):
         with pytest.raises(HTTPException):

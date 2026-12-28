@@ -35,11 +35,18 @@ export function ExportButton({ invId }: { invId: string }) {
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
-  const go = (fmt: ExportFormat) => {
+  const [failed, setFailed] = useState(false);
+  const go = async (fmt: ExportFormat) => {
     setBusy(fmt);
-    downloadInvestigationExport(invId, fmt, narrate);
-    // The browser handles the actual file transfer; clear the spinner shortly after.
-    setTimeout(() => { setBusy(null); setOpen(false); }, narrate ? 1400 : 700);
+    setFailed(false);
+    try {
+      await downloadInvestigationExport(invId, fmt, narrate);
+      setOpen(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const item: React.CSSProperties = {
@@ -75,6 +82,7 @@ export function ExportButton({ invId }: { invId: string }) {
           background: "var(--bg-1)", border: "1px solid var(--b2)",
           boxShadow: "var(--shadow-lg)",
         }}>
+          {failed && <p role="alert" className="aug-fs-sm">Export failed. Check your access and try again.</p>}
           {FORMATS.map(f => (
             <button key={f.fmt} style={item} disabled={!!busy} onClick={() => go(f.fmt)}
               onMouseEnter={e => (e.currentTarget.style.background = "var(--bg-3)")}

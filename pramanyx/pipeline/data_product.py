@@ -343,15 +343,24 @@ def _load(conn_id, key, raw_id):
     return meta, saved["raw"]
 
 
-def verify_candidate(candidate, db=None):
-    """Bind a trusted quality check to the sealed projection, optionally comparing live rows."""
+def _candidate_capture(candidate):
     conn_id = candidate["conn_id"]
     key = _key(conn_id, _scope(conn_id), candidate["product_id"])
     meta, raw = _load(conn_id, key, candidate["raw_id"])
     if any(candidate.get(k) != v for k, v in meta.items()):
+        return None
+    return meta, raw
+
+
+def verify_candidate(candidate, db=None):
+    """Bind a trusted quality check to the sealed projection, optionally comparing live rows."""
+    capture = _candidate_capture(candidate)
+    if capture is None:
         return False
     if db is None:
         return True
+    meta, raw = capture
+    conn_id = meta["conn_id"]
     stamp = _source_stamp(conn_id)
     if stamp is None or ("source_file" in raw and raw["source_file"] != list(stamp[:2])):
         return False
@@ -613,6 +622,27 @@ def _head(conn_id, key, expected_revision):
     return previous
 
 
+def _repair_gaps(previous, days, raw):
+    """Report absent dates consistently in the review and held receipt."""
+    selected = set(days)
+    retained = {p["day"] for p in previous["partitions"]} - selected
+    present = {fact[1] for fact in raw["facts"]}
+    gaps = {}
+    if missing := selected - present:
+        gaps["missing_selected_days"] = sorted(missing)
+    if missing := retained - present:
+        gaps["missing_retained_days"] = sorted(missing)
+    return gaps
+
+
+def preview_repair_gaps(previous, days, capture):
+    """Check coverage against the sealed input without reading the live source."""
+    bound = _candidate_capture(capture)
+    if bound is None:
+        raise HTTPException(503, "Capture could not be verified.")
+    return _repair_gaps(previous, days, bound[1])
+
+
 def rebuild(conn_id, scope, product_id, raw_id, *, expected_revision, days=None, gate: Gate | None = None):
     key = _key(conn_id, scope, product_id)
     previous = _head(conn_id, key, expected_revision)
@@ -626,9 +656,14 @@ def rebuild(conn_id, scope, product_id, raw_id, *, expected_revision, days=None,
         days = set(days)
     checks, parts = _transform(meta, raw, days)
     selected = sorted(days if days is not None else {r[1] for r in raw["facts"] if _day(r[1])})
-    if days is not None:
-        parts.extend(p for p in previous["partitions"] if p["day"] not in days)
     candidate = dict(meta, action="repair" if days else "rebuild", days=selected, checks=checks)
+    if days is not None:
+        # Historical approval proves the original value only. A partial repair
+        # cannot remove an unselected day or republish it after its rows vanish.
+        candidate.update(_repair_gaps(previous, days, raw))
+        if missing := candidate.get("missing_retained_days"):
+            checks.append(dict(name="missing_retained_day", status="stale", violations=len(missing)))
+        parts.extend(p for p in previous["partitions"] if p["day"] not in days)
     return _publish(conn_id, key, previous, candidate, parts, gate)
 
 

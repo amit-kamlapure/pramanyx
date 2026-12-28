@@ -41,8 +41,7 @@ def plan(conn_id: str, scope: str, product_id: str, body: PlanRequest) -> dict:
     capture = next((s for s in dp.snapshots(*key) if s["raw_id"] == body.raw_id), None)
     if capture is None:
         raise HTTPException(404, "Raw version unavailable.")
-    if not dp.verify_candidate(capture):
-        raise HTTPException(503, "Capture could not be verified.")
+    gaps = dp.preview_repair_gaps(head, body.days, capture)
     if any(head[k] != capture[k] for k in ("definition", "source_types")):
         raise HTTPException(409, "A matching full release is required before repairing days.")
 
@@ -66,6 +65,7 @@ def plan(conn_id: str, scope: str, product_id: str, body: PlanRequest) -> dict:
         inputs=[spec["fact_table"], spec["dimension_table"]],
         impacted_outputs=outputs, estimated_work=work, delivery_suppressed=True, alerts_suppressed=True,
     )
+    preview.update(gaps)
     # Bind the confirmation to both immutable inputs and the caller's scope.
     binding = [scope, head["manifest_digest"], capture["digest"], preview]
     encoded = json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()

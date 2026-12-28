@@ -7,7 +7,6 @@ a new Python process for each attempt. The site uses its normal signed-in UI.
 
 import base64
 import json
-from io import BytesIO
 import os
 import re
 import secrets
@@ -20,6 +19,7 @@ import time
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 
 import httpx
@@ -67,11 +67,12 @@ home = Home(cid, owner, "reports")
 for key, title, col in [("c7f3a001","Amount","sum(amount)"),("c91b2002","Orders","count(*)")]:
     cards.place(home, StoredCard(id=key, kind="kpi", title=title, sql=f"SELECT {col} FROM orders"))
 spec = json.loads(Path("fixture.json").read_text())
-spec["elements"]["cockpit"]["props"]["title"]="Regional orders"
+dashboard = spec["elements"][spec["root"]]
+dashboard["props"]["title"] = "Regional orders"
 kept = versions.keep(home, spec, approved_by="user:" + owner, source="author", written_by_model=False)
 assert kept.kept, kept
 assert versions.publish(home,[{"kind":"group","id":"sales","name":"Sales"}], approved_by="user:" + owner).kept
-spec["elements"]["cockpit"]["props"]["title"]="Unpublished forecast"
+dashboard["props"]["title"] = "Unpublished forecast"
 draft = versions.keep(home, spec, approved_by="user:" + owner, source="author", written_by_model=False)
 assert draft.kept and draft.version == 3
 print(cid)
@@ -190,6 +191,10 @@ def verify(root, browser, output, receiver, mail):
                 time.sleep(1.1)
                 for who in (ANALYST, READER, OWNER):
                     p = page if who == OWNER else browser.new_page()
+                    # Workspace discovery precedes sign-in in every new browser context.
+                    p.context.add_init_script(
+                        f"localStorage.setItem('pramanyx.apiBase', 'http://localhost:{PORT}')"
+                    )
                     p.goto(ORIGIN + "/?tab=home", timeout=55000)
                     p.get_by_role("button", name="Sign in", exact=True).first.click(
                         timeout=20000

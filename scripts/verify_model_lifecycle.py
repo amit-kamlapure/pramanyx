@@ -1,7 +1,7 @@
 """Roadmap 39. Offline release regression. Run the macOS recipe in phase-4/39.md.
 
 No trained weights, installed configuration, provider, web server or live users.
-Compare independently observed marker digests with product receipts in a second process.
+Compare independently observed marker hashes with product receipts in a second process.
 """
 from __future__ import annotations
 
@@ -54,11 +54,11 @@ class Runtime:
             return httpx.Response(200, request=request, json={"models": [
                 {"name": k, "digest": v[7:]} for k, v in self.tags.items()]})
         if "/blobs/" in path:
-            digest = path.split("/")[-1]
+            blob_id = path.split("/")[-1]
             if request.method == "HEAD":
-                return httpx.Response(200 if digest in self.blobs else 404)
-            assert request.method == "POST" and digest == "sha256:" + hashlib.sha256(request.read()).hexdigest()
-            self.blobs.add(digest)
+                return httpx.Response(200 if blob_id in self.blobs else 404)
+            assert request.method == "POST" and blob_id == "sha256:" + hashlib.sha256(request.read()).hexdigest()
+            self.blobs.add(blob_id)
             return httpx.Response(201)
         body = json.loads(request.read())
         name = body["model"]
@@ -80,15 +80,15 @@ class Runtime:
         def complete(**kwargs):
             assert kwargs["model"] == model
             schema = kwargs["response_model"]
-            digest = self.tags[model]
-            self.calls.append((schema.__name__, model, digest))
+            model_hash = self.tags[model]
+            self.calls.append((schema.__name__, model, model_hash))
             if schema.__name__ == "_Reply":
                 query = {"object_type": "order", "measures": [{"agg": "count"}]}
                 answer = schema(query_json=json.dumps(query))
             else:
                 answer = schema()
             # Ordinary reply model metadata differs even when the configured name stays the same.
-            raw = {"model": "fixture-build-" + digest[-12:]}
+            raw = {"model": "fixture-build-" + model_hash[-12:]}
             if self.door_mismatch:
                 raw["pramanyx"] = {"model": "different-serving-name"}
             return answer, raw

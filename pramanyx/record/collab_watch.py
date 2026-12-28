@@ -16,6 +16,7 @@ from pramanyx.record import buzz, collab_agents
 from pramanyx.secretvault import encrypt_secret, is_encrypted
 from pramanyx.security.authz import get_principal
 from pramanyx.slackbots import trading
+from pramanyx.slackbots.trading import DEFINITION_HASH_KEY
 
 TOKEN = "collab-daily"
 DAY = timedelta(days=1)
@@ -134,9 +135,11 @@ def binding(meta, agent, rule):
     label = trading.LABELS[rule.metric]
     version = meta.get("versions", {}).get(label)
     require(version is not None, "This metric was not in the briefing.")
-    return dict(metric=rule.metric, schema=meta["schema"], filters=filters, version=version,
-                digest=meta.get("revenue_digest") if rule.metric == "revenue" else None,
-                agent=agent["id"], agent_revision=agent["revision"])
+    return {
+        "metric": rule.metric, "schema": meta["schema"], "filters": filters, "version": version,
+        DEFINITION_HASH_KEY: meta.get("revenue_digest") if rule.metric == "revenue" else None,
+        "agent": agent["id"], "agent_revision": agent["revision"],
+    }
 
 
 def read_days(connection, scope, end, count=2):
@@ -151,7 +154,7 @@ def read_days(connection, scope, end, count=2):
     try:
         metric = trading.definitions(connection, schema)[name]
         require(metric["version"] == scope["version"] and
-                (not scope["digest"] or metric["digest"] == scope["digest"]),
+                (not scope[DEFINITION_HASH_KEY] or metric[DEFINITION_HASH_KEY] == scope[DEFINITION_HASH_KEY]),
                 "The metric changed. Reopen a current briefing.")
         start = end - DAY * (count - 1)
         data = trading.read(connection, schema, name, (start, end + DAY), scope["filters"], [], True)
@@ -159,8 +162,11 @@ def read_days(connection, scope, end, count=2):
         values = trading._values(data["rows"], name, daily=True)
         days = [start + DAY * i for i in range(count)]
         require(set(values) == set(days), "Missing a complete daily reading. Check the source and try again.", 503)
-        return dict(days=[d.isoformat() for d in days], values=[str(values[d]) for d in days],
-                    notes=data["notes"], digest=metric["digest"], metric=name, version=metric["version"])
+        return {
+            "days": [d.isoformat() for d in days], "values": [str(values[d]) for d in days],
+            "notes": data["notes"], DEFINITION_HASH_KEY: metric[DEFINITION_HASH_KEY],
+            "metric": name, "version": metric["version"],
+        }
     except (KeyError, ValueError, ArithmeticError):
         raise HTTPException(409, "Could not verify the approved daily measure.") from None
     finally:
@@ -353,9 +359,10 @@ def _outbox(root_id, events, generation):
             distinct = tuple(identity)
         elif kind in ("Watch started", "Checked") and event["reading"]["crossed"]:
             data = event["reading"]
-            identity = [data["days"], data["metric"], data["values"], data["digest"]]
+            definition_hash = data[DEFINITION_HASH_KEY]
+            identity = [data["days"], data["metric"], data["values"], definition_hash]
             # Compare exact decimals, while retaining the original spelling in the ledger key.
-            distinct = (tuple(data["days"]), data["metric"], tuple(map(Decimal, data["values"])), data["digest"])
+            distinct = (tuple(data["days"]), data["metric"], tuple(map(Decimal, data["values"])), definition_hash)
         else:
             continue
         key = "watch-" + source_fingerprint([root_id, identity])
@@ -434,7 +441,7 @@ def start(loc, request, body, events, now):
     require(not state or state["stage"] not in ("Approved", "Proposed"), "Resolve the current decision first.")
     scope = binding(meta, agent, rule)
     data = read_days(room.connection, scope, now.date() - DAY)
-    scope["digest"] = data["digest"]
+    scope[DEFINITION_HASH_KEY] = data[DEFINITION_HASH_KEY]
     reading = evaluate(rule, data)
     event = dict(kind="Watch started", source=body.source, root=root["id"], analyst=agent["name"],
                  binding=scope, rule=rule.model_dump(), reading=reading)
@@ -581,4 +588,3 @@ def dispatch(claim, config):
                 # An outbox replay can finish without taking another reading.
                 fabric.insert(db, owner, key, events, dict(kind="Retry completed", automatic=True,
                               generation=generation, attempt=attempt), room.who)
-

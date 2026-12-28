@@ -6,11 +6,12 @@ import re
 import threading
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from pramanyx.db.connection import open_connection_for
 from pramanyx.db.registry import BUILTIN_ID, get_meta
+from pramanyx.ontology import release_owner
 from pramanyx.ontology.models import QueryTemplate
 from pramanyx.ontology.overrides import DOMAIN_CARRIER, ORGANISATION_SEGMENT
 from pramanyx.routers._shared import invalidate_schema_cache as _invalidate_schema_cache
@@ -736,17 +737,33 @@ def get_declaration_dependents(
             "dependents": dependents_of(graph, connection_id, kind, target_id)}
 
 
-@router.get("/ontology/release")
+@router.get("/ontology/release", response_model=release_owner.ReleaseReview,
+            dependencies=[Depends(release_owner.check_scope)])
 def get_ontology_release(
+    request: Request,
+    response: Response,
     connection_id: str = BUILTIN_ID,
     schema_name: Optional[str] = Query(default=None),
 ):
     """Arc OC-2 — the scope's releases and its draft (ROADMAP §3.56): the release consumers read, every earlier one, and
     each change waiting to be published with its class (ERR · MEANING · WARN · SAFE), its reasons, what changed field
     by field, and the automations, claims and dashboard cards it touches."""
-    from pramanyx.ontology import release as R
+    response.headers["Cache-Control"] = "private, no-store"
+    actor = release_owner.authority(request, connection_id)
     effective = _served_scope(connection_id, schema_name)
-    return R.review(connection_id, effective)
+    return release_owner.review(connection_id, effective, actor)
+
+
+@router.post("/ontology/release/owner", dependencies=[Depends(release_owner.check_scope)])
+def assign_ontology_release_owner(
+    request: Request, response: Response, body: release_owner.Assignment,
+    connection_id: str, schema_name: str,
+) -> release_owner.Ownership:
+    """Appoint a current owner for exactly the reviewed release. This grants no permissions."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if not schema_name or schema_name != _served_scope(connection_id, schema_name):
+        raise HTTPException(409, "The release scope changed. Refresh before assigning an owner.")
+    return release_owner.assign(connection_id, schema_name, request, body)
 
 
 @router.post("/ontology/release/check", dependencies=[gate(Capability.ONTOLOGY_EDIT)])

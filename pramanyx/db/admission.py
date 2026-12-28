@@ -15,12 +15,13 @@ import os
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager, asynccontextmanager, ExitStack, suppress
+from contextlib import closing, contextmanager, asynccontextmanager, ExitStack, nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
+from anyio.lowlevel import RunVar
 from fastapi import HTTPException, Request
 
 from pramanyx.db.backend import connect_store, is_postgres
@@ -204,12 +205,38 @@ class Ticket:
         }
 
 
+_sqlite_writer = RunVar("admission_sqlite_writer")
+
+
+async def _ticket_write(operation, *args):
+    # SQLite has one writer. Concurrent BEGIN IMMEDIATE busy retries can let
+    # later requests take an ordinal first and exhaust the worker threads
+    # needed for releases. Queue only the small transactions on this loop.
+    # Other processes still coordinate in locked_lane, as do sync workers.
+    if is_postgres():
+        writer = nullcontext()  # Independent lanes have separate advisory locks.
+    else:
+        writer = _sqlite_writer.get(None)
+        if writer is None:
+            writer = asyncio.Lock()
+            _sqlite_writer.set(writer)
+    async with writer:
+        # A cancelled acquire must finish before its cleanup deletes the slot.
+        task = asyncio.create_task(asyncio.to_thread(operation, *args))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with anyio.CancelScope(shield=True):
+                await task
+            raise
+
+
 async def _keep(ticket, stop):
     while not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), _LEASE / 3)
         except asyncio.TimeoutError:
-            if not await asyncio.to_thread(ticket.renew):
+            if not await _ticket_write(ticket.renew):
                 raise HTTPException(
                     503, "The query reservation expired. Retry the read."
                 )
@@ -291,7 +318,7 @@ async def _admit(request, lane, limit, start):
     try:
         first = True
         local_key = (asyncio.get_running_loop(), lane)
-        while not await asyncio.to_thread(ticket.acquire, first):
+        while not await _ticket_write(ticket.acquire, first):
             first = False
             if await request.is_disconnected():
                 raise HTTPException(499, "Query cancelled while queued.")
@@ -327,7 +354,7 @@ async def _admit(request, lane, limit, start):
         if ticket:
             with anyio.CancelScope(shield=True):
                 try:
-                    await asyncio.to_thread(ticket.release)
+                    await _ticket_write(ticket.release)
                     # One freed slot needs one poll. Parallel releases signal
                     # distinct tickets while earlier waiters are still waking.
                     waiting = _waiters.get(local_key, {})

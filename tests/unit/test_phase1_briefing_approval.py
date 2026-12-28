@@ -441,3 +441,47 @@ def test_ledger_outage_cannot_authorize_from_a_stale_copy(lab, monkeypatch):
     assert result["status"] == "held" and result["sent"] is False
     lab.builder.assert_not_called()
     lab.send.assert_not_called()
+
+
+def test_in_app_issue_keeps_each_authorization_after_reuse_and_schedule_deletion(lab, monkeypatch, tmp_path):
+    from contextlib import closing
+
+    source = workspace.Source(lab.conn, "Private source", None)
+    ws = lab.sub.workspace_id
+    monkeypatch.setattr(workspace, "sources_for", lambda *a: [source])
+    monkeypatch.setattr(workspace, "edit", lambda *a: ([0], [{}]))
+    monkeypatch.setattr(guide, "current", lambda *a: (guide.BriefingGuide(), None))
+    monkeypatch.setattr(workspace.ranges, "resolve_for", lambda *a, **kw: (SimpleNamespace(key="one"), ""))
+    monkeypatch.setattr(workspace.write, "compose", lambda *a, **kw: {
+        "scope": [lab.org, lab.conn, kw["scope_key"]], "text": "Private content",
+        "period": {"covers": "today", "measured": [{"name": "Revenue", "current": 130}]}})
+    saved = []
+    monkeypatch.setattr(workspace, "keep_entry", lambda k, e: saved.append(e["workspace_issue"]["id"]))
+    raw = dict(lab.sub.storage_row(), id="older", workspace_wide=True, trigger_id="")
+    raw.pop("approval_record")
+    raw.pop("scheduled_by")
+    store._store().upsert(raw)
+    old = store.get_subscription("older")
+    assert delivery.preview_subscription(old)["status"] == "preview" and not saved
+    assert delivery.deliver_subscription(old)["status"] == "ok"
+    for actor in (lab.owner, lab.editor):
+        pending = approval.assign_owner(old.id, actor.user_id, principal=lab.admin)
+        assert delivery.deliver_subscription(pending)["status"] == "held"
+        active = approval.approve_schedule(old.id, principal=actor, expected_scope=pending.to_dict()["approval"]["scope"])
+        assert delivery.deliver_subscription(active)["status"] == "ok"
+    assert store.delete_subscription(old.id)
+    assert len(set(saved)) == len(saved) == 3
+    lab.send.assert_not_called()
+    assert not lab.ledger.artifacts_of_kind(deliveries.KIND, conn_id=lab.conn)
+    version, = lab.ledger.artifacts_of_kind(versions.KIND, conn_id=lab.conn)
+    assert not version["payload"]["publication_owner"]
+    reopened = Ledger(tmp_path / "ledger.db")
+    with closing(reopened._conn):
+        rows = reopened.kv_load_all("workspace_briefing_issues:" + lab.org)
+        assert set(rows) == set(saved)
+        for issue, owner in zip(saved, [None, lab.owner.user_id, lab.editor.user_id], strict=True):
+            row = rows[issue]
+            assert row["publication_owner"] == row["schedule_approved_by"] == owner
+            assert row["workspace_id"] == ws and row["scheduled_by"] is None
+            assert row["versions"] == [version["id"]]
+            assert "Private" not in str(row) and "Revenue" not in str(row)

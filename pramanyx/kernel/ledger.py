@@ -1113,6 +1113,35 @@ class Ledger:
             rows = cur.fetchall()
             return [a for a in (self._artifact_row(cur, r) for r in rows) if a]
 
+    def iter_revisions(self, kind: str, natural_key: str, *, version: Optional[int] = None):
+        """Read a version or walk newest first, independently of UI history limits.
+
+        Versions are append-only. Keep the tenant and upper bound fixed across
+        pages, and release the connection lock before handing records to callers.
+        """
+        org = current_org_id()
+        query = "SELECT * FROM artifacts WHERE natural_key=? AND org_id=? AND kind=?"
+        params = (natural_key, org, kind)
+        if version is not None:
+            with self._lock:
+                cur = self._conn.execute(query + " AND version=?", (*params, version))
+                row = self._artifact_row(cur, cur.fetchone())
+            if row:
+                yield row
+            return
+
+        before = None
+        while True:
+            where = " AND version<?" if before is not None else ""
+            args = (*params, before) if before is not None else params
+            with self._lock:
+                cur = self._conn.execute(query + where + " ORDER BY version DESC LIMIT 32", args)
+                rows = [self._artifact_row(cur, row) for row in cur.fetchall()]
+            yield from rows
+            if len(rows) < 32:
+                return
+            before = rows[-1]["version"]
+
     def metric_receipts(self, connection: str, metric: str):
         """Page candidates without holding a lock during visibility and evidence checks."""
         key = hashlib.sha256(metric.encode()).hexdigest()

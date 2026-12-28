@@ -90,12 +90,12 @@ def runtime_digest(name: str, root: str) -> str:
         if not hits:
             return ""
         hit, = hits
-        digest = hit["digest"].removeprefix("sha256:")
-        if re.fullmatch("[0-9a-f]{64}", digest):
-            return digest
+        model_sha256 = hit["digest"].removeprefix("sha256:")
+        if re.fullmatch("[0-9a-f]{64}", model_sha256):
+            return model_sha256
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
         raise ServingUnavailable("Cannot verify the local model version.") from exc
-    raise ServingUnavailable("Missing local model digest.")
+    raise ServingUnavailable("Missing or invalid SHA-256 hash for the local model.")
 
 
 def import_model(folder: Path, name: str, *, snapshot: dict, timeout: float = 600.0) -> str:
@@ -115,10 +115,10 @@ def import_model(folder: Path, name: str, *, snapshot: dict, timeout: float = 60
         r = client.post(f"{root}/api/create", json={"model": name, **snapshot, "stream": False})
     if r.status_code != 200 or r.json().get("status") != "success":
         raise ServingUnavailable(f"Ollama could not create {name}: {r.status_code}")
-    digest = runtime_digest(name, root)
-    if not digest:
+    model_sha256 = runtime_digest(name, root)
+    if not model_sha256:
         raise ServingUnavailable("The imported model could not be confirmed.")
-    return digest
+    return model_sha256
 
 
 def release(name: str, *, endpoint: Optional[str] = None, verify: bool = True, allow_legacy: bool = False) -> dict:

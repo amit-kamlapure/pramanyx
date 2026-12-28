@@ -1,6 +1,7 @@
 """Request authority for catalog metadata. Local jobs retain their own workspace context."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -20,6 +21,7 @@ class Reader:
     agent: bool
     across: bool = False
     org_catalog: bool = False
+    tool: str | None = None
 
     def grant(self):
         if not self.service:
@@ -74,6 +76,7 @@ _reader: ContextVar[Reader | None] = ContextVar("catalog_reader", default=None)
 
 
 def reader_for(request: Request) -> Reader | None:
+    from pramanyx.mcp.policy import TOOL_HEADER
     from pramanyx.rbac.agent_gate import is_agent_request
 
     verified = getattr(request.state, "agent_principal", None)
@@ -94,7 +97,53 @@ def reader_for(request: Request) -> Reader | None:
                  "/connections/{conn_id}/tables/{table}/columns"}
         or path.startswith("/api/2.1/unity-catalog/"))
     return Reader(actor, service, service or is_agent_request(request),
-                  across=path == "/discover" or path.startswith("/discover/"), org_catalog=metadata)
+                  across=path == "/discover" or path.startswith("/discover/"), org_catalog=metadata,
+                  tool=(request.headers.get(TOOL_HEADER) or "").strip() or None)
+
+
+def refresh_guard(conn_id: str, template: str) -> Callable[[], None] | None:
+    """Pin the requesting reader and scope, but re-read authority at each boundary."""
+    from pramanyx.kernel.job_auth import job_auth_context, require_job_identity
+    from pramanyx.metastore.sync import require_visible
+    from pramanyx.rbac.policy import required_permission
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.security.authz import require_identity_enabled
+
+    reader = _reader.get()
+    if reader is None:
+        if require_identity_enabled():
+            raise HTTPException(403, "Refresh requires a signed reader.")
+        return None
+    org, workspace = current_org_id(), current_workspace_id()
+    permission = required_permission("POST", template) if require_identity_enabled() else None
+    auth = None if reader.service else job_auth_context("catalog_refresh", org)
+
+    def check():
+        if (_reader.get() is not reader or current_workspace_id() != workspace
+                or current_org_id() != org or not workspace):
+            raise HTTPException(403, "Refresh scope unavailable.")
+        if auth is not None:
+            try:
+                require_job_identity(auth, org)
+            except PermissionError as exc:
+                raise HTTPException(403, "Refresh identity unavailable.") from exc
+        if permission and not has_permission(reader.principal, permission):
+            raise HTTPException(403, "Refresh permission withdrawn.")
+        if reader.agent:
+            from pramanyx.mcp.policy import route_level
+            from pramanyx.orgsettings.agent_policy import effective_agent_policy
+            from pramanyx.rbac.principal_grant import refusal
+
+            policy = effective_agent_policy(org)
+            if ((reader.tool and not policy.allows_tool(reader.tool))
+                    or not policy.allows_level(route_level("POST", template, reader.tool))
+                    or (reader.service and refusal(reader.grant(), method="POST", template=template,
+                                                   tool=reader.tool, connection=conn_id, entity=None, action=None))):
+                raise HTTPException(403, "Refresh grant unavailable.")
+        require_visible(conn_id)
+
+    check()
+    return check
 
 
 def restrict_catalogs(workspace_id: str | None, ids: set[str] | None) -> set[str] | None:
@@ -113,13 +162,21 @@ def _receipt_route(path: str) -> bool:
 
 
 def _protected(method: str, path: str) -> bool:
+    # Refreshes use saved provider credentials. Resolve the signed workspace
+    # and catalog before opening the connector or scheduling any background I/O.
+    if method == "POST" and path in {
+        "/connections/{conn_id}/sync", "/connections/{conn_id}/knowledge-sync",
+        "/connections/{conn_id}/sheets/refresh",
+    }:
+        return True
     if (path.startswith(("/metastore/volumes/", "/saved-queries/", "/query/history/", "/exploration/{conn_id}/fix-"))
             or path in {"/metastore/catalogs/{catalog_id}/volumes", "/saved-queries", "/query/run",
                         "/query/count", "/query/more", "/query/combine", "/query/cross-source-join",
                         "/query/federated-answer", "/query/auto-federated-answer", "/query/semantic"}):
         return True
     return method in {"GET", "HEAD"} and (
-        _receipt_route(path) or path in {"/connections", "/catalog", "/discover", "/answer-comparisons", "/exploration/{conn_id}/datasets",
+        _receipt_route(path) or path in {"/investigations/{inv_id}/export", "/exports/answers",
+                 "/connections", "/catalog", "/discover", "/answer-comparisons", "/exploration/{conn_id}/datasets",
                  "/metastore/catalogs/{catalog_id}/access"}
         or path.startswith(("/api/2.1/unity-catalog/", "/connections/", "/catalog/", "/discover/",
                             "/answer-comparisons/")))

@@ -128,9 +128,9 @@ def compare_metrics(req: MetricComparisonRequest, response: Response):
                     ):
                         raise _changed()
                 reads.append(entry)
-        for name, digest in revisions.items():
+        for name, expected_hash in revisions.items():
             latest = resolve(name)
-            if not latest or latest.status != "approved" or definition_digest(latest) != digest:
+            if not latest or latest.status != "approved" or definition_digest(latest) != expected_hash:
                 raise _changed()
         if result_cache_tenancy() != policy:
             raise _changed()

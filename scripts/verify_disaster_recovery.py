@@ -103,28 +103,28 @@ def capture():
         expected = seed()
         point = recovery.run("backup", "", "")
         assert point["status"] == "taken", point
-        name, digest = point["name"], point["digest"]
+        name, manifest_sha256 = point["name"], point["digest"]
         manifest = backups.resolve(name).manifest()
         assert WAREHOUSE.name in {e["path"] for e in manifest["not_copied"]}
         assert {"system.db", "audit.db", "history.db", "connections.db", "action_outbox.db"} <= manifest["sources"].keys()
-        verify = recovery.run("verify", name, digest)
-        drill = recovery.run("rehearse", name, digest)
+        verify = recovery.run("verify", name, manifest_sha256)
+        drill = recovery.run("rehearse", name, manifest_sha256)
         assert verify["status"] == drill["status"] == "passed", (verify, drill)
         assert {r["id"] for r in recovery.history() if r["status"] == "passed"} >= {verify["id"], drill["id"]}
         start = time.perf_counter()
-        exported = archive.export(digest)
+        exported = archive.export(manifest_sha256)
         exported_at = time.perf_counter()
         checked = archive.rehearse(exported["key"])
         checked_at = time.perf_counter()
         count = len(manifest["sources"])
         assert verify["checked"] == drill["staged"] == checked["checked"] == exported["entries"] == count
-        assert checked["name"] == name and exported["key"] == digest + ".pax"
+        assert checked["name"] == name and exported["key"] == manifest_sha256 + ".pax"
         # A committed change outside the selected point must not appear in the restore.
         from pramanyx.db import history
         late = history.save_chat_turn("After the snapshot?", expected["answer"]["connection_id"],
                                       "Not in this point", "", session_id=expected["answer"]["session_id"])
         assert history.get_chat_answer(late)
-        return dict(name=name, digest=digest, late=late, expected=expected, entries=count,
+        return dict(name=name, digest=manifest_sha256, late=late, expected=expected, entries=count,
                     stores=drill["stores"], tables=drill["tables"], rows=drill["rows"],
                     backup_ms=point["elapsed_ms"], verify_ms=verify["elapsed_ms"], rehearse_ms=drill["elapsed_ms"],
                     export_ms=ms(start, exported_at), archive_rehearsal_ms=ms(exported_at, checked_at))
@@ -154,8 +154,8 @@ def restore(point):
 
     assert {p.name for p in state_dir().iterdir()} == {"backups"}
     backup = backups.resolve(point["name"])
-    manifest, digest = recovery._manifest(backup)
-    assert digest == point["digest"]
+    manifest, manifest_sha256 = recovery._manifest(backup)
+    assert manifest_sha256 == point["digest"]
 
     def approve(plan):
         return (plan["backup"] == backup.name and set(plan["restored"]) == manifest["sources"].keys()
@@ -164,7 +164,7 @@ def restore(point):
     outcome = backups.restore(backup.name, confirm=approve)
     assert outcome.status == "restored", (outcome.reason, outcome.problems)
     assert not outcome.before_restore and not WAREHOUSE.exists()
-    assert recovery._describe(backups.list_backups()[0])["digest"] == digest
+    assert recovery._describe(backups.list_backups()[0])["digest"] == manifest_sha256
     for rel, entry in manifest["sources"].items():
         recovery._check_copy(state_dir() / rel, entry)
     return len(outcome.restored)

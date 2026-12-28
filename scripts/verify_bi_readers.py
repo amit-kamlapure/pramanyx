@@ -187,7 +187,7 @@ def check_workbook(cid, sql):
         book.close()
 
 
-async def verify(client, cid, digest, region, expected, gaps, cached=False):
+async def verify(client, cid, definition_hash, region, expected, gaps, cached=False):
     results = await read(client, cid, cached)
     data = {k: r.raise_for_status().json() for k, r in results.items() if k != "value"}
     sql = data["sql"]
@@ -202,7 +202,7 @@ async def verify(client, cid, digest, region, expected, gaps, cached=False):
     assert [[int(v) for v in row] for row in data["total"]["rows"]] == [[total]]
     for name in ("grouped", "total"):
         plan = data[name]["semantic_plan"]
-        assert plan["definition_digest"] == digest and plan["version"] == 2
+        assert plan["definition_digest"] == definition_hash and plan["version"] == 2
         assert plan["time_column"] == "business_day" and plan["unit"] == "USD"
         assert plan["filter_scope"]["mandatory"] == ["status <> 'Cancelled'"]
     check_view(data["yaml"]["yaml"])
@@ -216,7 +216,7 @@ async def verify(client, cid, digest, region, expected, gaps, cached=False):
     actual = data["freshness"]["latest_data_at"]
     if value.status_code == 200:
         assert int(value.json()["value"]) == total
-        assert value.json()["semantic_plan"]["definition_digest"] == digest
+        assert value.json()["semantic_plan"]["definition_digest"] == definition_hash
     else:
         gaps.add(f"Scalar value HTTP {value.status_code} {value.json().get('detail')}")
     watermark = expected[-1][-1]
@@ -276,7 +276,7 @@ async def main():
     oidc._signing_key = lambda token: key.public_key()
     path = Path.cwd() / "data" / "bi.duckdb"
     with using_org(ORG):
-        cid, ws, digest = seed(path)
+        cid, ws, definition_hash = seed(path)
     north = [("2026-12-01", 61, "2026-12-02 01:00:00"), ("2026-12-02", 52, "2026-12-02 03:00:00")]
     south = [("2026-12-01", 89, "2026-12-02 02:00:00"), ("2026-12-02", 23, "2026-12-02 04:00:00")]
     async with AsyncExitStack() as stack:
@@ -290,8 +290,8 @@ async def main():
         await login(b, direct_b, key, SOUTH, ws)
         assert a.cookies[sessions.COOKIE] != b.cookies[sessions.COOKIE]
         for first, second, cached in [(direct_a, direct_b, False), (a, b, True), (a, b, True)]:
-            await verify(first, cid, digest, "North", north, gaps, cached)
-            await verify(second, cid, digest, "South", south, gaps, cached)
+            await verify(first, cid, definition_hash, "North", north, gaps, cached)
+            await verify(second, cid, definition_hash, "South", south, gaps, cached)
         with using_org(ORG):
             pool.evict_conn(cid)
             with duckdb.connect(str(path)) as db:
@@ -299,15 +299,15 @@ async def main():
                     (7,'North',17,81015,'Complete','2026-12-02 01:00','2026-12-02 05:00')""")
         north[1] = ("2026-12-02", 69, "2026-12-02 05:00:00")
         for first, second in [(direct_a, direct_b), (a, b)]:
-            await verify(first, cid, digest, "North", north, gaps)
-            await verify(second, cid, digest, "South", south, gaps)
+            await verify(first, cid, definition_hash, "North", north, gaps)
+            await verify(second, cid, definition_hash, "South", south, gaps)
         print("Matched approved v2, reader fields, YAML round-trip and four in-memory XLSX snapshots")
         assert sessions.COOKIE not in direct_a.cookies and sessions.COOKIE not in direct_b.cookies
         with using_org(ORG):
             store.revoke_grant("user:" + NORTH, "workspace:" + ws, "catalog_read")
         await verify_revoked(a, cid, gaps)
         await verify_revoked(direct_a, cid, gaps)
-        await verify(b, cid, digest, "South", south, gaps)
+        await verify(b, cid, definition_hash, "South", south, gaps)
         cookie = b.cookies[sessions.COOKIE]
         (await b.delete("/auth/session")).raise_for_status()
         b.cookies.clear()

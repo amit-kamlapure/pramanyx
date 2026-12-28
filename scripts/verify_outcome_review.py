@@ -85,7 +85,7 @@ def fixture(action):
     with acting(("default", "default", who, "")):
         ledger = Ledger.default()
         assert not subscriptions.list_subscriptions(active_only=True)
-        if action == "seed":
+        if action in ("seed", "seed_ui"):
             assert not Path(os.environ["PRAMANYX_FIXTURE_DB"]).exists()
             assert warehouse("book") == 120
             ensure_default_workspace()
@@ -113,16 +113,16 @@ def fixture(action):
         elif action != "inspect":
             raise ValueError(action)
 
-        if action in ("seed", "adjust"):
+        if action == "seed":
             before, = decisions.list_decisions(conn_id="fixture")
             reading, why = byproducts.reading_claim("fixture", METRIC, START, END, runner=runner)
             assert reading, why
             outcome_review.apply_reading(before.id, reading)
         current, = decisions.list_decisions(conn_id="fixture")
-        assert current.owner == who and current.reopened_by and current.question == QUESTION
+        assert current.owner == who and current.question == QUESTION
         series = list(reversed(outcome_review.versions(current.id)))
         values = [o.actual for o in series]
-        assert values in ([120, 85], [120, 85, 90]) and all(o.baseline == 100 for o in series)
+        assert values in ([120], [120, 85], [120, 85, 90]) and all(o.baseline == 100 for o in series)
         assert all(o.verdict == "cannot_tell" and o.effect.value is None for o in series[1:])
         receipts = [None]
         openings = []
@@ -224,6 +224,37 @@ def verify(output, web_port, api_port):
         return page.expect_response(lambda r: r.request.method == method and urlsplit(r.url).port == api_port
                                     and r.url.endswith(path), timeout=35000)
 
+    def inbox(page, info, *, pending=False, capture=None):
+        with page.expect_response(lambda r: urlsplit(r.url).port == api_port and
+                                  urlsplit(r.url).path == "/needs-you", timeout=45000) as reply:
+            page.goto(f"{lab.ORIGIN}/?tab=inbox&lane=for_you&workspace_id=default&conn=fixture",
+                      wait_until="commit", timeout=55000)
+        assert reply.value.status == 200, reply.value.status
+        assert "no-store" in reply.value.headers.get("cache-control", "")
+        view = reply.value.json()
+        rows = [r for lane in view["lanes"] for r in lane.get("rows", [])]
+        assert all(r["source"] != "decision_reopened" for r in rows)
+        items = [r for r in rows if r["source"] == "outcome_review"]
+        link = page.get_by_role("link", name="A decision outcome changed", exact=False)
+        if not pending:
+            assert not items
+            expect(link).to_have_count(0)
+            return
+        assert len(items) == 1, (len(items), view["said"])
+        item, = items
+        assert item["lane"] == "for_you" and item["key"] == "outcome_review:" + info["outcomes"][-1]
+        assert item["resolve"]["id"] == info["id"] and not item["read"]
+        assert item["title"] == "A decision outcome changed" and not item["line"]
+        assert QUESTION not in str(item) and "actual" not in item and "versions" not in item
+        expect(link).to_be_visible()
+        if capture:
+            page.screenshot(path=capture)
+            with response(page, info, "?status_only=true") as badge:
+                link.click()
+            assert check_response(badge.value, 200, "pending") == {"review": "pending"}
+            expect(page.get_by_text("New outcome review for you", exact=True)).to_be_visible()
+        print("PASS one private Inbox link for current outcome", flush=True)
+
     def visit(page, info, state):
         url = f"{lab.ORIGIN}/?tab=record&layer=decisions&workspace_id=default&conn=fixture&id={info['id']}"
         status = 200 if state else 404
@@ -277,13 +308,48 @@ def verify(output, web_port, api_port):
         if revoked:
             expect(dialog.get_by_role("region", name="Outcome comparison")).to_have_count(0)
 
+    def recheck(page, info, out, *, changed):
+        url = f"{lab.ORIGIN}/?tab=record&layer=decisions&workspace_id=default&conn=fixture&id={info['id']}"
+        page.goto(url, wait_until="commit", timeout=55000)
+        with response(page, info) as prior:
+            page.get_by_role("button", name="Review evidence", exact=True).click()
+        assert check_response(prior.value, 200, "history")["can_recheck"]
+        dialog = page.get_by_role("dialog", name="Review evidence")
+        button = dialog.get_by_role("button", name="Recheck outcome", exact=True)
+        expect(button).to_be_visible()
+        dialog.screenshot(path=out / ("before-change.png" if changed else "before-confirmation.png"))
+        with response(page, info, "/recheck", "POST") as result:
+            button.click()
+        assert result.value.status == 200, (result.value.status, result.value.text())
+        assert "no-store" in result.value.headers["cache-control"]
+        latest = live(root, "inspect")
+        assert result.value.json() == {"changed": changed, "decision_id": latest["id"]}
+        if changed:
+            assert latest["outcomes"][:-1] == info["outcomes"]
+            link = dialog.get_by_role("link", name="Review the updated decision")
+            with response(page, latest, "?status_only=true") as badge:
+                link.click()
+            assert check_response(badge.value, 200, "pending") == {"review": "pending"}
+            expect(page.get_by_text("New outcome review for you", exact=True)).to_be_visible()
+        else:
+            assert latest == info
+            expect(dialog).to_contain_text("The source confirms the recorded total.")
+        print("PASS owner recheck", info["values"], "to", latest["values"], flush=True)
+        return latest
+
     def check(page, _, actor, __, out):
         info = live(root, "inspect")
         if actor == "peer48":
+            inbox(page, info)
             visit(page, info, None).screenshot(path=out / "peer-denied.png")
             return
         if out.name == "initial":
+            assert info["values"] == [120]
+            inbox(page, info)
+            info = recheck(page, info, out, changed=True)
             assert info["opened"] == [0] and info["values"] == [120, 85]
+            inbox(page, info, pending=True)
+            inbox(page, info, pending=True, capture=out / "inbox.png")
             visit(page, info, "pending").screenshot(path=out / "comparison.png")
             other = page.context.new_page()
             try:
@@ -294,10 +360,12 @@ def verify(output, web_port, api_port):
             finally:
                 other.close()
             assert live(root, "inspect")["opened"] == [1]
+            inbox(page, info)
             visit(page, info, "opened").screenshot(path=out / "opened.png")
             return
 
         assert info["opened"] == [1] and info["values"] == [120, 85]
+        inbox(page, info)
         visit(page, info, "opened").screenshot(path=out / "retained.png")
         page.keyboard.press("Escape")
         page.get_by_label("Why it still stands", exact=True).fill(REASON)
@@ -306,23 +374,34 @@ def verify(output, web_port, api_port):
             page.get_by_role("button", name="It still stands", exact=True).click()
         assert settled.value.status == 201 and not settled.value.json()["reopened_by"]
         expect(page.get_by_text(REASON, exact=False).first).to_be_visible()
-        revised = live(root, "adjust")
+        settled_info = live(root, "inspect")
+        recheck(page, settled_info, out, changed=False)
+        assert live(root, "adjust") == settled_info
+        revised = recheck(page, settled_info, out, changed=True)
         assert revised["outcomes"][:-1] == info["outcomes"] and revised["opened"] == [1, 0]
+        inbox(page, revised, pending=True, capture=out / "inbox.png")
         visit(page, revised, "pending").screenshot(path=out / "second-correction.png")
         live(root, "revoke")
         try:
             acknowledge(page, revised, revoked=True)
+            # The account now has no workspace. The shell must deny entry
+            # before it would even ask for a private Inbox projection.
+            page.goto(f"{lab.ORIGIN}/?tab=inbox&workspace_id=default", wait_until="commit", timeout=55000)
+            expect(page.get_by_text("Workspace access needed", exact=True)).to_be_visible(timeout=25000)
+            expect(page.get_by_text("A decision outcome changed", exact=True)).to_have_count(0)
+            page.screenshot(path=out / "workspace-denied.png")
             assert live(root, "inspect")["opened"] == [1, 0]
         finally:
             live(root, "restore")
         visit(page, revised, "pending")
         acknowledge(page, revised)
         assert live(root, "inspect")["opened"] == [1, 1]
+        inbox(page, revised)
         visit(page, revised, "opened").screenshot(path=out / "two-openings.png")
         print("One private opening per correction. No ledger delivery events.", flush=True)
 
-    lab.verify_signed(output, "scripts/verify_roadmap_48.py", "import fixture_app; fixture_app.fixture('seed'); print('fixture')",
-                      {"peer48": None, "reviewer48": None}, check, fixture_app=__file__, fixture_control=control)
+    lab.verify_signed(output, "scripts/verify_roadmap_48.py", "import fixture_app; fixture_app.fixture('seed_ui'); print('fixture')",
+                      {"reviewer48": None, "peer48": None}, check, fixture_app=__file__, fixture_control=control)
 
 
 def main():

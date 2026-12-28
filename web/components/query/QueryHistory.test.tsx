@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@/lib/testing";
 import type { Operator } from "./profileFormat";
 import { QueryHistory } from "./QueryHistory";
+import { CONNECTORS } from "@/lib/connectors.gen";
 import { layout } from "./QueryGraph";
 
 const node = (id:number,parent:number|null):Operator => ({
@@ -113,11 +114,12 @@ it("refreshes the current filter on return from SQL Editor",async()=>{
 
 it("links a source ID to its own run and labels the absence of physical stages",async()=>{
   const id = "01ef0000-0000-1000-8000-000000000001";
+  const warehouse = Object.values(CONNECTORS).find(c => c.fields.some(field => field.key === "http_path"))!;
   const back = vi.fn();
   const copy = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator",{...navigator, clipboard:{writeText:copy}});
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>({items:[url.includes("run_id=")?
-    {...run,profile:{engine:"Databricks",native_id:id,nodes:[]}}:run]})})));
+    {...run,profile:{engine:warehouse.label,native_id:id,nodes:[]}}:run]})})));
   render(<QueryHistory conn="abc" connections={[{id:"abc",name:"Training"}]} onConnectionChange={()=>{}}
     onReturnToEditor={back}/>);
   fireEvent.click(await screen.findByText(run.sql));

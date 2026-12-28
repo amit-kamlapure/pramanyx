@@ -67,10 +67,13 @@ ALLOWED = "SELECT * FROM users"
 
 
 class _Driver:
-    """A driver handle that must never be reached: any attribute access is the failure, and a connector that
-    catches it into its result still shows no refusal on its doors."""
+    """Record even probes whose exceptions a connector catches. Refused SQL must never touch the driver."""
+
+    def __init__(self):
+        self.accesses = []
 
     def __getattr__(self, name):
+        self.accesses.append(name)
         raise AssertionError(f"the driver was reached ({name}): the door let the statement through")
 
 
@@ -99,8 +102,10 @@ def test_every_door_refuses_the_reads_that_can_write(cls, entry):
     """Each statement of the study's table, through each connection class's door, refused before a driver exists."""
     for sql in REFUSED:
         conn = _bare(cls)
+        driver = conn._conn
         args = ("de1", sql) + ((10,) if entry == "execute_bounded" else ())
         r = getattr(conn, entry)(*args)
+        assert not driver.accesses, (cls.__name__, entry, sql, driver.accesses)
         assert r.error, f"{cls.__name__}.{entry} ran {sql!r}"
         assert {"blocked:validation", "blocked:safety"} & set(r.doors), (cls.__name__, entry, sql, r.doors, r.error)
 

@@ -1,6 +1,8 @@
 """A guided, bounded many-to-one query over two existing connections."""
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from collections import Counter
 from dataclasses import asdict
@@ -79,7 +81,7 @@ def _key(value):
     return str(value)
 
 
-def combine(body: Combine):
+def combine(body: Combine, *, if_match: str | None = None):
     """Each stage rechecks access, size and cardinality. Never trust a prior browser preview."""
     start = time.monotonic()
     a, b = body.facts, body.lookup
@@ -108,8 +110,10 @@ def combine(body: Combine):
         raise HTTPException(409, "Check the tables and fields against the current catalog.")
     counts, stamps = [], []
     checking = body.stage != "estimate"
-    extras = {cid: f", {projection_stamp('selected_rows', engines[cid])} AS __px_stamp" if checking else ""
-              for cid in ids}
+    extras = {}
+    for cid, source in zip(ids, (a, b)):
+        stamp_sql = projection_stamp("selected_rows", engines[cid], fields=(source.key, source.field))
+        extras[cid] = f", {stamp_sql} AS __px_stamp" if checking else ""
     for cid, step in zip(ids, plan.steps):
         require_visible(cid)
         _check_copy()
@@ -133,13 +137,22 @@ def combine(body: Combine):
                   common_cutoff=None, stale_sources=[], groups=[], sources=[])
     if body.stage == "estimate" or not budget["allowed"]:
         return report
+    # Compare only the selected, policy-filtered projections. No earlier
+    # match check can grant access or substitute for the current probes.
+    selection = [a.model_dump(), b.model_dump(), body.max_rows, counts, stamps]
+    fingerprint = hashlib.sha256(json.dumps(selection, sort_keys=True).encode()).hexdigest()
+    version = f'"{fingerprint}"'
+    if body.stage == "sum" and if_match is not None and if_match != version:
+        raise HTTPException(412, "The selected data changed after you checked matches. "
+                                 "Estimate rows and check matches again before calculating totals.")
     sides = []
-    for cid, step, size, expected in zip(ids, plan.steps, counts, stamps):
+    for cid, step, size, expected, source in zip(ids, plan.steps, counts, stamps, (a, b)):
         require_visible(cid)
         _check_copy()
         # Compare the same visible rows that supply the payload. An empty
         # projection needs an explicit scalar check to distinguish growth.
-        select = "SELECT r.* FROM __px_rows AS r CROSS JOIN" if size else "SELECT g.n FROM"
+        select = (f'SELECT r."{source.key}", r."{source.field}" FROM __px_rows AS r CROSS JOIN'
+                  if size else "SELECT g.n FROM")
         sql = (f"WITH __px_rows AS ({step.sql}), __px_guard AS ("
                f"SELECT count(*) AS n{extras[cid]} FROM __px_rows AS selected_rows) "
                f"{select} __px_guard AS g WHERE g.n = {size} AND g.__px_stamp = '{expected}'")
@@ -169,6 +182,7 @@ def combine(body: Combine):
         report.update(allowed=False, reason="A total needs one lookup match with a label for every input row.")
         return report
     if body.stage == "check":
+        report["checked_version"] = version
         return report
     left = QueryResult(hypothesis_id="combine_sources", sql=a.sql(), columns=[a.key, a.field],
                        rows=[list(r) for r in facts], row_count=len(facts))

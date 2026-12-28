@@ -187,7 +187,9 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane, connections,
   };
   const openForYou = (r: ForYouRow) => {
     const o = r.open;
-    if (r.source === "collab_mention" && r.resolve.href?.startsWith("coworker?")) {
+    if (r.source === "outcome_review" && r.resolve.href?.startsWith("?tab=record&")) {
+      openInApp("/" + r.resolve.href);
+    } else if (r.source === "collab_mention" && r.resolve.href?.startsWith("coworker?")) {
       window.open("/" + r.resolve.href, "_blank", "noopener,noreferrer");
     } else if (r.source === "mention" && o && o.kind === "definition") {
       inspector.inspect(definitionSubject({ connection: o.connection_id, term: o.term, area: o.area }, false));
@@ -320,7 +322,8 @@ export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: Waiti
     .filter(Boolean).join(" · ");
   return (
     <div className="aug-discover-row" data-testid="needs-row" data-read={r.read || undefined}>
-      <a href="#" title={title} aria-description={r.read ? undefined : "Unread"} onClick={(e) => inPlace(e, () => onOpen(r))}>
+      <a href={r.source === "outcome_review" && r.resolve.href?.startsWith("?tab=record&") ? r.resolve.href : "#"}
+        title={title} aria-description={r.read ? undefined : "Unread"} onClick={(e) => inPlace(e, () => onOpen(r))}>
         <span className="k"><Icon name={SOURCE_ICON[r.source] ?? (r.lane === "look_after" ? "compass" : "dot")} size={15} /></span>
         <span className="main">
           <span className="n aug-fs-chrome" style={r.read ? undefined : { fontWeight: 650 }}>{title}</span>

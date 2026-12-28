@@ -34,7 +34,21 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
   const team = turn.route?.engine === "team" || answerOfTurn(turn).provenance.path.engine === "team";
   const readings = team ? turn.rows.map(row => row.filter(v => v != null && v !== "").join(" · ")).join("\n") : "";
   const text = [turn.headline, readings, turn.narrative?.narrative?.trim()].filter(Boolean).join("\n\n");
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const stored = storedReportOf(turn);
+  async function download() {
+    if (!stored) return setNoPdf(v => !v);
+    setPending(true);
+    setFailed(false);
+    try {
+      await downloadAnswerPdf(stored);
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  }
   const sources = sourcesOf(turn);
   // Retain period and fallback warnings without attributing the analysis to a model.
   const prov = answerOfTurn(turn).provenance;
@@ -53,7 +67,7 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
         )}
         {!(team && !stored) && <Button variant="ghost" size="icon-xs" aria-label="Download as PDF" title="Download as PDF" data-testid="answer-pdf"
           aria-expanded={stored ? undefined : noPdf}
-          onClick={() => (stored ? downloadAnswerPdf(stored) : setNoPdf(v => !v))}>
+          disabled={pending} aria-busy={pending} onClick={download}>
           <Icon name="download" size={13} />
         </Button>}
         {sources > 0 && onSource && (
@@ -70,9 +84,10 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
           {prov.fallback && <span data-testid="answer-model" className="text-amber-400/90">A fallback model answered.</span>}
         </p>
       )}
+      {failed && <p role="alert" className="aug-fs-sm">Couldn’t download this answer. Check your access and try again.</p>}
       {noPdf && (
         <p className="aug-fs-sm" style={{ margin: 0, color: "var(--t3)" }}>
-          This answer was not stored, so there is no PDF of it. Its rows download as CSV from its source.
+          This answer has no saved report, so there is no PDF of it.
         </p>
       )}
     </div>

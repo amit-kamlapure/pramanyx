@@ -697,7 +697,7 @@ async def _query_run(body: _QueryRunRequest, request: Request, *, stages=None):
         # the audit row keeps the statement as written, beside the capped and translated form that runs
         facts = None
         if _source == "query_workbench" and _typed and not body.params:
-            from pramanyx.db.query_profile import calculation
+            from pramanyx.semantic.query_profile import calculation
             facts = calculation(body.sql, body.conn_id, body.schema_name, getattr(db, "dialect", "duckdb"))
         cancellation.checkpoint()
         with as_written(body.sql, schema_name=body.schema_name, bound=bool(body.params), facts=facts,
@@ -977,6 +977,10 @@ def _more_rows(db, body):
                                          "the grid; re-run with a higher limit instead",
                              code=CODE_FAILED, duration_ms=duration_ms, caveats=caveats)
     typed = _typed_response(result, payload, _limit, duration_ms, None, caveats, requested_sql=body.sql)
+    # The grid must not append rows from a later export after refresh/expiry.
+    stamp = getattr(db, "sheet_snapshot_at", Ellipsis)
+    if stamp is None or isinstance(stamp, str):
+        typed["sheet_snapshot_at"] = stamp
     typed.update({"offset": _offset, "ordered": ordered})
     return typed
 
@@ -1241,11 +1245,11 @@ async def query_semantic(body: _SemanticOpRequest, request: Request):
 
 @router.post("/query/combine", dependencies=[gate(Capability.FEDERATION), gate_permission(Permission.ANALYSIS_RUN)])
 def combine_sources(body: Combine, request: Request, response: Response):
-    """Estimate, verify or aggregate a guided many-to-one join. Never return intermediate rows."""
+    """Pass the check's quoted checked_version as If-Match to sum the same selection."""
     _check_conn_org(request, body.facts.connection_id, body.lookup.connection_id)
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return combine(body)
+        return combine(body, if_match=request.headers.get("if-match"))
     except HTTPException:
         raise
     except (ArithmeticError, KeyError, ValueError, TypeError) as exc:

@@ -210,8 +210,8 @@ def main():
             for i in (1, 2):
                 dest = root / str(i)
                 name = serve.model_name("default", i)
-                digest = serve.import_model(dest, name, snapshot=serve.manifest(dest))
-                print("imported", name, digest, flush=True)
+                runtime_sha256 = serve.import_model(dest, name, snapshot=serve.manifest(dest))
+                print("imported", name, runtime_sha256, flush=True)
                 r = httpx.post(
                     url + "/api/chat",
                     json={

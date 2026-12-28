@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
 from pramanyx.kernel.kept_reading import KeptReading
@@ -112,6 +112,7 @@ def _personal(request, scope):
     # The shared view has a longer cache horizon than a private source grant.
     # Never merge private data into its cached dict, including its nested lists.
     from pramanyx.record.needs_you import read_marks
+    from pramanyx.record.outcome_evidence import inbox_reviews
     from pramanyx.routers.cloud_workers import waiting_checks
     from pramanyx.routers.fabric import waiting_reviews
 
@@ -119,6 +120,7 @@ def _personal(request, scope):
     from pramanyx.routers.profiles import allowed_tools
     view = _visible_maintenance(_needs_you(scope), allowed_tools(request, scope.workspace_id or "", navigation=True))
     for lane_id, source, read in (
+        ("for_you", "Outcome reviews", lambda: inbox_reviews(request, scope)),
         ("for_you", "Collab mentions", lambda: _collab(request, scope)),
         ("decide", "Business reviews", lambda: waiting_reviews(request, scope.workspace_id)),
         ("alerts", "Stopped schedules", lambda: incidents(request, scope)),
@@ -141,18 +143,20 @@ def _personal(request, scope):
 
 
 @router.get("/needs-you")
-def get_needs_you(request: Request, workspace_id: Optional[str] = None) -> dict:
+def get_needs_you(request: Request, response: Response, workspace_id: Optional[str] = None) -> dict:
     """What waits on this person across the connections in view: ``lanes`` — to decide (staged proposals, automation
     approvals, paused deep runs, automations that cannot dispatch, decisions and inquiries due, sends owed), alerts
     (monitor and agent), what the platform's pages hold to look after, the knowledge review by Area — each row with
     ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on (the one count); ``waiting``,
     how many wait in all."""
+    response.headers["Cache-Control"] = "private, no-store"
     return _personal(request, _scope(request, workspace_id))
 
 
 @router.get("/needs-you/count")
-def get_needs_you_count(request: Request, workspace_id: Optional[str] = None) -> dict:
+def get_needs_you_count(request: Request, response: Response, workspace_id: Optional[str] = None) -> dict:
     """The rail's count: what this person has not opened, by lane, and in all."""
+    response.headers["Cache-Control"] = "private, no-store"
     got = _personal(request, _scope(request, workspace_id))
     lanes = {lane["id"]: (lane.get("mine_unread", lane["unread"]) if lane["id"] == "review" else lane["unread"])
              for lane in got["lanes"]}
@@ -174,10 +178,12 @@ def mark_needs_you_read(req: Marks, request: Request, workspace_id: Optional[str
     scope = _scope(request, workspace_id)
     marks = mark(scope.person, req.keys, read=req.read)
     if len(marks) > TIDY_AT:
+        from pramanyx.record.outcome_evidence import inbox_reviews
         from pramanyx.routers.cloud_workers import waiting_checks
         from pramanyx.routers.fabric import waiting_reviews
         from pramanyx.automations.operational import incidents
         live = set(needs_you(scope, with_live=True)["live"])
+        live.update(r["key"] for r in inbox_reviews(request, scope))
         live.update(r["key"] for r in waiting_reviews(request, scope.workspace_id))
         live.update(r["key"] for r in waiting_checks(request, scope))
         live.update(r["key"] for r in _collab(request, scope))

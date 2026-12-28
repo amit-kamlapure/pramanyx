@@ -22,11 +22,14 @@ STAGES = ("desktop", "mobile", "reconnect", "boundary")
 def launch():
     source = Path(__file__).resolve().parents[1]
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-    packages = source / ".venv/lib" / version / "site-packages"
-    if not packages.is_dir():
+    # -S on Python 3.11 leaves sys.prefix pointing at the base interpreter.
+    # Follow the active venv launcher without resolving its Python symlink.
+    env_root = Path(sys.executable).parent.parent
+    packages = env_root / "lib" / version / "site-packages"
+    if not (env_root / "pyvenv.cfg").is_file() or not packages.is_dir():
         sys.exit("Run with source/.venv/bin/python")
-    with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="pramanyx-46-") as tmp:
-        root = Path(tmp)
+    with tempfile.TemporaryDirectory(prefix="pramanyx-46-") as tmp:
+        root = Path(tmp).resolve()
         for folder in ("state", "home", "tmp"):
             (root / folder).mkdir()
         script = root / "trial46.py"
@@ -40,7 +43,7 @@ def launch():
                                                    "pramanyx/ontology/operations.yaml"}:
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, root / rel)
-        env = dict(PATH="/usr/bin:/bin", HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
+        env = dict(TRIAL_PARENT=str(root.parent), PATH="/usr/bin:/bin", HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
                    PRAMANYX_STATE_DIR=str(root / "state"), PRAMANYX_SYSTEM_DB=str(root / "state/system.db"),
                    PRAMANYX_SECRET_KEY_FILE=str(root / "state/scratch.key"), PRAMANYX_SKIP_DOTENV="1",
                    PRAMANYX_DISABLE_SCHEDULERS="1", PRAMANYX_EMBED_BACKEND="disabled",
@@ -432,7 +435,7 @@ def target_scopes():
 
 def worker(stage, packages):
     root = Path.cwd()
-    if (not __debug__ or root.parent != Path("/private/tmp") or not root.name.startswith("pramanyx-46-")
+    if (not __debug__ or str(root.parent) != os.environ.get("TRIAL_PARENT") or not root.name.startswith("pramanyx-46-")
             or Path(__file__).resolve() != root / "trial46.py" or stage not in STAGES
             or os.environ.get("HOME") != str(root / "home")
             or os.environ.get("PRAMANYX_STATE_DIR") != str(root / "state")):

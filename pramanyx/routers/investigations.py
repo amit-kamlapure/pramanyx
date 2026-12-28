@@ -3419,6 +3419,28 @@ def _answer_core(
                 _receipt({"guard": "metric_quality", "action": "flagged",
                           "detail": f"{_governed.label}: " + "; ".join(_governed.quality)})
 
+        # A writer can decline without producing a statement. After the
+        # governed fallback there is no query to parse, repair or execute.
+        if not final_sql.strip():
+            message = disclosure.refusal_text()
+            emit("mode", {"query_mode": "final_text"})
+            _receipt({"guard": "unverified_answer", "action": "not_answered", "detail": message})
+            emit("headline", {"headline": message})
+            saved = ""
+            # A conversation tool can still recover. Its outer turn owns the
+            # final answer, and evaluation frames must never create history.
+            if not frame_only and not persist_question and session_id:
+                try:
+                    saved = save_chat_turn(question=_persist_q, connection_id=connection_id,
+                                           headline=message, sql="", session_id=session_id,
+                                           chart_type="none", canvas_id=canvas_id)
+                except Exception as exc:
+                    from pramanyx.kernel.errors import tolerate
+                    tolerate(exc, "Could not save the withheld answer", counter="chat.abstain_save")
+            emit("done", {"has_receipt": False, **({"inv_id": saved, "stored_report_id": saved} if saved else {})})
+            return _AnswerCoreResult(outcome="abstained", mode="final_text", headline=message,
+                                     inv_id=saved, guard_receipts=receipts)
+
         # ── Semantic column alignment — deterministic pre-execution check ─────
         # Catches wrong entity column (e.g. product_id used for seller analysis)
         # and injects a fix hint into SqlWriter if a rewrite is needed.
@@ -3806,7 +3828,7 @@ def _answer_core(
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "the declared-filter guard is fail-open; the statement executes as written",
                      counter="chat.declared_filter_guard", conn_id=connection_id)
-        from pramanyx.db.metric_snapshot import pin
+        from pramanyx.semantic.metric_snapshot import pin
         from pramanyx.kernel.registries.execution_hooks import collect_guard_receipts
         if refused := outside_canvas(final_sql) or held_answer():
             return refused
@@ -5782,9 +5804,8 @@ async def _build_origin_finding(
     from pramanyx.explorer.scope import tables_in_sql
     if insight_id:
         try:
-            from pramanyx.kernel.ledger import Ledger
-            rec = await asyncio.to_thread(
-                Ledger.default().receipt, f"insight:{connection_id}:{insight_id}")
+            from pramanyx.routers.exploration import get_finding_receipt
+            rec = await asyncio.to_thread(get_finding_receipt, connection_id, insight_id)
             dossier = ((rec or {}).get("artifact", {}).get("payload", {}) or {}).get("dossier")
             if dossier:
                 sc = dossier.get("structural_ctx") or {}
@@ -8541,6 +8562,51 @@ def investigation_envelope(inv_id: str, principal=Depends(get_principal)) -> dic
     return env
 
 
+def _require_export_access(inv: dict, principal) -> None:
+    """Apply current catalog and conversation access to each report, including decks."""
+    from pramanyx.metastore.sync import require_visible
+    from pramanyx.org.context import current_org_id
+    from pramanyx.routers.receipt import _visible_receipt
+    from pramanyx.security.authz import check_owner
+
+    if principal is None:
+        return
+    check_owner("investigation", inv["id"], principal)
+    if inv.get("org_id") != current_org_id() or not inv.get("connection_id"):
+        raise HTTPException(404, "Answer unavailable")
+    require_visible(inv["connection_id"])
+    if inv.get("session_id"):
+        _seen_or_404(inv["session_id"])
+    elif inv.get("kind") == "chat":
+        from pramanyx.db.history import person_now
+        if not inv.get("asked_by") or inv["asked_by"] != person_now():
+            raise HTTPException(404, "Answer unavailable")
+    report = inv.get("report")
+    envelope = report.get("envelope") if isinstance(report, dict) else None
+    if isinstance(envelope, dict) and (receipt := (envelope.get("provenance") or {}).get("receipt_id")):
+        _visible_receipt(receipt)
+
+
+def _report_for_export(inv_id: str, principal) -> dict:
+    from pramanyx.security.authz import check_owner
+
+    check_owner("investigation", inv_id, principal)
+    inv = investigation_for_reader(inv_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    _require_export_access(inv, principal)
+    return inv
+
+
+@router.head("/investigations/{inv_id}/export", include_in_schema=False)
+def check_export_access(inv_id: str, principal=Depends(get_principal)):
+    """Revalidate a completed transfer without rendering or narrating the report again."""
+    from fastapi.responses import Response
+
+    _report_for_export(inv_id, principal)
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/investigations/{inv_id}/export")
 def export_investigation(inv_id: str, format: str = "pdf", narrate: bool = False,
                          principal=Depends(get_principal)):
@@ -8550,12 +8616,8 @@ def export_investigation(inv_id: str, format: str = "pdf", narrate: bool = False
     `narrate=true` prepends an LLM-authored executive summary (best-effort; the
     export still succeeds if the model is slow or unavailable)."""
     from fastapi.responses import Response
-    from pramanyx.security.authz import check_owner
 
-    check_owner("investigation", inv_id, principal)  # SEC-05: no cross-org export
-    inv = investigation_for_reader(inv_id)
-    if not inv:
-        raise HTTPException(status_code=404, detail="Investigation not found")
+    inv = _report_for_export(inv_id, principal)
     fmt = (format or "pdf").lower()
     if fmt not in ("pdf", "pptx", "xlsx", "docx"):
         raise HTTPException(status_code=400, detail="format must be one of pdf, pptx, xlsx, docx")
@@ -8587,10 +8649,12 @@ def export_investigation(inv_id: str, format: str = "pdf", narrate: bool = False
     except Exception:  # never leak a stack trace to the client
         logger.exception("export failed for %s", inv_id)
         raise HTTPException(status_code=500, detail="export failed")
+    # Rendering and optional narration can outlast a grant.
+    _require_export_access(inv, principal)
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"},
     )
 
 
@@ -8613,6 +8677,7 @@ def export_answers_route(ids: str, title: str = "", principal=Depends(get_princi
         inv = investigation_for_reader(inv_id)
         if not inv:
             raise HTTPException(status_code=404, detail=f"Answer {inv_id} is not there any more")
+        _require_export_access(inv, principal)
         invs.append(inv)
     try:
         from pramanyx.export import ExportUnavailable, export_answers
@@ -8630,8 +8695,10 @@ def export_answers_route(ids: str, title: str = "", principal=Depends(get_princi
     except Exception:  # never leak a stack trace to the client
         logger.exception("deck export failed for %s", ",".join(wanted))
         raise HTTPException(status_code=500, detail="export failed")
+    for inv in invs:
+        _require_export_access(inv, principal)
     return Response(content=data, media_type=media_type,
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"})
 
 
 @router.delete("/investigations", status_code=200)
@@ -9074,6 +9141,10 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
         # The turn id IS the receipt key; the receipt surface 404-noops gracefully
         # if this turn predates receipts.
         parts.append({"type": "data-done", "data": {"has_receipt": True, "inv_id": t["id"]}})
+    elif t.get("status") == "complete" and envelope and not (t.get("clarify") or t.get("metric_prompt")):
+        # A saved answer can explain why a figure was withheld. An export
+        # handle does not make it a verified reading or a SQL receipt.
+        parts.append({"type": "data-done", "data": {"has_receipt": False, "stored_report_id": t["id"]}})
     parts.extend(envelope)
     return [
         # Who asked it (group conversations, 2026-11-17): '' for a turn from before that was kept.

@@ -133,3 +133,19 @@ def test_unauthorized_workspace_gets_no_old_values(registry):
         assert assurance.dashboard(conn) == {"items": [], "history": []}
         with pytest.raises(ReleaseRefused, match="workspace"):
             assurance.check(conn, "Wrong scope", enforce=True)
+
+
+def test_grouped_snapshot_needs_current_semantic_authorization(registry, monkeypatch):
+    from pramanyx.db import metric_snapshot as platform
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.semantic import metric_snapshot
+    from pramanyx.semantic.answer_comparison import receipt_owner
+
+    conn, _, _ = registry
+    receipt = run(conn)["receipt_id"]
+    owner = receipt_owner()
+    version = Ledger.default().kv_get("answer_values_" + owner, receipt)["version"]
+    assert "relations" in metric_snapshot.load(owner, version)
+    assert platform.load(owner, version) is None
+    monkeypatch.setattr(grouped, "authorized", lambda src: False)
+    assert metric_snapshot.load(owner, version) is None

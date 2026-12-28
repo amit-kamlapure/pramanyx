@@ -1,5 +1,7 @@
 """Verify separate appointment and approval in an isolated Chrome profile. No deliveries."""
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 from playwright.sync_api import expect
@@ -41,6 +43,24 @@ def open_review(page, cid):
 
 def main(output):
     accounts = {}
+    roots = {}
+
+    def bind_root(root, *_):
+        roots["lab"] = root
+
+    def check_preview(page, route):
+        db = roots["lab"] / "data" / "system.db"
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as con:
+            def snapshot():
+                cache = con.execute("SELECT store,key,seq FROM kv WHERE store LIKE '%briefing_cache%' ORDER BY seq")
+                versions = con.execute("SELECT id FROM artifacts WHERE kind IN ('briefing','briefing_delivery') ORDER BY id")
+                return cache.fetchall(), versions.fetchall()
+
+            before = snapshot()
+            code, result = call(page, "POST", route + "/test?dry_run=true")
+            assert code == 200 and result["status"] == "preview" and not result["sent"], (code, result)
+            assert result["summary"] and snapshot() == before
+            print("PASS signed preview left briefing cache, versions and delivery records unchanged", flush=True)
 
     def check(page, cid, role, _, out):
         accounts[role] = page
@@ -49,6 +69,8 @@ def main(output):
         assert code == 200, code
         row, = data["subscriptions"]
         route = "/" + row["id"]
+        if role == "Admin":
+            check_preview(page, route)
         endpoint = route + "/approval"
         code, details = call(page, "GET", endpoint)
         assert code == 200 and "private-" not in str(details) and "redact-this" not in str(details)
@@ -103,7 +125,8 @@ def main(output):
         finance.screenshot(path=out / "approved.png")
         print("PASS admin appointment, owner approval, changed audience, stale review, reapproval", flush=True)
 
-    verify_signed(output, "tests/fixtures/measure_scope.py", SETUP, {"Finance": None, "Admin": None}, check)
+    verify_signed(output, "tests/fixtures/measure_scope.py", SETUP, {"Finance": None, "Admin": None}, check,
+                  fixture_control=bind_root)
 
 
 if __name__ == "__main__":

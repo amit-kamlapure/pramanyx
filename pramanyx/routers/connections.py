@@ -616,6 +616,34 @@ def _read_schema(conn_id: str, *, refresh: bool = False):
         db.close()
 
 
+@router.post("/connections/{conn_id}/sheets/refresh")
+def refresh_sheet_snapshot(conn_id: str):
+    """Replace only this configured Google Sheets export. Do not rerun SQL."""
+    from contextlib import closing
+    from pramanyx.connectors.api.gsheets import GoogleSheetsConnector
+    from pramanyx.db.registry import get_conn_type, get_meta
+    from pramanyx.workspace.catalog_access import refresh_guard
+
+    guard = refresh_guard(conn_id, "/connections/{conn_id}/sheets/refresh")
+    try:
+        if get_conn_type(conn_id) != "gsheets":
+            raise HTTPException(status_code=400, detail="Select a Google Sheets connection.")
+        _, dsn = get_dsn(conn_id)
+        meta = get_meta(conn_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    # Use a separate handle. Keep serving the prior complete snapshot until
+    # every configured tab has loaded and the new export is on disk.
+    with closing(GoogleSheetsConnector(dsn, connection_id=conn_id, meta=meta, refresh=True, guard=guard)) as db:
+        if db.sheet_snapshot_at is None:
+            raise HTTPException(status_code=502, detail="Could not download every worksheet.")
+        if not db.is_healthy():
+            raise HTTPException(status_code=503, detail="Could not confirm the new snapshot. Retry.")
+        stamp = db.sheet_snapshot_at
+    _invalidate_schema_cache(conn_id)
+    return {"sheet_snapshot_at": stamp}
+
+
 @router.get("/connections/{conn_id}/schema")
 async def connection_schema(conn_id: str):
     schema, _ = await asyncio.to_thread(_read_schema, conn_id)

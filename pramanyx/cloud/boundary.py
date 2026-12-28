@@ -16,7 +16,7 @@ def hosted():
 def bind():
     from pramanyx.cloud.recovery_gate import check_startup
 
-    check_startup()
+    check_startup(initializing=True)
     verify_installation(initialize=True)
 
 
@@ -58,14 +58,15 @@ def verify_installation(*, initialize=False):
     if marker.is_symlink() or (marker.exists() and marker.read_text() != digest):
         raise RuntimeError("Volume belongs to a different deployment.")
     ledger = Ledger.default()
-    if initialize:
-        ledger.kv_put_if_absent("cloud_install", "organization", digest)
+    fresh = initialize and ledger.kv_put_if_absent(
+        "cloud_install", "organization", digest
+    )
     if ledger.kv_get("cloud_install", "organization") != digest:
         raise RuntimeError("Database belongs to a different deployment.")
     if initialize:
         from pramanyx.cloud import recovery_gate
 
-        recovery_gate.verify_receipt(root, ledger)
+        recovery_gate.verify_receipt(root, ledger, fresh=fresh and not marker.exists())
     if not marker.exists():
         with tempfile.NamedTemporaryFile(dir=root) as tmp:
             tmp.write(digest.encode())

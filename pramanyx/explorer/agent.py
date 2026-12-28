@@ -39,6 +39,7 @@ from pramanyx.explorer.models import (
     NullMeaningResult,
 )
 from pramanyx.explorer import store as _store
+from pramanyx.explorer.dossier import receipt_key
 from pramanyx.ontology.lifecycle_states import (
     ACTIVE, ACTIVE_SUBS, TERMINAL, TERMINAL_SUBS, is_lifecycle_state, plausible_lifecycle_states,
     reads_as_status_column,
@@ -575,27 +576,21 @@ class SchemaExplorer:
         })
         logger.info("[explorer:%s] ⏱ time-to-first-insight: %ss", self.connection_id, elapsed)
 
-    def _emit_insight(self, insight: dict, sql: str, *, dossier: dict | None = None,
+    def _emit_insight(self, finding: dict, sql: str, *, dossier: dict | None = None,
                       journal_extra: dict | None = None) -> None:
-        """Common emission tail for a discovered insight, shared by the cross-table pass
-        (cross-table) and the questions pass. Bumps counters, writes the K3
-        ledger artifact (Trust-Receipt provenance), fires the live
-        `exploration.insight` event so subscribed panels surface it immediately,
-        and stamps the TTFI milestone. The caller has already appended the
-        insight to `self._state["insights"]`.
+        """Record a finding after the caller adds it to the run's state.
 
-        Before this helper, the cross-table pass insights bumped only the counters — they had
-        no artifact and emitted no event, so the *earliest* findings never
-        surfaced live (the panels saw them only on the slow 60s fallback poll or
-        at completion). Routing both phases here closes that built-not-wired gap.
+        All passes share the counters, first-finding timestamp, Trust Receipt
+        and live `exploration.insight` event. This lets subscribed panels show
+        even the earliest cross-table findings without waiting for a poll.
         """
         self._status.insights_found += 1
         self._status.facts_discovered += 1
         self._record_first_insight()
-        insight_id = insight.get("id", "")
+        finding_id = finding.get("id", "")
         from pramanyx.db.connection import result_cache_tenancy
-        insight["policy_scope"] = (dossier["policy_scope"] if dossier and "policy_scope" in dossier
-                                   else insight["policy_scope"] if "policy_scope" in insight else result_cache_tenancy())
+        finding["policy_scope"] = (dossier["policy_scope"] if dossier and "policy_scope" in dossier
+                                   else finding["policy_scope"] if "policy_scope" in finding else result_cache_tenancy())
         # K3: the finding becomes a versioned ledger artifact with provenance
         # edges — the Trust Receipt ("why believe this number") is a SELECT over
         # these, not a reconstruction. Supersede-not-delete; re-explore → version+1.
@@ -618,19 +613,16 @@ class SchemaExplorer:
                 logger.debug("column lineage skipped", exc_info=True)
             _lineage.append(("validated_by", "guard:numeric_grounding",
                              "all magnitudes matched result cells"))
-            # The Finding Dossier rides INSIDE the finding artifact's payload (not
-            # state["insights"], which the panel reads and must stay lean). The
-            # read-only receipt endpoint returns the whole payload, so the Evidence
-            # drawer gets the full derivation for free — no new endpoint, no recompute.
-            # Re-explore writes version+1, naturally re-snapshotting the dossier.
+            # Keep the panel's state lean. The Evidence drawer reads the full
+            # dossier from the receipt for this version of the finding.
             if dossier is not None:
                 _lineage.append(("derivation", "dossier", "captured at emit time"))
-            _payload = insight if dossier is None else {**insight, "dossier": dossier}
+            _payload = finding if dossier is None else {**finding, "dossier": dossier}
             if _columns:
                 _payload = {**_payload, "columns": _columns}
             _aid = Ledger.default().artifact_write(
                 "finding",
-                f"insight:{self.connection_id}:{insight_id}",
+                receipt_key(self.connection_id, finding_id),
                 _payload,
                 conn_id=self.connection_id,
                 canvas_id=self.canvas_id,
@@ -650,7 +642,7 @@ class SchemaExplorer:
                          counter="record.explorer_finding", conn_id=self.connection_id)
         except Exception:
             logger.debug("finding artifact write failed", exc_info=True)
-        payload = {"insight_id": insight_id, "finding": str(insight.get("finding", ""))[:120]}
+        payload = {"insight_id": finding_id, "finding": str(finding.get("finding", ""))[:120]}
         if journal_extra:
             payload.update(journal_extra)
         self._journal("exploration.insight", payload)
@@ -688,7 +680,8 @@ class SchemaExplorer:
         every run' symptom while keeping the briefing reproducible."""
         try:
             from pramanyx.kernel.ledger import Ledger
-            rec = Ledger.default().receipt(f"insight:{self.connection_id}:{self._finding_id(f'pinned__{qi}')}")
+            key = receipt_key(self.connection_id, self._finding_id(f"pinned__{qi}"))
+            rec = Ledger.default().receipt(key)
             payload = ((rec or {}).get("artifact", {}) or {}).get("payload", {}) or {}
             if isinstance(payload, dict) and payload.get("finding") and payload.get("sql"):
                 from pramanyx.explorer.access import can_read

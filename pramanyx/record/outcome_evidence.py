@@ -3,12 +3,77 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request, Response
 
+from pramanyx.kernel.kept_reading import KeptReading
 from pramanyx.org.context import current_org_id, current_user_id
 from pramanyx.record import claims, decisions as D, outcome_review
 
 
 def _unavailable():
     return HTTPException(404, "Outcome review unavailable.", headers={"Cache-Control": "private, no-store"})
+
+
+# The badge is read on every page. Keep only candidate IDs and timestamps,
+# never authorization, amounts or the rows shown to the reader.
+_candidates = KeptReading("outcome_review_candidates", 30.0, include_visits=False)
+
+
+def _pending_ids(ledger, owner, connections):
+    offset = 0
+    found = {}
+    while True:
+        page = ledger.artifacts_of_kind(D.DECISION_KIND, offset=offset, limit=300)
+        for art in page:
+            data = art["payload"]
+            if (art["conn_id"] not in connections or data.get("owner") != owner
+                    or not data.get("reopened_by") or not data.get("outcome")):
+                continue
+            event = ((data.get("extra") or {}).get("reopened") or [{}])[-1]
+            oid = data["outcome"]
+            if event.get("outcome") == oid and event.get("restated_as") == data["reopened_by"]:
+                found[oid] = (art["id"], art["conn_id"], event.get("at"))
+        if len(page) < 300:
+            return found
+        offset += len(page)
+
+
+def inbox_reviews(request: Request, scope) -> list[dict]:
+    """One private Inbox item per pending correction, backed by the decision itself.
+
+    Recompute access outside the shared page cache, including on badge reads.
+    Opening the Inbox link is distinct from acknowledging the evidence.
+    """
+    from pramanyx.record.needs_you_pages import row
+
+    if not scope.connections:
+        return []
+    try:
+        reader, ws = _reader(request, Response())
+    except HTTPException:
+        return []
+    if scope.workspace_id and scope.workspace_id != ws:
+        return []
+    owner = "user:" + reader.principal.user_id
+    ledger = D._ledger()
+    newest = ledger.artifacts_of_kind(D.DECISION_KIND, limit=1)
+    if not newest:
+        return []
+    connections = frozenset(scope.connections)
+    key = (current_org_id(), ws, owner, connections, newest[0]["id"])
+    candidates, _ = _candidates.read(key, lambda: _pending_ids(ledger, owner, connections))
+    rows = []
+    for oid, (decision, conn, at) in candidates.items():
+        if ledger.artifact_latest("outcome_review:" + oid):
+            continue
+        try:
+            status = evidence(decision, request, Response())["review"]
+        except HTTPException:
+            continue
+        if status != "pending":
+            continue
+        item = row("outcome_review", oid, "A decision outcome changed", tab="record",
+                   connection_id=conn, since=at, layer="decisions", workspace_id=ws, conn=conn, id=decision)
+        rows.append(dict(item, key="outcome_review:" + oid, lane="for_you", connection_name=""))
+    return rows
 
 
 def _reader(request, response):
@@ -50,7 +115,7 @@ def _comparison(d):
     artifact(d.id)
     artifact(d.expectation_claim)
     versions = outcome_review.versions(d.id)
-    if len(versions) < 2 or versions[-1].extra.get("previous_outcome"):
+    if not versions or versions[-1].extra.get("previous_outcome"):
         raise _unavailable()
     pred = claims.get(d.expectation_claim)
     metric = get_metric(pred.statement.metric, connection_id=conn, require_unambiguous=True)
@@ -120,10 +185,60 @@ def evidence(decision_id: str, request: Request, response: Response, *, opening=
             status = "opened" if receipt else "pending"
         if not reader.permits(ws) or not _visible(d.connection_id):
             raise _unavailable()
-        return dict(**comparison, review=status)
+        from pramanyx.rbac import Permission
+        from pramanyx.rbac.resolver import has_permission
+        can_recheck = bool(current and current.id == d.id and not d.reopened_by
+                           and has_permission(reader.principal, Permission.RESOURCE_WRITE)
+                           and has_permission(reader.principal, Permission.ANALYSIS_RUN))
+        return dict(**comparison, review=status, can_recheck=can_recheck)
     except HTTPException:
         raise
     except (ValueError, KeyError, TypeError, AttributeError):
         raise _unavailable() from None
     except Exception:
         raise HTTPException(503, "Could not verify outcome access.") from None
+
+
+def remeasure(decision_id: str, request: Request, response: Response) -> dict:
+    """Private, explicit action. The caller cannot supply SQL, dates, a figure or a recipient."""
+    from contextlib import contextmanager
+
+    from pramanyx.db.connection import result_cache_tenancy, result_replay_allowed
+    from pramanyx.evals.benchmark_history import _evidence_gate
+    from pramanyx.knowledge.period_brief import connection_runner
+    from pramanyx.routers.record import _visible
+
+    view = evidence(decision_id, request, response)
+    if not view["can_recheck"]:
+        raise HTTPException(409, "Open the latest settled decision to check its outcome.")
+
+    @contextmanager
+    def checked_runner(conn, *, cached=False):
+        def allowed(sql):
+            reader, ws = _reader(request, response)
+            return (reader.permits(ws) and _visible(conn) and _evidence_gate(conn)(sql, "")
+                    and result_replay_allowed(conn, sql, result_cache_tenancy()))
+
+        # The metric compiler normalizes query failures, so repeat the check
+        # outside it before any receipt or corrected outcome can be recorded.
+        with connection_runner(conn, cached=False) as (run, dialect):
+            statements = []
+
+            def execute(sql):
+                statements.append(sql)
+                if not allowed(sql):
+                    raise _unavailable()
+                return run(sql)
+
+            yield execute, dialect
+            if not all(map(allowed, statements)):
+                raise _unavailable()
+
+    try:
+        return outcome_review.recheck(decision_id, checked_runner)
+    except HTTPException:
+        raise
+    except ValueError:
+        raise HTTPException(409, "Could not confirm the same measurement. Refresh the decision and check again.") from None
+    except Exception:  # noqa: BLE001 — keep adapter errors and source details private
+        raise HTTPException(503, "Could not verify the outcome. Refresh the decision before retrying.") from None

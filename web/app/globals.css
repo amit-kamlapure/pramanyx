@@ -93,6 +93,21 @@ html, body {
 
 #__next, body > div:first-child { height: 100%; }
 
+/* A returning signed tab must not paint the previous workspace while access
+   is pending. Keep the layout intact, including open dialogs and drafts. */
+html[data-checking-workspace] body,
+html[data-checking-workspace] body * { visibility: hidden !important; }
+html[data-checking-workspace]::before {
+  content: "Checking workspace access…";
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg-0);
+  color: var(--t1);
+  font-family: var(--font-ui);
+}
+
 /* Selected text: Radix's own rule — a tint of the accent, the text's colour left alone. */
 
 button { font-family: var(--font-ui); cursor: pointer; }

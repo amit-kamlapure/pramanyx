@@ -8,6 +8,7 @@ and hard-capped, structurally unable to smuggle a paragraph into the prompt.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 
 
@@ -45,10 +46,28 @@ def test_both_ask_doors_thread_the_field():
         "both the converse branch and the _stream_chat fallback must pass req.surface")
 
 
-def test_chat_door_threads_the_field():
+def test_chat_door_threads_the_field(monkeypatch):
+    """Follow /chat through the shared Responder and streaming bridge to the quick body."""
+    from pramanyx.evals import deployment
     from pramanyx.routers import investigations as inv
-    src = inspect.getsource(inv.chat_endpoint)
-    assert "surface=req.surface" in src
+
+    seen = []
+
+    def answer(*args, surface, emit, **kwargs):
+        seen.append(surface)
+        emit("done", {})
+
+    monkeypatch.setattr(deployment, "verify_job_release", lambda conn: None)
+    monkeypatch.setattr(inv, "_insight_budget", lambda conn: None)
+    monkeypatch.setattr(inv, "_answer_core", answer)
+
+    async def run():
+        req = inv.ChatRequest(question="q", connection_id="c", surface="catalog")
+        response = await inv.chat_endpoint(req, None)
+        return [frame async for frame in response.body_iterator]
+
+    assert asyncio.run(run()) == [inv._sse("done", {})]
+    assert seen == ["catalog"]
 
 
 def test_the_sanitizer_collapses_and_caps():

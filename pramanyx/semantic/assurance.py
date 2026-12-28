@@ -228,7 +228,8 @@ def protect(conn, receipt):
     owner = receipt_owner()
     evidence = ledger.kv_get("answer_values_" + owner, receipt, {})
     value = evidence.get("groups", {}).get("[]")
-    source = snapshots.load(owner, evidence.get("version"))
+    from pramanyx.semantic.metric_snapshot import load
+    source = load(owner, evidence.get("version"))
     grouped = bool(source and "relations" in source and evidence.get("grouped"))
     if (not source or evidence.get("partial") or plan.get("owner_scope") != conn
             or plan.get("connection_id") != conn or plan.get("sql") != payload.get("sql")):

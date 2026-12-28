@@ -4,7 +4,11 @@ The interpreter commits new data during answer writing. No model call, delivery,
 or installed workspace. Pass a scratch directory for the screenshots.
 """
 
-import os, sys, tempfile, subprocess, shutil
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 

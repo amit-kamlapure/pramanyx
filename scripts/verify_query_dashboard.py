@@ -111,8 +111,9 @@ def create(page, cid, multi):
         assert [int(x[1]) for x in d["preview"]["rows"]] == [1275, 1120, 940, 630, 390]
     link = page.get_by_role("link", name="Open private dashboard")
     href = link.get_attribute("href")
-    assert parse_qs(urlsplit(href).query)["dashboard"] == [d["cockpit_id"]]
-    return d["cockpit_id"], d["card"]["query_ref"]
+    dashboard_id = d["cockpit_id"]
+    assert parse_qs(urlsplit(href).query)["dashboard"] == [dashboard_id]
+    return dashboard_id, d["card"]["query_ref"]
 
 
 def main(out, multi=False):
@@ -145,8 +146,9 @@ def main(out, multi=False):
                 f"{ORIGIN}/?tab=intelligence&layer=dashboards&dashboard={address}&conn={cid}"
             )
         data = response.value.json()
+        dashboard = data["cockpit"]
         name = "regions" if multi else "region"
-        assert data["cockpit"]["spec"]["values"][name]["value"] == (
+        assert dashboard["spec"]["values"][name]["value"] == (
             ["001", "North, East"] if multi else "North"
         )
         card = next(
@@ -157,7 +159,7 @@ def main(out, multi=False):
         print(
             role,
             folder.name,
-            data["cockpit"]["version"],
+            dashboard["version"],
             card["render"]["shown"]["as"],
             flush=True,
         )
@@ -221,7 +223,7 @@ def main(out, multi=False):
                 page.get_by_role("button", name="Reset", exact=True).first.click()
             check_total(reset.value, 113 if multi else 4355)
             expect(field).to_have_value(START if multi else "North")
-            assert data["cockpit"]["version"] == (2 if folder.name == "initial" else 3)
+            assert dashboard["version"] == (2 if folder.name == "initial" else 3)
         if not shared:
             page.get_by_test_id("dashboard-publish-view").locator(
                 "visible=true"

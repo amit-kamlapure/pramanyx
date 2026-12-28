@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any, Iterator, Literal, Optional
 
 
 #: The one axis that answers "what does a viewer see?".
@@ -208,17 +208,34 @@ def record(kind: str, natural_key: str, body: dict, state: PublicationState, *, 
 # ── Reading ───────────────────────────────────────────────────────────────────
 
 def resolve(kind: str, natural_key: str, *,
-            audience: Literal["viewer", "editor"] = "viewer") -> Optional[Revision]:
+            audience: Literal["viewer", "editor"] = "viewer",
+            draft_if_never_published: bool = False) -> Optional[Revision]:
     """What this audience should see.
 
-    A **viewer** gets the newest *published* version and never an in-progress draft; an
-    **editor** gets the newest version of any state, which is their working copy. This one
-    function is save≠publish.
+    Editors see their working copy. A withdrawal ends the preceding publication.
+    Only a guide with no publication history can opt into using its first drafts.
     """
-    versions = history(kind, natural_key)
-    if audience == "editor":
-        return versions[0] if versions else None
-    return next((r for r in versions if r.is_published), None)
+    latest = None
+    for row in _ledger().iter_revisions(kind, natural_key):
+        state = state_of(row["payload"])
+        if audience == "editor" or state == "published":
+            return _revision(row)
+        if state == "archived":
+            return None
+        if latest is None:
+            latest = row
+    # A guide can use its initial draft until its first publication. Do not
+    # reread the head here: a publish followed by a draft could race the scan.
+    return _revision(latest) if draft_if_never_published else None
+
+
+def effective_revisions(kind: str, natural_key: str) -> Iterator[Revision]:
+    """Publications and withdrawals, newest first, independent of draft volume."""
+    for row in _ledger().iter_revisions(kind, natural_key):
+        if state_of(row["payload"]) in ("published", "archived"):
+            revision = _revision(row)
+            if revision is not None:
+                yield revision
 
 
 def history(kind: str, natural_key: str, *, limit: int = 100) -> list[Revision]:
@@ -229,7 +246,9 @@ def history(kind: str, natural_key: str, *, limit: int = 100) -> list[Revision]:
 
 def revision(kind: str, natural_key: str, *, version: int) -> Optional[Revision]:
     """One exact version."""
-    return next((r for r in history(kind, natural_key) if r.version == version), None)
+    if version is None:
+        return None
+    return _revision(next(_ledger().iter_revisions(kind, natural_key, version=version), None))
 
 
 # ── The changelog ─────────────────────────────────────────────────────────────

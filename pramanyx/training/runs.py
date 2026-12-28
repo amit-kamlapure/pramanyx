@@ -458,9 +458,9 @@ def publish(number: int, *, by: str = "") -> dict:
         raise TrainingRefused("Cannot read the measured checkpoint. Train a new version.") from exc
     if serve.fingerprint(snapshot) != m.get("checkpoint_digest"):
         raise TrainingRefused("The model files changed or lack an evaluation fingerprint. Train a new version.")
-    digest = serve.import_model(Path(m["dir"]), name, snapshot=snapshot)
+    runtime_sha256 = serve.import_model(Path(m["dir"]), name, snapshot=snapshot)
     body = {k: v for k, v in m.items() if k not in ("state", "recorded_at", "published_at", "note", "revision", "artifact_id")}
-    body.update(served_as=name, runtime_digest=digest, draft_id=m["artifact_id"], published_by=by)
+    body.update(served_as=name, runtime_digest=runtime_sha256, draft_id=m["artifact_id"], published_by=by)
     lifecycle.record(KIND, natural_key(org, m["run_id"]), body, "published", by=by, org_id=org,
                      note=f"put in service as the Ollama model {name}")
     return get_model(number, org) or {}

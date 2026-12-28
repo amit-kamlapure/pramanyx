@@ -159,7 +159,8 @@ async def trial(api, stage, total):
     history = review.versions(current["id"])
     assert [o.actual for o in history] == [85, 120]
     assert [o.id for o in history] == [saved["corrected"], saved["first"]]
-    assert len(decision_rows(D.list_decisions(), {"fixture"})) == 1
+    # The private correction must not also appear in the shared maintenance lane.
+    assert not decision_rows(D.list_decisions(), {"fixture"})
     assert not decision_rows(D.list_decisions(), set())
     before = await detail(original["id"])
     for field in ("question", "decided_by", "owner", "decided_at", "review_on", "chosen", "relied_on", "expectation_claim"):

@@ -73,3 +73,25 @@ it("drops private values on a refused opening and recovers a lost response by re
   await screen.findByRole("alert");
   expect(document.body).not.toHaveTextContent(/120 USD|85 USD|fixture-owner/);
 });
+
+it("checks an original measurement only on request and links to the new revision", async () => {
+  const first = { ...decision, outcome: "first", reopened_by: "", extra: {},
+    outcome_record: { baseline: 100, extra: { measurement_scope: "scoped" } } } as DecisionDetail;
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({
+    ...comparison, versions: comparison.versions.slice(0, 1), review: "history", can_recheck: true,
+  })).mockResolvedValueOnce(Response.json({ changed: false, decision_id: first.id }))
+    .mockResolvedValueOnce(Response.json({ changed: true, decision_id: "next/48" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<DecisionReview decision={first} source="Shop" band="110 to 130 USD" />);
+  fireEvent.click(screen.getByRole("button", { name: "Review evidence" }));
+  const button = await screen.findByRole("button", { name: "Recheck outcome" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await screen.findByText("The source confirms the recorded total.");
+  fireEvent.click(button);
+  const link = await screen.findByRole("link", { name: "Review the updated decision" });
+  expect(link.getAttribute("href")).toContain("id=next%2F48");
+  expect(fetch.mock.calls[1][0]).toMatch(/fixture48\/outcome\/recheck$/);
+  expect(fetch.mock.calls[1][1]).toEqual({ method: "POST", cache: "no-store" });
+  expect(screen.queryByText("Recheck outcome")).toBeNull();
+});

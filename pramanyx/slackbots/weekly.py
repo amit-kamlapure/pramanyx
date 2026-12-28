@@ -330,4 +330,3 @@ def open_card(card, revision):
             data["chart"] = data.pop("rendered_chart", None) or trading.chart(data)
         data.pop("options", None)
         return data
-

@@ -57,7 +57,9 @@ import { describeRunError, resultFigures, resultTools, unwrapRunSql } from "@/li
 
 // Arc SH — loaded only when a person keeps a result's rows as a sheet, so the editor carries none of it otherwise.
 const NewSheetDialog = lazy(() => import("@/components/sheets/NewSheetDialog").then(m => ({ default: m.NewSheetDialog })));
-import { type RelatedJoin, type TypedQueryPage, type TypedQueryResult } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { richSchemaKey } from "@/lib/schema-context";
+import { refreshSheetSnapshot, type RelatedJoin, type TypedQueryPage, type TypedQueryResult } from "@/lib/api";
 import type { Cell } from "@/lib/query/resultFilter";
 import { Input } from "@/components/ui/input";
 import { withUniqueKeys } from "@/lib/listKeys";
@@ -99,6 +101,29 @@ interface VizTab { id: string; name: string; config: VizConfig }
 
 function newVizId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `viz-${Math.random().toString(36).slice(2)}`;
+}
+
+function SheetRefresh({ connId, disabled }: { connId: string; disabled: boolean }) {
+  const client = useQueryClient();
+  const [state, setState] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  async function refresh() {
+    setState("busy");
+    try {
+      await refreshSheetSnapshot(connId);
+      void client.invalidateQueries({ queryKey: richSchemaKey(connId) });
+      setState("done");
+    } catch {
+      setState("failed");
+    }
+  }
+  return <>
+    <Button variant="soft" size="xs" disabled={disabled || state === "busy"} onClick={refresh}
+      title="Download all configured tabs. Run the query again to update these results.">
+      {state === "busy" ? "Refreshing…" : "Refresh sheet"}
+    </Button>
+    {state === "done" && <span role="status" className="aug-fs-xs">Sheet refreshed. Run again to update these rows.</span>}
+    {state === "failed" && <span role="alert" style={RED} className="aug-fs-xs">Refresh failed. Check sheet access and retry.</span>}
+  </>;
 }
 
 export function ResultsPanel({
@@ -251,7 +276,9 @@ export function ResultsPanel({
       // The offset is every row shown so far, filtered or not: the page continues the RESULT.
       const page = await loadMoreRows(connId, result.sql, rawRows.length, nextPage, effectiveParams);
       if (page.error) setMoreError(page.error);
-      else onAppendRows(resultIdx, page);
+      else if (page.sheet_snapshot_at !== result.sheet_snapshot_at || page.sheet_snapshot_at === null) {
+        setMoreError("The sheet snapshot changed or is unavailable. Run again before loading more rows.");
+      } else onAppendRows(resultIdx, page);
     } catch (e) {
       setMoreError(e instanceof Error ? e.message : "could not load more rows");
     } finally {
@@ -592,6 +619,10 @@ export function ResultsPanel({
           title={snapshot ? "Start of the worksheet export. The sheet may have changed since then." : "Query read time. Source update time is unknown."}>
           {snapshot ?? `Live · read ${utcDayWords(readAt, true)}`}
         </span>
+      )}
+      {snapshot && connId && !result.cached && (
+        <SheetRefresh key={`${connId}:${runKey}:${resultIdx}:${result.sheet_snapshot_at}`}
+          connId={connId} disabled={running || moreBusy} />
       )}
     </span>
   );

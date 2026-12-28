@@ -234,6 +234,75 @@ def test_missing_day_and_changed_source_hold_then_add(mart):
     assert [r["status"] for r in dp.history(*key)] == ["published", "held", "held", "published"]
 
 
+def test_repair_cannot_republish_a_day_absent_from_the_capture(mart):
+    key, change = mart
+    first = publish(key)
+    change("DELETE FROM sales WHERE sold='2026-11-02'; UPDATE sales SET amount=15 WHERE id=5")
+    app = FastAPI()
+    app.include_router(create_router(gate=product_release.gate))
+    url = f"/pipelines/{key[0]}/data-products/{key[2]}"
+    with TestClient(app) as client:
+        raw = client.post(url + "/capture", json=SPEC.model_dump()).json()
+        assert raw["fact_count"] == 4
+        request = selection(raw["raw_id"], DAYS[-1:]).model_dump()
+        plan = client.post(url + "/repair/plan", json=request).json()
+        held = client.post(url + "/repair/execute", json=confirm(plan).model_dump()).json()
+        assert held["status"] == "held" and held["revision"] == 1
+        assert held["missing_retained_days"] == plan["missing_retained_days"] == [DAYS[1]]
+        assert dict(name="missing_retained_day", status="stale", violations=1) in held["checks"]
+        assert held["alerts_suppressed"] and held["delivery_suppressed"]
+        assert client.get(url + "/history").json()[0]["missing_retained_days"] == [DAYS[1]]
+        assert client.get(url).json() == first
+
+        # Selecting that day cannot authorize its removal either.
+        request["days"] = [DAYS[1]]
+        plan = client.post(url + "/repair/plan", json=request).json()
+        missing = client.post(url + "/repair/execute", json=confirm(plan).model_dump()).json()
+        assert missing["status"] == "held" and client.get(url).json() == first
+        assert dict(name="missing_day", status="fail", violations=1) in missing["checks"]
+
+        full = client.post(url + "/rebuild", json=dict(raw_id=raw["raw_id"], expected_revision=1)).json()
+        assert full["status"] == "published" and full["revision"] == 2
+        assert [(p["day"], p["revenue"]) for p in client.get(url).json()["partitions"]] == [
+            (DAYS[0], "1.00"), (DAYS[2], "3.00"), (DAYS[3], "4.00"), (DAYS[4], "15.00")]
+        assert client.get(url, params={"release_id": first["release_id"]}).json() == first
+
+
+def test_direct_repair_checks_all_retained_days_and_empty_facts_stay_held(mart):
+    key, change = mart
+    first = publish(key)
+    change("DELETE FROM sales WHERE id IN (1, 5)")
+    raw = dp.capture(*key, SPEC)
+    held = dp.rebuild(*key, raw["raw_id"], days=HISTORY, expected_revision=1, gate=product_release.gate)
+    assert held["status"] == "held" and held["missing_retained_days"] == [DAYS[0], DAYS[4]]
+    assert dict(name="missing_retained_day", status="stale", violations=2) in held["checks"]
+    assert dp.current(*key) == first
+
+    change("DELETE FROM sales")
+    empty = dp.capture(*key, SPEC)
+    for days in (None, HISTORY):
+        held = dp.rebuild(*key, empty["raw_id"], days=days, expected_revision=1, gate=product_release.gate)
+        assert held["status"] == "held" and held["revision"] == 1
+        assert dict(name="empty_facts", status="fail", violations=1) in held["checks"]
+        assert dp.current(*key) == first
+
+
+def test_incomplete_read_cannot_remove_a_day_or_advance_the_head(mart, monkeypatch):
+    key, change = mart
+    first = publish(key)
+    change("DELETE FROM sales WHERE sold='2026-11-02'")
+    raw = dp.capture(*key, SPEC)
+    saved = dp.snapshots(*key)
+    # Force the combined fact and dimension read past its bound.
+    monkeypatch.setattr(dp, "MAX_ROWS", raw["fact_count"])
+    with pytest.raises(HTTPException) as overflow:
+        dp.capture(*key, SPEC)
+    assert overflow.value.status_code == 422 and dp.snapshots(*key) == saved
+    held = dp.rebuild(*key, raw["raw_id"], expected_revision=1, gate=product_release.gate)
+    assert held["status"] == "held" and any(c["status"] == "unavailable" for c in held["checks"])
+    assert dp.current(*key) == first
+
+
 @pytest.mark.parametrize("changes", [
     {"days": []}, {"days": None}, {"days": [DAYS[0]] * 2}, {"days": ["2026-02-29"]},
     {"days": ["20261103"]}, {"days": ["2026-11-01T00:00:00"]}, {"days": [1]},

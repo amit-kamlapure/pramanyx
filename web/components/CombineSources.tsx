@@ -12,6 +12,7 @@ import { formatCount, formatTimestampWithOffset, pct } from "@/lib/format";
 type Side = { connection_id: string; table: string; key: string; field: string };
 type Stage = "estimate" | "check" | "sum";
 type Report = {
+  checked_version?: string;
   rows: number[]; transfer_rows: number; allowed: boolean; reason?: string;
   matched?: number; unmatched?: number; duplicate_keys?: number; ambiguous?: number;
   groups: [string, string][]; sources: { read_at: string }[];
@@ -82,10 +83,18 @@ export default function CombineSources({ connections }: { connections: Connectio
   const reset = () => { setReport(undefined); setError(""); };
   const run = async (stage: Stage) => {
     reset();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (stage === "sum") {
+      if (!report?.checked_version) {
+        setError("The match check has no version. Estimate rows and check matches again.");
+        return;
+      }
+      headers["If-Match"] = report.checked_version;
+    }
     setBusy(true);
     try {
       const res = await fetch(getApiBase() + "/query/combine", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers,
         body: JSON.stringify({ facts, lookup, max_rows: +budget, stage }),
       });
       const data = await res.json();

@@ -36,6 +36,7 @@ def test_specific_overrides_raise_the_bar():
 def test_a_get_override_wins_over_the_open_default():
     # export is a GET but must require resource.export, not be open.
     assert required_permission("GET", "/investigations/{inv_id}/export") == Permission.RESOURCE_EXPORT
+    assert required_permission("HEAD", "/investigations/{inv_id}/export") == Permission.RESOURCE_EXPORT
     # a plain read on the same collection stays open.
     assert required_permission("GET", "/investigations") is None
 

@@ -7,7 +7,7 @@ import { formatTableNumber } from "@/lib/format";
 
 type Evidence = {
   owner: string; review_on: string; metric: string; unit: string; window: string;
-  baseline: number; review: "history" | "pending" | "opened";
+  can_recheck?: boolean; baseline: number; review: "history" | "pending" | "opened";
   versions: {
     id: string; version: number; measured_on: string; actual: number;
     against: string; receipt: string | null;
@@ -27,9 +27,14 @@ async function read(id: string, action: "status" | "compare" | "open", signal?: 
 }
 
 /** Remounted on each dialog opening, decision change or workspace switch. */
-export function OutcomeEvidence({ id, compact = false }: { id: string; compact?: boolean }) {
+export function OutcomeEvidence({ id, compact = false, originalReason }: {
+  id: string; compact?: boolean; originalReason?: string;
+}) {
   const [data, setData] = useState<Result>();
   const [failed, setFailed] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [unchanged, setUnchanged] = useState(false);
+  const [revision, setRevision] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -46,6 +51,29 @@ export function OutcomeEvidence({ id, compact = false }: { id: string; compact?:
     catch { setFailed(true); }
   }
 
+  async function recheck() {
+    setChecking(true);
+    setUnchanged(false);
+    try {
+      const response = await fetch(`${getApiBase()}/record/decisions/${encodeURIComponent(id)}/outcome/recheck`, {
+        method: "POST", cache: "no-store",
+      });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (result.changed === true && result.decision_id && result.decision_id !== id) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", "record");
+        url.searchParams.set("layer", "decisions");
+        url.searchParams.set("id", result.decision_id);
+        setRevision(url.href);
+      } else if (result.changed === false && result.decision_id === id) setUnchanged(true);
+      else throw new Error();
+    } catch {
+      setData(undefined);
+      setFailed(true);
+    } finally { setChecking(false); }
+  }
+
   if (compact) return data?.review === "pending"
     ? <span role="status" className="aug-fs-sm">New outcome review for you</span> : null;
   if (failed) return <div role="alert">
@@ -60,6 +88,14 @@ export function OutcomeEvidence({ id, compact = false }: { id: string; compact?:
     <strong>{data.metric} · {data.window}</strong>
     <div>Original baseline · {value(data.baseline)}</div>
     <div>Owner · {data.owner.replace(/^user:/, "")} · Review due {data.review_on}</div>
+    {revision ? <div role="status">The total changed. <a href={revision}>Review the updated decision</a></div>
+      : data.can_recheck && <div className="grid gap-1 justify-items-start">
+        <Button variant="outline" size="xs" disabled={checking} onClick={() => void recheck()}>
+          {checking ? "Checking the source…" : "Recheck outcome"}
+        </Button>
+        <small>Reads this period again. A changed total reopens the decision and adds a private Inbox item.</small>
+        {unchanged && <span role="status">The source confirms the recorded total.</span>}
+      </div>}
     {data.review === "pending" && <div className="flex flex-wrap items-center gap-2">
       <strong>New private review</strong>
       <Button size="xs" onClick={() => void openReview()}>Open outcome review</Button>
@@ -76,6 +112,8 @@ export function OutcomeEvidence({ id, compact = false }: { id: string; compact?:
         </a> : <small>No separate measurement receipt was recorded.</small>}
       </li>)}
     </ol>
-    <small>These measurements cover the same period. The change does not establish what caused it.</small>
+    {data.versions.length === 1 && originalReason && <div>{originalReason}</div>}
+    {data.versions.length > 1 &&
+      <small>These measurements cover the same period. The change does not establish what caused it.</small>}
   </section>;
 }

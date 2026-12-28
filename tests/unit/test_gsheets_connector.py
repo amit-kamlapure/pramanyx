@@ -82,6 +82,15 @@ def test_a_load_failure_reaches_test_with_the_true_reason(monkeypatch):
     conn.close()
 
 
+def test_failed_export_explains_catalog_refusal_only(monkeypatch):
+    with closing(_connector(monkeypatch, {})) as conn:
+        ok, reason = conn.dry_run("select * from sheet1")
+        assert not ok and "Check access" in reason and "worksheet missing" not in reason
+        result = conn.execute("editor", "select * from sheet1")
+        assert result.error == reason and result.error_kind == "connection"
+        assert "Parser Error" in conn.dry_run("select * from")[1]
+
+
 def test_a_partial_load_connects_and_names_the_failed_sheet(monkeypatch, tmp_path):
     csv = tmp_path / "good.csv"
     csv.write_text("x,y\n1,2\n3,4\n")

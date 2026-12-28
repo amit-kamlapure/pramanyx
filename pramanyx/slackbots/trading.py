@@ -17,6 +17,8 @@ REVENUE = "revenue"
 MARGIN = "gross_margin_percentage"
 CONVERSION_METRIC = "session_to_purchase_conversion_rate"
 METRICS = (REVENUE, MARGIN, CONVERSION_METRIC)
+# Shared by metric definitions, saved watch scopes and daily readings.
+DEFINITION_HASH_KEY = "digest"
 WEEK = timedelta(days=7)
 DAY = timedelta(days=1)
 log = logging.getLogger(__name__)
@@ -45,7 +47,7 @@ def definitions(conn: str, schema: str) -> dict:
         m = metric_for_read(name, conn, schema)
         if not m or m.status != "approved" or not m.time_column:
             raise ValueError("Missing approved, dated metric")
-        result[name] = {"digest": definition_digest(m), "version": m.version, "unit": m.unit}
+        result[name] = {DEFINITION_HASH_KEY: definition_digest(m), "version": m.version, "unit": m.unit}
     if (result[REVENUE]["unit"] not in ("$", "USD") or
             not result[MARGIN]["unit"].lower().startswith("percent 0-100") or
             not result[CONVERSION_METRIC]["unit"].lower().startswith("ratio")):

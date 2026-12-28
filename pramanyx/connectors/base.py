@@ -89,6 +89,10 @@ class Connector(DatabaseConnection):
     #: Row cap for a bound run, matching what every connector's `execute` already applies.
     max_rows: int = 2000
 
+    def _read_exception(self, exc: Exception) -> Exception:
+        """Let a connector explain a failed import before classifying a driver error."""
+        return exc
+
     def _duckdb_read(self, handle, hypothesis_id: str, sql: str, max_rows: int):
         """The read every DuckDB-backed connector runs — MotherDuck, S3, Google Sheets, the federated connection and
         the REST syncs: the security gates and the row policy, DuckDB's JULIANDAY refusal healed, the rows kept up to
@@ -125,6 +129,7 @@ class Connector(DatabaseConnection):
                     row_count=len(rows_raw),
                 )
             except Exception as exc:  # noqa: BLE001 — an engine error is the result's error, never a raise
+                exc = self._read_exception(exc)
                 return QueryResult(hypothesis_id=hypothesis_id, sql=statement, columns=[], rows=[], row_count=0,
                                    error=str(exc), error_kind=classify_error(exc))
 
@@ -250,6 +255,7 @@ class Connector(DatabaseConnection):
             result = QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=columns,
                                  rows=rows, row_count=len(rows_raw))
         except Exception as e:
+            e = self._read_exception(e)
             result = QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[],
                                  row_count=0, error=str(e), error_kind=classify_error(e))
         # `sql` and not `rendered`: every downstream reader of a receipt — the guards, the

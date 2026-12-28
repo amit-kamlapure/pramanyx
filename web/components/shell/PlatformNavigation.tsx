@@ -35,7 +35,7 @@ export type NavTab =
   | "action-centre"     // link → agentic-ops/action-centre (the authority table)
   | "developer"         // link → agentic-ops/developer
   | "spend"             // PX-2 — Operations ▸ Spend (caps, usage, model health, audit feed)
-  | "chat"              // active investigation / chat (hidden from nav)
+  | "chat"              // active analysis or chat (hidden from nav)
   | "canvases"
   | "canvas-workspace"
   | "recents"

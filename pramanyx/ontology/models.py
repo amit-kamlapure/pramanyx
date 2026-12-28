@@ -1020,12 +1020,11 @@ class QueryTemplate(BaseModel):
     metrics: list[str] = Field(default_factory=list)
 
 
-# ── Wave K: declared, governed actions (the kinetic plane) ───────────────────────────
-# A KineticAction is DISTINCT from QueryTemplate (above, a read-side SQL-template shortcut)
-# and from the notification ActionTrigger (an outbound webhook). It is the write-surface unit:
-# typed parameters + submission criteria + graduated approval, composing the other two. It
-# never mutates source data — its `kind` is an annotation, a side effect, or a governed read
-# query. Declared by a human in the per-connection ontology overlay (overrides.py), not built.
+# ── Wave K: declared, governed actions ───────────────────────────────────────────────
+# A person declares an action in the per-connection ontology overlay (overrides.py).
+# The action combines typed parameters, submission criteria and graduated approval.
+# It can annotate, dispatch a side effect or run a governed read query. QueryTemplate
+# provides a read-only SQL shortcut and ActionTrigger sends an outbound webhook.
 
 class SubmissionCriterion(BaseModel):
     """A deterministic precondition on a KineticAction's parameters.

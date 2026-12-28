@@ -374,31 +374,51 @@ def list_action_logs(limit: int = 100, trigger_id: Optional[str] = None):
 @router.post("/connections/{conn_id}/knowledge-sync", status_code=202)
 async def trigger_knowledge_sync(conn_id: str):
     """Trigger a Confluence or Notion knowledge sync for a connection."""
+    from contextlib import closing
+
+    from pramanyx.automations.metric_lock import reserve
+    from pramanyx.workspace.catalog_access import refresh_guard
+
+    guard = await asyncio.to_thread(refresh_guard, conn_id, "/connections/{conn_id}/knowledge-sync")
     try:
         conn_type, _ = get_dsn(conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     meta = get_meta(conn_id)
 
-    async def _run():
+    resources = ExitStack()
+    if not resources.enter_context(reserve("knowledge-sync:" + conn_id)):
+        resources.close()
+        raise HTTPException(409, "A knowledge sync is already running for this connection.")
+
+    def _run():
+        with resources:
+            _read_documents()
+
+    def _read_documents():
         try:
             if conn_type == "confluence":
                 from pramanyx.connectors.knowledge.confluence import ConfluenceSync
-                syncer = ConfluenceSync(conn_id, meta)
+                syncer = ConfluenceSync(conn_id, meta, guard=guard)
             elif conn_type == "notion":
                 from pramanyx.connectors.knowledge.notion import NotionSync
-                syncer = NotionSync(conn_id, meta)
+                syncer = NotionSync(conn_id, meta, guard=guard)
             else:
                 return
-            result = syncer.sync()
+            with closing(syncer._session):
+                result = syncer.sync()
             logger.info("Knowledge sync complete for %s: %s", conn_id, result)
         except Exception as exc:
-            logger.warning("Knowledge sync failed for %s: %s", conn_id, exc)
+            logger.warning("Knowledge sync failed for %s (%s)", conn_id, type(exc).__name__)
 
     # Tracked: an untracked task holds no reference to itself and can be collected
     # part-way through a sync.
     from pramanyx.kernel.concurrency import spawn
-    spawn(_run(), name=f"knowledge-sync-{conn_id}")
+    try:
+        spawn(asyncio.to_thread(_run), name=f"knowledge-sync-{conn_id}")
+    except BaseException:
+        resources.close()
+        raise
     return {"message": f"Knowledge sync triggered for {conn_id} ({conn_type})", "async": True}
 
 
@@ -480,10 +500,12 @@ async def get_federation_members(conn_id: str):
 async def trigger_sync(conn_id: str, incremental: bool = True):
     from pramanyx.automations.metric_lock import reserve
     from pramanyx.kernel.concurrency import spawn
+    from pramanyx.workspace.catalog_access import refresh_guard
 
     # A manual sync and a scheduled refresh share the checkpoint file.
     # Transfer the reservation to the worker so cancellation cannot release
     # the lock while the provider is still writing.
+    guard = await asyncio.to_thread(refresh_guard, conn_id, "/connections/{conn_id}/sync")
     resources = ExitStack()
     try:
         if not resources.enter_context(reserve("fabric-mirror:" + conn_id)):
@@ -499,7 +521,7 @@ async def trigger_sync(conn_id: str, incremental: bool = True):
         def sync():
             with resources:
                 try:
-                    conn.sync_all(incremental=incremental)
+                    conn.sync_all(incremental=incremental, guard=guard)
                 except Exception as exc:
                     logger.warning("Sync failed for %s (%s)", conn_id, type(exc).__name__)
 

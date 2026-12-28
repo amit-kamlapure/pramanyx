@@ -79,7 +79,7 @@ def _locked(decision_id):
         yield ledger, latest, claim
 
 
-def _check_reading(d, prior, reading_id):
+def _check_reading(d, prior, reading_id, *, runner=None):
     """Never promote a typed correction or a cached, superseded or differently scoped figure."""
     from pramanyx.knowledge.period_brief import connection_runner
     from pramanyx.record import reviews
@@ -109,7 +109,7 @@ def _check_reading(d, prior, reading_id):
                                                         end=s.range_end, value=s.value)):
         raise ValueError("The reading needs the matching measurement receipt.")
     metric = get_metric(s.metric, connection_id=d.connection_id, require_unambiguous=True)
-    with connection_runner(d.connection_id, cached=False) as (run, dialect):
+    with (runner or connection_runner)(d.connection_id, cached=False) as (run, dialect):
         sql, why = mt.measure_sql(metric, [window], dialect=dialect)
         if why or not sql or sql != receipt["payload"].get("sql"):
             raise ValueError("The statement no longer matches the reading.")
@@ -123,56 +123,100 @@ def _check_reading(d, prior, reading_id):
 
 def apply_reading(decision_id: str, reading_id: str) -> str:
     """Append a changed actual and reopen once. A retry can finish an interrupted pair of writes."""
+    with _locked(decision_id) as lock:
+        return _apply_locked(decision_id, reading_id, lock)
+
+
+def recheck(decision_id: str, runner) -> dict:
+    """Use only the recorded metric and closed UTC dates. Serialize the read with settlement."""
+    from pramanyx.record import byproducts
+
+    with _locked(decision_id) as lock:
+        ledger, d, _ = lock
+        prior = D.outcome_by_id(d.outcome)
+        scope = measurement_scope(d)
+        if (d.id != decision_id or d.reopened_by or not prior or not scope
+                or prior.extra.get("measurement_scope") != scope
+                or prior.extra.get("review") != "decision_loop" or prior.extra.get("segment")
+                or prior.actual is None or prior.baseline is None):
+            raise ValueError("Refresh the current decision.")
+        start, last = map(dt.date.fromisoformat, prior.extra["review_window"].split(" → "))
+        end = last + dt.timedelta(days=1)
+        if start >= end or end > dt.datetime.now(dt.UTC).date():
+            raise ValueError("The review window must be closed.")
+        head = ledger.artifact_latest(prior.key)
+        if head["id"] != prior.id:
+            # A process may have stopped after appending the outcome, before
+            # reopening. Reverify that exact receipt instead of replacing it.
+            reading = head["payload"]["extra"]["reading"]
+        else:
+            metric = claims.get(d.expectation_claim).statement.metric
+            reading, why = byproducts.reading_claim(d.connection_id, metric, start.isoformat(), end.isoformat(),
+                                                    runner=runner, rechecking=prior)
+            if why:
+                raise ValueError("No confirmed reading.")
+            if not reading:
+                if D.latest_decision(d.source).id != d.id or measurement_scope(d) != prior.extra["measurement_scope"]:
+                    raise ValueError("The decision changed.")
+                return {"changed": False, "decision_id": d.id}
+        oid = _apply_locked(decision_id, reading, lock, runner=runner)
+        latest = D.latest_decision(d.source)
+        if latest.outcome != oid or _reviewer(latest) != d.owner:
+            raise ValueError("The decision changed.")
+        return {"changed": oid != prior.id, "decision_id": latest.id}
+
+
+def _apply_locked(decision_id, reading_id, lock, *, runner=None):
     from pramanyx.record.byproducts import against_expectation
 
-    with _locked(decision_id) as (ledger, d, lease):
-        prior = D.outcome_by_id(d.outcome)
-        if not prior:
-            raise ValueError("Review the decision first.")
-        if prior.extra.get("measurement_scope") != measurement_scope(d):
-            raise ValueError("The review scope changed.")
-        for event in d.extra.get("reopened", []):
-            if event.get("restated_as") == reading_id and event.get("outcome"):
-                return event["outcome"]
-        if d.id != decision_id or d.reopened_by:
-            raise ValueError("Resolve the open review or refresh the decision before correcting it.")
-        reading = _check_reading(d, prior, reading_id)
-        actual = reading.statement.value
-        if actual == prior.actual:
-            return prior.id
-        against, _ = against_expectation(d, actual, prior.baseline)
-        why = "The measured total changed. The original baseline is retained. This comparison cannot establish cause."
-        updated = D.Outcome(
-            of=d.id, measured_on=reading.recorded_at[:10], actual=actual, baseline=prior.baseline,
-            verdict="cannot_tell", why=why, against_expectation=against, measured_by="system:review",
-            extra={"previous_outcome": prior.id, "previous_decision": d.id, "reading": reading.id,
-                   "measurement_scope": prior.extra["measurement_scope"], "review": "decision_loop",
-                   "review_window": prior.extra["review_window"]},
-        )
-        data = updated.model_dump(exclude={"id", "key", "recorded_at"})
-        head = ledger.artifact_latest(prior.key)
-        if D.latest_decision(d.source).id != d.id:
-            raise ValueError("The decision changed during review.")
-        if head["id"] == prior.id:
-            oid = ledger.artifact_write(
-                D.OUTCOME_KIND, prior.key, data, conn_id=d.connection_id, claim=lease,
-                lineage=[("outcome_of", d.id, "corrected reading"), ("supersedes", prior.id, why),
-                         ("relied_on", reading.id, "measured for the same window")])
-        elif head["kind"] == D.OUTCOME_KIND and head["payload"] == data:
-            oid = head["id"]
-        else:
-            raise ValueError("The outcome changed. Reopen this decision.")
-        _reviewer(d)
-        if D.latest_decision(d.source).id != d.id:
-            raise ValueError("The decision changed during review.")
-        d.outcome = oid
-        d.reopened_by = reading.id
-        d.extra["reopened"] = [*d.extra.get("reopened", []), {
-            "at": D._now(), "claim": prior.extra.get("reading", ""), "restated_as": reading.id,
-            "why": why, "outcome": oid, "previous_outcome": prior.id,
-        }]
-        D.book_decision(d, claim=lease)
-        return oid
+    ledger, d, lease = lock
+    prior = D.outcome_by_id(d.outcome)
+    if not prior:
+        raise ValueError("Review the decision first.")
+    if prior.extra.get("measurement_scope") != measurement_scope(d):
+        raise ValueError("The review scope changed.")
+    for event in d.extra.get("reopened", []):
+        if event.get("restated_as") == reading_id and event.get("outcome"):
+            return event["outcome"]
+    if d.id != decision_id or d.reopened_by:
+        raise ValueError("Resolve the open review or refresh the decision before correcting it.")
+    reading = _check_reading(d, prior, reading_id, runner=runner)
+    actual = reading.statement.value
+    if actual == prior.actual:
+        return prior.id
+    against, _ = against_expectation(d, actual, prior.baseline)
+    why = "The measured total changed. The original baseline is retained. This comparison cannot establish cause."
+    updated = D.Outcome(
+        of=d.id, measured_on=reading.recorded_at[:10], actual=actual, baseline=prior.baseline,
+        verdict="cannot_tell", why=why, against_expectation=against, measured_by="system:review",
+        extra={"previous_outcome": prior.id, "previous_decision": d.id, "reading": reading.id,
+               "measurement_scope": prior.extra["measurement_scope"], "review": "decision_loop",
+               "review_window": prior.extra["review_window"]},
+    )
+    data = updated.model_dump(exclude={"id", "key", "recorded_at"})
+    head = ledger.artifact_latest(prior.key)
+    if D.latest_decision(d.source).id != d.id:
+        raise ValueError("The decision changed during review.")
+    if head["id"] == prior.id:
+        oid = ledger.artifact_write(
+            D.OUTCOME_KIND, prior.key, data, conn_id=d.connection_id, claim=lease,
+            lineage=[("outcome_of", d.id, "corrected reading"), ("supersedes", prior.id, why),
+                     ("relied_on", reading.id, "measured for the same window")])
+    elif head["kind"] == D.OUTCOME_KIND and head["payload"] == data:
+        oid = head["id"]
+    else:
+        raise ValueError("The outcome changed. Reopen this decision.")
+    _reviewer(d)
+    if D.latest_decision(d.source).id != d.id:
+        raise ValueError("The decision changed during review.")
+    d.outcome = oid
+    d.reopened_by = reading.id
+    d.extra["reopened"] = [*d.extra.get("reopened", []), {
+        "at": D._now(), "claim": prior.extra.get("reading", ""), "restated_as": reading.id,
+        "why": why, "outcome": oid, "previous_outcome": prior.id,
+    }]
+    D.book_decision(d, claim=lease)
+    return oid
 
 
 def versions(decision_id: str) -> list[D.Outcome]:

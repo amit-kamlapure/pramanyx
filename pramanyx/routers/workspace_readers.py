@@ -113,11 +113,11 @@ def _reader(grant: Grant, options: dict[str, str]) -> WorkspaceReader:
 
 
 def _audit(org: str, scope: str, actor: str, target: str, decision: str, grant_id: str = ""):
-    def digest(value: str) -> str:
+    def principal_hash(value: str) -> str:
         return hashlib.sha256(f"{org}\0{value}".encode()).hexdigest()
 
-    actions.audit("workspace.catalog_read", scope, decision, actor=digest(user_principal(actor)),
-                  detail=f"{principal_kind(target)}={digest(target)} grant={grant_id}")
+    actions.audit("workspace.catalog_read", scope, decision, actor=principal_hash(user_principal(actor)),
+                  detail=f"{principal_kind(target)}={principal_hash(target)} grant={grant_id}")
 
 
 @contextmanager

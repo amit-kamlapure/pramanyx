@@ -131,14 +131,14 @@ class RestApiSync(Connector):
 
     def _snapshot_tables(self) -> set[str]:
         return {row[0] for row in self._duckdb.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_catalog = ? "
+            "SELECT table_name FROM INFORMATION_SCHEMA.TABLES WHERE table_catalog = ? "
             "AND table_schema = 'main' AND table_type = 'BASE TABLE'", [self._catalog]).fetchall()}
 
     # ── Sync state ─────────────────────────────────────────────────────────────
 
     def _load_state(self) -> dict:
         if self._duckdb.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_catalog = current_database() "
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE table_catalog = current_database() "
             "AND table_schema = '_pramanyx_mirror' AND table_name = 'checkpoint'"
         ).fetchone():
             return json.loads(self._duckdb.execute("SELECT body FROM _pramanyx_mirror.checkpoint").fetchone()[0])
@@ -211,6 +211,7 @@ class RestApiSync(Connector):
     # ── Full / incremental sync ────────────────────────────────────────────────
 
     def sync_object(self, obj: str, since: datetime | None = None, *,
+                    guard: Callable[[], None] | None = None,
                     before_commit: Callable[[dict[str, str]], None] | None = None) -> int:
         """Sync one API object. Returns count of records written.
 
@@ -237,7 +238,7 @@ class RestApiSync(Connector):
         state[obj] = {**prior, "pending_since": started.isoformat()}
         self._save_state(state)
         try:
-            records, pages = self._download(obj, since)
+            records, pages = self._download(obj, since, guard)
             finished = datetime.now(timezone.utc)
             self._duckdb.execute("BEGIN TRANSACTION")
             try:
@@ -273,6 +274,8 @@ class RestApiSync(Connector):
                 self._save_state(state)
                 if before_commit:
                     before_commit(current)
+                if guard:
+                    guard()
                 self._duckdb.execute("COMMIT")
             except BaseException:
                 self._duckdb.execute("ROLLBACK")
@@ -288,12 +291,16 @@ class RestApiSync(Connector):
         logger.info("API sync: %s.%s → %d records", self._connection_id, obj, len(records))
         return len(records)
 
-    def _download(self, obj, since):
+    def _download(self, obj, since, guard=None):
         cursor = None
         records: list[dict] = []
         cursors: set[str] = set()
         while True:
+            if guard:
+                guard()
             page, next_cursor = self._fetch_page(obj, after=cursor, since=since)
+            if guard:
+                guard()
             records.extend(page)
             if not next_cursor:
                 return records, len(cursors) + 1
@@ -371,13 +378,15 @@ class RestApiSync(Connector):
             f"INSERT INTO {tmp} VALUES ({', '.join('?' for _ in keys)})",
             [[r.get(k) for k in keys] for r in flat_records])
 
-    def sync_all(self, incremental: bool = True) -> dict[str, int]:
+    def sync_all(self, incremental: bool = True, *, guard: Callable[[], None] | None = None) -> dict[str, int]:
         """Sync selected objects. Pass incremental=False for explicit full
         replacement, including removal of absent IDs. Returns {object: row_count}.
         """
         state   = self._load_state()
         results = {}
         for obj in self._objects():
+            if guard:
+                guard()
             since = None
             if incremental and obj in state:
                 try:
@@ -385,7 +394,7 @@ class RestApiSync(Connector):
                 except Exception:
                     pass
             try:
-                count = self.sync_object(obj, since=since)
+                count = self.sync_object(obj, since=since, guard=guard)
                 results[obj] = count
             except Exception as exc:
                 logger.warning("API sync failed for %s.%s: %s", self._connection_id, obj, type(exc).__name__)

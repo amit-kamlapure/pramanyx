@@ -12,10 +12,11 @@ def run(db, attempt, sql, *, bound=False):
     from pramanyx.db.connection import heal_duckdb_refusal
     from pramanyx.db.doors import statement_is_internal
     enabled = False
-    if db is not None and not statement_is_internal() and hasattr(db, "get_profiling_information"):
+    if db is not None and not statement_is_internal():
         try:
-            db.execute("SET enable_profiling='no_output'")
-            enabled = True
+            if hasattr(db, "get_profiling_information"):
+                db.execute("SET enable_profiling='no_output'")
+                enabled = True
         except Exception as exc:
             tolerate(exc, "Query profile unavailable", counter="profile.unavailable")
     start = time.monotonic()
@@ -154,41 +155,3 @@ def bigquery(job, fetch_ms):
     except Exception as exc:
         tolerate(exc, "Job counters unavailable", counter="profile.unavailable")
         return driver_profile("BigQuery", native_id)
-
-
-def calculation(sql, conn, schema, dialect):
-    """Bind references to approved definitions at dispatch. Manual SQL stays manual."""
-    try:
-        import sqlglot
-        from sqlglot import exp
-
-        from pramanyx.semantic.metrics import home_schema, list_metrics
-        from pramanyx.sql.metric_filter_guard import measure_of, same_formula
-
-        tree = sqlglot.parse_one(sql, read=dialect)
-        if not isinstance(tree, exp.Select) or not tree.find(exp.AggFunc):
-            return None
-        tables = list(tree.find_all(exp.Table))
-        refs = []
-        for m in list_metrics(connection_id=conn) or []:
-            if m.status != "approved" or m.connection not in (conn, "*"):
-                continue
-            measure = measure_of(m.sql, dialect)
-            if not measure:
-                continue
-            # A matching aggregate is a comparison candidate, never proof of the same population.
-            dataset = home_schema(m)
-            if not any(t.name in measure["tables"] and (dataset == "*" or (t.db or schema).casefold() == dataset.casefold())
-                       for t in tables):
-                continue
-            if any(same_formula(a.sql(dialect=dialect), measure["formula"], dialect)
-                   for a in tree.find_all(exp.AggFunc)):
-                refs.append(dict(name=m.name, version=m.version, schema=dataset, owner=m.connection))
-        def clauses(kind):
-            return [node.sql(dialect=dialect) for node in tree.find_all(kind)]
-        value = json.dumps(dict(metrics=refs, groups=clauses(exp.Group), filters=clauses(exp.Where),
-                                joins=clauses(exp.Join)), separators=(",", ":"))
-        return value if len(value) <= 24000 else None
-    except Exception as exc:
-        tolerate(exc, "Statement calculation unavailable", counter="profile.calculation")
-        return None

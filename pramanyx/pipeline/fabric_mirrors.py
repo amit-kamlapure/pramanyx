@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
-from copy import copy
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -62,28 +61,16 @@ def checkpoint(db, obj):
 
 
 def _sync(db, obj, guard, required=()):
-    # Keep the pooled handle untouched. The connector buffers all pages before
-    # replacing the table. Check the grant on both sides of every provider call.
-    guarded = copy(db)
-
-    def fetch(*args, **kwargs):
-        guard()
-        page = db._fetch_page(*args, **kwargs)
-        guard()
-        return page
-
     def before_commit(columns):
         # Check inside the transaction, even on a zero-row replacement. Losing
         # the grant or either mapped column rolls back both rows and checkpoint.
-        guard()
         if not set(required).issubset(columns):
             raise MirrorSchemaError("The mapped columns are missing. Review the source mapping.")
 
-    guarded._fetch_page = fetch
     started = datetime.now(timezone.utc)
     try:
         # A complete collection reconciles deletions and edits to old invoices.
-        count = guarded.sync_object(obj, since=None, before_commit=before_commit)
+        count = db.sync_object(obj, since=None, guard=guard, before_commit=before_commit)
     except Exception as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if status in (408, 429) or (status and 500 <= status < 600):

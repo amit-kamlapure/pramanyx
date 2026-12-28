@@ -98,3 +98,49 @@ describe("ReleaseStrip", () => {
     expect(calls.some(c => c.url.includes("/ontology/release/publish") && c.url.includes("review_id=reviewed") && c.method === "POST")).toBe(true);
   });
 });
+
+describe("Current release ownership", () => {
+  const reviewed = { release_id: "c/s@2", may_assign: true, current_owner: null, version: "stamp", handoffs: [] };
+  async function loadOwner(ownership = reviewed) {
+    serve({ ...state([]), releases: [state([]).published], ownership });
+    render(<ReleaseStrip connectionId="c" schema="selected" onChanged={() => {}} />);
+    fireEvent.click(await screen.findByTestId("release-chip"));
+    return screen.getByTestId("release-ownership");
+  }
+
+  it("keeps the original publisher and assigns only the reviewed release and effective schema", async () => {
+    const row = await loadOwner();
+    const post = vi.mocked(fetch);
+    post.mockResolvedValueOnce(new Response(JSON.stringify({ ...reviewed, version: "next",
+      current_owner: "bo", handoffs: [{ by: "admin", at: "2026-12-28T00:00:00Z", from_owner: null, to_owner: "bo" }] })));
+    fireEvent.click(screen.getByRole("button", { name: "Assign owner" }));
+    const confirm = screen.getByRole("button", { name: "Confirm assignment" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("New owner account"), { target: { value: " bo " } });
+    fireEvent.click(confirm);
+    await screen.findByText(/admin assigned bo/);
+    expect(row).not.toBeInTheDocument();
+    expect(screen.getByTestId("release-ownership")).toHaveTextContent("Current owner · bo");
+    expect(screen.getByTestId("release-strip")).toHaveTextContent("· ana");
+    const [url, opts] = post.mock.calls.at(-1)!;
+    expect(String(url)).toContain("/ontology/release/owner?connection_id=c&schema_name=s");
+    expect(opts?.method).toBe("POST");
+    expect(JSON.parse(String(opts?.body))).toEqual({ release_id: "c/s@2", version: "stamp", owner_id: "bo" });
+  });
+
+  it("keeps a rejected handoff unconfirmed and offers a fresh review", async () => {
+    await loadOwner();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Owner changed" }), { status: 409 }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign owner" }));
+    fireEvent.change(screen.getByLabelText("New owner account"), { target: { value: "bo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Owner changed");
+    expect(screen.getByTestId("release-ownership")).toHaveTextContent("Unassigned");
+    expect(screen.getByRole("button", { name: "Refresh release" })).toBeEnabled();
+  });
+
+  it("does not offer handoff to a reader", async () => {
+    expect(await loadOwner({ ...reviewed, may_assign: false })).toHaveTextContent("Unassigned");
+    expect(screen.queryByRole("button", { name: "Assign owner" })).toBeNull();
+  });
+});

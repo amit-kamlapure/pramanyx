@@ -244,7 +244,7 @@ def read_statement(metric, connection_id, schema, **period):
           else open_connection_for(connection_id))
     try:
         plan = statement_plan(metric, connection_id, schema, db.dialect, **period)
-        from pramanyx.db.metric_snapshot import pin
+        from pramanyx.semantic.metric_snapshot import pin
         with pin(plan) as snapshot:
             rows = run_statement(plan, db)
         return replace(plan, snapshot=snapshot), rows

@@ -415,10 +415,10 @@ def _scope(request: Request, conn_id: str) -> str:
 
 def _observe_contract(ledger, key, prior, types):
     """Keep one generation per observed local table, shared by every rename proposal."""
-    digest = _digest(list(types.items()))
-    if prior and prior["contract"] == digest:
+    contract_hash = _digest(list(types.items()))
+    if prior and prior["contract"] == contract_hash:
         return prior
-    next_state = {"contract": digest, "revision": uuid4().hex}
+    next_state = {"contract": contract_hash, "revision": uuid4().hex}
     updated = (ledger.kv_put_if_absent(_OBSERVED, key, next_state) if prior is None
                else ledger.kv_replace_if(_OBSERVED, key, prior, next_state))
     if updated:
@@ -426,7 +426,7 @@ def _observe_contract(ledger, key, prior, types):
     # Concurrent previews can agree on a new contract. A delayed preview
     # must never overwrite an intervening observation of a different one.
     current = ledger.kv_get(_OBSERVED, key)
-    if current and current["contract"] == digest:
+    if current and current["contract"] == contract_hash:
         return current
     raise HTTPException(409, "The table changed. Check impact again.")
 

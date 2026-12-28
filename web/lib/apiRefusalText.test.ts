@@ -7,13 +7,49 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { transitionMetric } from "./api";
+import { downloadAnswerPdf, transitionMetric } from "./api";
+import { getActiveWorkspace, setActiveWorkspace } from "./workspace";
 
 function refuse(status: number, detail: unknown) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail }), { status })));
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("answer downloads", () => {
+  it.each([403, 404, 200])("discards a delayed response if final access is unconfirmed (%d)", async status => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response("report"))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    vi.stubGlobal("fetch", request);
+    await expect(downloadAnswerPdf("saved35")).rejects.toThrow(/confirm download access/);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith(request.mock.calls[0][0],
+      { method: "HEAD", cache: "no-store", redirect: "error" });
+  });
+
+  it("refuses a denied response before opening a file", async () => {
+    refuse(403, "Workspace access required");
+    await expect(downloadAnswerPdf("saved35")).rejects.toThrow(/Workspace access required/);
+  });
+
+  it("discards a file when its workspace changes during the transfer", async () => {
+    const original = getActiveWorkspace();
+    try {
+      setActiveWorkspace("initial");
+      vi.stubGlobal("fetch", vi.fn(async () => ({
+        ok: true,
+        blob: async () => {
+          setActiveWorkspace("other");
+          return new Blob(["report"]);
+        },
+      })));
+      await expect(downloadAnswerPdf("saved35")).rejects.toThrow(/Workspace changed/);
+    } finally {
+      setActiveWorkspace(original);
+    }
+  });
+});
 
 /** The error a call rejected with — and a failure of its own when it did not reject. */
 async function failure(call: Promise<unknown>): Promise<Error> {

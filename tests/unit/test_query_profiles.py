@@ -114,7 +114,7 @@ def test_calculation_records_only_version_and_manual_scope(monkeypatch):
     import json
     from types import SimpleNamespace
 
-    from pramanyx.db.query_profile import calculation
+    from pramanyx.semantic.query_profile import calculation
     from pramanyx.security.audit import as_written
 
     metric = SimpleNamespace(name="sales", sql="select sum(amount) from orders where paid = true",

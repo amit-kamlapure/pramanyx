@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -104,9 +105,9 @@ def run(root):
                 self.rfile.read(int(self.headers["Content-Length"])).decode()
             )
             params = codes.pop(form["code"][0])
-            digest = hashlib.sha256(form["code_verifier"][0].encode()).digest()
+            verifier_hash = hashlib.sha256(form["code_verifier"][0].encode()).digest()
             assert (
-                base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+                base64.urlsafe_b64encode(verifier_hash).rstrip(b"=").decode()
                 == params["code_challenge"][0]
             )
             self.reply({"id_token": ticket(params["nonce"][0])})
@@ -127,6 +128,7 @@ def run(root):
             "PRAMANYX_EMBED_BACKEND": "disabled",
             "PRAMANYX_STATE_DIR": str(root / "data"),
             "PRAMANYX_HOSTED": "1",
+            "PRAMANYX_STATE_VOLUME_ID": "vol-11111111111111111",
             "PRAMANYX_REQUIRE_IDENTITY": "1",
             "PRAMANYX_SCIM_REQUIRED": "1",
             "PRAMANYX_SCIM_TOKEN": scim,
@@ -253,6 +255,11 @@ def run(root):
         )
         headers = {"X-Pramanyx-Delegation": previous}
         reference = json.loads(offline("print(json.dumps(gate.inventory('default')))"))
+        shutil.copytree(root / "data", root / "replacement")
+        env["PRAMANYX_STATE_DIR"] = str(root / "replacement")
+        env["PRAMANYX_STATE_VOLUME_ID"] = "vol-22222222222222222"
+        with serve(blocked=True):
+            print("PASS a copied volume cannot start even before manual quarantine")
         generation = offline("gate.quarantine_snapshot();print(gate.generation())")
         with serve(blocked=True):
             print("PASS startup refused before review")

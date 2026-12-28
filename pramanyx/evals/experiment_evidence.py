@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pramanyx.evals import benchmark_history, cohort, reliability
 
 _RUN = re.compile(re.escape(reliability.PREFIX) + r"[0-9a-f]{64}")
-_DIGEST = re.compile(r"[0-9a-f]{64}")
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
 def _unavailable():
@@ -30,8 +30,8 @@ def _resolve(reader, key, *, claim=None, expected=None):
         if not evaluation:
             raise _unavailable()
         # The final evaluation pins the complete fit, which pins the plan.
-        digest = cohort.fingerprint(["experiment-v1", reader.scope, evaluation])
-        if expected is not None and expected != digest:
+        fingerprint = cohort.fingerprint(["experiment-v1", reader.scope, evaluation])
+        if expected is not None and expected != fingerprint:
             raise _unavailable()
         if claim is None:
             claim = reliability.Claim(run_id=key, score=evaluation["score"])
@@ -50,7 +50,7 @@ def _resolve(reader, key, *, claim=None, expected=None):
 
         candidate = audited["results"]["candidate"]
         receipt = dict(
-            receipt_id=key + "." + digest, evaluation_id=key, fit_id=fit["run"]["id"],
+            receipt_id=key + "." + fingerprint, evaluation_id=key, fit_id=fit["run"]["id"],
             trace_id=evaluation.get("trace_id"), dataset_revision=registration["revision"],
             splits_sha256=registration["splits"], test_sha256=registration["test"],
             code_sha256=registration["code"], python=registration["python"],
@@ -73,8 +73,8 @@ def retrieve(reader: benchmark_history.Access, receipt_id: str) -> dict:
     """Re-audit and return the exact fitted parameters without disclosing row inputs."""
     if not isinstance(receipt_id, str):
         raise _unavailable()
-    key, _, digest = receipt_id.partition(".")
-    if not _DIGEST.fullmatch(digest):
+    key, _, fingerprint = receipt_id.partition(".")
+    if not _FINGERPRINT.fullmatch(fingerprint):
         raise _unavailable()
-    evidence, model = _resolve(reader, key, expected=digest)
+    evidence, model = _resolve(reader, key, expected=fingerprint)
     return dict(evidence=evidence, artifact=model)

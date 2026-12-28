@@ -546,8 +546,7 @@ def test_failed_private_receipt_write_allows_a_retry(dm, continuity, monkeypatch
 @pytest.mark.parametrize("partial", [False, True])
 def test_reviewed_share_is_exact_private_and_retry_safe(dm, continuity, mode, partial):
     from pramanyx.routers import record
-    if partial:
-        dm.turn["report"]["envelope"]["gaps"] = "Missing private_returns_table"
+    dm.turn["report"]["envelope"]["gaps"] = "Missing private_returns_table" if partial else ""
     notice = "Incomplete result. Some requested data could not be included."
     event = START.model_dump(include={"team", "channel", "user", "ts"})
     continuity.offer("bot", continuity.Offer(**event, answer="bbbbbbbb"))
@@ -560,6 +559,8 @@ def test_reviewed_share_is_exact_private_and_retry_safe(dm, continuity, mode, pa
                             mode=mode, destination=team.discussion()["channels"][0]["id"], note="Discuss here")
     review = continuity.share("c", body, None, None)
     assert not team.discussion()["posts"]
+    assert continuity.UNKNOWN_COVERAGE not in str(review)
+    assert "private_returns_table" not in str(review)
     body.confirm = review["digest"]
     for field, changed in [("note", "changed"), ("audience", "other"), ("answer", opened["root"]),
                            ("destination", "unknown"), ("mode", "snapshot" if mode == "link" else "link")]:
@@ -580,6 +581,29 @@ def test_reviewed_share_is_exact_private_and_retry_safe(dm, continuity, mode, pa
     else:
         assert post["shared"]["snapshot"]["rows"] == answer["grid"]["rows"]
         assert opened["root"] not in str(post)
+
+
+@pytest.mark.parametrize("coverage,expected", [
+    (None, "Coverage unknown"), ("partial", "Incomplete result"), ("no_gaps_reported", None),
+])
+def test_snapshot_uses_only_the_saved_coverage_signal(continuity, monkeypatch, coverage, expected):
+    def private_run(*args):
+        pytest.fail("The review must not reopen the private question")
+
+    monkeypatch.setattr(continuity, "get_investigation", private_run)
+    origin = dict(source="Slack", run="private-run", question="private-question", figures=[], at="then")
+    if coverage:
+        origin["coverage"] = coverage
+    post = dict(origin=origin, grid=dict(columns=["total"], rows=[[12]]), warnings=["Existing caveat"])
+    snapshot = continuity._snapshot(post)
+    assert snapshot["rows"] == [[12]] and snapshot["warnings"][-1] == "Existing caveat"
+    assert post["warnings"] == ["Existing caveat"] and "private-" not in str(snapshot)
+    if expected:
+        assert snapshot["warnings"][0].startswith(expected)
+    else:
+        assert snapshot["warnings"] == post["warnings"]
+    post["warnings"] = [continuity.INCOMPLETE]
+    assert continuity._snapshot(post)["warnings"] == post["warnings"]
 
 
 def test_saved_briefing_follows_its_own_window_and_declines_new_scopes():
@@ -616,4 +640,3 @@ def test_timeout_does_not_become_a_saved_fact():
     assert posts[-1]["unverified"] and "$100" not in str(posts[-1])
     assert len(history_for(posts, "q", "c", True)) == 1
     assert not history_for(posts, "", "c", True)
-

@@ -342,8 +342,8 @@ def test_service_metric_post_honours_area_connection_entity_workspace_and_role(o
                 "X-Pramanyx-Workspace": space}
 
     allowed = reader("catalog")
-    digest = api.get("/metrics", params={"connection_id": conn}, headers=allowed).json()[0]["definition_digest"]
-    body = {"connection_id": conn, "metric": "revenue", "schema_name": "sales", "coworker_digest": digest,
+    definition_hash = api.get("/metrics", params={"connection_id": conn}, headers=allowed).json()[0]["definition_digest"]
+    body = {"connection_id": conn, "metric": "revenue", "schema_name": "sales", "coworker_digest": definition_hash,
             "filters": [{"path": "region", "op": "=", "value": "east"}]}
 
     def query(headers, payload=body, **kwargs):

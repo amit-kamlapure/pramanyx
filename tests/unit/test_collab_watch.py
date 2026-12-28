@@ -238,4 +238,3 @@ def test_no_invented_value_on_an_incomplete_day(ctx, monkeypatch):
     with pytest.raises(HTTPException, match="Missing a complete daily reading"):
         ctx.start()
     assert not ctx.send()["timeline"]
-

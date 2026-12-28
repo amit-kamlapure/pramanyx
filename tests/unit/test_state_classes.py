@@ -106,6 +106,8 @@ def test_it_agrees_with_what_backups_never_copy_or_restore():
 
 
 @pytest.mark.parametrize("rel, cls", [
+    (".hosted-recovery", sc.RECORD),
+    ("recovery", sc.NOT_STATE),                            # encrypted copies of backups
     ("system.db", sc.RECORD),
     ("system.db-wal", sc.RECORD),                           # a sidecar is its database's
     ("audit.db-shm", sc.EVIDENCE),

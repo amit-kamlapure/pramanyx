@@ -193,3 +193,35 @@ def test_inconsistent_window_cannot_render_as_full_collection(replay, mode, sinc
         assert "source_window" not in entry and entry["age_seconds"] is None
         assert status["last_complete"] is None and not status["deletions_reconciled"]
         assert len(calls) == 1 and db._load_state() == state
+
+
+def test_guard_withdrawn_at_commit_rolls_back_rows_and_checkpoint(replay, monkeypatch):
+    connect, pages, calls = replay
+    db = connect("hubspot", "deals")
+    pages.extend([ORIGINAL, FULL])
+    assert db.sync_all(incremental=False) == {"deals": 3}
+    previous = db._load_state()["deals"]
+    save = db._save_state
+    withdrawn = False
+
+    def stage(state):
+        nonlocal withdrawn
+        save(state)
+        if state["deals"].get("rows") == 2:
+            assert amounts(db) == [("1", 15), ("3", 30)]
+            withdrawn = True
+
+    def check():
+        if withdrawn:
+            raise PermissionError("private reason")
+
+    monkeypatch.setattr(db, "_save_state", stage)
+    assert db.sync_all(incremental=False, guard=check) == {"deals": -1}
+    assert withdrawn and len(calls) == 2
+    db.close()
+    with closing(connect("hubspot", "deals")) as reopened:
+        assert amounts(reopened) == [("1", 10), ("2", 20), ("3", 30)]
+        current = reopened._load_state()["deals"]
+        assert current.pop("failed_at")
+        assert current.pop("failure") == "refresh"
+        assert current == previous

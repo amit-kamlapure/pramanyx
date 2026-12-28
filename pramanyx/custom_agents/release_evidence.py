@@ -136,7 +136,7 @@ _INPUTS = {"access": _access, "model": _model, "definitions": _definitions, "bri
 
 
 def capture(agent: UserAgent) -> dict:
-    """Only digests enter last_eval. Never compare two failed reads as equal."""
+    """Store only input fingerprints in last_eval. Never compare two failed reads as equal."""
     stamp: dict = {"version": _VERSION}
     for key, read in _INPUTS.items():
         try:

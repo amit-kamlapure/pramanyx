@@ -252,7 +252,7 @@ def published(key: str) -> Optional[dict]:
     published — or None when none is. Who it reaches is the newest version's audience, which the caller checks first
     (:func:`latest`)."""
     from pramanyx.kernel.ledger import Ledger
-    for row in Ledger.default().artifact_versions(key, limit=1000):
+    for row in Ledger.default().iter_revisions(KIND, key):
         if _mine(row) and publication_of(row["payload"]) == "published":
             return _entry(row, with_spec=True)
     return None
@@ -320,10 +320,10 @@ def _custom_app_said(before: dict, after: dict) -> list[str]:
 def version(home: Home, number: int) -> Optional[dict]:
     """One version, with its spec."""
     from pramanyx.kernel.ledger import Ledger
-    for row in Ledger.default().artifact_versions(home.key, limit=1000):
-        if row.get("version") == number and _mine(row):
-            return _entry(row, with_spec=True)
-    return None
+    if number is None:
+        return None
+    row = next(Ledger.default().iter_revisions(KIND, home.key, version=number), None)
+    return _entry(row, with_spec=True) if _mine(row) else None
 
 
 #: The most pieces a dashboard's miniature on the dashboards home draws.

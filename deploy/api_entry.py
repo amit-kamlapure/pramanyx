@@ -39,6 +39,7 @@ def main():
     if (home / ".deployment").read_text() != org or env["PRAMANYX_HOME"] != str(home):
         raise SystemExit("Incorrect installation volume")
     if (env["PRAMANYX_HOSTED"] != "1" or env["PRAMANYX_STATE_DIR"] != str(home / "state")
+            or not env.get("PRAMANYX_STATE_VOLUME_ID")
             or not env["PRAMANYX_OIDC_ISSUER"].startswith("https://")
             or not env["PRAMANYX_BACKUP_BUCKET"] or not env["PRAMANYX_BACKUP_KMS_KEY"]):
         raise SystemExit("Incomplete hosted settings")

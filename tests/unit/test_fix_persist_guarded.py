@@ -106,7 +106,7 @@ def test_guarded_metric_supplies_the_only_sql_in_preview_episode_finding_and_rec
     actual = result["corrected_sql"]
     assert "Cancelled" in actual and result["rows"] == [["3000"]]
     [episode] = (case.folder / f"episodes_{case.cid}.jsonl").read_text().splitlines()
-    [item] = store.load(case.cid)["insights"]
+    [item] = store.load(case.cid)[store.FINDINGS]
     assert actual == json.loads(episode)["sql"] == item["sql"]
     assert len(case.interpretation) == 1 and actual in case.interpretation[0]
     assert "dossier" not in item and item["signature"]["tables"] == ["orders"]
@@ -188,7 +188,7 @@ def test_changed_scope_discards_even_preview_and_activity(case, monkeypatch, sta
     assert not result["ok"] and not result["stored"] and "rows" not in result and "insight" not in result
     assert bool(case.executions) == (stage != "repair")
     assert bool(case.interpretation) == (stage == "interpret")
-    assert not store.load(case.cid)["insights"] and not list(case.folder.glob("episodes_*"))
+    assert not store.load(case.cid)[store.FINDINGS] and not list(case.folder.glob("episodes_*"))
     write.assert_not_called()
 
 
@@ -215,7 +215,7 @@ def test_non_findings_do_not_create_receipts(case, monkeypatch, stage):
     assert not result["stored"] and "sensitive details" not in str(result)
     assert result["ok"] == (stage in ("empty", "profile", "interpreter"))
     assert not case.interpretation
-    assert not store.load(case.cid)["insights"]
+    assert not store.load(case.cid)[store.FINDINGS]
     write.assert_not_called()
 
 
@@ -265,7 +265,7 @@ def test_canvas_edit_revoked_during_interpretation(case, monkeypatch):
     monkeypatch.setattr(Ledger, "artifact_write", write)
     result = repair(case, canvas_id=canvas.id)
     assert case.interpretation and not result["ok"] and "rows" not in result
-    assert not store.load_canvas(canvas.id)["insights"] and not list(case.folder.glob("episodes_*"))
+    assert not store.load_canvas(canvas.id)[store.FINDINGS] and not list(case.folder.glob("episodes_*"))
     write.assert_not_called()
 
 
@@ -299,7 +299,7 @@ def test_incomplete_persistence_never_reports_stored_or_retries_writes(case, mon
     monkeypatch.setattr(store, "save", save)
     result = repair(case)
     assert not result["stored"] and "insight" not in result and "private ledger error" not in str(result)
-    assert not store.load(case.cid)["insights"]
+    assert not store.load(case.cid)[store.FINDINGS]
     write.assert_called_once()
     assert save.call_count == int(failure == "state")
 
@@ -315,7 +315,7 @@ def test_canvas_is_held_and_its_finding_and_episode_do_not_cross_to_connection(c
     assert case.executions[0][2].tables == ("orders",)
     assert (case.folder / f"episodes_canvas_{canvas.id}.jsonl").exists()
     assert not (case.folder / f"episodes_{case.cid}.jsonl").exists()
-    assert not store.load(case.cid)["insights"] and len(store.load_canvas(canvas.id)["insights"]) == 1
+    assert not store.load(case.cid)[store.FINDINGS] and len(store.load_canvas(canvas.id)[store.FINDINGS]) == 1
     second = repair(case)
     assert result["insight"]["id"] != second["insight"]["id"]
     assert receipt(case, result)["artifact"]["version"] == 1

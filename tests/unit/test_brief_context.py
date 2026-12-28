@@ -89,14 +89,31 @@ def _cache(tmp_path, monkeypatch):
     return path
 
 
-def test_scope_key_matches_the_briefing_route(_cache):
+@pytest.fixture
+def private_story(monkeypatch):
+    from pramanyx.canvas.models import Canvas, CanvasScope
+    from pramanyx.knowledge.standing import Reading
+    from pramanyx.routers import exploration
+
+    canvas = Canvas(id="c1", name="Test", scopes=[CanvasScope(connection_id="workspace")])
+    monkeypatch.setattr("pramanyx.canvas.store.get_canvas", lambda cid: canvas if cid == canvas.id else None)
+    findings = {"Marketing": [{"sql": "SELECT 1"}]}
+    monkeypatch.setattr(exploration, "standing_inputs", lambda conn, scope: (findings, None))
+
+    def story(scope, title):
+        reading = Reading.bind("workspace", scope, findings, None)
+        return reading.seal({**BRIEF, "headline_theme": title}, [], findings)
+    return story
+
+
+def test_scope_key_matches_the_briefing_route(_cache, private_story):
     """Must mirror the route's stamp exactly, or the ask grounds itself in a DIFFERENT
     schema's brief — the cross-schema class of bug this arc already fixed once."""
     _cache.write_text(json.dumps({
-        "workspace:netflix": {**BRIEF, "headline_theme": "Netflix theme"},
-        "workspace:luxexperience": {**BRIEF, "headline_theme": "Lux theme"},
-        "workspace": {**BRIEF, "headline_theme": "Connection theme"},
-        "canvas:c1": {**BRIEF, "headline_theme": "Canvas theme"},
+        "workspace:netflix": private_story("workspace:netflix", "Netflix theme"),
+        "workspace:luxexperience": private_story("workspace:luxexperience", "Lux theme"),
+        "workspace": private_story("workspace", "Connection theme"),
+        "canvas:c1": private_story("canvas:c1", "Canvas theme"),
     }))
     assert "Netflix theme" in brief_block_for_scope("workspace", "netflix")
     assert "Lux theme" in brief_block_for_scope("workspace", "luxexperience")
@@ -154,9 +171,9 @@ AUGUST = {
 AUGUST_KEY = "range:last_month:2026-08-01..2026-08-31"
 
 
-def test_the_open_period_is_read_from_its_own_entry(_cache):
+def test_the_open_period_is_read_from_its_own_entry(_cache, private_story):
     _cache.write_text(json.dumps({
-        "workspace:uber_ncr": {**BRIEF, "headline_theme": "Standing theme"},
+        "workspace:uber_ncr": private_story("workspace:uber_ncr", "Standing theme"),
         f"workspace:uber_ncr#{AUGUST_KEY}": AUGUST,
     }))
     block = brief_block_for_scope("workspace", "uber_ncr", period_key=AUGUST_KEY)
@@ -189,10 +206,10 @@ def test_an_open_period_with_no_briefing_is_said_not_filled(_cache):
     assert BRIEF["headline_theme"] not in block
 
 
-def test_a_period_key_that_is_not_a_range_key_is_never_read(_cache):
+def test_a_period_key_that_is_not_a_range_key_is_never_read(_cache, private_story):
     """The key is joined into a cache key; anything but a range key falls back to the scope."""
     _cache.write_text(json.dumps({
-        "workspace:uber_ncr": {**BRIEF, "headline_theme": "Standing theme"},
+        "workspace:uber_ncr": private_story("workspace:uber_ncr", "Standing theme"),
         "workspace:uber_ncr#../other": {**BRIEF, "headline_theme": "Walked"},
     }))
     block = brief_block_for_scope("workspace", "uber_ncr", period_key="../other")

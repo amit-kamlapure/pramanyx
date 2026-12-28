@@ -150,7 +150,7 @@ def render_period_markdown(block: dict, sections: list, cut: int) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
+def build_period_departure(sub: BriefSubscription, *, runner=None, preview=False) -> dict:
     """The Briefing for *sub*, judged line by line before it leaves (Arc BR-5): the subscription's
     period is read as its preset and sent as the RANGE Briefing its recipe writes (the Day: what is
     new since yesterday), for the subscription's scope — the same snapshot the Briefing tab shows.
@@ -176,13 +176,14 @@ def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
         from pramanyx.orgsettings.allows import allows
         # a scheduled send is model work nobody asked for: it starts a deep analysis only where the organisation allows
         brief = W.compose(sub.conn_id, spec, scope_key=scope_key, schema=sub.schema_name or None,
-                          reader_id=reader, runner=runner, may_start_analysis=allows("scheduled_model_work"))
+                          reader_id=reader, runner=runner, persist=not preview,
+                          may_start_analysis=not preview and allows("scheduled_model_work"))
         sections = W.sheet_lines(brief)
         measurement = W.departure_measurement(sub.conn_id, brief, runner=runner)
     else:
         brief = ranges.build_range_briefing(sub.conn_id, spec, scope_key=scope_key, domain_data=domain_data,
                                             profile=profile, workspace_id=sub.workspace_id or None,
-                                            runner=runner)
+                                            runner=runner, persist=not preview)
         sections = ranges.sheet_lines(brief)
         measurement = ranges.fresh_measurement(sub.conn_id, brief, runner=runner)
     return _checked_departure(sub, brief, sections, measurement)
@@ -221,7 +222,8 @@ def _workspace_departure(sub, *, preview=False):
     from pramanyx.org.context import current_org_id
 
     reader = sub.reader.removeprefix("group:") if sub.reader.startswith("group:") else ""
-    parts = workspace.generate(sub.workspace_id, ranges.PERIOD_PRESET[sub.period], reader, scheduled=True)
+    parts = workspace.generate(sub.workspace_id, ranges.PERIOD_PRESET[sub.period], reader,
+                               scheduled=True, persist=not preview)
     summary = f"Workspace Briefing · {parts[0][2]['period']['covers']} · {len(parts)} sources"
     result = {"summary": summary, "brief": parts[0][2], "markdown": "", "held_lines": []}
     if not (sub.trigger_id or sub.bot_id):
@@ -273,7 +275,8 @@ def preview_subscription(sub: BriefSubscription) -> dict:
     if off:
         return {"status": "failed", "error": off, "sent": False}
     try:
-        built = _workspace_departure(sub, preview=True) if sub.workspace_wide else build_period_departure(sub)
+        builder = _workspace_departure if sub.workspace_wide else build_period_departure
+        built = builder(sub, preview=True)
     except Exception as exc:  # noqa: BLE001 — a preview that fails says why
         return {"status": "failed", "error": str(exc), "sent": False}
     return {"status": "preview", "sent": False, "summary": built["summary"],
@@ -375,7 +378,10 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
 
             from pramanyx.briefing.delivery_access import require_workspace
 
+            reviewed = None
+
             def current_summary():
+                nonlocal reviewed
                 require_workspace(sub)
                 if not persist and not delivery_key:
                     return True
@@ -385,7 +391,10 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
                     return False
                 live = BriefSubscription(**row)
                 bookkeeping = {"last_sent_at", "last_status", "last_error", "last_delivery", "delivered", "updated_at"}
-                return live.enabled and live.model_dump(exclude=bookkeeping) == sub.model_dump(exclude=bookkeeping)
+                if not live.enabled or live.model_dump(exclude=bookkeeping) != sub.model_dump(exclude=bookkeeping):
+                    return False
+                reviewed = live
+                return True
 
             authorize = delivery_access.before_attempt(conn_id=sub.conn_id, eligible=current_summary, trigger=trigger)
             require_workspace(sub)
@@ -427,6 +436,14 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
                 result["status"] = log.status
                 result["http_status"] = log.http_status
                 result["error"] = log.error
+                # The schedule can disappear during the POST. Use the last checked
+                # row, before the bookkeeping read below, and never a replay.
+                if log.status == "ok" and reviewed and reviewed.content == "alert_summary":
+                    from pramanyx.govern.departure_store import retain_alert_summary_creator
+                    retain_alert_summary_creator(
+                        departure_id=verdict.record_id, action_log_id=getattr(log, "id", ""),
+                        subscription_id=reviewed.id, conn_id=reviewed.conn_id, trigger_id=reviewed.trigger_id,
+                        workspace=reviewed.workspace_id, scheduled_by=reviewed.scheduled_by)
         except delivery_access.Held as exc:
             result.update(status="held", error=str(exc), summary=None, markdown=None, sent=False)
             delivery_access.record_hold(result.get("departure_id"), exc)

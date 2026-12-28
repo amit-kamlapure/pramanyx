@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.request
 import weakref
+from collections.abc import Callable
 from contextlib import contextmanager
 from http.client import HTTPResponse
 from pathlib import Path
@@ -75,6 +76,26 @@ def _snapshot_lock(path: Path):
         yield
     finally:
         lock.release()
+
+
+@contextmanager
+def _publication_lock(path: Path):
+    """Serialize just compare-and-replace across POSIX workers sharing a cache."""
+    if os.name != "posix":
+        # _snapshot_lock still serializes threads within this service.
+        yield
+        return
+    import fcntl
+
+    # The directory is stable across atomic renames. No stale lock files
+    # survive a cancelled task or crash. Never hold this during network I/O.
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        cancellation.checkpoint()
+        yield
+    finally:
+        os.close(fd)
 
 
 def _digest(value: str) -> str:
@@ -183,6 +204,9 @@ class GoogleSheetsConnector(Connector):
         schema_name: str | None = None,
         connection_id: str = "",
         meta: dict | None = None,
+        *,
+        refresh: bool = False,
+        guard: Callable[[], None] | None = None,
     ) -> None:
         meta = meta or {}
         self._connection_id = connection_id
@@ -201,7 +225,7 @@ class GoogleSheetsConnector(Connector):
         with _snapshot_lock(self._cache_path):
             self._duckdb = duckdb.connect(":memory:")
             try:
-                self._load_sheets()
+                self._load_sheets(refresh=refresh, guard=guard)
                 cancellation.checkpoint()
             except BaseException:
                 # A failed constructor never reaches the pool's close path.
@@ -243,7 +267,7 @@ class GoogleSheetsConnector(Connector):
             self._duckdb = duckdb.connect(":memory:")
             return False
 
-    def _save_to_cache(self, tables: list[str], started: int) -> None:
+    def _save_to_cache(self, tables: list[str], started: int, *, guard=None) -> None:
         try:
             with tempfile.TemporaryDirectory(dir=_CACHE_DIR) as tmp:
                 path = Path(tmp) / "snapshot.duckdb"
@@ -257,18 +281,26 @@ class GoogleSheetsConnector(Connector):
                     self._duckdb.execute("DETACH _cache")
                 os.utime(path, ns=(started, started))
                 cancellation.checkpoint()
-                os.replace(path, self._cache_path)
-                self._snapshot = self._fresh_stamp()
+                # A slower export in another worker must not roll back a
+                # newer snapshot or label its old in-memory rows with that time.
+                with _publication_lock(self._cache_path):
+                    current = self._fresh_stamp()
+                    if current is not None and current >= started:
+                        return
+                    if guard:
+                        guard()
+                    os.replace(path, self._cache_path)
+                    self._snapshot = self._fresh_stamp()
         except (OSError, duckdb.Error):
             logger.warning("Could not cache the Google Sheets snapshot", exc_info=True)
 
-    def _load_sheets(self) -> None:
+    def _load_sheets(self, *, refresh: bool, guard=None) -> None:
         cancellation.checkpoint()
         begin = time.monotonic()
         targets = self._sheets or [""]  # empty string = first/default sheet
         tables = [_safe_table_name(sheet) if sheet else "sheet1" for sheet in targets]
         cacheable = _private_cache()
-        if cacheable and self._load_from_cache(tables):
+        if cacheable and not refresh and self._load_from_cache(tables):
             logger.info("Sheets snapshot restored (%d tabs) in %.3fs", len(tables), time.monotonic() - begin)
             return
 
@@ -276,6 +308,8 @@ class GoogleSheetsConnector(Connector):
         self._export_started = started
         for sheet, table in zip(targets, tables):
             cancellation.checkpoint()
+            if guard:
+                guard()
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / "sheet.csv"
@@ -288,15 +322,25 @@ class GoogleSheetsConnector(Connector):
             except Exception as exc:
                 cancellation.checkpoint()
                 self._load_errors[table] = str(exc)[:300]
+            if guard:
+                guard()
         # Preserve partial-load diagnostics. A later attempt should retry the
         # missing sheet instead of silently treating the others as complete.
         cancellation.checkpoint()
         if cacheable and not self._load_errors:
-            self._save_to_cache(tables, started)
+            self._save_to_cache(tables, started, guard=guard)
         logger.info("Sheets export finished (%d tabs, %d failed) in %.3fs",
                     len(tables), len(self._load_errors), time.monotonic() - begin)
 
     param_style = "duckdb"
+
+    def _read_exception(self, exc: Exception) -> Exception:
+        # DuckDB suggests unrelated system tables when no worksheet was loaded.
+        # Preserve real SQL errors and never return a provider URL or diagnostic.
+        if (self._load_errors and len(self._load_errors) == (len(self._sheets) or 1)
+                and isinstance(exc, duckdb.CatalogException) and "Table with name" in str(exc)):
+            return ConnectionError("Google Sheets could not load any worksheets. Check access and retry.")
+        return exc
 
     def _bind_execute(self, sql: str, params: dict):
         self._duckdb.execute(sql, params)
@@ -316,7 +360,7 @@ class GoogleSheetsConnector(Connector):
             self._duckdb.execute(f"EXPLAIN {sql.rstrip(';')}")
             return True, ""
         except Exception as e:
-            return False, str(e)
+            return False, str(self._read_exception(e))
 
     def get_schema(self) -> str:
         # The scheduler ignores job return values. Never publish a partial schema or let a

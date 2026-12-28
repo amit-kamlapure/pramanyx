@@ -13,6 +13,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Theme } from "@radix-ui/themes";
 import { ResultsPanel, cutNote } from "./ResultsPanel";
 import type { TypedQueryPage, TypedQueryResult } from "@/lib/api";
@@ -27,6 +28,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 vi.mock("@/components/charts/ResultChartCard", () => ({ ResultChartCard: () => null }));
 
 const api = vi.hoisted(() => ({
+  refreshSheetSnapshot: vi.fn(),
   countQueryRows: vi.fn(),
   loadMoreRows: vi.fn(),
   getColumnDistinct: vi.fn(),
@@ -50,7 +52,9 @@ function result(over: Partial<TypedQueryResult> = {}): TypedQueryResult {
 }
 
 /** Tools ▾ is Radix Themes' own menu, which reads its Theme. */
-const renderPanel = (ui: React.ReactElement) => render(<Theme>{ui}</Theme>);
+const renderPanel = (ui: React.ReactElement) => render(
+  <QueryClientProvider client={new QueryClient()}><Theme>{ui}</Theme></QueryClientProvider>
+);
 
 function mount(r: TypedQueryResult, extra: Partial<Parameters<typeof ResultsPanel>[0]> = {}) {
   return renderPanel(
@@ -465,6 +469,28 @@ describe("the ▾ at each column's head (2026-11-09) — a spreadsheet's AutoFil
 });
 
 describe("one run seen five ways (2026-11-10, the SQL Editor mockup)", () => {
+  it("keeps the old result dated until rerun and allows retry after a failed export", async () => {
+    api.refreshSheetSnapshot.mockRejectedValueOnce(new Error("provider")).mockResolvedValueOnce(undefined);
+    mount(result({ sheet_snapshot_at: "2026-11-09T18:10:00Z" }), { readAt: "2026-11-09T19:40:24Z" });
+    const button = screen.getByRole("button", { name: "Refresh sheet" });
+    fireEvent.click(button);
+    expect(await screen.findByText(/Refresh failed/)).toBeVisible();
+    fireEvent.click(button);
+    expect(await screen.findByText(/Sheet refreshed. Run again/)).toBeVisible();
+    expect(api.refreshSheetSnapshot).toHaveBeenCalledWith("c1");
+    expect(screen.getByText("Sheets snapshot · Mon 9 Nov at 18:10 UTC")).toBeVisible();
+    expect(screen.queryByText(/Refresh failed/)).toBeNull();
+  });
+
+  it("never appends rows from a new worksheet export", async () => {
+    const onAppendRows = vi.fn();
+    mount(result({ sheet_snapshot_at: "2026-11-09T18:10:00Z" }), { onAppendRows });
+    api.loadMoreRows.mockResolvedValueOnce(result({ sheet_snapshot_at: "2026-11-09T18:11:00Z" }));
+    fireEvent.click(screen.getByTestId("load-more"));
+    expect(await screen.findByText(/sheet snapshot changed/)).toBeVisible();
+    expect(onAppendRows).not.toHaveBeenCalled();
+  });
+
   it("dates worksheet exports separately from the time SQL was run", () => {
     mount(result({ sheet_snapshot_at: "2026-11-09T18:10:00Z" }), { readAt: "2026-11-09T19:40:24Z" });
     expect(screen.getByText("Sheets snapshot · Mon 9 Nov at 18:10 UTC")).toBeVisible();

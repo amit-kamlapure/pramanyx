@@ -39,6 +39,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # ── Admin / governance (owner-only) ──
     # A shared server can hold organisation credentials and run deployment processes.
     ("POST", "/coworker/source-search"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/ontology/release/owner"): P.ADMIN_MANAGE_ORG,
     # Membership changes which data a workspace exposes. Govern it like catalog grants.
     ("GET", "/workspace-membership-options"): P.ADMIN_MANAGE_ORG,
     ("GET", "/workspaces/{workspace_id}/readers"): P.ADMIN_MANAGE_ORG,
@@ -243,6 +244,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # the write floor). Object-level org scoping is separate (query.py DATA-06).
     ("POST", "/canvases/{canvas_id}/quick-reads/run"): P.ANALYSIS_RUN,
     ("POST", "/query/run"): P.ANALYSIS_RUN,
+    ("POST", "/connections/{conn_id}/sheets/refresh"): P.ANALYSIS_RUN,
     # DE-5d — the count and the next page of a cut result run the person's statement again.
     ("POST", "/query/count"): P.ANALYSIS_RUN,
     ("POST", "/query/more"): P.ANALYSIS_RUN,
@@ -268,6 +270,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("DELETE", "/investigations"): P.RESOURCE_DELETE,
     ("DELETE", "/investigations/{inv_id}"): P.RESOURCE_DELETE,
     ("GET", "/investigations/{inv_id}/export"): P.RESOURCE_EXPORT,
+    ("HEAD", "/investigations/{inv_id}/export"): P.RESOURCE_EXPORT,
     ("GET", "/exports/answers"): P.RESOURCE_EXPORT,
 }
 

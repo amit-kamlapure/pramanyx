@@ -6242,6 +6242,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/{conn_id}/sheets/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Sheet Snapshot
+         * @description Replace only this configured Google Sheets export. Do not rerun SQL.
+         */
+        post: operations["refresh_sheet_snapshot_connections__conn_id__sheets_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/{conn_id}/sync": {
         parameters: {
             query?: never;
@@ -18680,6 +18700,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ontology/release/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign Ontology Release Owner
+         * @description Appoint a current owner for exactly the reviewed release. This grants no permissions.
+         */
+        post: operations["assign_ontology_release_owner_ontology_release_owner_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ontology/release/publish": {
         parameters: {
             query?: never;
@@ -20681,7 +20721,7 @@ export interface paths {
         put?: never;
         /**
          * Combine Sources
-         * @description Estimate, verify or aggregate a guided many-to-one join. Never return intermediate rows.
+         * @description Pass the check's quoted checked_version as If-Match to sum the same selection.
          */
         post: operations["combine_sources_query_combine_post"];
         delete?: never;
@@ -21679,6 +21719,26 @@ export interface paths {
          * @description Record opening the current private item without settling the decision.
          */
         post: operations["open_decision_outcome_review_record_decisions__decision_id__outcome_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/record/decisions/{decision_id}/outcome/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recheck Decision Outcome
+         * @description Remeasure the original period on explicit request by its signed owner.
+         */
+        post: operations["recheck_decision_outcome_record_decisions__decision_id__outcome_recheck_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26052,6 +26112,15 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** Assignment */
+        Assignment: {
+            /** Owner Id */
+            owner_id: string;
+            /** Release Id */
+            release_id: string;
+            /** Version */
+            version: string;
+        };
         /** AssumptionIn */
         AssumptionIn: {
             /**
@@ -29157,6 +29226,17 @@ export interface components {
              */
             owner: string;
         };
+        /** Handoff */
+        Handoff: {
+            /** At */
+            at: string;
+            /** By */
+            by: string;
+            /** From Owner */
+            from_owner: string | null;
+            /** To Owner */
+            to_owner: string;
+        };
         /** HeartbeatBody */
         HeartbeatBody: {
             /**
@@ -30729,6 +30809,30 @@ export interface components {
             owner_text: string;
             /** Principal */
             principal: string;
+        };
+        /** Ownership */
+        Ownership: {
+            /** Current Owner */
+            current_owner?: string | null;
+            /** Handoffs */
+            handoffs?: components["schemas"]["Handoff"][];
+            /**
+             * May Assign
+             * @default false
+             */
+            may_assign: boolean;
+            /** Owner Needs Review */
+            owner_needs_review?: boolean;
+            /**
+             * Release Id
+             * @default
+             */
+            release_id: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
         };
         /** PackFilesIn */
         PackFilesIn: {
@@ -32759,6 +32863,32 @@ export interface components {
              * @default
              */
             actor: string;
+        };
+        /** ReleaseReview */
+        ReleaseReview: {
+            /** Checkpoint */
+            checkpoint: {
+                [key: string]: unknown;
+            } | null;
+            /** Connection Id */
+            connection_id: string;
+            /** Draft */
+            draft: {
+                [key: string]: unknown;
+            }[];
+            ownership: components["schemas"]["Ownership"];
+            /** Published */
+            published: {
+                [key: string]: unknown;
+            } | null;
+            /** Releases */
+            releases: {
+                [key: string]: unknown;
+            }[];
+            /** Review Id */
+            review_id: string;
+            /** Schema Name */
+            schema_name: string;
         };
         /** RememberIn */
         RememberIn: {
@@ -49069,6 +49199,37 @@ export interface operations {
                 "application/json": components["schemas"]["_ConnectionSettings"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_sheet_snapshot_connections__conn_id__sheets_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -70093,7 +70254,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ReleaseReview"];
                 };
             };
             /** @description Validation Error */
@@ -70163,6 +70324,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_ontology_release_owner_ontology_release_owner_post: {
+        parameters: {
+            query: {
+                connection_id: string;
+                schema_name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Assignment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ownership"];
                 };
             };
             /** @description Validation Error */
@@ -75847,6 +76044,39 @@ export interface operations {
         };
     };
     open_decision_outcome_review_record_decisions__decision_id__outcome_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recheck_decision_outcome_record_decisions__decision_id__outcome_recheck_post: {
         parameters: {
             query?: never;
             header?: never;

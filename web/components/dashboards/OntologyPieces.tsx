@@ -148,22 +148,22 @@ export function usePieces(): PiecesValue {
 }
 
 /** Where a reader's filters for one dashboard are remembered: their browser, and only theirs. */
-const filtersKey = (cockpit: string) => `pramanyx:cockpit-filters:${cockpit}`;
+const filtersKey = (storageId: string) => `pramanyx:cockpit-filters:${storageId}`;
 /** Arc AP-8 — where the values a reader set on one dashboard are remembered: their browser, and only theirs. */
-const valuesKey = (cockpit: string) => `pramanyx:cockpit-values:${cockpit}`;
+const valuesKey = (storageId: string) => `pramanyx:cockpit-values:${storageId}`;
 
-function rememberedValues(cockpit?: string): Record<string, unknown> {
-  if (!cockpit) return {};
+function rememberedValues(storageId?: string): Record<string, unknown> {
+  if (!storageId) return {};
   try {
-    const raw = JSON.parse(localStorage.getItem(valuesKey(cockpit)) ?? "{}") as unknown;
+    const raw = JSON.parse(localStorage.getItem(valuesKey(storageId)) ?? "{}") as unknown;
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   } catch { return {}; }
 }
 
-function remembered(cockpit?: string): Filters {
-  if (!cockpit) return {};
+function remembered(storageId?: string): Filters {
+  if (!storageId) return {};
   try {
-    const raw = JSON.parse(localStorage.getItem(filtersKey(cockpit)) ?? "{}") as unknown;
+    const raw = JSON.parse(localStorage.getItem(filtersKey(storageId)) ?? "{}") as unknown;
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Filters : {};
   } catch { return {}; }
 }

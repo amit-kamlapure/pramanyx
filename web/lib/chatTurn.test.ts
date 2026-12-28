@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import { readUIMessageStream } from "ai";
 
+import { storedReportOf } from "./api";
 import { DECLARED_DATA_PARTS } from "./pramanyxUIDataTypes";
 import {
   answersDeep,
@@ -30,6 +31,17 @@ import {
   type PramanyxUIMessage,
 } from "./chatTurn";
 import { adaptFrames, type PramanyxFrame } from "./uiMessageAdapter";
+
+it("keeps saved reports separate from verified receipts", async () => {
+  const turn = projectTurn("question", await messageFrom([
+    { event: "done", data: { has_receipt: false, stored_report_id: "saved35" } },
+  ]));
+  expect(turn.storedReportId).toBe("saved35");
+  expect(turn.receiptId).toBeNull();
+  expect(turn.publicReceiptId).toBeNull();
+  expect(storedReportOf(turn)).toBe("saved35");
+  expect(storedReportOf({ ...turn, storedReportId: undefined })).toBeNull();
+});
 
 /** Frames → adapter chunks → the SDK's own accumulator → the final UIMessage. */
 async function messageFrom(frames: PramanyxFrame[]): Promise<PramanyxUIMessage> {

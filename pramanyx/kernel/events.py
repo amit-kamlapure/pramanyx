@@ -35,6 +35,9 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     "ledger.delivered": {"what": "a subscription's delivery of an event: sent, failed, or held at the departure gate with why", "payload": ["subscription", "event", "status", "http_status", "why", "departure", "url_host"], "emitted_by": "record/subscriptions.notify"},
     "ledger.subscribed": {"what": "a subscription to events out was created or withdrawn", "payload": ["subscription", "kinds", "active", "by"], "emitted_by": "record/subscriptions"},
     "method.registered": {"what": "a forecaster, estimator or simulator was registered with its backtest", "payload": ["method", "kind", "by", "backtest"], "emitted_by": "record/methods.register"},
+    "cloud.recovery_review": {"what": "an administrator approved the reconciled access inventory after recovery",
+                              "payload": ["org", "reviewer", "approved_at", "generation", "inventory_sha256"],
+                              "emitted_by": "cloud/recovery_gate.approve"},
     "service_principal.minted": {"what": "a service principal was minted or revoked", "payload": ["name", "by", "active"], "emitted_by": "security/service_principals"},
     # ── packs (phases 6–7) ─────────────────────────────────────────────────────────────────
     "pack.status_changed": {"what": "a pack moved between draft, active and deprecated", "payload": ["pack_id", "from", "to", "actor", "source", "partial"], "emitted_by": "packs/promote.set_status"},

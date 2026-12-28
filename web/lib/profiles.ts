@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "./config";
 import { NAV_DESTINATIONS } from "./navDestinations";
 
@@ -109,8 +109,37 @@ export function useResolvedExperience(workspace:string, enabled=true):Experience
   const seq=useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
   const transientRetry = useRef<number | undefined>(undefined);
+  // Cover signed pages before the browser freezes them. Keep the mounted
+  // editor and its drafts while we check access on return, including portals.
+  const hiddenEpoch = useRef(0);
+  const [checkedEpoch, setCheckedEpoch] = useState(0);
+  const signed = enabled && snapshot?.key === workspace && snapshot.data?.signedIn;
+  useLayoutEffect(() => {
+    if (!signed) return;
+    const cover = () => {
+      document.documentElement.setAttribute("data-checking-workspace", "");
+      ++hiddenEpoch.current;
+      ++seq.current;
+      activeRequest.current?.abort();
+    };
+    const hide = () => { if (document.hidden) cover(); };
+    hide();
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", cover);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", cover);
+      document.documentElement.removeAttribute("data-checking-workspace");
+    };
+  }, [signed]);
+  useLayoutEffect(() => {
+    if (signed && !document.hidden && checkedEpoch === hiddenEpoch.current) {
+      document.documentElement.removeAttribute("data-checking-workspace");
+    }
+  }, [checkedEpoch, signed]);
   const load=useCallback(async()=>{
     if(!enabled) return;
+    const epoch = hiddenEpoch.current;
     window.clearTimeout(transientRetry.current);
     const token=++seq.current;
     activeRequest.current?.abort();
@@ -124,6 +153,7 @@ export function useResolvedExperience(workspace:string, enabled=true):Experience
       const data = { ...response, base, profile: { ...base, pins: response.profile.pins } };
       if(token===seq.current)setSnapshot(old=>old?.key===workspace && JSON.stringify(old.data)===JSON.stringify(data)
         ?old:{key:workspace,data});
+      if (!document.hidden) setCheckedEpoch(epoch);
     }catch(e){
       if(token!==seq.current)return;
       setSnapshot({key:workspace,error:e instanceof Error?e.message:"Profiles unavailable"});

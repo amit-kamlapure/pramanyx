@@ -27,6 +27,8 @@ from typing import Optional, Iterator
 
 import requests
 
+from pramanyx.connectors.knowledge import RefreshStopped, check_refresh, checked_read
+
 logger = logging.getLogger(__name__)
 
 _PAGE_SIZE  = 50       # Confluence max per request is 100; 50 is safe
@@ -50,7 +52,8 @@ def _html_to_text(html: str) -> str:
 class ConfluenceSync:
     """Fetches Confluence pages and indexes them into pramanyx_documents."""
 
-    def __init__(self, connection_id: str, meta: dict) -> None:
+    def __init__(self, connection_id: str, meta: dict, *, guard=None) -> None:
+        self._guard = guard
         self._conn_id   = connection_id
         self._meta      = dict(meta or {})
         self._base_url  = meta.get("base_url", "").rstrip("/")
@@ -90,7 +93,7 @@ class ConfluenceSync:
     def _list_spaces(self) -> list[str]:
         if self._space_keys:
             return self._space_keys
-        resp = self._session.get(
+        resp = checked_read(self._guard, self._session.get,
             f"{self._base_url}/wiki/rest/api/space",
             params={"limit": 50, "type": "global"},
             timeout=15,
@@ -103,7 +106,7 @@ class ConfluenceSync:
         start = 0
         fetched = 0
         while True:
-            resp = self._session.get(
+            resp = checked_read(self._guard, self._session.get,
                 f"{self._base_url}/wiki/rest/api/content",
                 params={
                     "type":   "page",
@@ -151,12 +154,14 @@ class ConfluenceSync:
         cache = self.__dict__.setdefault("_ancestors_read", {})
         if ancestor_id not in cache:
             try:
-                resp = self._session.get(
+                resp = checked_read(self._guard, self._session.get,
                     f"{self._base_url}/wiki/rest/api/content/{ancestor_id}",
                     params={"expand": "restrictions.read.restrictions.user,restrictions.read.restrictions.group"},
                     timeout=15)
                 resp.raise_for_status()
                 cache[ancestor_id] = ("ok", self._read_restriction(resp.json()))
+            except RefreshStopped:
+                raise
             except Exception as exc:  # noqa: BLE001 — an ancestor that cannot be read restricts to no one
                 cache[ancestor_id] = ("unread", str(exc)[:120])
         return cache[ancestor_id]
@@ -219,13 +224,15 @@ class ConfluenceSync:
                 html    = page.get("body", {}).get("storage", {}).get("value", "")
                 text    = _html_to_text(html)
                 source_url = f"{self._base_url}/wiki/spaces/{space_key}/pages/{page_id}"
+                access = self._access_of(page)
+                check_refresh(self._guard)
                 why = index_page(
                     text=text,
                     title=f"[{space_key}] {title}",
                     source=f"confluence:{space_key}",
                     doc_id=f"confluence_{self._conn_id}_{page_id}",
                     source_url=source_url,
-                    access=self._access_of(page),
+                    access=access,
                 )
                 if why is None:
                     count += 1
@@ -240,6 +247,7 @@ class ConfluenceSync:
         state["pages_indexed"] = {k: results.get(k, 0) for k in spaces}
         state["pages_skipped"] = skipped
         state["skipped_count"] = skipped_count
+        check_refresh(self._guard)
         self._save_state(state)
         return results
 

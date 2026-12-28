@@ -530,3 +530,20 @@ def test_chain_revocation_after_preflight_blocks_driver(client, chain, monkeypat
     response = client.post(PLANNED, headers=chain.headers, json=chain.payloads[PLANNED])
     assert response.status_code == 404
     assert chain.reads == [(cid, "__remote_join_count__") for cid in chain.ids]
+
+
+def test_checked_selection_is_conditional_and_cannot_replace_access(client, guided_pair):
+    p = guided_pair
+    body = p.payloads[GUIDED]
+    reply = client.post(GUIDED, headers=p.headers, json=dict(body, stage="check"))
+    assert reply.status_code == 200
+    tag = reply.json()["checked_version"]
+    assert tag.startswith('"') and tag.endswith('"') and len(tag) == 66
+    headers = {**p.headers, "If-Match": tag}
+    assert client.post(GUIDED, headers=headers, json=body).json()["groups"] == [["East", "17"]]
+    for stale in ('"old"', "", "*"):
+        held = client.post(GUIDED, headers={**headers, "If-Match": stale}, json=body)
+        assert held.status_code == 412 and "groups" not in held.json()
+    limited = {**headers, "X-Pramanyx-Workspace": p.restricted}
+    assert client.post(GUIDED, headers=limited, json=body).status_code == 404
+    assert client.post(GUIDED, headers={**headers, "X-Pramanyx-User": VIEWER}, json=body).status_code == 403

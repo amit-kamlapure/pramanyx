@@ -175,6 +175,7 @@ export const SOURCE_WORDS: Record<string, string> = {
   metric_check: "Metric check", figure_moved: "A figure that moved",
   decision_due: "Decision due for review", inquiry_due: "Inquiry due for a check", departure_owed: "A send that waits on you",
   access_request: "Ask for access", access_answer: "Your ask for access", mention: "Mention",
+  outcome_review: "Review outcome in Decision log",
 };
 
 /** What a row is, in a reader's words: its source's, or — a page's row — the words its page gave it. */

@@ -48,9 +48,9 @@ function OpenedPiece({ connectionId, appId, label, owner, focus, parent }: Piece
       setProblem("");
       const invalid = `“${appId}” is not a custom app.`;
       if (!parent && owner == null) {
-        const { cockpit } = await getDashboard(connectionId, appId);
-        if (cockpit.kind !== "custom_app" || !cockpit.app?.html) throw new Error(invalid);
-        if (live) setOpened({ app: cockpit.app, publication: null, parent });
+        const { kind, app } = (await getDashboard(connectionId, appId)).cockpit;
+        if (kind !== "custom_app" || !app?.html) throw new Error(invalid);
+        if (live) setOpened({ app, publication: null, parent });
         return;
       }
       if (!owner || (parent && parent.card.connection !== connectionId)) throw new Error("The publication could not be verified.");

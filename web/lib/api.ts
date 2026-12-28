@@ -3,6 +3,7 @@ import type { DocumentAccess } from "@/lib/documentAccess";
 import type { AppEdits } from "@/lib/apps/edits";
 import type { EvalBasis } from "./agentEval";
 import { getActiveWorkspace } from "./workspace";
+import { signedInEmail } from "./auth";
 import { getApiBase } from "./config";
 import { hostedElsewhere } from "./hostRoot";
 import { installUpsellInterceptor } from "./upsell";
@@ -1196,6 +1197,11 @@ export async function getCatalogTree(workspaceId?: string): Promise<CatalogTree>
   })().finally(() => treesUnderWay.delete(url));
   treesUnderWay.set(url, asked);
   return asked;
+}
+
+export async function refreshSheetSnapshot(id: string): Promise<void> {
+  const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(id)}/sheets/refresh`, { method: "POST" });
+  if (!res.ok || !(await res.json()).sheet_snapshot_at) throw new Error("Sheet refresh failed");
 }
 
 export async function refreshSchemaCache(id: string): Promise<void> {
@@ -9904,28 +9910,48 @@ export function investigationExportUrl(invId: string, fmt: ExportFormat, narrate
   return `${getApiBase()}/investigations/${encodeURIComponent(invId)}/export?${q.toString()}`;
 }
 
-/** Trigger a browser download of an investigation export. The endpoint replies
- *  with Content-Disposition: attachment, so the file saves without navigating. */
 export type ExportFormat = "pdf" | "pptx" | "xlsx" | "docx";
 
-export function downloadInvestigationExport(invId: string, fmt: ExportFormat, narrate = false): void {
+/** Send the same workspace and sign-in headers as the report view. */
+export async function downloadInvestigationExport(invId: string, fmt: ExportFormat, narrate = false): Promise<void> {
+  const workspace = getActiveWorkspace();
+  const reader = signedInEmail();
+  const endpoint = investigationExportUrl(invId, fmt, narrate);
+  const checkContext = () => {
+    if (workspace !== getActiveWorkspace() || reader !== signedInEmail() || endpoint !== investigationExportUrl(invId, fmt, narrate)) {
+      throw new Error("Workspace changed. Reopen the answer.");
+    }
+  };
+  const response = await fetch(endpoint, { cache: "no-store" });
+  if (!response.ok) throw await refused(response, "Downloading the answer");
+  const blob = await response.blob();
+  // A grant can disappear while the response is in transit. Ask the server
+  // again before handing the completed file to the browser.
+  checkContext();
+  const access = await fetch(endpoint, { method: "HEAD", cache: "no-store", redirect: "error" });
+  if (access.status !== 204) throw new Error("Couldn’t confirm download access. Reopen the answer.");
+  checkContext();
+  const filename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1];
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = investigationExportUrl(invId, fmt, narrate);
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  try {
+    a.href = url;
+    a.download = filename || `Pramanyx-answer.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 
-/** The stored report an answer's PDF is built from: its run, or a quick answer's receipt (as Export always read it).
- *  None when the answer was never stored. Spelled here, beside the wire it mirrors. */
-export function storedReportOf(turn: { investigationId?: string | null; receiptId?: string | null }): string | null {
-  return turn.investigationId ?? turn.receiptId ?? null;
+/** A saved report can explain why a figure was withheld. */
+export function storedReportOf(turn: { investigationId?: string | null; receiptId?: string | null; storedReportId?: string }): string | null {
+  return turn.investigationId ?? turn.receiptId ?? turn.storedReportId ?? null;
 }
 
-/** An answer as a PDF, the one download at an answer's foot (2026-11-20). */
-export function downloadAnswerPdf(stored: string): void {
-  downloadInvestigationExport(stored, "pdf", false);
+export function downloadAnswerPdf(stored: string): Promise<void> {
+  return downloadInvestigationExport(stored, "pdf", false);
 }
 
 // ── LLM inference provider config (Settings → Inference) ────────────────────────

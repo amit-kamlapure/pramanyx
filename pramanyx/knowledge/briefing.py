@@ -509,6 +509,17 @@ def _reconcile_refs(narrative: str, top: list[dict]) -> dict[str, dict]:
     return out
 
 
+def attributed_sentences(narrative: str) -> dict[str, str]:
+    """Cited sentences by reference, including citations in later paragraphs."""
+    by_ref: dict[str, list[str]] = {}
+    for sentence in re.split(r"(?<=[.!?])\s+", narrative or ""):
+        clean = re.sub(r"\s*\[\d+\]", "", sentence).strip()
+        if clean:
+            for ref in re.findall(r"\[(\d+)\]", sentence):
+                by_ref.setdefault(ref, []).append(clean)
+    return {ref: " ".join(dict.fromkeys(texts)) for ref, texts in by_ref.items()}
+
+
 def generate_narrative(
     domain_data: dict[str, list[dict]],
     patterns: list[dict],
@@ -829,35 +840,22 @@ def generate_narrative(
             "action":     _brief_action(source),            # CB-7: the one action beside this item, or None
         })
 
-    # P5 — attribute each cited sentence back to its finding and persist it as that
-    # finding's contextual narrative (the briefing's "why it matters" framing). A
-    # drill-in then shows it from the dossier instead of re-synthesizing. The
-    # aggregate narrator pass already ran; this is pure attribution, no new LLM call.
-    # Best-effort: provenance must never break briefing generation.
-    try:
-        import re as _re
-        from pramanyx.explorer.dossier import update_dossier
-        _sentences = _re.split(r"(?<=[.!?])\s+", result.narrative or "")
-        _by_ref: dict[str, list[str]] = {}
-        for _sent in _sentences:
-            refs = _re.findall(r"\[(\d+)\]", _sent)
-            if not refs:
-                continue
-            _clean = _re.sub(r"\s*\[\d+\]", "", _sent).strip()
-            for _r in refs:
-                if _clean:
-                    _by_ref.setdefault(_r, []).append(_clean)
-        for _ref, _ins in ref_to_insight.items():
-            _texts = _by_ref.get(_ref)
-            if _texts and _ins.get("id"):
-                update_dossier(
-                    connection_id, _ins["id"],
-                    merge={"narrative": " ".join(dict.fromkeys(_texts))},
-                    lineage_edge=("narrated_by", "briefing:synthesis", None),
-                )
-    except Exception:
-        import logging
-        logging.getLogger(__name__).debug("per-finding narrative attribution failed", exc_info=True)
+    # P5 — standing text is projected privately when the reader opens a finding.
+    # Distinguish remaining dossier writes from legacy, unscoped copies.
+    if period is not None:
+        try:
+            from pramanyx.explorer.dossier import update_dossier
+            for ref, text in attributed_sentences(result.narrative).items():
+                finding_id = ref_to_insight.get(ref, {}).get("id")
+                if finding_id:
+                    update_dossier(
+                        connection_id, finding_id,
+                        merge={"narrative": text, "narrative_source": "period"},
+                        lineage_edge=("narrated_by", "briefing:synthesis", None),
+                    )
+        except Exception:
+            import logging
+            logging.getLogger(__name__).debug("per-finding narrative attribution failed", exc_info=True)
 
     out = {
         "narrative":      narrative_text,
@@ -923,7 +921,8 @@ def peek_briefing(scope_key: str) -> dict[str, Any] | None:
     one exists, and otherwise nothing to say. Ignores the TTL deliberately — a slightly stale
     brief is still the one on screen, and refreshing it is the Briefing's job, not the ask's."""
     try:
-        entry = _store().get(scope_key)
+        from pramanyx.knowledge.standing import peek
+        entry = peek(scope_key, _store())
         return entry if isinstance(entry, dict) and entry.get("narrative") else None
     except Exception:
         return None
@@ -934,8 +933,12 @@ def peek_entry(key: str) -> dict[str, Any] | None:
     unlike ``peek_briefing`` returns an entry with no narrative too (a range whose figures were
     measured and whose period was quiet is still a Briefing)."""
     try:
+        if "#standing:" in key:
+            return None
+        if "#" not in key:
+            return peek_briefing(key)
         entry = _store().get(key)
-        return entry if isinstance(entry, dict) else None
+        return entry if isinstance(entry, dict) and "_standing" not in entry else None
     except Exception:
         return None
 
@@ -994,6 +997,7 @@ def get_briefing(
     period: Optional[dict] = None,
     period_measure: "Optional[Any]" = None,
     period_note_today: Any = None,
+    persist: bool = True,
 ) -> dict[str, Any]:
     """Return cached briefing narrative if fresh, otherwise generate and cache.
 
@@ -1020,11 +1024,18 @@ def get_briefing(
     no-ops. Only consulted on a cache miss (where generate_narrative runs).
     """
     key = scope_key or connection_id
+    reading = None
+    source_findings = domain_data
+    if period is None:
+        from pramanyx.knowledge.standing import Reading, cache_key
+        reading = Reading.bind(connection_id, key, domain_data, macro_context)
+        key = cache_key(key, reading.reader)
     if period is not None:
         # a range Briefing (Arc BR-3) carries its own key, so two custom ranges never share one
         key = f"{key}#{period.get('key') or period.get('period')}"
     pre_decision = None
-    if not force_refresh:
+    if persist and not force_refresh:
+        cached = None
         try:
             entry = _store().get(key)
             same_window = period is None or (
@@ -1035,9 +1046,14 @@ def get_briefing(
                 needs, pre_decision = _brief_rebuild_decision(key, connection_id, entry)
                 # a story citing a table turned off since it was written is rewritten without it
                 if not needs and not cites_turned_off(connection_id, entry, key):
-                    return {**entry, **_kept_version(connection_id, entry, scope_key, period)}
+                    cached = reading.open(entry, source_findings) if reading else entry
         except Exception:
             pass
+        if cached is not None:
+            if period is not None:
+                from pramanyx.briefing.approval import recheck
+                recheck()
+            return {**cached, **_kept_version(connection_id, cached, scope_key, period)}
 
     if period is not None and period_measure is not None:
         try:
@@ -1061,6 +1077,9 @@ def get_briefing(
                 domain_data = {**domain_data, dom: list(rows) + list(domain_data.get(dom, []))}
 
     # Cache miss → fold in north-star metric moves (the biggest KPI swings) as candidates.
+    moves = []
+    if reading:
+        reading.check([], source_findings)
     if metric_moves is not None:
         try:
             moves = metric_moves() or []
@@ -1085,6 +1104,9 @@ def get_briefing(
     _sk = (scope_key or connection_id).split("#", 1)[0]
     _scope_schema = _sk.split(":", 1)[1] if (":" in _sk and not _sk.startswith("canvas:")) else None
     if period is None:
+        queries = sorted({f["sql"] for f in moves if f.get("sql")})
+        if queries:
+            reading.check(queries, source_findings)
         briefing = generate_narrative(domain_data, patterns, connection_id, macro_context,
                                       profile=profile, workspace_id=workspace_id,
                                       col_types=col_types, schema=_scope_schema)
@@ -1094,10 +1116,16 @@ def get_briefing(
                                       col_types=col_types, period=period,
                                       period_note_today=period_note_today, schema=_scope_schema)
 
+    cache_entry = reading.seal(briefing, queries, source_findings) if reading else briefing
+    if not persist:
+        return briefing
+    if period is not None:
+        from pramanyx.briefing.approval import recheck
+        recheck()
     try:
         # Per-key upsert: a concurrent generation for ANOTHER scope can no longer be
         # lost to this write, because neither writer carries the whole cache anymore.
-        _store().put(key, briefing)
+        _store().put(key, cache_entry)
     except Exception:
         pass
 
@@ -1107,46 +1135,9 @@ def get_briefing(
     # genuinely stale brief would read fresh.
     _record_brief_inputs(key, connection_id, pre_decision)
 
-    # Wave L1: the brief joins the connection knowledge graph as a `brief` node with
-    # `derived_from` edges to every finding it cited — the same "landed, therefore
-    # readable back" rule the answer path follows. Same position and reasoning as the
-    # stamp above: only once the narrative exists and is cached.
-    _note_brief_on_graph(key, connection_id, briefing)
-
+    # Project private summaries only when read. Period briefings already have
+    # separate publication evidence and never belong on a shared graph.
     return {**briefing, **_kept_version(connection_id, briefing, scope_key, period)}
-
-
-def _note_brief_on_graph(key: str, connection_id: str, briefing: Any) -> None:
-    """Land a generated brief on the connection knowledge graph. Best-effort and
-    gated by `graph.build`; a brief must never fail because a graph write did.
-
-    Only the connection-scoped brief is projected — a canvas brief is keyed
-    ``canvas:<id>``, which does not name a connection, so attributing it here would
-    ground it in data it may never have read.
-    """
-    if key != connection_id:
-        return
-    try:
-        from pramanyx.ontology.context_graph_build import note_brief
-
-        entry = briefing if isinstance(briefing, dict) else {}
-        narrative = str(entry.get("narrative") or "").strip()
-        if not narrative:
-            return
-        note_brief(connection_id, {
-            "id": connection_id,
-            "text": narrative,
-            "theme": str(entry.get("headline_theme") or ""),
-            "citations": [str(c.get("insight_id") or "")
-                          for c in (entry.get("citations") or [])
-                          if isinstance(c, dict) and c.get("insight_id")],
-            "generated_at": str(entry.get("generated_at") or ""),
-        })
-    except Exception as exc:
-        from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "landing the brief on the context graph is best-effort; the next "
-                      "full build projects it from the cache",
-                 counter="context_graph.note_brief_hook")
 
 
 def _record_brief_inputs(key: str, connection_id: str, pre_decision=None) -> None:
@@ -1184,8 +1175,10 @@ def invalidate(connection_id: str, schema: str | None = None) -> int:
         else:
             prefix = f"{connection_id}:"
             # a period brief is keyed `<scope>#<period>` (idea 3): it goes with its scope
-            drop = [k for k in store.load()
-                    if k.split("#", 1)[0] == connection_id or k.startswith(prefix)]
+            drop = [k for k, entry in store.load().items()
+                    if k.split("#", 1)[0] == connection_id or k.startswith(prefix)
+                    or (k.startswith("canvas:") and isinstance(entry, dict)
+                        and (entry.get("_standing") or {}).get("connection") == connection_id)]
         # Per-key deletes, collecting what was actually removed: a brief cached by a
         # CONCURRENT generation between the list and the deletes survives — correctly,
         # it is a new artifact, not the one being invalidated.

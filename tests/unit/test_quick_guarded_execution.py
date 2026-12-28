@@ -41,7 +41,7 @@ def quick(tmp_path, monkeypatch):
 
         def complete(self, *args, response_model=None, **kwargs):
             if response_model is inv._ChatAnswer:
-                return inv._ChatAnswer(sql=state.sql, headline="Sales total.")
+                return inv._ChatAnswer(sql=state.sql, headline=getattr(state, "headline", "Sales total."))
             if response_model is inv._PostAnswer:
                 return inv._PostAnswer(narrative="", anomalies=[], trend="stable", confidence="high", questions=[])
             if "corrected_sql" in getattr(response_model, "model_fields", {}):
@@ -70,6 +70,31 @@ def quick(tmp_path, monkeypatch):
     yield state
     for close in state.closes:
         close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("mode", ["chat", "tool", "evaluation"])
+def test_empty_statement_withholds_provisional_amounts_without_execution(quick, mode, monkeypatch):
+    quick.sql = "   "
+    quick.headline = "I cannot verify the amount. Estimate 781249."
+    save = Mock(wraps=inv.save_chat_turn)
+    monkeypatch.setattr(inv, "save_chat_turn", save)
+    result = inv._answer_core("List sales figures", quick.cid, [], skip_clarify=True,
+                              session_id="private35", frame_only=mode == "evaluation",
+                              persist_question="List sales figures" if mode == "tool" else "",
+                              emit=lambda kind, payload: quick.frames.append((kind, payload)))
+    assert result.outcome == "abstained" and not result.receipt_id and not result.rows
+    assert not quick.calls and not quick.fixes
+    assert "781249" not in str(quick.frames) and "left out the estimate" in result.headline
+    event, data = quick.frames[-1]
+    assert event == "done" and not data["has_receipt"]
+    if mode == "chat":
+        save.assert_called_once()
+        assert data["stored_report_id"] == result.inv_id and result.inv_id
+        saved = history.get_chat_answer(result.inv_id)["report"]
+        assert "781249" not in str(saved) and saved["headline"] == result.headline
+    else:
+        save.assert_not_called()
+        assert not result.inv_id and "stored_report_id" not in data
 
 
 def evidence(q, answer):

@@ -118,7 +118,7 @@ def test_private_statement_requires_access_to_the_exact_history_row(client, monk
     detail = client.get(history, params={"run_id": run["run_id"]})
     assert detail.status_code == 200 and "no-store" in detail.headers["cache-control"]
     assert detail.json()["items"][0]["profile"] == {
-        "engine": "Databricks", "nodes": [], "native_id": _FIRST,
+        "engine": _ENGINE.label, "nodes": [], "native_id": _FIRST,
     }
     found = client.post(history, json={"search": _FIRST})
     assert [r["id"] for r in found.json()["items"]] == [run["run_id"]]

@@ -590,3 +590,80 @@ def test_connection_send_separates_schedule_from_delivery_and_keeps_names_out_of
         assert row["generated_by"] == "agent:briefer"
     else:
         assert not Ledger.default().artifacts_of_kind(deliveries.KIND, conn_id=source)
+
+
+def test_workspace_preview_does_not_publish_before_approval(source, edition, monkeypatch):
+    item = workspace.Source(source, "Team", "east")
+    guide.save(source, item.schema, guide.BriefingGuide(), by="user:" + OWNER, publish=True)
+    monkeypatch.setattr(workspace, "sources_for", lambda ws: [item])
+    monkeypatch.setattr(workspace, "edit", lambda *a: ([0], [{}]))
+    monkeypatch.setattr(ranges, "resolve_for", lambda *a, **kw: (edition, ""))
+    monkeypatch.setattr(workspace, "keep_entry", lambda *a: pytest.fail("cached preview"))
+    monkeypatch.setattr(brief_versions, "record", lambda *a, **kw: pytest.fail("versioned preview"))
+    compose = write.compose
+
+    def build(*args, **kwargs):
+        assert not kwargs["persist"] and not kwargs["may_start_analysis"]
+        kwargs["llm"] = object()
+        return compose(*args, **kwargs, known=lambda *a: [],
+                       runner=lambda: nullcontext((None, "duckdb")))
+
+    monkeypatch.setattr(write, "compose", build)
+    sub = BriefSubscription(id="preview", conn_id=source, name="Preview", content="briefing", period="week",
+                            workspace_id="team", workspace_wide=True)
+    with workspace_scope("team"):
+        result = delivery.preview_subscription(sub)
+    assert result["status"] == "preview" and not result["sent"], result
+    assert "1 sources" in result["summary"]
+
+
+def test_guide_editions_stay_on_named_release_after_many_drafts(source):
+    published = guide.save(source, None, guide.BriefingGuide(business="Confirmed"),
+                           by="user:" + OWNER, publish=True)
+    for index in range(105):
+        guide.save(source, None, guide.BriefingGuide(business=f"Draft {index}"), by="user:" + SUBSCRIBER)
+    used, version = guide.current(source)
+    assert used.business == "Confirmed"
+    assert version.version == published.version and version.by == "user:" + OWNER
+    data = exploration._guide_out(source, None)
+    assert data["guide"]["business"] == "Draft 104"
+    assert data["editions_read"] == {"version": published.version, "state": "published"}
+    assert data["published_version"] == published.version
+    assert data["versions"][-1]["by"] == "user:" + OWNER
+    assert guide.publish(source, None, version=published.version, by="user:" + SUBSCRIBER)
+    assert guide.current(source)[1].by == "user:" + SUBSCRIBER
+
+
+def test_old_publication_resolves_within_its_kind_and_org(source):
+    from pramanyx.kernel import lifecycle
+    from pramanyx.routers import lifecycle as routes
+
+    key = "fixture:" + source
+    original = lifecycle.record("example", key, {"value": 11}, "published", by="user:" + OWNER)
+    for i in range(101):
+        lifecycle.save_draft("example", key, {"value": i})
+    with context.using_org("different"):
+        lifecycle.record("example", key, {"value": 200}, "published", by="user:" + SUBSCRIBER)
+    lifecycle.record("unrelated", key, {"value": 15}, "published", by="user:" + SUBSCRIBER)
+    public = lifecycle.resolve("example", key)
+    assert public and public.artifact_id == original.artifact_id
+    assert lifecycle.revision("example", key, version=original.version) == original
+    assert lifecycle.revision("unrelated", key, version=original.version) is None
+    response = routes.get_history("example", key)
+    assert response.published_version == original.version
+    assert response.revisions[-1].publication_owner == "user:" + OWNER
+    assert response.editor_version == 102
+
+
+def test_dashboard_publication_outlives_history_page(published):
+    ledger = Ledger.default()
+    home = published
+    original = versions.published(home.key)
+    row = ledger.artifact_latest(home.key)
+    draft = dict(row["payload"], _lifecycle={"state": "draft"})
+    for _ in range(1001):
+        ledger.artifact_write(versions.KIND, home.key, draft, conn_id=home.connection_id)
+    historical = {**original, "current": False}
+    assert versions.published(home.key) == historical
+    assert versions.version(home, original["version"]) == historical
+    assert versions.latest(home)["published_version"] == original["version"]
