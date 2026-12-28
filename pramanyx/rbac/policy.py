@@ -132,6 +132,11 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # which model, and the audit feed spans every governance sink, so both sit with the
     # other org-administration reads rather than under the viewer-reads-everything floor.
     ("GET", "/usage"): P.ADMIN_MANAGE_BILLING,
+    ("GET", "/usage/sql/estimate"): P.ANALYSIS_RUN,
+    ("GET", "/usage/sql"): P.ADMIN_MANAGE_BILLING,
+    ("PUT", "/usage/sql/plan"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/usage/sql/bills"): P.ADMIN_MANAGE_BILLING,
+    ("GET", "/receipt/{receipt_id}/run-cost"): P.ANALYSIS_RUN,
     ("POST", "/usage/reconcile"): P.ADMIN_MANAGE_BILLING,
     ("GET", "/usage/cost-sql"): P.ADMIN_MANAGE_BILLING,
     ("GET", "/audit/feed"): P.ADMIN_MANAGE_ORG,
@@ -243,6 +248,21 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # as /ask (they execute; the pure helpers build-sql/decompile/postproc stay at
     # the write floor). Object-level org scoping is separate (query.py DATA-06).
     ("POST", "/canvases/{canvas_id}/quick-reads/run"): P.ANALYSIS_RUN,
+    ("GET", "/pipelines/{conn_id}/owned/{format}/{name}"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/pipelines/{conn_id}/owned/{format}/{name}"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/intake/portable/{conn_id}"): P.ANALYSIS_RUN,
+    ("POST", "/intake/portable/{conn_id}"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/intake/portable/{conn_id}/sample"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/query/portable/{conn_id}/cases"): P.ANALYSIS_RUN,
+    ("GET", "/query/portable/{conn_id}/cases/{case_id}"): P.ANALYSIS_RUN,
+    ("POST", "/query/portable/{conn_id}/cases"): P.ANALYSIS_RUN,
+    ("POST", "/query/portable/{conn_id}"): P.ANALYSIS_RUN,
+    ("POST", "/intake/portable/{conn_id}/migration"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/intake/portable/{conn_id}/migration/{package}"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/intake/portable/{conn_id}/statement"): P.ANALYSIS_RUN,
+    ("GET", "/query/routes/{conn_id}/{package}"): P.ANALYSIS_RUN,
+    ("POST", "/query/routes/{conn_id}"): P.ANALYSIS_RUN,
+    ("POST", "/query/routes/{conn_id}/register"): P.ADMIN_MANAGE_ORG,
     ("POST", "/query/run"): P.ANALYSIS_RUN,
     ("POST", "/connections/{conn_id}/sheets/refresh"): P.ANALYSIS_RUN,
     # DE-5d — the count and the next page of a cut result run the person's statement again.

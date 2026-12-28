@@ -44,6 +44,7 @@ finally:
 
 def check(page, cid, reader, expected, out):
     source, schema = expected
+    prefix = schema + "." if schema else ""
     page.goto(f"{ORIGIN}/?tab=catalog&conn={cid}", timeout=55000)
     page.get_by_title("Add data", exact=True).first.click(timeout=20000)
     page.get_by_text("Combine existing sources", exact=True).first.click()
@@ -61,7 +62,7 @@ def check(page, cid, reader, expected, out):
 
     for label, value in [
         ("Input source", "Retail lab"), ("Input table", "main.orders"), ("Input key", "region"),
-        ("Amount", "amount"), ("Lookup source", source), ("Lookup table", schema + ".areas"),
+        ("Amount", "amount"), ("Lookup source", source), ("Lookup table", prefix + "areas"),
         ("Lookup key", "code"), ("Group by", "zone"),
     ]:
         choose(label, value)
@@ -78,7 +79,7 @@ def check(page, cid, reader, expected, out):
     for name, value in (("Atlantic", "70"), ("Pacific", "160")):
         expect(page.get_by_role("row").filter(has_text=name)).to_contain_text(value)
     page.screenshot(path=out / "totals.png")
-    choose("Lookup table", schema + ".broken")
+    choose("Lookup table", prefix + "broken")
     choose("Lookup key", "code")
     choose("Group by", "zone")
     run("Estimate rows")

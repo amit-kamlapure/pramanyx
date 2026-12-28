@@ -50,15 +50,16 @@ export function WeeklyBill() {
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [posted,record]=useState("");
   const epoch = useRef(0);
   function clear(next?:File) {
     ++epoch.current;
-    setFile(next); setError(""); setResult(undefined); setBusy(false);
+    record("");setFile(next); setError(""); setResult(undefined); setBusy(false);
   }
-  async function compare() {
+  async function compare(save=false) {
     if (!file || busy) return;
     const id = ++epoch.current;
-    setBusy(true); setError(""); setResult(undefined);
+    setBusy(true); setError(""); record(""); if(!save)setResult(undefined);
     try {
       if (file.size > 1_000_000) throw Error("Keep the normalized file under 1 MB.");
       const data = JSON.parse(await file.text());
@@ -69,15 +70,16 @@ export function WeeklyBill() {
         throw Error("Use only the fields in the template.");
       }
       if (epoch.current !== id) return;
-      const r = await fetch(getApiBase()+"/usage/reconcile", {
+      const r = await fetch(getApiBase()+(save?"/usage/sql/bills":"/usage/reconcile"), {
         method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data),
       });
+      if (r.status === 409) throw Error("Bill differs or contains an already recorded line. No lines added.");
       if (r.status === 403) throw Error("Check the organization and your billing permissions.");
       if (r.status === 422) throw Error("Check the seven-day window, unique line IDs, amounts and references.");
       if (r.status === 413) throw Error("Too much activity to compare safely. No partial totals shown.");
       if (!r.ok) throw Error("Comparison unavailable. Try again.");
       const body = await r.json();
-      if (id === epoch.current) setResult(body);
+      if (id === epoch.current) { if(save) record(body.recorded?"Bill recorded.":"Already recorded. No repeat charge."); else setResult(body); }
     } catch(e) {
       if (id === epoch.current) setError(e instanceof SyntaxError ? "Use a valid JSON bill." :
         e instanceof Error ? e.message : "Comparison unavailable.");
@@ -91,9 +93,14 @@ export function WeeklyBill() {
       <a download="weekly-bill.json" href={"data:application/json;charset=utf-8,"+encodeURIComponent(example)}>Download example</a>
       <input style={{background:"var(--bg-3)",borderRadius:"var(--r2)",padding:8,width:"100%",minWidth:0}} type="file" aria-label="Weekly bill" accept=".json,application/json" onChange={e=>clear(e.target.files?.[0])} />
       <span className="aug-fs-xs">Only send redacted billing fields to your Pramanyx API.</span>
-      <Button disabled={busy || !file} onClick={compare}>{busy?"Comparing…":"Compare"}</Button>
+      <Button disabled={busy || !file} onClick={()=>compare()}>{busy?"Comparing…":"Compare"}</Button>
       {error && <span role="alert">{error}</span>}
       {result && summary(result)}
+      {result?.balanced && !posted && <>
+        <span className="aug-fs-sm">Recording keeps amounts, hashed line IDs and linked run IDs. Use stable line IDs unique across bills, including provider and invoice. The comparison alone saves nothing.</span>
+        <Button disabled={busy} variant="outline" onClick={()=>compare(true)}>Record balanced bill</Button>
+      </>}
+      {posted && <span role="status">{posted}</span>}
     </FormDialog>
   </div>;
 }

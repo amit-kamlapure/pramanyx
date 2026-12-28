@@ -389,7 +389,7 @@ def continuity(dm, monkeypatch):
     monkeypatch.setattr(bridge, "current_workspace_id", lambda: "default")
     monkeypatch.setattr(bridge, "require_permission", lambda perm: lambda req: None)
     monkeypatch.setattr(collab_agents, "directory", lambda _: [agent])
-    dm.thread = lambda: collab_agents.AgentChat(team(), agent)
+    dm.thread = lambda: collab_agents.AgentChat(record.channel_session()[2], agent)
     dm.turn = dict(status="complete", org_id="default", connection_id="c", agent_id="agent",
                    asked_by="operator", session_id="slack:" + START.channel + ":", question="Revenue by country?",
                    completed_at="now", report={"envelope": dict(headline="France led.", body="Measured.",
@@ -640,3 +640,128 @@ def test_timeout_does_not_become_a_saved_fact():
     assert posts[-1]["unverified"] and "$100" not in str(posts[-1])
     assert len(history_for(posts, "q", "c", True)) == 1
     assert not history_for(posts, "", "c", True)
+
+
+@pytest.fixture
+def signed_dm(dm, continuity, monkeypatch):
+    from pramanyx.record.mission_review import TeamChannels
+    from pramanyx.routers import record
+
+    dm.actor = dm.bot.owner = dm.turn["asked_by"] = "analyst@example.invalid"
+    dm.turn["session_id"] += START.ts
+    dm.turn["report"]["agent"] = dict(id=dm.agent.id, rev=dm.agent.config_rev)
+    dm.policy = "policy-1"
+    dm.request = SimpleNamespace(headers={})
+    dm.event = START.model_dump(include={"team", "channel", "user", "ts"})
+    dm.offer = continuity.Offer(**dm.event, answer="bbbbbbbb")
+    monkeypatch.setattr(w, "require_identity_enabled", lambda: True)
+    monkeypatch.setattr(continuity, "current_user_id", lambda: dm.actor)
+    monkeypatch.setattr(continuity, "get_link", lambda provider, user:
+                        "analyst@example.invalid" if user == START.user and dm.links else None)
+    monkeypatch.setattr(continuity.oidc, "issuer", lambda: "https://issuer.invalid")
+    monkeypatch.setattr(continuity.oidc, "audience", lambda: "signed-test")
+    monkeypatch.setattr(continuity.provisioning, "managed", lambda: False)
+    monkeypatch.delenv("PRAMANYX_DEPLOYMENT_ORG", raising=False)
+
+    def team(*args):
+        scope = ("default", "default", "user:" + dm.actor, dm.policy)
+        return None, None, TeamChannels("c", scope, lambda _: True)
+
+    monkeypatch.setattr(record, "channel_session", team)
+
+    def bind():
+        button = continuity.bind_signed_answer("bot", dm.offer, TS, dm.request, None)
+        return continuity.Click(**dict(dm.event, ts=TS), value=button["value"])
+
+    dm.bind = bind
+    return dm
+
+
+def test_signed_repeat_opens_only_the_linked_readers_pair(signed_dm, continuity):
+    dm = signed_dm
+    action = dm.bind()
+    token = action.value.split(".")[0]
+    with pytest.raises(HTTPException) as waiting:
+        continuity.resume(token, dm.request, None)
+    assert waiting.value.status_code == 425
+    for attempt in range(2):
+        dm.actor = "admin@example.invalid"
+        continuity.approve("bot", action)
+        for stranger in ("admin@example.invalid", "peer@example.invalid"):
+            dm.actor = stranger
+            with pytest.raises(HTTPException) as denied:
+                continuity.resume(token, dm.request, None)
+            assert denied.value.status_code == 403 and not dm.thread().discussion()["posts"]
+        dm.actor = "analyst@example.invalid"
+        opened = continuity.resume(token, dm.request, None)
+        root, reply = dm.thread().discussion()["posts"]
+        assert root["sender"] == "user:" + dm.actor
+        assert root["id"] == reply["answer_to"] == opened["root"]
+        assert reply["origin"]["run"] == dm.offer.answer
+        if attempt == 0:
+            original = opened, reply["id"]
+            dm.ledger = w.Ledger(dm.path)
+        else:
+            assert (opened, reply["id"]) == original
+    assert not dm.messages and not dm.reads
+
+
+@pytest.mark.parametrize("change", ["policy", "unlink", "relink", "bot", "agent", "answer", "thread", "issuer", "delegated"])
+def test_signed_grant_rechecks_authority_before_import(signed_dm, continuity, monkeypatch, change):
+    dm = signed_dm
+    action = dm.bind()
+    continuity.approve("bot", action)
+    if change == "policy":
+        dm.policy = "policy-2"
+    elif change == "unlink":
+        dm.links.clear()
+    elif change == "relink":
+        dm.links[0]["linked_at"] = "later"
+    elif change == "bot":
+        dm.bot.owner = ""
+    elif change == "agent":
+        dm.agent.config_rev = "changed"
+    elif change == "answer":
+        dm.turn["report"]["envelope"]["headline"] = "Changed result."
+    elif change == "thread":
+        dm.turn["session_id"] = "slack:" + START.channel + ":" + TS
+    elif change == "issuer":
+        monkeypatch.setattr(continuity.oidc, "issuer", lambda: "https://other.invalid")
+    else:
+        dm.request.headers[continuity.delegation.HEADER] = "delegation"
+    with pytest.raises(HTTPException) as denied:
+        continuity.resume(action.value.split(".")[0], dm.request, None)
+    assert denied.value.status_code == 403 and not dm.thread().discussion()["posts"]
+    if change in {"unlink", "relink", "bot", "agent", "issuer"}:
+        with pytest.raises(HTTPException):
+            continuity.approve("bot", action)
+
+
+def test_signed_click_cannot_repurpose_local_approval(dm, continuity, monkeypatch):
+    event = START.model_dump(include={"team", "channel", "user", "ts"})
+    continuity.offer("bot", continuity.Offer(**event, answer="bbbbbbbb"))
+    value = dm.messages[-1][1]["blocks"][0]["elements"][0]["value"]
+    action = continuity.Click(**dict(event, ts=TS), value=value)
+    continuity.approve("bot", action)
+    monkeypatch.setattr(w, "require_identity_enabled", lambda: True)
+    with pytest.raises(HTTPException) as denied:
+        continuity.resume(value.split(".")[0], None, None)
+    assert denied.value.status_code == 403
+
+
+def test_signed_button_requires_personal_turn_and_exact_dm(signed_dm, continuity):
+    dm = signed_dm
+    action = dm.bind()
+    for change in [dict(user="U9999"), dict(channel="D9999"), dict(team="T9999"), dict(ts=START.ts),
+                   dict(value=action.value.replace("bbbbbbbb", "cccccccc"))]:
+        with pytest.raises(HTTPException) as denied:
+            continuity.approve("bot", action.model_copy(update=change))
+        assert denied.value.status_code == 403
+    dm.turn["asked_by"] = "slack:" + START.user.lower()
+    with pytest.raises(HTTPException):
+        dm.bind()
+    with pytest.raises(HTTPException):
+        continuity.offer("bot", dm.offer)
+    with pytest.raises(HTTPException):
+        w.principal(START, "bot")
+    assert not dm.messages and not dm.reads

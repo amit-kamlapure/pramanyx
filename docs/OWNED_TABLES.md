@@ -1,0 +1,13 @@
+# Local test tables
+
+An operator can enable a private writer on a POSIX host with a local SQLite pipeline journal. Use disposable synthetic orders only. Keep the state directory private. Install the [pinned native libraries](../deploy/owned-tables/requirements.txt) in a separate Python environment and set PRAMANYX_LAKE_PYTHON to the absolute path of its bin/python in the API environment. Preserve the venv path even if it is a symlink. The default is the API interpreter. Restart the API. An unavailable engine leaves a hold. No downloads occur from the editor.
+
+Sign in as an administrator with read, write and analysis permissions in a workspace with a permitted DuckDB connection. In Pipelines open **Owned tables**, choose Delta or Iceberg and enter a simple lowercase test name. Use orders for the scripted comparison. Each writer, authorization scope and format has its own destination. The database supplies scope only. There is no way to direct the writer to an existing external table.
+
+1. Create two rows with integer IDs 1 and 2 and amounts 10 and 20. Append ID 3 with amount 25. Use a correction to remove ID 1. Confirm totals 30, 55 and 45.
+2. Read the first version from history. Restoring it creates a new version with total 30. Restore the correction version to return to 45. The native history and journal both grow. Retain all files.
+3. On a stale version, open the table again. After a lost response, reopen and review the recorded operation before retrying. Recover the existing operation if pending. Recovery either verifies its native commit or applies its saved proposal from the verified base. Stop on a persistent hold. Preserve the complete state directory and investigate the native logs and pipeline journal together. Never delete a pending record or force a retry with a new ID.
+
+The adapter publishes full snapshots of 1–500 rows. Corrections can upsert or remove keys. No automatic maintenance, external writers, network filesystems or distributed locking. A single OS lock also covers the worker after its API exits. The native data lives under owned-tables in the state directory. Delta stores orders beneath the scope hash. Iceberg stores retail/orders with a local catalog.db and absolute file URIs. Back up the complete quiesced installation. Iceberg requires the original absolute path on restore. A copy at another path is not a supported recovery mechanism for those tables.
+
+For verification use scripts/verify_owned_tables.py in a scratch copy and scripts/verify_owned_recovery.py for disposable crash and history-expiry tests. The [Trino check](../deploy/trino-lab/OWNED.md) uses the two retained physical tables and a disposable reader catalog.

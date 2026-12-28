@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import time
+from contextlib import nullcontext
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -16,11 +17,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from pramanyx.answer import collab
 from pramanyx.db.history import get_investigation
 from pramanyx.db.metric_snapshot import source_fingerprint
+from pramanyx.identity import provisioning
+from pramanyx.identity.store import get_link
 from pramanyx.kernel.ledger import Ledger
+from pramanyx.org.context import current_user_id
 from pramanyx.rbac import Permission
 from pramanyx.rbac.deps import require_permission
 from pramanyx.record import buzz, collab_agents
 from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
+from pramanyx.security import delegation, oidc, sessions
 from pramanyx.slackbots import trading, weekly
 from pramanyx.workspace.context import current_workspace_id
 
@@ -99,15 +104,63 @@ def offer(bot_id, body):
     return {"ready": True}
 
 
-def _answer(inv_id, access):
+def _signed_access(event, bot_id):
+    # The supervisor is an administrator. Never use its identity or policy as
+    # the recipient's, or switch the request into the recipient's context.
+    require(weekly.require_identity_enabled() and oidc.configured() and oidc.audience())
+    who = get_link("slack", event.user)
+    require(who and who != "anonymous" and who == who.strip().lower())
+    access, bot, _ = weekly.linked_principal(event, bot_id, who)
+    require(bot.owner == who)
+    access["issuer"] = source_fingerprint([oidc.issuer(), oidc.audience(), sessions.session_identity_binding()])
+    if provisioning.managed() or "PRAMANYX_DEPLOYMENT_ORG" in os.environ:
+        try:
+            access["membership"] = provisioning.job_membership(access["org"], who)
+        except PermissionError:
+            raise HTTPException(403, weekly.DENIED) from None
+    return access
+
+
+def _signed_reader(access, request, team):
+    require(not delegation.presented(request) and current_user_id() == access["owner"]
+            and team.who == "user:" + access["owner"] and team.org == access["org"]
+            and current_workspace_id() == access["workspace"])
+    return team.reader
+
+
+def bind_signed_answer(bot_id, body: Offer, posted_ts, request, response):
+    """Bind a completed DM turn at its signed source, before a simulated click.
+
+    Internal only. The fixture supplies the DM message timestamp. There is no
+    browser endpoint to mint this receipt and no signed Slack delivery here.
+    """
+    event = weekly.Event(action="refresh", **body.model_dump(exclude={"answer"}))
+    access = _signed_access(event, bot_id)
+    team = _personal_team(access["conn"], request, response)
+    reader = _signed_reader(access, request, team)
+    answer = _answer(body.answer, access, thread=event.ts)
+    button = continue_button("answer." + body.answer, access["workspace"])
+    signed = dict(reader=reader, answer=source_fingerprint(answer), thread=event.ts, posted=posted_ts)
+    sealed = encrypt_secret(json.dumps(dict(access=access, value=button["value"], signed=signed, at=time.time())))
+    require(is_encrypted(sealed))
+    Ledger.default().kv_put(CLICKS + ".offers", button["value"].split(".")[0], sealed, max_entries=weekly.LIMIT)
+    return button
+
+
+def _answer(inv_id, access, *, thread=None):
     # Session ids are conversation-wide. Never substitute its latest turn.
     row = get_investigation(inv_id)
     require(row and row["status"] == "complete" and row["org_id"] == access["org"]
             and row["connection_id"] == access["conn"] and row["agent_id"] == access["agent"]
-            # The ask stream records a door label. It is only a consistency
-            # check after supervisor attestation and linked-person verification.
-            and row["asked_by"] in (access["owner"], "slack:" + access["user"].lower())
             and (row.get("session_id") or "").startswith("slack:" + access["channel"] + ":"))
+    if "issuer" in access:
+        # A historical Slack label cannot establish who ran a signed turn.
+        stamp = (row.get("report") or {}).get("agent") or {}
+        require(thread and row["session_id"] == f"slack:{access['channel']}:{thread}"
+                and row["asked_by"] == access["owner"] and stamp.get("id") == access["agent"]
+                and stamp.get("rev") == access["agent_rev"])
+    else:
+        require(row["asked_by"] in (access["owner"], "slack:" + access["user"].lower()))
     env = (row.get("report") or {}).get("envelope") or {}
     provenance = env.get("provenance") or {}
     require(not env.get("error") and row["question"] and (env.get("headline") or env.get("body"))
@@ -163,7 +216,14 @@ def approve(bot_id, click):
     event = weekly.Event(action="refresh", **click.model_dump(exclude={"value"}),
                          **({"card": identifier, "revision": int(revision[0])} if revision else {}))
     ledger = Ledger.default()
-    with weekly.authorized(event, bot_id, briefing=kind == "weekly") as (access, _):
+    signed = None
+    if weekly.require_identity_enabled():
+        require(kind == "answer")
+        access = _signed_access(event, bot_id)
+        authority = nullcontext((access, None))
+    else:
+        authority = weekly.authorized(event, bot_id, briefing=kind == "weekly")
+    with authority as (access, _):
         if event.card:
             card = ledger.kv_get(weekly.CARDS, identifier)
             require(card and card["ts"] == event.ts and card["access"] == access and card["expires"] > time.time())
@@ -171,12 +231,16 @@ def approve(bot_id, click):
                 raise HTTPException(409, "Open the latest Slack briefing.")
         else:
             receipt = ledger.kv_get(CLICKS + ".offers", token)
-            require(receipt)
+            require(is_encrypted(receipt))
             offer = json.loads(decrypt_secret(receipt) or "{}")
             require(offer.get("value") == click.value and offer.get("access") == access
-                    and time.time() - offer["at"] < weekly.TTL)
-            _answer(identifier, access)
-        sealed = encrypt_secret(json.dumps(dict(access=access, click=click.model_dump(), at=time.time())))
+                    and 0 <= time.time() - offer["at"] < weekly.TTL)
+            if "issuer" in access:
+                signed = offer.get("signed")
+                require(signed and signed["posted"] == event.ts)
+            else:
+                _answer(identifier, access)
+        sealed = encrypt_secret(json.dumps(dict(access=access, click=click.model_dump(), signed=signed, at=time.time())))
         require(is_encrypted(sealed))
         ledger.kv_put(CLICKS, token, sealed, max_entries=weekly.LIMIT)
     return {"ready": True}
@@ -195,11 +259,14 @@ def resume(token, request, response):
     encrypted = ledger.kv_get(CLICKS, token)
     if not encrypted:
         raise HTTPException(425, "Waiting for Slack to confirm your click.")
+    require(is_encrypted(encrypted))
     raw = decrypt_secret(encrypted)
     require(raw)
     grant = json.loads(raw)
     access, click = grant["access"], Click(**grant["click"])
-    require(time.time() - grant["at"] < 300 and token == click.value.split(".")[0])
+    require(0 <= time.time() - grant["at"] < 300 and token == click.value.split(".")[0])
+    signed = grant.get("signed")
+    require(bool(signed) == weekly.require_identity_enabled())
     require(access["owner"] == weekly.person_now() and access["workspace"] == current_workspace_id())
     team = _personal_team(access["conn"], request, response)
     agent = next((a for a in collab_agents.directory(access["conn"]) if a["id"] == access["agent"]), None)
@@ -208,25 +275,35 @@ def resume(token, request, response):
     _, kind, identifier, *revision = click.value.split(".")
     event = weekly.Event(action="refresh", **click.model_dump(exclude={"value"}),
                          **({"card": identifier, "revision": int(revision[0])} if revision else {}))
-    with weekly.authorized(event, access["bot"], access, briefing=kind == "weekly"):
+    if signed:
+        require(kind == "answer" and signed["posted"] == event.ts
+                and _signed_reader(access, request, team) == signed["reader"]
+                and _signed_access(event, access["bot"]) == access)
+        answer = _answer(identifier, access, thread=signed["thread"])
+        require(source_fingerprint(answer) == signed["answer"])
+        authority = nullcontext()
+    else:
+        answer = None
+        authority = weekly.authorized(event, access["bot"], access, briefing=kind == "weekly")
+    with authority:
         key = "slack-" + source_fingerprint([room.reader, access["bot"], kind, identifier, revision])
         claim = (room.answer_scope(key), uuid4().hex)
         if not ledger.try_claim(*claim, lease_s=60):
             raise HTTPException(425, "Opening the private thread.")
         try:
-            root = _import(room, key, claim, event, identifier, access)
+            root = _import(room, key, claim, event, identifier, access, answer)
         finally:
             ledger.release_claim(*claim)
     return dict(connection=room.connection, channel=room.subject, root=root)
 
 
-def _import(room, key, claim, event, identifier, access):
+def _import(room, key, claim, event, identifier, access, checked_answer=None):
     ledger = room.ledger
     prefix = room._prefix("mission_post")
     prior = ledger.artifact_latest(prefix + key)
     if prior and ledger.artifact_latest(prefix + "answer-" + key):
         return prior["id"]
-    question, answer = _briefing(event) if event.card else _answer(identifier, access)
+    question, answer = checked_answer or (_briefing(event) if event.card else _answer(identifier, access))
     if not ledger.artifact_latest(room._prefix("collab_started") + "dm"):
         room._write("collab_started", "dm", {}, room.subject, claim=claim)
     root = prior["id"] if prior else room._write("mission_post", key, dict(

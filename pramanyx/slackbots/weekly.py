@@ -64,6 +64,11 @@ def principal(event, bot_id):
     # operator of a single-user install can use this first private surface.
     who = person_now()
     require(not require_identity_enabled() and who and who == local_operator().lower())
+    return linked_principal(event, bot_id, who)
+
+
+def linked_principal(event, bot_id, who):
+    """Recheck a known reader's link and installation. This grants no authority to act as them."""
     link = next((r for r in links_for_user(who)
                  if r["provider"] == "slack" and r["external_id"] == event.user), None)
     require(link)

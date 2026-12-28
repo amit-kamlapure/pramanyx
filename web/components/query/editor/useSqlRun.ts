@@ -48,7 +48,7 @@ export function useSqlRun(connection: string, tab: string, schemaName?: string) 
   }
 
   async function execute(document: string, statements: StatementRange[], limit: number,
-    values: Record<string, unknown>, status: (value: "ok" | "error" | undefined) => void) {
+    values: Record<string, unknown>, status: (value: "ok" | "error" | undefined) => void, revision?:number) {
     const pending = controllers.current;
     if (!connection || !tab || !statements.length || pending.has(tab)) return;
     const controller = new AbortController();
@@ -63,7 +63,7 @@ export function useSqlRun(connection: string, tab: string, schemaName?: string) 
     try {
       for (const { text } of statements) {
         const params = Object.fromEntries(findParams(text).filter(n => Object.hasOwn(values, n)).map(n => [n, values[n]]));
-        const result = await runWorkbenchQuery(connection, text, limit, params, controller.signal, ...(schemaName ? [schemaName] : []));
+        const result = revision !== undefined ? await runWorkbenchQuery(connection, text, limit, params, controller.signal, schemaName, revision) : await runWorkbenchQuery(connection, text, limit, params, controller.signal, ...(schemaName ? [schemaName] : []));
         if (controller.signal.aborted) throw new QueryCancelled();
         if (result.error) {failedId=result.run_id??undefined; throw new Error(result.error);}
         const readAt = new Date().toISOString();

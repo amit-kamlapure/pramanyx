@@ -11651,6 +11651,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/intake/portable/{conn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Portable List */
+        get: operations["portable_list_intake_portable__conn_id__get"];
+        put?: never;
+        /** Import Portable */
+        post: operations["import_portable_intake_portable__conn_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intake/portable/{conn_id}/migration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Migration */
+        post: operations["review_migration_intake_portable__conn_id__migration_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intake/portable/{conn_id}/migration/{package}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Migration */
+        get: operations["export_migration_intake_portable__conn_id__migration__package__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intake/portable/{conn_id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Catalog Sample */
+        post: operations["catalog_sample_intake_portable__conn_id__sample_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/intake/portable/{conn_id}/statement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Saved Report Statement */
+        post: operations["saved_report_statement_intake_portable__conn_id__statement_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/intake/prose": {
         parameters: {
             query?: never;
@@ -20212,6 +20298,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pipelines/{conn_id}/owned/{format}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owned Read */
+        get: operations["owned_read_pipelines__conn_id__owned__format___name__get"];
+        put?: never;
+        /** Owned Write */
+        post: operations["owned_write_pipelines__conn_id__owned__format___name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pipelines/{conn_id}/product-sources": {
         parameters: {
             query?: never;
@@ -20895,6 +20999,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/query/portable/{conn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Query Portable */
+        post: operations["query_portable_query_portable__conn_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query/portable/{conn_id}/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retail Cases */
+        get: operations["retail_cases_query_portable__conn_id__cases_get"];
+        put?: never;
+        /** Update Retail Case */
+        post: operations["update_retail_case_query_portable__conn_id__cases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query/portable/{conn_id}/cases/{case_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retail Case View */
+        get: operations["retail_case_view_query_portable__conn_id__cases__case_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/query/postproc": {
         parameters: {
             query?: never;
@@ -20967,6 +21123,57 @@ export interface paths {
          *     the join's evidence as a caveat, so the rows say what relates them.
          */
         post: operations["query_related_query_related_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query/routes/{conn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare Routes */
+        post: operations["compare_routes_query_routes__conn_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query/routes/{conn_id}/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Route */
+        post: operations["register_route_query_routes__conn_id__register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/query/routes/{conn_id}/{package}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Route Info */
+        get: operations["route_info_query_routes__conn_id___package__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -21230,6 +21437,26 @@ export interface paths {
          *     caller's org (fail-closed, no existence leak).
          */
         get: operations["get_receipt_receipt__receipt_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/receipt/{receipt_id}/run-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Receipt Run Cost
+         * @description Cost is a separate live projection. It must never modify a signed receipt.
+         */
+        get: operations["receipt_run_cost_receipt__receipt_id__run_cost_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25258,6 +25485,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sql Spend */
+        get: operations["sql_spend_usage_sql_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/sql/bills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Sql Bill */
+        post: operations["record_sql_bill_usage_sql_bills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/sql/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Sql Cost
+         * @description Local price card at the current revision. No warehouse operation.
+         */
+        get: operations["preview_sql_cost_usage_sql_estimate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/sql/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Configure Sql Spend */
+        put: operations["configure_sql_spend_usage_sql_plan_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/verify/verdict": {
         parameters: {
             query?: never;
@@ -26208,6 +26506,32 @@ export interface components {
              */
             source: string;
         };
+        /** BaseMeasure */
+        BaseMeasure: {
+            /** Date Field */
+            date_field: string;
+            /** Field */
+            field: string;
+            /** Include */
+            include: {
+                [key: string]: string;
+            };
+            /**
+             * Null Date
+             * @constant
+             */
+            null_date: "exclude";
+            /**
+             * Null Value
+             * @constant
+             */
+            null_value: "exclude";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "count" | "sum";
+        };
         /** Baseline */
         Baseline: {
             /** Created At */
@@ -26672,6 +26996,32 @@ export interface components {
                 };
             };
         };
+        /** CaseAction */
+        CaseAction: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "start" | "finding" | "offer" | "accept" | "cancel" | "decide" | "recheck" | "review";
+            /**
+             * Case
+             * @default
+             */
+            case: string;
+            period?: components["schemas"]["Period"] | null;
+            /** Price Revision */
+            price_revision?: number | null;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Version
+             * @default 0
+             */
+            version: number;
+        };
         /** CaseIn */
         CaseIn: {
             /**
@@ -26695,6 +27045,15 @@ export interface components {
         CasesIn: {
             /** Cases */
             cases: components["schemas"]["CaseIn"][];
+        };
+        /** CatalogSample */
+        CatalogSample: {
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Provider */
+            provider: string;
         };
         /** CeilingBody */
         CeilingBody: {
@@ -28180,6 +28539,18 @@ export interface components {
              * @default
              */
             why: string;
+        };
+        /** Derived */
+        Derived: {
+            /** Left */
+            left: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "difference" | "ratio";
+            /** Right */
+            right: string;
         };
         /** DescriptionAsk */
         DescriptionAsk: {
@@ -30510,6 +30881,30 @@ export interface components {
             /** Kind */
             kind: string;
         };
+        /** Operation */
+        Operation: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "append" | "correct" | "restore" | "recover";
+            /** Expected */
+            expected: string;
+            /**
+             * Operation
+             * Format: uuid
+             */
+            operation: string;
+            /** Remove */
+            remove?: number[];
+            /**
+             * Restore
+             * @default
+             */
+            restore: string;
+            /** Rows */
+            rows?: components["schemas"]["Row"][];
+        };
         /**
          * OrgSettings
          * @description App-wide organization settings (the singleton) and the shape of a
@@ -31213,6 +31608,19 @@ export interface components {
              * @description ISO-8601 UTC to mute until, or null to clear the mute.
              */
             until?: string | null;
+        };
+        /** Period */
+        Period: {
+            /** As Of */
+            as_of: string;
+            /** End */
+            end: string;
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Start */
+            start: string;
         };
         /** PicturePreview */
         PicturePreview: {
@@ -32018,6 +32426,25 @@ export interface components {
              */
             schema_name: string;
         };
+        /**
+         * Plan
+         * @description Local SQL admission policy. Other provider and model caps remain independent.
+         */
+        Plan: {
+            card: components["schemas"]["PriceCard"];
+            /** Expected Bytes */
+            expected_bytes: number;
+            /**
+             * Mode
+             * @default advisory
+             * @enum {string}
+             */
+            mode: "advisory" | "enforced";
+            /** Org Daily */
+            org_daily?: string | null;
+            /** Person Daily */
+            person_daily?: string | null;
+        };
         /** PlanRequest */
         PlanRequest: {
             /** Days */
@@ -32109,6 +32536,138 @@ export interface components {
              */
             unit_micros: number;
         };
+        /** PortableBinding */
+        PortableBinding: {
+            /** Groups */
+            groups: {
+                [key: string]: string;
+            };
+            /** Schema Name */
+            schema_name: string;
+            /** Tables */
+            tables: {
+                [key: string]: components["schemas"]["PortableTable"];
+            };
+        };
+        /** PortableDefinition */
+        PortableDefinition: {
+            /** Access */
+            access: {
+                [key: string]: components["schemas"]["PortableScope"];
+            };
+            /**
+             * Amount Unit
+             * @constant
+             */
+            amount_unit: "minor";
+            /**
+             * Calendar
+             * @constant
+             */
+            calendar: "UTC_date_inclusive";
+            /** Currency */
+            currency: string;
+            /** Id */
+            id: string;
+            /** Joins */
+            joins: {
+                [key: string]: components["schemas"]["PortableJoin"];
+            };
+            /** Metrics */
+            metrics: {
+                [key: string]: components["schemas"]["PortableMetric"];
+            };
+            /** Owner Requirement */
+            owner_requirement: string;
+            /** Revision */
+            revision: number;
+            /** Root */
+            root: string;
+            /** Sources */
+            sources: {
+                [key: string]: components["schemas"]["PortableSource"];
+            };
+            /** Valid From */
+            valid_from: string;
+            /** Valid To */
+            valid_to: string;
+            /**
+             * Version
+             * @constant
+             */
+            version: "portable/1";
+        };
+        /** PortableImport */
+        PortableImport: {
+            /**
+             * Approval
+             * @default
+             */
+            approval: string;
+            binding: components["schemas"]["PortableBinding"];
+            definition: components["schemas"]["PortableDefinition"];
+        };
+        /** PortableJoin */
+        PortableJoin: {
+            /**
+             * Cardinality
+             * @constant
+             */
+            cardinality: "many_to_one";
+            /** Foreign Key */
+            foreign_key: string;
+            /** Source */
+            source: string;
+        };
+        /** PortableMetric */
+        PortableMetric: {
+            /** Calculation */
+            calculation: components["schemas"]["BaseMeasure"] | components["schemas"]["Derived"];
+            /** Label */
+            label: string;
+            /** Synonyms */
+            synonyms?: string[];
+        };
+        /** PortableRun */
+        PortableRun: {
+            /** As Of */
+            as_of: string;
+            /** End */
+            end: string;
+            /** Id */
+            id: string;
+            /** Price Revision */
+            price_revision?: number | null;
+            /** Revision */
+            revision: number;
+            /** Start */
+            start: string;
+        };
+        /** PortableScope */
+        PortableScope: {
+            /** Equals */
+            equals: {
+                [key: string]: string;
+            };
+        };
+        /** PortableSource */
+        PortableSource: {
+            /** Fields */
+            fields: {
+                [key: string]: "integer" | "text" | "date";
+            };
+            /** Grain */
+            grain: string;
+        };
+        /** PortableTable */
+        PortableTable: {
+            /** Columns */
+            columns: {
+                [key: string]: string;
+            };
+            /** Table */
+            table: string;
+        };
         /** Preference */
         Preference: {
             /**
@@ -32149,6 +32708,37 @@ export interface components {
             policy: components["schemas"]["Policy"];
             /** Sql */
             sql: string;
+        };
+        /** PriceCard */
+        PriceCard: {
+            /**
+             * Currency
+             * @default USD
+             * @constant
+             */
+            currency: "USD";
+            /**
+             * Effective
+             * Format: date
+             */
+            effective: string;
+            /** Egress Per Mib */
+            egress_per_mib?: string | null;
+            /** Idle Per Minute */
+            idle_per_minute?: string | null;
+            /**
+             * Included Bytes
+             * @default 0
+             */
+            included_bytes: number;
+            /** Platform */
+            platform?: string | null;
+            /** Source */
+            source: string;
+            /** Statement */
+            statement?: string | null;
+            /** Tokens Per Thousand */
+            tokens_per_thousand?: string | null;
         };
         /**
          * Priority
@@ -33128,6 +33718,62 @@ export interface components {
             /** Release Id */
             release_id: string;
         };
+        /** RouteChoice */
+        RouteChoice: {
+            /** As Of */
+            as_of: string;
+            /**
+             * Choose
+             * @default
+             */
+            choose: string;
+            /** End */
+            end: string;
+            /** Id */
+            id: string;
+            /**
+             * Review
+             * @default
+             */
+            review: string;
+            /** Revision */
+            revision: number;
+            /** Start */
+            start: string;
+        };
+        /** RouteProfile */
+        RouteProfile: {
+            /** Allow Summary */
+            allow_summary: boolean;
+            /** Captured At */
+            captured_at: string;
+            card?: components["schemas"]["PriceCard"] | null;
+            /** Expected Bytes */
+            expected_bytes: number;
+            /** Expires At */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Peer Connection Id */
+            peer_connection_id: string;
+            /** Revision */
+            revision: number;
+            /** Snapshot */
+            snapshot: string;
+        };
+        /** RouteRegistration */
+        RouteRegistration: {
+            /** Previous */
+            previous: number;
+            profile: components["schemas"]["RouteProfile"];
+        };
+        /** Row */
+        Row: {
+            /** Amount */
+            amount: number;
+            /** Id */
+            id: number;
+        };
         /** RowRequest */
         RowRequest: {
             /** Values */
@@ -33749,6 +34395,12 @@ export interface components {
             /** Session Id */
             session_id?: string | null;
         };
+        /** SqlPlanChange */
+        SqlPlanChange: {
+            plan: components["schemas"]["Plan"] | null;
+            /** Revision */
+            revision: number;
+        };
         /** StandsRequest */
         StandsRequest: {
             /**
@@ -34235,17 +34887,6 @@ export interface components {
              * Format: date
              */
             through: string;
-        };
-        /** Transfer */
-        Transfer: {
-            /** Items */
-            items: {
-                [key: string]: string;
-            }[];
-            /** Person */
-            person: string;
-            /** Successor */
-            successor: string;
         };
         /** TransitionRequest */
         TransitionRequest: {
@@ -36401,6 +37042,8 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Price Revision */
+            price_revision?: number | null;
             /**
              * Schema Name
              * @default
@@ -37262,6 +37905,17 @@ export interface components {
             /** Target */
             target: string;
         };
+        /** Transfer */
+        pramanyx__intake__report_package__Transfer: {
+            /**
+             * Approval
+             * @default
+             */
+            approval: string;
+            /** Contents */
+            contents: string;
+            mapping?: components["schemas"]["PortableBinding"] | null;
+        };
         /** Decision */
         pramanyx__pipeline__schema_impact__Decision: {
             /** Field */
@@ -37272,6 +37926,17 @@ export interface components {
             revision: string;
             /** Table */
             table: string;
+        };
+        /** Transfer */
+        pramanyx__rbac__offboarding__Transfer: {
+            /** Items */
+            items: {
+                [key: string]: string;
+            }[];
+            /** Person */
+            person: string;
+            /** Successor */
+            successor: string;
         };
         /** Change */
         pramanyx__record__collab_hub__Change: {
@@ -58326,6 +58991,209 @@ export interface operations {
             };
         };
     };
+    portable_list_intake_portable__conn_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_portable_intake_portable__conn_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortableImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_migration_intake_portable__conn_id__migration_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["pramanyx__intake__report_package__Transfer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_migration_intake_portable__conn_id__migration__package__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+                package: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    catalog_sample_intake_portable__conn_id__sample_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogSample"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    saved_report_statement_intake_portable__conn_id__statement_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Period"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_prose_intake_prose_post: {
         parameters: {
             query?: {
@@ -73122,6 +73990,106 @@ export interface operations {
             };
         };
     };
+    owned_read_pipelines__conn_id__owned__format___name__get: {
+        parameters: {
+            query?: {
+                version?: string;
+            };
+            header?: never;
+            path: {
+                conn_id: string;
+                format: "iceberg" | "delta";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description The caller lacks permission or the current policy cannot be verified. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The connection, pipeline or output is unavailable in this scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    owned_write_pipelines__conn_id__owned__format___name__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+                format: "iceberg" | "delta";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Operation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description The caller lacks permission or the current policy cannot be verified. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The connection, pipeline or output is unavailable in this scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_product_sources: {
         parameters: {
             query?: never;
@@ -74585,6 +75553,139 @@ export interface operations {
             };
         };
     };
+    query_portable_query_portable__conn_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortableRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retail_cases_query_portable__conn_id__cases_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_retail_case_query_portable__conn_id__cases_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retail_case_view_query_portable__conn_id__cases__case_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     query_postproc_query_postproc_post: {
         parameters: {
             query?: never;
@@ -74663,6 +75764,108 @@ export interface operations {
                 "application/json": components["schemas"]["_RelatedRowsRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_routes_query_routes__conn_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_route_query_routes__conn_id__register_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    route_info_query_routes__conn_id___package__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+                package: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -75042,7 +76245,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Transfer"];
+                "application/json": components["schemas"]["pramanyx__rbac__offboarding__Transfer"];
             };
         };
         responses: {
@@ -75126,6 +76329,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receipt_run_cost_receipt__receipt_id__run_cost_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -83054,6 +84288,112 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Week"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sql_spend_usage_sql_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    record_sql_bill_usage_sql_bills_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Week"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_sql_cost_usage_sql_estimate_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    configure_sql_spend_usage_sql_plan_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SqlPlanChange"];
             };
         };
         responses: {

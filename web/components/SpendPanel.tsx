@@ -23,6 +23,7 @@
  *    reads is named as that, not counted as an alarm.
  */
 
+import { SqlSpend } from "@/components/SqlCost";
 import { WeeklyBill } from "./WeeklyBill";
 import { pressKeys } from "@/lib/pressable";
 import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -207,7 +208,7 @@ export function SpendPanel() {
           </Figure>
         </div>
 
-        <WeeklyBill />
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><WeeklyBill /><SqlSpend /></div>
         {capsErr && <ReadFailed what="the spend caps" error={capsErr} onRetry={readCaps} />}
 
         {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
