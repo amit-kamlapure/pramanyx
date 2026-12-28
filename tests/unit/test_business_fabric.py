@@ -350,3 +350,118 @@ def test_only_withdrawn_history_is_excluded_from_scan(context):
     api.change(key, api.Change(op="withdraw", revision=1), request, owner)
     assert key not in log.review_candidates(owner)
     assert log.history(owner, key)[-1]["kind"] == "Withdrawn"
+
+def test_decision_restates_only_links_at_invoice_time(context, monkeypatch):
+    request, owner, key = context
+    from pramanyx.pipeline.fabric_decisions import explain
+    monday = "2026-01-05T14:00:00Z"
+    monkeypatch.setattr(log, "now_iso_z", lambda: monday)
+    def write(op, **kw):
+        return api.change(key, api.Change(op=op, revision=len(log.history(owner, key)), **kw), request, owner)
+    def add(name, field, value):
+        state = write("report", name=name, field=field, value=value, event_id=name, external_id=name)
+        rec = state["timeline"][-1]["source"]["record"]
+        write("link", record=rec, relation="Same object", reason="initial",
+              effective="2026-01-01T00:00:00Z")
+        return rec
+    add("CRM", "renewal", "due")
+    payer = add("Billing", "balance", "late")
+    add("Support", "severity", "high")
+    for hour, amount in [(11, "20.05"), (12, "35.02")]:
+        write("invoice", record=payer, external_id=str(hour), amount=amount, currency="USD",
+              effective=f"2026-01-05T{hour}:00:00Z")
+    # Write the decision rule at the original clock. The current calendar would expire these facts.
+    events = log.history(owner, key)
+    rule = dict(kind="Rule", conditions={"renewal":"due","balance":"late","severity":"high"})
+    through = len(log.append(owner, key, events, rule, "analyst"))
+    monkeypatch.setattr(log, "now_iso_z", lambda: "2026-01-07T10:00:00Z")
+    write("link", record=payer, relation="Related payer", reason="CRM correction",
+          effective="2026-01-05T12:00:00Z")
+    correction = through + 1
+    log.append(owner, key, log.history(owner, key), dict(kind="Rule", conditions={"severity":"low"}), "a")
+    data = api.decision(key, through, correction, request, "event", owner)
+    assert data["original"]["status"] == "Review required"
+    assert data["restated"]["status"] == "Unverified"
+    assert data["restated"]["rule"] == through != data["today"]["rule"]
+    assert data["reconciled"] and [r["invoice"] for r in data["changes"]] == ["12"]
+    assert data["changes"][0]["corrected_edge"]["late"]
+    assert data["restated_invoices"][0]["edge"]["until"].startswith("2026-01-05T12:")
+    assert {t["restated"] for t in data["totals"]} == {"20.05","35.02"}
+    events = log.history(owner, key)
+    assert not explain(events, through, through, "event")["changes"]
+    for mode in ("period_end", "current"):
+        assert len(explain(events, through, correction, mode)["changes"]) == 2
+    assert explain(events, 1, correction, "event")["missing"]
+    approved = events[:through] + [dict(kind="Approved", revision=through + 1)]
+    assert log.project(approved, datetime.fromisoformat(approved[-2]["received"]))["approval"] == through + 1
+    receipt = dict(kind="Invoice", revision=through + 2)
+    assert log.project([*approved, receipt], datetime.fromisoformat(approved[-2]["received"]))["approval"] == through + 1
+    write("withdraw")
+    with pytest.raises(HTTPException, match="withdrawn"):
+        api.decision(key, through, correction, request, "event", owner)
+
+
+def test_private_transfer_receipt_recheck_and_replay(context):
+    request, owner, key = context
+
+    def send(op, revision, **args):
+        return api.change(key, api.Change(op=op, revision=revision, **args), request, owner)
+
+    store = dict(id="S", kind="Store", sku="P", unit="box", balance=3, eligible=True,
+                 unit_cost="0", currency="USD", promises=[dict(id="C", units=9)])
+    depot = dict(store, id="W", kind="Warehouse", replenishes="S", balance=25,
+                 unit_cost="2.35", promises=[dict(id="A", units=12), dict(id="B", units=10)])
+    send("stock_location", 1, location=store)
+    send("stock_location", 2, location=depot)
+    move = api.stock_transfer.StockMove(origin="W", destination="S")
+
+    def simulate():
+        return api.transfer_preview(key, move, request, owner)
+
+    preview = simulate()
+    assert len(log.history(owner, key)) == 3
+    result = preview["scenario"]
+    assert result["cost"] == "23.50"
+    assert result["origin"]["after"] == 15
+    assert result["destination"]["after"] == 13
+    assert result["origin"]["affected"] == [dict(id="B", units=10, short_before=0, short_after=7)]
+    assert result["destination"]["affected"] == [dict(id="C", units=9, short_before=6, short_after=0)]
+    args = dict(transfer=move, preview_token=preview["preview_token"])
+    with pytest.raises(HTTPException, match="Preview"):
+        send("pin_transfer", 3, **dict(args, transfer=move.model_copy(update={"units": 1})))
+    pinned = send("pin_transfer", 3, **args)
+    assert pinned["transfers"][0]["scenario"] == result
+    assert pinned["stock"][1]["balance"] == 25
+    args["preview_token"] = simulate()["preview_token"]
+    send("stock_location", 4, location=dict(depot, balance=14))
+    with pytest.raises(HTTPException, match="Preview"):
+        send("pin_transfer", 5, **args)
+    assert simulate()["scenario"]["origin"]["after"] == 4
+    send("stock_location", 5, location=dict(depot, eligible=False))
+    with pytest.raises(HTTPException, match="permit"):
+        send("pin_transfer", 6, **args)
+    assert api._view(key, log.history(owner, key), 4)["transfers"] == pinned["transfers"]
+    assert api._view(key, log.history(owner, key), 3)["transfers"] == []
+    with pytest.raises(HTTPException, match="unavailable"):
+        api.transfer_preview(key, move, request, "other")
+
+
+def test_transfer_linked_field_must_resolve_and_route_must_match():
+    stock = api.stock_transfer
+    base = dict(sku="SKU", unit="box", currency="USD", unit_cost="1", eligible=True, promises=[])
+    a = stock.Location(id="a", kind="Warehouse", balance_field="balance", replenishes="b", **base)
+    b = stock.Location(id="b", kind="Store", balance=1, **base)
+    events = [dict(stock.register([], b), revision=1)]
+    events.append(dict(stock.register(events, a), revision=2))
+    move = stock.StockMove(origin="a", destination="b")
+    for value in (None, "-5", "1.9", "9"):
+        with pytest.raises(HTTPException):
+            stock.preview(events, {"balance": {"value": value}}, move)
+    fields = {"balance": {"value": "12"}}
+    assert stock.preview(events, fields, move)["origin"]["after"] == 2
+    for changes in ({"unit":"piece"}, {"sku":"Other"}, {"eligible": False}):
+        updated = dict(stock.register(events, b.model_copy(update=changes)), revision=3)
+        with pytest.raises(HTTPException):
+            stock.preview([*events, updated], fields, move)
+    with pytest.raises(HTTPException):
+        stock.preview(events, fields, stock.StockMove(origin="b", destination="a"))

@@ -40,7 +40,7 @@ import { cardHolds as holdsOf } from "@/lib/dashboards/cardHolds";
 import { updateCard, type QueryShown, type QueryShownAs, type StoredCard } from "@/lib/api";
 import { copyStoredCard } from "@/lib/dashboards/copyCard";
 import { ComposedDashboard, type DashboardDoors, type PeriodDoor, type ReadState } from "@/components/dashboards/ComposedDashboard";
-import { CustomAppView } from "@/components/apps/CustomAppView";
+import { CustomAppFrame, CustomAppView } from "@/components/apps/CustomAppView";
 import { NewCustomApp } from "@/components/apps/NewCustomApp";
 import { FindingPicker } from "@/components/dashboards/FindingPicker";
 import { ObjectDashboardStarter } from "@/components/dashboards/ObjectDashboardStarter";
@@ -80,12 +80,14 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { ChromeActions, ChromeFacts, ChromeStatus, useChromeBack, useInShell, usePageChrome } from "@/components/shell/PageChrome";
+import { useMe } from "@/lib/useMe";
 import { CertificationMark } from "@/components/govern/CertificationMark";
 import { ErrorState, Loading, Refusal } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
 import { RichText } from "@/components/ui/rich-text";
 import { NOTE_TEXT } from "@/components/dashboards/NoteProse";
 import { toast } from "@/components/ui/toast";
+import { accessOf, openPublication, PublicationContext, publishedPieceUrl, type Publication } from "./PublishedVisuals";
 import { exportDashboard,
   DashboardRefused, acceptProposal, askDashboard, dashboardAudiences, dashboardImageUrl, copySharedDashboard, draftDashboard, findingOfCard,
   getDeclaredActions,
@@ -852,36 +854,50 @@ function periodOpensOn(spec: unknown): string | null {
   return typeof o === "string" && o ? o : null;
 }
 
-function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, chosenRange, onRange, onStarted, onDraft }: {
+type SharedProps = {
   connectionId: string; schema?: string; owner: string; dashboardId: string;
   range: BriefingRange | null; chosenRange: RangeChoice; onRange: (c: RangeChoice) => void;
   onStarted: (dashboardId: string) => void;
   /** Its owner's way back from the version their readers read to their own draft. */
   onDraft?: () => void;
+};
+
+function SharedDashboardView({ initialScope, ...props }: SharedProps & { initialScope?: string }) {
+  // A different reader in the same browser must not inherit marks or saved
+  // values. Remount before applying a filter from storage to any card.
+  const [scope, setScope] = useState(initialScope);
+  return <SharedReading key={scope} {...props} scope={scope} onScope={setScope} />;
+}
+
+function SharedReading({ connectionId, schema, owner, dashboardId, range, chosenRange, onRange, onStarted, onDraft, scope, onScope }: SharedProps & {
+  scope?: string; onScope: (next: string) => void;
 }) {
-  const [data, setData] = useState<SharedDashboard | null>(null);
+  const canCertify = useMe()?.permissions.includes("admin.manage_org") === true;
+  const [opened, setOpened] = useState<{ data: SharedDashboard; publication: Publication } | null>(null);
+  const data = opened?.data;
   const [cards, setCards] = useState<CardState[]>([]);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const rangeKey = JSON.stringify(range ?? null);
   // the board study — what this reader chose by clicking a mark, kept in their browser for this dashboard
-  const fx = useDashboardFocus(`${connectionId}:shared:${owner}:${dashboardId}`);
+  const fx = useDashboardFocus(scope ? `${connectionId}:shared:${owner}:${dashboardId}:${scope}` : null);
   const preview = !!onDraft;
   const [revision, setRevision] = useState(0);
   const recheck = useCallback(() => {
-    setData(null);
+    setOpened(null);
     setCards([]);
     setRevision(n => n + 1);
   }, []);
   // The owner can still read old versions after withdrawal. Check the current
   // publication separately before allowing any of its cards to run.
-  const publishedVersion = useCallback(async () => {
+  const publishedVersion = useCallback(async (scope?: string) => {
     if (preview) {
-      const { cockpit: dashboard } = await getDashboard(connectionId, dashboardId);
-      return dashboard.retired ? null : appWords(dashboard).readersSee;
+      const read = await getSharedDashboard(connectionId, owner, dashboardId);
+      return scope && accessOf(read)?.scope !== scope ? null : read.cockpit.version;
     }
     const shared = await listSharedDashboards(connectionId);
-    return shared.find(item => item.owner === owner && item.cockpit_id === dashboardId)?.version ?? null;
+    const row = shared.find(item => item.owner === owner && item.cockpit_id === dashboardId);
+    return row && (!scope || accessOf(row)?.scope === scope) ? row.version : null;
   }, [connectionId, dashboardId, owner, preview]);
   useEffect(() => {
     const resume = () => { if (!document.hidden) recheck(); };
@@ -898,39 +914,49 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
   // A reader can stay foregrounded while a publisher works in another session.
   // Only check the publication here. Don't rerun queries on a timer.
   useEffect(() => {
-    if (!data) return;
-    let cancelled = false;
-    const timer = window.setInterval(async () => {
-      if (document.hidden) return;
-      const version = await publishedVersion().catch(() => null);
-      if (!cancelled && version !== data.cockpit.version) recheck();
+    if (!opened) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void opened.publication.check().catch(() => {});
     }, 20000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [data, publishedVersion, recheck]);
+    return () => window.clearInterval(timer);
+  }, [opened]);
   useEffect(() => {
     let cancelled = false;
+    setOpened(null);
     setProblem("");
     (async () => {
       try {
-        const version = await publishedVersion();
+        if (!preview && await publishedVersion() == null) throw new Error("This app is no longer published to you.");
         if (cancelled) return;
-        if (version == null) throw new Error("This app is no longer published to you.");
         const read = await getSharedDashboard(connectionId, owner, dashboardId, range);
         if (cancelled) return;
         const dashboard = read.cockpit;
-        if (dashboard.version !== version) throw new Error("The published version changed. Reopen the app to read it.");
+        const access = accessOf(read);
+        if (!access?.scope || !access.reader) throw new Error("The dashboard reader could not be verified.");
+        if (access.scope !== scope) {
+          onScope(access.scope);
+          return;
+        }
+        let displayed = false;
+        const publication = openPublication(
+          { connection: connectionId, owner, dashboard: dashboardId, version: dashboard.version }, access,
+          async () => !cancelled && await publishedVersion(access.scope) === dashboard.version,
+          () => { if (displayed && !cancelled) recheck(); });
         const placed = new Set(dashboard.spec ? cardsPlaced(dashboard.spec) : []);
         const runs = await Promise.all(read.cards.filter(c => placed.has(c.id)).map(async (card): Promise<CardState> => {
           // Arc AP-8 — a query reading the dashboard's values is run by its own cell, with them
           if (valuesRead(card.sql).length) return { card };
-          try { return { card, run: await runCard(card.id, range, { compare: true, focus: focusOfCard(dashboard.spec, fx.focus, card.id) }) }; }
+          try { return { card, run: await runCard(card.id, range, { publication: publication.card, compare: true, focus: focusOfCard(dashboard.spec, fx.focus, card.id) }) }; }
           catch { return { card, failed: true }; }
         }));
         if (cancelled) return;
-        setData(read); setCards(runs);
+        await publication.check();
+        if (cancelled) return;
+        displayed = true;
+        setOpened({ data: read, publication }); setCards(runs);
       } catch (e) {
         if (!cancelled) {
-          setData(null);
+          setOpened(null);
           setCards([]);
           setProblem((e as Error).message || "The dashboard could not be read.");
         }
@@ -938,11 +964,11 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the range and the focus are read through their keys
-  }, [connectionId, owner, dashboardId, rangeKey, fx.key, revision, publishedVersion]);
+  }, [connectionId, owner, dashboardId, rangeKey, fx.key, revision, preview, publishedVersion, recheck, scope, onScope]);
   const doors = useMemo<DashboardDoors>(() => ({ onRefresh: recheck }), [recheck]);
   const host = useMemo(() => hostStateOf(data?.range.status ?? "standing", cards), [data?.range.status, cards]);
-  const images = useMemo<Record<string, ImageStamp>>(() => Object.fromEntries(
-    Object.entries(data?.images ?? {}).map(([id, s]) => [id, { ...s, url: dashboardImageUrl(connectionId, id) }])), [data?.images, connectionId]);
+  const images = useMemo<Record<string, ImageStamp>>(() => opened ? Object.fromEntries(
+    Object.entries(opened.data.images ?? {}).map(([id, s]) => [id, { ...s, url: publishedPieceUrl(opened.publication, "images", id) }])) : {}, [opened]);
   const start = async () => {
     setBusy(true);
     try {
@@ -961,32 +987,40 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
   useOnPage(subject);
   if (problem) return <ErrorState kind="Not read" what="This shared dashboard could not be read." means={problem}
     doors={[{ label: "Check again", onClick: recheck }, ...(onDraft ? [{ label: "Back to your draft", onClick: onDraft }] : [])]} />;
-  if (!data || !sharedSpec) return <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the shared dashboard…</div>;
+  const page = data?.cockpit.kind === "custom_app" ? data.cockpit.app : null;
+  if (!opened || !data) return <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the shared dashboard…</div>;
+  if (!sharedSpec && !page?.html) return <ErrorState kind="Not read" what="This publication has no readable page."
+    means="Ask the owner to check the published version." doors={[{ label: "Check again", onClick: recheck }]} />;
   return (
     <div data-testid="dashboard-shared" data-owner={owner} data-dashboard={dashboardId}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
 
         <span className="aug-fs-sm" data-testid="dashboard-shared-by" style={{ color: "var(--t2)" }}>
           An App by {personName(data.published_by)}, for {data.published_to.map(t => t.name).join(", ")} · version {data.cockpit.version}
-          {data.ontology?.current ? ` · ontology release ${numberOf(data.ontology.current)}` : ""} · read-only
+          {data.ontology?.current ? ` · ontology release ${numberOf(data.ontology.current)}` : ""} · read-only · Reading as {opened.publication.reader} · Live queries use your permissions
         </span>
-        <CertificationMark compact target={{ kind: "dashboard", ref: dashboardRef(connectionId, owner, dashboardId), connectionId }} />
-        <Button size="xs" variant="ghost" data-testid="ask-about-dashboard" style={{ marginLeft: "auto" }} onClick={() => {
+        <CertificationMark compact menu={!canCertify} target={{ kind: "dashboard", ref: dashboardRef(connectionId, owner, dashboardId), connectionId }} />
+        {subject && <Button size="xs" variant="ghost" data-testid="ask-about-dashboard" style={{ marginLeft: "auto" }} onClick={() => {
           if (subject) askAbout(subject);
-        }}>Ask about this app</Button>
+        }}>Ask about this app</Button>}
         {onDraft ? (
           <Button size="xs" variant="secondary" data-testid="dashboard-back-to-draft" onClick={onDraft}>Back to your draft</Button>
         ) : (
-          <Button size="xs" variant="secondary" disabled={busy} onClick={() => void start()}>
+          sharedSpec && <Button size="xs" variant="secondary" disabled={busy} onClick={() => void start()}>
             Start my dashboard from this
           </Button>
         )}
       </div>
-      {data.ontology && <PinStrip pin={data.ontology} spec={sharedSpec} />}
-      <ComposedDashboard spec={sharedSpec} cards={cards} host={host} doors={doors} sym={data.currency_symbol || "$"}
+      {data.ontology && sharedSpec && <PinStrip pin={data.ontology} spec={sharedSpec} />}
+      <PublicationContext.Provider value={opened.publication}>
+      {page?.html ? (
+        <CustomAppFrame readOnly key={JSON.stringify([connectionId, owner, dashboardId, scope, data.cockpit.version])}
+          appId={dashboardId} connectionId={connectionId} html={page.html} title={page.title} />
+      ) : sharedSpec && <ComposedDashboard spec={sharedSpec} cards={cards} host={host} doors={doors} sym={data.currency_symbol || "$"}
         period={null}
         images={images} range={range} schema={schema} connectionId={connectionId} dashboardId={`shared:${owner}:${dashboardId}`}
-        focus={fx.focus} onFocus={fx.setFocus} />
+        focus={fx.focus} onFocus={fx.setFocus} />}
+      </PublicationContext.Provider>
     </div>
   );
 }
@@ -1017,6 +1051,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   onOpenSource?: (iid: string) => void;
   onEvidence?: (iid: string) => void;
 }) {
+  const canCertify = useMe()?.permissions.includes("admin.manage_org") === true;
   // The period the cards are read for: the person's pick, else the latest complete month — a
   // dashboard is watched month by month, as the mock showed it.
   const [picked, setChosenRange] = useState<RangeChoice | null>(null);
@@ -1903,7 +1938,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
             if (!showHistory && burst.current.since) { burst.current.since = false; reload(); }
             setShowHistory(s => !s);
           }}>{showHistory ? "Hide history" : "History"}</DropdownMenu.Item>
-          {certMark && <DropdownMenu.Item data-testid="dashboard-certify" onSelect={() => setCertifying(n => n + 1)}>Certify or deprecate…</DropdownMenu.Item>}
+          {canCertify && certMark && <DropdownMenu.Item data-testid="dashboard-certify" onSelect={() => setCertifying(n => n + 1)}>Certify or deprecate…</DropdownMenu.Item>}
           <DropdownMenu.Item data-testid="dashboard-read-again" disabled={busy || reading} onSelect={reload}>Read again</DropdownMenu.Item>
           <DropdownMenu.Item data-testid="dashboard-subscribe-open" disabled={!(kept?.published_to?.length)} onSelect={() => setSubscribing(true)}>
             {/* Said plainly (audit R9): a subscription sends what its readers read — the published version. */}
@@ -1980,7 +2015,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     <div data-testid="briefing-dashboards" data-dashboard-ground="" style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "8px 16px 24px", background: "var(--bg-0)" }}>
       {/* On the home, the page's one action. Inside the app it sits in the title row; outside it, above the list. */}
       {data && subscribing && (
-        <SubscribeDashboard open onClose={() => setSubscribing(false)} connectionId={connectionId} dashboardId={openId} title={heldTitle} />
+        <SubscribeDashboard open onClose={() => setSubscribing(false)} connectionId={connectionId} dashboardId={openId}
+          title={kept?.published_title || (app.draft ? openId : heldTitle)} />
       )}
       {!chosen && (inShell ? <ChromeActions>{newDoor}</ChromeActions> : <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>{newDoor}</div>)}
       {/* Outside the app there is no title row to carry the way back. */}
@@ -2032,6 +2068,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           value={chosenRange} onChange={setChosenRange} />
       ) : chosen.startsWith("shared:") ? (
         <SharedDashboardView key={JSON.stringify([connectionId, chosen])} connectionId={connectionId} schema={schema}
+          initialScope={sharedNow && accessOf(sharedNow)?.scope}
           owner={chosen.slice("shared:".length, chosen.lastIndexOf("/"))} dashboardId={chosen.slice(chosen.lastIndexOf("/") + 1)}
           range={null} chosenRange={chosenRange} onRange={setChosenRange}
           onStarted={id => { choose(id); reload(); }}

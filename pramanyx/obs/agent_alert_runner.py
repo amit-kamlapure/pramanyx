@@ -137,6 +137,8 @@ def deliver(event: AgentAlertEvent, rule: AgentAlertRule) -> tuple[bool, str]:
     channel = (rule.channel or "").strip()
     if not channel:
         return False, "in-app only (no channel configured)"
+    from pramanyx.notifications import delivery_access
+
     try:
         from pramanyx.notifications.executor import fire_action
         from pramanyx.notifications.models import ActionPayload
@@ -153,6 +155,22 @@ def deliver(event: AgentAlertEvent, rule: AgentAlertRule) -> tuple[bool, str]:
 
         from pramanyx.govern.departure import gate_departure
         from pramanyx.govern.departure_basis import measurement_for_agent_alert
+
+        def current_rule():
+            from pramanyx.obs import agent_alert_store
+            from pramanyx.security.authz import require_identity_enabled
+            if event.rule_id != rule.id or (event.org_id and event.org_id != _current_org()):
+                return False
+            if require_identity_enabled():
+                rules = agent_alert_store.list_rules(enabled_only=True, org_id=_current_org())
+                live = next((r for r in rules if r.id == rule.id), None)
+            else:
+                live = agent_alert_store.get_rule(rule.id)
+            # Recording this very event advances the debounce clock before delivery.
+            return (live is not None and live.enabled
+                    and live.model_dump(exclude={"last_notified_at"}) == rule.model_dump(exclude={"last_notified_at"}))
+
+        authorize = delivery_access.before_attempt(conn_id="", eligible=current_rule, trigger=trigger)
 
         recommendation = f"{rule.name} [{event.severity}]: {event.reason}"
         # HB-2 — the departure gate. The numbers are the platform's own (a window of agent
@@ -181,7 +199,8 @@ def deliver(event: AgentAlertEvent, rule: AgentAlertRule) -> tuple[bool, str]:
             delivery_key=f"agent-alert:{event.id}",
             context={**alert_context(event, rule), "receipt": verdict.receipt,
                      "receipt_line": verdict.receipt_line()},
-        ))
+        ), before_send=authorize)
+        delivery_access.record_trigger_replay(verdict.record_id, log)
         status = str(getattr(log, "status", ""))
         if status == "timeout":
             # It may have arrived. Reporting failure would license a retry, and a retried
@@ -190,6 +209,9 @@ def deliver(event: AgentAlertEvent, rule: AgentAlertRule) -> tuple[bool, str]:
         if status != "ok":
             return False, f"{status}: {getattr(log, 'error', '') or ''}"[:500]
         return True, f"delivered via {trigger.name}"
+    except delivery_access.Held as exc:
+        delivery_access.record_hold(verdict.record_id, exc)
+        return False, f"held at departure — {exc}"
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "agent alert delivery is fail-open; the event row is already "

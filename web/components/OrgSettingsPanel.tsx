@@ -36,7 +36,7 @@ import {
 import { setOrgSettingsCache } from "@/lib/orgSettings";
 import { CHART_PALETTE_NAMES, chartPaletteLabel } from "@/lib/chartPalettes";
 import { compactNumber, formatCount, utcDayWords } from "@/lib/format";
-import { Card, Chip, Figure, Figures, NeedsRow, ONE_LINE, ROW, RULE, ToActOn } from "@/components/clarity/kit";
+import { Card, Chip, Figure, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { OrgByokSection } from "@/components/OrgByokSection";
 import { AgentPolicySection } from "@/components/AgentPolicySection";
@@ -50,7 +50,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 
-import { Details, FIELDS, Field, Note, Pair, SaveLine, Stack, goTo, plural } from "./settings/parts";
+import styles from "./settings/Settings.module.css";
+import { askConfirm } from "./ui/confirm";
+import { SectionJump, Status, Details, FIELDS, Field, Note, Pair, SaveLine, Stack, goTo, plural } from "./settings/parts";
 
 const EMPTY: OrgSettings = {
   company_name: "", website: "", hq_location: "", industry: "",
@@ -344,77 +346,61 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
 
   return (
     <Stack testId="org-settings">
-      <Figures testId="org-figures">
-        <Figure label="Industries" testId="fig-industries"
-          value={!industries ? "—" : !industries.shipped.length ? "None" : kept === null ? "All" : kept.length ? `${kept.length} of ${industries.shipped.length}` : "None"}
-          sub={!industries ? undefined
-            : !industries.shipped.length ? "No packages installed"
-            : kept === null ? "Detected per connection"
-            : kept.length ? <span style={ONE_LINE} title={kept.map(shippedName).join(", ")}>{kept.map(shippedName).join(" · ")}</span>
-            : "Shared knowledge only"} />
-        <Figure label="Quarterly priorities" testId="fig-priorities" value={priorities.length ? formatCount(priorities.length) : "None"}
-          sub={priorities.length > 0 && <span style={ONE_LINE} title={priorities.map(p => p.metric).join(", ")}>{priorities.map(p => p.metric).join(" · ")}</span>} />
-        <Figure label={owners?.length === 0 ? "Owners" : "Owners reachable"} testId="fig-owners" tone={unresolved.length ? "amber" : undefined}
-          value={owners === null ? "—" : owners.length ? `${reachable} of ${owners.length}` : "None"}
-          sub={ownersFailed ? "Could not load owners" : owners === null ? "Loading…" : undefined} />
-        <Figure label="Monthly exploration budget" testId="fig-budget"
-          value={savedBudget > 0 ? compactNumber(savedBudget) : "Uncapped"}
-          title={savedBudget > 0 ? `${formatCount(savedBudget)} model tokens a month` : undefined}
-          sub={savedBudget > 0 ? "Tokens across all connections" : undefined} />
-      </Figures>
-
-      {/* An unresolved owner is in the one Needs you list too (audit R9): a section in the page's words, drawn only when
-          one is — every owner reachable, or the owners unread, is said on the Owners reachable figure above */}
-      <ToActOn title="Owners to link" testId="org-needs">
-        {unresolved.length > 0 && (
-          <NeedsRow key="owners" testId="needs-owners"
-            title={`${plural(unresolved.length, "owner")} ${unresolved.length === 1 ? "is" : "are"} unresolved`}
-            detail={unresolved.map(o => `${o.owner_text} · ${usesLabel(o)}`).join("  ·  ")}
-            actions={<Button size="xs" variant="secondary"
-              onClick={() => goTo("settings-owners", "[data-owner-unlinked] input")}>Link</Button>} />
+      <div className={styles.toolbar}>
+        {workspaceId && (
+          <div className={styles.scope} role="group" aria-label="Settings scope">
+            <span>Scope</span>
+            {(["app", "workspace"] as const).map((sc) => (
+              <Button
+                key={sc}
+                variant={scope === sc ? "secondary" : "ghost"} aria-pressed={scope === sc}
+                size="xs"
+                disabled={saving}
+                onClick={async () => {
+                  if (scope === sc) return;
+                  if (dirty && !await askConfirm({
+                    title: "Discard unsaved changes?",
+                    body: "Switching scope reloads the settings. Save first to keep your changes.",
+                    confirm: "Discard and switch", destructive: true,
+                  })) return;
+                  setSaved(false);
+                  setRefusedNote("");
+                  setScope(sc);
+                }}
+              >
+                {sc === "app" ? "All workspaces" : (workspaceName ? `Workspace · ${workspaceName}` : "This workspace")}
+              </Button>
+            ))}
+            {scope === "workspace" && (
+              <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>
+                Blank fields inherit app settings. Workspace values override inferred settings.
+              </span>
+            )}
+          </div>
         )}
-      </ToActOn>
+        <SectionJump />
+      </div>
 
-      {workspaceId && (
-        <div style={{ ...ROW, gap: 6 }}>
-          <span className="aug-fs-xs" style={{ color: "var(--t3)", marginRight: 2 }}>Scope</span>
-          {(["app", "workspace"] as const).map((sc) => (
-            <Button
-              key={sc}
-              variant={scope === sc ? "secondary" : "ghost"} aria-pressed={scope === sc}
-              size="xs"
-              onClick={() => { setSaved(false); setScope(sc); }}
-            >
-              {sc === "app" ? "All workspaces" : (workspaceName ? `Workspace · ${workspaceName}` : "This workspace")}
-            </Button>
-          ))}
-          {scope === "workspace" && (
-            <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-              Blank fields inherit app settings. Workspace values override inferred settings.
-            </span>
-          )}
-        </div>
-      )}
-
+      {ownersFailed && <div role="alert">Could not load owners. Check the Owners section below.</div>}
       {/* Identity · Localization */}
       <Pair>
         <Card label="Organization">
-          <div style={FIELDS}>
+          <div className={styles.fieldPairs}>
             {TextField("company_name", "Company name")}
             {TextField("website", "Website")}
             {TextField("hq_location", "HQ location")}
             {TextField("industry", "Industry")}
           </div>
-          <Note>Setting an industry overrides automatic detection for briefings, metric recipes and exploration.</Note>
+          <Note>Industry overrides automatic detection for briefings, metric recipes and exploration.</Note>
         </Card>
         <Card label="Localization">
-          <div style={FIELDS}>
+          <div className={styles.fieldPairs}>
             {SettingSelect("currency_code", "Reporting currency", CURRENCIES)}
             {SettingSelect("timezone", "Timezone", TIMEZONES)}
             {SettingSelect("date_format", "Date format", DATE_FORMATS)}
             {SettingSelect("fiscal_year_start_month", "Fiscal year starts", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (m) => MONTHS[(m as number) - 1])}
           </div>
-          <Note>Figures keep their dataset currency. Answers flag differences without converting amounts. Confirm currency in the Business profile.</Note>
+          <Note>Answers flag currency differences and keep amounts in the dataset currency. Confirm it in the Business profile.</Note>
         </Card>
       </Pair>
 
@@ -515,18 +501,54 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
         </Card>
       )}
 
-      {refusedNote && (
-        <div role="alert" data-testid="org-save-refused" className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{refusedNote}</div>
+      <div className={dirty || saving ? styles.saveDock : undefined}>
+        {refusedNote && (
+          <div role="alert" data-testid="org-save-refused" className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{refusedNote}</div>
+        )}
+        <SaveLine saved={saved && !saving} error={error} testId="org-save">
+          <Button variant="default" size="sm" onClick={save} disabled={saving}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+          {dirty && !saving && <Chip tone="amber">unsaved changes</Chip>}
+          <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
+            {app ? "Defaults for all workspaces" : `Applies only to ${workspaceName || "this workspace"}`}
+          </span>
+        </SaveLine>
+      </div>
+
+      <details className={styles.overview}>
+        <summary data-jump>Organization overview</summary>
+        <Status testId="org-figures">
+          <Figure label="Industries" testId="fig-industries"
+            value={!industries ? "—" : !industries.shipped.length ? "None" : kept === null ? "All" : kept.length ? `${kept.length} of ${industries.shipped.length}` : "None"}
+            sub={!industries ? undefined
+              : !industries.shipped.length ? "No packages installed"
+              : kept === null ? "Detected per connection"
+              : kept.length ? <span style={ONE_LINE} title={kept.map(shippedName).join(", ")}>{kept.map(shippedName).join(" · ")}</span>
+              : "Shared knowledge only"} />
+          <Figure label="Quarterly priorities" testId="fig-priorities" value={priorities.length ? formatCount(priorities.length) : "None"}
+            sub={priorities.length > 0 && <span style={ONE_LINE} title={priorities.map(p => p.metric).join(", ")}>{priorities.map(p => p.metric).join(" · ")}</span>} />
+          <Figure label={owners?.length === 0 ? "Owners" : "Owners reachable"} testId="fig-owners" tone={unresolved.length ? "amber" : undefined}
+            value={owners === null ? "—" : owners.length ? `${reachable} of ${owners.length}` : "None"}
+            sub={ownersFailed ? "Could not load owners" : owners === null ? "Loading…" : undefined} />
+          <Figure label="Monthly exploration budget" testId="fig-budget"
+            value={savedBudget > 0 ? compactNumber(savedBudget) : "Uncapped"}
+            title={savedBudget > 0 ? `${formatCount(savedBudget)} model tokens a month` : undefined}
+            sub={savedBudget > 0 ? "Tokens across all connections" : undefined} />
+        </Status>
+      </details>
+      {unresolved.length > 0 && (
+        <section className={styles.owners} aria-label="Owners to link" data-testid="org-needs">
+          <h2 className="aug-section-title">Owners to link</h2>
+          <div data-testid="needs-owners" className={styles.owners} style={{ flex: "1 1 280px" }}>
+            <details className={styles.ownerList}>
+              <summary>{plural(unresolved.length, "owner")} {unresolved.length === 1 ? "is" : "are"} unresolved</summary>
+              <ul>{unresolved.map(o => <li key={o.owner_key}>{o.owner_text} · {usesLabel(o)}</li>)}</ul>
+            </details>
+            <Button size="xs" variant="secondary" onClick={() => goTo("settings-owners", "[data-owner-unlinked] input")}>Link</Button>
+          </div>
+        </section>
       )}
-      <SaveLine saved={saved && !saving} error={error} testId="org-save">
-        <Button variant="default" size="sm" onClick={save} disabled={saving}>
-          {saving ? "Saving…" : "Save"}
-        </Button>
-        {dirty && !saving && <Chip tone="amber">unsaved changes</Chip>}
-        <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-          {app ? "Applies to the sections above" : `Applies only to ${workspaceName || "this workspace"}`}
-        </span>
-      </SaveLine>
 
       {/* Industries (IP-2) — the installer's question, deployment-wide, so app scope only. It saves on
           its own: the choice is a server file, not a field of the settings row. The playbook sits BESIDE

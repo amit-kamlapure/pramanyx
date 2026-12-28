@@ -49,10 +49,51 @@ def job_auth_context(kind: str, org_id: Optional[str] = None) -> dict:
         from pramanyx.rbac.resolver import resolve_roles
         roles = resolve_roles(Principal(user_id=person, org_id=org) if require_identity_enabled() else None)
     directory = {}
-    if verified_by == "oidc" and kind in {"cloud_metric", "incremental_pipeline"}:
+    if verified_by == "oidc":
         from pramanyx.cloud.boundary import hosted
         from pramanyx.identity.provisioning import job_membership, managed
-        if hosted() or managed():
+        if managed():
+            directory = _directory_stamp(org, person)
+        elif hosted() and kind in {"cloud_metric", "incremental_pipeline"}:
             directory["membership"] = job_membership(org, person)
     return {**directory, "person": person, "org": org, "verified_by": verified_by, "roles": roles,
             "policy": policy_version(), "purpose": kind, "at": now_iso_z()}
+
+
+def _directory_stamp(org: str, person: str) -> dict:
+    """A membership generation and team snapshot for a managed person's job."""
+    import hashlib
+    import json
+    from pramanyx.identity.provisioning import job_membership
+    from pramanyx.rbac.groups import groups_of
+    from pramanyx.security.sessions import session_identity_binding
+
+    groups = groups_of(org, f"user:{person}")
+    return {"membership": job_membership(org, person), "identity_binding": session_identity_binding(),
+            "team_version": hashlib.sha256(json.dumps(sorted(groups)).encode()).hexdigest()}
+
+
+def require_job_identity(auth: dict | None, org: str) -> None:
+    """Check again on dequeue and at departure. An old job never resumes on a new login."""
+    from pramanyx.identity.provisioning import managed
+    from pramanyx.rbac.resolver import resolve_roles
+    from pramanyx.security.authz import Principal
+
+    stamped = isinstance(auth, dict) and "identity_binding" in auth
+    if not stamped and not managed():
+        return
+    if not isinstance(auth, dict) or auth.get("error") or auth.get("org") != org:
+        raise PermissionError("The job's directory authority is unavailable.")
+    # Clocks have their own declarer checks. They are distinct from a failed capture.
+    method, person = auth.get("verified_by"), auth.get("person")
+    if not stamped and ((method == "none" and not person) or (method == "service principal" and person)):
+        return
+    if not person or method != "oidc" or not stamped:
+        raise PermissionError("A managed job needs a verified directory identity.")
+    try:
+        current = _directory_stamp(org, person)
+        roles = resolve_roles(Principal(user_id=person, org_id=org))
+    except Exception as exc:
+        raise PermissionError("The job owner's directory membership cannot be verified.") from exc
+    if any(auth.get(key) != value for key, value in current.items()) or sorted(roles) != sorted(auth.get("roles") or []):
+        raise PermissionError("The job owner's membership or permissions changed. Submit new work after sign-in.")

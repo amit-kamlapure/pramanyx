@@ -37,6 +37,15 @@ const VIEW = {
 };
 
 describe("Schedules & alerts", () => {
+  it("opens pipelines in the current workspace with the chosen connection", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW))));
+    render(<SchedulesPage workspaceId="w1" />);
+    await screen.findByTestId("schedules-head");
+    change(screen.getByRole("combobox", { name: "Schedule connection" }), {target: {value: "c1"}});
+    fireEvent.click(screen.getByRole("button", { name: "Pipelines" }));
+    expect(opened.openInApp).toHaveBeenLastCalledWith("/pipelines?workspace_id=w1&conn=c1");
+    opened.openInApp.mockClear();
+  });
   it("lists every kind, says each one's state and where it goes, and opens the page it is edited on", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW))));
     render(<SchedulesPage workspaceId="w1" />);
@@ -88,4 +97,34 @@ describe("Schedules & alerts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getAllByTestId("schedule-row")).toHaveLength(4);
   });
+});
+
+
+it("previews past failures without triggering a run or opening the editor", async () => {
+  const past = row({kind:"automation", kind_words:"Automation", name:"Units Sold",
+    state_words:"On · Past error", last_status:"error", historical_error:true,
+    diagnosis:"The sign-in service timed out.", last_check_at:"2026-12-27T05:00:00Z",
+    attempted_at:"2026-12-09T09:00:00Z"});
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({...VIEW,items:[past],on:1,failed:0})));
+  vi.stubGlobal("fetch",fetcher);
+  render(<SchedulesPage workspaceId="w1"/>);
+  const diagnosis = await screen.findByRole("button",{name:"Diagnosis"});
+  const reads = fetcher.mock.calls.length;
+  fireEvent.click(diagnosis);
+  const panel = screen.getByRole("region",{name:"Units Sold details"});
+  expect(panel).toHaveTextContent("The sign-in service timed out.");
+  expect(panel).toHaveTextContent("Last attempt");
+  expect(panel).toHaveTextContent("Next eligible run");
+  expect(fetcher).toHaveBeenCalledTimes(reads);
+});
+
+it("keeps unapproved briefings out of On and offers a route to review", async () => {
+  const pending = { ...VIEW.items[2], state: "approval", state_words: "Owner needed" };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...VIEW, items: [pending, VIEW.items[0]], on: 1 })));
+  render(<SchedulesPage workspaceId="w1" />);
+  expect(await screen.findByText("Owner needed")).toBeVisible();
+  change(screen.getByRole("combobox", { name: "Schedule status" }), { target: { value: "approval" } });
+  expect(screen.getAllByTestId("schedule-row")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Manage Day Briefing" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit in the Briefing ▸ Schedule" })).toBeVisible();
 });

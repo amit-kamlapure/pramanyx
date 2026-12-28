@@ -14,6 +14,7 @@ why. Pure here but for the runner a caller hands in: sqlglot in, sqlglot out, no
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from typing import Any, Callable, Optional
 
 import sqlglot
@@ -42,15 +43,21 @@ def measure_refs(measure: str, dialect: Optional[str] = None) -> list[str]:
     """The metrics a measure names, in order, each once."""
     if "measure(" not in (measure or "").lower():
         return []
+    return list(_references(measure, dialect))
+
+
+@lru_cache(maxsize=256)
+def _references(measure: str, dialect: Optional[str]) -> tuple[str, ...]:
+    """Only immutable syntax. Resolve each reference against the caller's current graph."""
     try:
         node = sqlglot.parse_one(measure, read=dialect)
     except Exception:  # noqa: BLE001 — a measure that does not parse names nothing; `check_parts` says why
-        return []
+        return ()
     out: list[str] = []
     for name in _measure_refs(node):
         if name and name not in out:
             out.append(name)
-    return out
+    return tuple(out)
 
 
 def _alias(name: str) -> str:
@@ -185,11 +192,11 @@ def groupable(m: Any) -> tuple[bool, str]:
 def split(m: Any, dialect: Optional[str] = None) -> tuple[Optional[dict], str]:
     """A statement's parts — ``({source, measure, filters}, "")`` where `measure_of` splits it exactly — else
     ``(None, why)``. Exactly: one projection over one table, no join, grouping, CTE, subquery or limit."""
+    if structured(m):
+        return None, "already written as parts"
     from pramanyx.semantic.metric_statement import is_statement
     from pramanyx.sql.metric_filter_guard import measure_of
     sql = str(_field(m, "sql") or "").strip()
-    if structured(m):
-        return None, "already written as parts"
     if not is_statement(sql):
         # an expression written before statements — `COUNT(id)` with its one table and its filters — is parts already
         tables = [str(t) for t in (_field(m, "tables") or []) if str(t or "").strip()]

@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 
 from pramanyx.govern import departure as _gate
+from pramanyx.govern.attention import HOLD_MESSAGE
 from pramanyx.govern.departure import ASKED, GUARD_LABELS, GUARDS, HOLDS
 
 #: The sentence every held row leads with — the wall, named.
@@ -149,6 +150,10 @@ def explain_guard(guard: str, *, outcome: str = "", reason: str = "") -> dict | 
     remedy = REMEDIES.get(guard)
     if remedy is None:
         return None
+    if guard == "attention" and reason == HOLD_MESSAGE:
+        # The ordinary "raise slots / resets Monday" advice is wrong for an
+        # unverified limit. Review instructions belong only on the admin's view.
+        remedy = {"meaning": HOLD_MESSAGE, "action": "", "doors": []}
     law = laws().get(guard) or {"law": "", "sentence": ""}
     return {"guard": guard, "label": GUARD_LABELS.get(guard, guard),
             "outcome": outcome, "reason": reason,
@@ -174,7 +179,8 @@ def remedy_for_row(row: dict) -> dict | None:
             entries.append(told)
     if not entries:
         return None
-    return {"lead": HOLD_LEAD, "guards": entries}
+    lead = HOLD_MESSAGE if checks.get("attention") == HOLD_MESSAGE else HOLD_LEAD
+    return {"lead": lead, "guards": entries}
 
 
 def _decoded(raw, empty):

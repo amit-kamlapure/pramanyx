@@ -33,11 +33,23 @@ describe("the Learned page", () => {
   it("says what there is, why each stands where it does, and narrows to what sits in no Area", async () => {
     const calls = serve();
     render(<LearnedPanel connId="c1" />);
-    expect(await screen.findByTestId("learned-summary")).toHaveTextContent("2 things learned · 1 in an Area, 1 in none · 1 repeat folded in");
+    expect(await screen.findByTestId("learned-summary")).toHaveTextContent("2 items · 1 assigned · 1 without an area · 1 repeat combined");
     expect(screen.getAllByTestId("learned-why").map((e) => e.textContent)).toEqual([ITEM.why, TQ.why]);
-    expect(screen.getAllByTestId("learned-row")[0]).toHaveTextContent("read order_items · Orders & sales · booked 2 times");
+    expect(screen.getAllByTestId("learned-row")[0]).toHaveTextContent("order_items · Orders & sales · Recorded 2 times");
     await choose(screen.getByLabelText("Area"), "none");
     await waitFor(() => expect(calls.some((c) => c.url.includes("area=none"))).toBe(true));
+  });
+
+  it("keeps an edited draft when its item still matches the search", async () => {
+    const calls = serve();
+    render(<LearnedPanel connId="c1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Promote" }));
+    fireEvent.change(screen.getByLabelText("The word"), { target: { value: "Edited term" } });
+    fireEvent.change(screen.getByLabelText("Search what was learned"), { target: { value: "revenue" } });
+    await waitFor(() => expect(calls.some(c => c.url.includes("about=revenue"))).toBe(true));
+    await waitFor(() => expect(screen.getByLabelText("The word")).toBeVisible());
+    expect(screen.getByLabelText("The word")).toHaveValue("Edited term");
+    expect(calls.every(c => c.method === "GET")).toBe(true);
   });
 
   it("promotes an item to a draft Definition in the person's name, saying where it came from — never a trusted query", async () => {

@@ -6,6 +6,7 @@ Forward-only, version-gated on PRAGMA user_version, idempotent, and loud on fail
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -57,6 +58,83 @@ def test_add_column_if_missing_is_idempotent(tmp_path):
     add_column_if_missing(c, "t", "x", "TEXT")  # must not raise
     cols = {r[1] for r in c.execute("PRAGMA table_info(t)").fetchall()}
     assert "x" in cols
+
+
+@pytest.fixture
+def fresh_agent_db(tmp_path, monkeypatch):
+    path = tmp_path / "agents.db"
+    monkeypatch.delenv("PRAMANYX_DB_URL", raising=False)
+    monkeypatch.setenv("PRAMANYX_AGENTS_DB", str(path))
+    return path
+
+
+def test_two_agent_directory_reads_during_first_migration(fresh_agent_db, monkeypatch):
+    """Stop after table_info found no headline, just before SQLite runs the ALTER."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from pramanyx.custom_agents import store
+
+    paused, resume = Event(), Event()
+    guard = store._SCHEMA_LOCK
+    alters = []
+
+    class ObserveContention:
+        def __enter__(self):
+            if guard.locked():
+                resume.set()  # The second reader has reached the same lock.
+            return guard.__enter__()
+
+        def __exit__(self, *args):
+            return guard.__exit__(*args)
+
+    def trace(sql):
+        if "ADD COLUMN headline" in sql:
+            alters.append(sql)
+            if not paused.is_set():
+                paused.set()
+                resume.wait(10)
+
+    def traced_migrations(conn, migrations, *, store):
+        conn.set_trace_callback(trace)
+        return run_migrations(conn, migrations, store=store)
+
+    monkeypatch.setattr(store, "_SCHEMA_LOCK", ObserveContention())
+    monkeypatch.setattr(store, "run_migrations", traced_migrations)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(store.list_agents)
+        assert paused.wait(5)
+        second = pool.submit(store.list_agents)
+        # Without serialization the second reader completes the ALTER first.
+        second.add_done_callback(lambda _: resume.set())
+        assert resume.wait(5)
+        assert first.result() == second.result() == []
+
+    assert len(alters) == 1
+    with closing(sqlite3.connect(fresh_agent_db)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == max(m.version for m in store._MIGRATIONS)
+        conn.execute("SELECT headline, certified_at FROM user_agent_goldens")
+        conn.execute("SELECT prev_eval, require_suite FROM user_agents")
+
+
+def test_agent_migration_failure_releases_the_lock_and_preserves_transactions(fresh_agent_db, monkeypatch):
+    from pramanyx.custom_agents import store
+
+    # A genuine duplicate must still fail. Only the racing second attempt goes away.
+    bad = Migration(8, "duplicate", lambda c: c.execute("ALTER TABLE user_agent_goldens ADD COLUMN question TEXT"))
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_MIGRATIONS", [m for m in store._MIGRATIONS if m.version < 8] + [bad])
+        with pytest.raises(sqlite3.OperationalError, match="duplicate column name: question"):
+            store.list_agents()
+    assert not store._SCHEMA_LOCK.locked()
+    with closing(sqlite3.connect(fresh_agent_db)) as check:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 7
+    with closing(store._connect()) as conn:
+        assert not conn.in_transaction
+        conn.execute("INSERT INTO user_agents(id, name, created_at, updated_at) VALUES ('a', 'test', '', '')")
+        conn.rollback()
+        assert conn.execute("SELECT COUNT(*) FROM user_agents").fetchone()[0] == 0
+        conn.execute("SELECT headline FROM user_agent_goldens")
 
 
 def test_failure_is_loud_and_leaves_version_at_last_good(tmp_path):

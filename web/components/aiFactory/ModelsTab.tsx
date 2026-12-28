@@ -117,8 +117,11 @@ function ModelDetail({ model, onChanged }: { model: OwnModel; onChanged: () => v
             ["How", `${model.settings.epochs} epochs · rate ${model.settings.learning_rate}`],
             ["Ran", `${model.device ?? "—"} · ${formatCount(model.steps ?? 0)} steps${model.tokens ? ` · ${formatCount(model.tokens)} tokens` : ""} · ${minutes(model.seconds)}`],
             ["Answer loss", `${f2(model.measure.before.answer_loss)} → ${model.measure.after.answer_loss?.toFixed(4) ?? "—"}`],
+            ...(model.checkpoint_digest ? [["Checkpoint", <code key="checkpoint" style={{ overflowWrap: "anywhere" }}>{model.checkpoint_digest}</code>] as [string, React.ReactNode]] : []),
+            ...(model.runtime_digest ? [["Runtime build", <code key="runtime" style={{ overflowWrap: "anywhere" }}>{model.runtime_digest}</code>] as [string, React.ReactNode]] : []),
             ["Kept at", model.dir ? <span className="mono aug-fs-xs" style={{ wordBreak: "break-all" }}>{model.dir}</span> : "—"],
           ]} />
+          {model.runtime_removed === false && <p role="alert">Archived here. Removal from Ollama could not be confirmed.</p>}
           <div style={{ ...ROW, marginTop: 10 }}>
             {model.state === "draft" && (
               <Button size="sm" disabled={busy} onClick={() => act(() => publishOwnModel(model.number), `Model ${model.number} is in service`)}>Put in service</Button>

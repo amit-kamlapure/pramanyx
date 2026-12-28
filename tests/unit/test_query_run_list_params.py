@@ -80,3 +80,18 @@ def test_param_defs_round_trip_through_saved_queries(conn):
     upd = client.put(f"/saved-queries/{qid}", json={"param_defs": {"c": {"widget": "text"}}})
     assert upd.json()["param_defs"] == {"c": {"widget": "text"}}
     client.delete(f"/saved-queries/{qid}")
+
+def test_history_from_workbench(conn, monkeypatch):
+    response = _run(conn, "SELECT country, SUM(amount) FROM orders GROUP BY country", {})
+    assert response.status_code == 200 and not response.json()["error"]
+    history = client.get("/query/history/" + conn)
+    assert history.status_code == 200, history.text
+    assert "no-store" in history.headers["cache-control"]
+    item = next(r for r in history.json()["items"] if r["source"] == "query_workbench")
+    assert item["available"] and not item["profile"]
+    url = "/query/history/" + conn + "?run_id=" + item["id"]
+    row = client.get(url).json()["items"][0]
+    assert row["profile"]["scanned"] == 3
+    assert row["profile"]["returned"] == 3
+    monkeypatch.setattr("pramanyx.routers.profiles.allowed_tools", lambda *args: set())
+    assert client.get(url).status_code == 403

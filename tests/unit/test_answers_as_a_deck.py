@@ -50,10 +50,10 @@ def test_a_deck_of_one_is_named_by_its_answer_and_an_empty_or_long_one_is_refuse
 def test_the_route_refuses_an_answer_that_is_gone_and_reads_each_in_the_order_given(monkeypatch):
     from fastapi.testclient import TestClient
     from pramanyx.api import app
-    from pramanyx.routers import investigations as R
+    from pramanyx.db import history
 
     kept = {"a": _inv("Orders by city", "ra", [["Mumbai", 910]]), "b": _inv("Returns by city", "rb", [["Pune", 3]])}
-    monkeypatch.setattr(R, "get_investigation", lambda i: kept.get(i))
+    monkeypatch.setattr(history, "get_investigation", lambda i: kept.get(i))
     client = TestClient(app)
     assert client.get("/exports/answers", params={"ids": ""}).status_code == 400
     assert client.get("/exports/answers", params={"ids": ",".join(f"x{i}" for i in range(31))}).status_code == 400

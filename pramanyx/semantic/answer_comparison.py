@@ -22,7 +22,7 @@ def receipt_owner():
 def attribution(agent, canvas, surface):
     from pramanyx.db.connection import result_cache_tenancy
     from pramanyx.workspace.context import current_workspace_id
-    origin = ("Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Ask" if surface == "ask_panel" else "Data Canvas" if canvas else
+    origin = ("Metrics" if surface == "metrics" else "Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Ask" if surface == "ask_panel" else "Data Canvas" if canvas else
               "Coworker" if surface == "coworker" or (current_session_id() or "").startswith("coworker:") else "Ask")
     return {"answer_owner": receipt_owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
             "answer_policy": result_cache_tenancy()}
@@ -52,7 +52,17 @@ def capture(receipt_id, plan, rows, snapshot=None):
         if not plan and (len(rows) != 1 or len(rows[0]) != 1):
             return
         groups = {}
-        for row in rows[:MAX_GROUPS]:
+        fixture = (snapshot or {}).get("source") or {}
+        grouped = "relations" in fixture
+        if plan and plan.get("selected_paths") is not None and not grouped and (
+                plan.get("cut", {}).get("by") or plan.get("cut", {}).get("grain")):
+            # A failed or unauthorized capture cannot silently become an unencrypted baseline.
+            Ledger.default().kv_put("answer_values_" + receipt_owner(), receipt_id,
+                                    {"groups": {}, "partial": True, "count": len(rows),
+                                     "reason": (snapshot or {}).get("reason") or plan.get("reproduction")},
+                                    max_entries=2000)
+            return
+        for row in ([] if grouped else rows[:MAX_GROUPS]):
             if not row or isinstance(row, dict):
                 return
             key = json.dumps(list(row[:-1]), default=str, ensure_ascii=False)
@@ -63,6 +73,12 @@ def capture(receipt_id, plan, rows, snapshot=None):
             groups[key] = _cell(row[-1])
         owner = receipt_owner()
         evidence = {"groups": groups, "count": len(rows), "partial": len(rows) > MAX_GROUPS}
+        if grouped:
+            typed = fixture["expected"]["groups"]
+            visible = [[*["NULL" if v is None else v for v in json.loads(k)], v] for k, v in typed.items()]
+            actual = [[*["NULL" if v is None else str(v) for v in r[:-1]],
+                       None if r[-1] is None or r[-1] == "NULL" else str(r[-1])] for r in rows]
+            evidence.update(grouped=True, partial=sorted(map(json.dumps, actual)) != sorted(map(json.dumps, visible)))
         if snapshot:
             from pramanyx.db.metric_snapshot import save
             try:
@@ -219,6 +235,13 @@ def _evidence(a):
     p = a["payload"]
     plan = p.get("semantic_plan") or {}
     saved = Ledger.default().kv_get("answer_values_" + receipt_owner(), a["id"])
+    if saved and saved.get("grouped"):
+        from pramanyx.semantic.metric_snapshot import load
+        fixture = load(receipt_owner(), saved.get("version"))
+        if fixture is None:
+            saved = None
+        else:
+            saved = {**saved, "groups": fixture["expected"]["groups"]}
     if not saved and not p.get("answer_owner") and plan:
         from pramanyx.db.history import get_chat_answer
         turn = get_chat_answer(a["natural_key"].split(":")[-1])
@@ -232,6 +255,8 @@ def _evidence(a):
             "definition_digest": plan.get("definition_digest"), "tables": plan.get("tables") or p.get("tables"),
             "filters": plan.get("filters"), "links": plan.get("links"), "measure": plan.get("measure"),
             "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
+            "grouped": bool((saved or {}).get("grouped") and not saved.get("partial")),
+            "reproduction": ("Frozen source available" if (saved or {}).get("version") else plan.get("reproduction")),
             "sql": p.get("sql"), "count": saved.get("count") if saved else p.get("row_count")}, saved
 
 
@@ -253,7 +278,7 @@ def saved_metric_sources(connection, schema, wanted, limit=250):
 
 
 def frozen_source(item):
-    from pramanyx.db.metric_snapshot import load
+    from pramanyx.semantic.metric_snapshot import load
     return load(receipt_owner(), item["source_version"]) if item.get("source_version") else None
 
 

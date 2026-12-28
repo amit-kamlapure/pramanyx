@@ -81,6 +81,18 @@ def test_declared_types_keep_sqlite_storage_semantics():
     assert "DOUBLE PRECISION" in up                         # NUMERIC/REAL
 
 
+@pytest.mark.parametrize("command", [
+    "SAVEPOINT history_capture",
+    "rollback to savepoint history_capture;",
+    "RELEASE SAVEPOINT history_capture",
+    "ROLLBACK TO phase_2",
+    "RELEASE phase_2",
+])
+def test_named_savepoints_reach_postgres(command):
+    assert B.translate(f"  {command}  ") == command
+    assert "%s" in B.translate("SELECT ? AS history_capture")
+
+
 def test_translate_is_cached():
     sql = "SELECT 1 FROM cache_probe"
     B.translate(sql)

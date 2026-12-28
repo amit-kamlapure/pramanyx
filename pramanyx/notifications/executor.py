@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 import uuid
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from pramanyx.notifications.models import ActionTrigger, ActionPayload, ActionLog
@@ -74,7 +75,7 @@ def _retry_after(resp, attempt: int) -> float:
 
 
 def _post(url: str, headers: dict, payload: dict,
-          timeout: int = _TIMEOUT_S) -> tuple[int, str, bool, str]:
+          timeout: int = _TIMEOUT_S, *, before_send: Callable[[], None] | None = None) -> tuple[int, str, bool, str]:
     """POST through the outbound seam (VA-9a), retrying per :func:`post_attempts`.
 
     ONE span per logical send, with every retry inside it, and the cap checked once
@@ -85,7 +86,7 @@ def _post(url: str, headers: dict, payload: dict,
     from pramanyx.govern.outbound import OutboundBlocked, external_call
     try:
         with external_call("webhook", "post", attributes={"attempts_max": _MAX_ATTEMPTS}):
-            return post_attempts(url, headers, payload, timeout)
+            return post_attempts(url, headers, payload, timeout, before_send=before_send)
     except OutboundBlocked as blocked:
         # Nothing left the machine, so this is NOT uncertain — a retry once the window
         # rolls over is legitimate, and marking it uncertain would suppress a send that
@@ -95,6 +96,7 @@ def _post(url: str, headers: dict, payload: dict,
 
 def post_attempts(url: str, headers: dict, payload: dict,
                    timeout: int = _TIMEOUT_S, *, session=None,
+                   before_send: Callable[[], None] | None = None,
                    connect_failures: list[int] | None = None) -> tuple[int, str, bool, str]:
     """POST with a retry policy that matches what each failure MEANS.
 
@@ -123,10 +125,15 @@ def post_attempts(url: str, headers: dict, payload: dict,
     import requests
     from urllib3.exceptions import MaxRetryError, NewConnectionError
 
+    # Redirects could replay an authorized body to another destination inside requests.
+    options = {"allow_redirects": False} if before_send is not None else {}
     last_status, last_err = 0, ""
     for attempt in range(_MAX_ATTEMPTS):
+        if before_send is not None:
+            # After any backoff, outside the network error handlers. A refusal must propagate.
+            before_send()
         try:
-            resp = (session or requests).post(url, json=payload, headers=headers, timeout=timeout)
+            resp = (session or requests).post(url, json=payload, headers=headers, timeout=timeout, **options)
         except requests.exceptions.ConnectTimeout as exc:
             # A CONNECT timeout is not a read timeout: the connection was never
             # established, so nothing was delivered and a retry cannot duplicate.
@@ -304,8 +311,9 @@ def _not_sent_again(trigger: ActionTrigger, payload: ActionPayload, prior: dict,
         return ActionLog(**{**row.to_dict(), "status": "ok"}, not_sent_again=why)
 
 
-def fire_action(trigger: ActionTrigger, payload: ActionPayload) -> ActionLog:
-    """Dispatch a trigger and return an ActionLog record."""
+def fire_action(trigger: ActionTrigger, payload: ActionPayload, *,
+                before_send: Callable[[], None] | None = None) -> ActionLog:
+    """Dispatch a trigger. A caller's per-attempt authorization may raise to hold its departure."""
     # Full uuid4, not the first 8 hex digits it used to be. The log became a
     # LedgerListStore on 2026-09-20, and that store keys rows by this id into the kv
     # table's `(store, key)` primary key — so where the append-only file kept two rows
@@ -369,7 +377,19 @@ def fire_action(trigger: ActionTrigger, payload: ActionPayload) -> ActionLog:
         # Generic webhook
         http_payload = payload.to_dict()
 
-    status_code, error, uncertain, body = _post(trigger.url, headers, http_payload)
+    if before_send is None:
+        response = _post(trigger.url, headers, http_payload)
+    else:
+        def authorize_attempt():
+            try:
+                before_send()
+            except Exception:
+                # The caller amends the original receipt. Leave its delivery field unset until then.
+                sent_once.settle(scope, payload.delivery_key, sent_once.NOT_DELIVERED)
+                raise
+
+        response = _post(trigger.url, headers, http_payload, before_send=authorize_attempt)
+    status_code, error, uncertain, body = response
 
     if uncertain:
         # It reached the server and we did not hear back. "failed" would license a retry

@@ -8,6 +8,7 @@ import { LiveRecords } from "@/components/apps/LiveRecords";
 import { useEffect, useMemo, useState } from "react";
 
 import { useQueryNarrowing } from "@/components/dashboards/QueryFilters";
+import { usePublishedRead } from "./PublishedVisuals";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
@@ -19,6 +20,7 @@ export function AddRowPiece({ sheetId, connectionId, expanded = false }: { sheet
   const [records, setRecords] = useState(expanded);
   const binding = useMemo(() => ({sheet:sheetId, fields:[], settings:{}, action:""}), [sheetId]);
   const { changed } = useQueryNarrowing();
+  const checked = usePublishedRead();
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -27,9 +29,9 @@ export function AddRowPiece({ sheetId, connectionId, expanded = false }: { sheet
   useEffect(() => {
     if (!open || sheet) return;
     let live = true;
-    readSheet(sheetId).then(s => { if (live) setSheet(s); }).catch(e => { if (live) setSaid(e instanceof Error ? e.message : String(e)); });
+    checked(() => readSheet(sheetId)).then(s => { if (live) setSheet(s); }).catch(e => { if (live) setSaid(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
-  }, [open, sheet, sheetId]);
+  }, [open, sheet, sheetId, checked]);
   const columns = (sheet?.columns ?? []).filter(c => !c.hidden && !c.expression);
   const add = async () => {
     setBusy(true);

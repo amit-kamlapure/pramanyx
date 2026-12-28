@@ -86,8 +86,8 @@ def tick_schedules_once() -> dict[str, int]:
         try:
             _run_one(automation)
         except Exception as exc:
-            logger.error("automation %s (%s) crashed the tick: %s",
-                         automation.id, automation.name, exc)
+            logger.exception("automation %s (%s) failed during scheduling (%s)",
+                             automation.id, automation.name, type(exc).__name__)
 
     # DS-8 — and the runs that are already going, waiting on a person. A parked run belongs
     # to no automation's schedule (its conditions fired long ago; re-evaluating them would
@@ -318,6 +318,7 @@ def _run_one(automation) -> None:
     org = get_connection_org(automation.conn_id) or ""
 
     def _work():
+        from pramanyx.kernel.jobs import current_job_id
         from pramanyx.org.context import current_actor, reset_actor, set_actor
         from pramanyx.security.authz import local_operator, require_identity_enabled
         from pramanyx.workspace.context import workspace_scope
@@ -327,7 +328,14 @@ def _run_one(automation) -> None:
         token = set_actor(local_operator()) if local else None
         try:
             with using_org(org), workspace_scope(getattr(automation, "workspace_id", "") or None):
-                retire_if_ended(automation, run_automation(automation))
+                current = automation
+                if current_job_id():
+                    # A busy API can delay admission across edits or disablement.
+                    # Use the current definition, never a queued delivery target.
+                    current = _current_tick_target(automation)
+                    if current is None:
+                        return
+                retire_if_ended(current, run_automation(current))
         finally:
             if token is not None:
                 reset_actor(token)
@@ -348,12 +356,37 @@ def _run_one(automation) -> None:
     # b167bb891764) — the automation runs as a supervised job when the kernel
     # loop is up; _work() stays the no-loop fallback.
     from pramanyx.kernel.jobs import submit_background_tick
-    job_id = submit_background_tick(
+    admission = submit_background_tick(
         "automation", _work, conn_id=automation.conn_id, org_id=org,
-        idempotency_key=f"automation:{automation.id}")
-    if job_id is not None:
+        idempotency_key=f"automation:{automation.id}", defer=True)
+    if admission is not None:
         return       # routed through the kernel
     _work()              # no-loop fallback
+
+
+def _current_tick_target(previous):
+    from pramanyx.automations import adopt
+    from pramanyx.automations.store import get_automation
+
+    prefix, _, key = previous.id.partition(":")
+    if prefix + ":" == adopt.MONITOR_PREFIX:
+        from pramanyx.monitors.store import get_monitor
+        record = get_monitor(key)
+        current = adopt.monitor_as_automation(record) if record else None
+    elif prefix + ":" == adopt.BRIEF_PREFIX:
+        from pramanyx.briefing.store import get_subscription
+        record = get_subscription(key)
+        current = adopt.subscription_as_automation(record) if record else None
+    elif prefix + ":" == adopt.AGENT_ALERT_PREFIX:
+        from pramanyx.obs.agent_alert_store import get_rule
+        record = get_rule(key)
+        current = adopt.rule_as_automation(record) if record else None
+    else:
+        current = get_automation(previous.id)
+    if (current and current.enabled and current.conn_id == previous.conn_id
+            and current.workspace_id == previous.workspace_id):
+        return current
+    return None
 
 
 def retire_if_ended(automation, run) -> bool:

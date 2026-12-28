@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Settings ▸ Access, redone to CLARITY (2026-10-12). Pinned: the figures row (who you are, the assignments, the
- * function groups, how much of the ledger carries a person), the two rules "Access to set up" holds — no recorded call
+ * function groups, how much of the ledger carries a person), the two rules "Needs attention" holds — no recorded call
  * carries a user; a function group has no members, with the button that opens it — and nothing drawn when neither
  * holds (the one "Needs you" list says what waits; audit R9). A role's permissions are behind its Details, not printed for every role.
  */
@@ -21,6 +21,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...api,
 }));
 
+import { ConfirmHost } from "./ui/confirm";
 import { RolesPanel } from "./RolesPanel";
 
 const OWNER_PERMS = ["admin.manage_org", "admin.manage_roles", "analysis.run", "resource.read"];
@@ -67,20 +68,40 @@ describe("Settings ▸ Access", () => {
     expect(screen.getByTestId("fig-attributed")).toHaveTextContent("of 2,223 recorded calls");
   });
 
+  it("separates the overview and keeps recovery after access management", async () => {
+    render(<RolesPanel />);
+    const overview = await screen.findByRole("region", { name: "Access overview" });
+    expect(within(overview).getByTestId("access-figures")).toBeVisible();
+    expect(within(overview).queryByTestId("access-to-set-up")).toBeNull();
+    const sections = screen.getAllByRole("region").map(section => section.getAttribute("aria-label"));
+    expect(sections).toEqual(["Access overview", "Roles", "Groups", "Role assignments",
+      "User activity", "People", "Backup and recovery"]);
+  });
+
+  it("keeps recovery controls restricted to deployment administrators", async () => {
+    api.getMyAccess.mockResolvedValue({ user_id: null, actor: "reader", signed_in: false, org_id: "default",
+      roles: ["viewer"], permissions: ["resource.read"] });
+    render(<RolesPanel />);
+    expect(await screen.findByRole("region", { name: "Roles" })).toBeVisible();
+    expect(screen.queryByTestId("admin-recovery")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Assign a role" })).toBeNull();
+  });
+
   it("lists calls that carry no user, and a group with no members — whose button opens it", async () => {
     render(<RolesPanel />);
     const attribution = await screen.findByTestId("needs-attribution");
-    expect(within(screen.getByTestId("access-to-set-up")).getByText("Access to set up")).toBeInTheDocument();
+    expect(within(screen.getByTestId("access-to-set-up")).getByText("Needs attention")).toBeInTheDocument();
     expect(screen.queryByText(/Needs you/)).toBeNull();
-    expect(attribution).toHaveTextContent("No recorded call carries a person (2,223 recorded)");
-    expect(attribution).toHaveTextContent("0 carry one. Attribution starts once sign-in (OIDC) is configured");
+    expect(attribution).toHaveTextContent("No user identified for 2,223 calls");
+    expect(attribution).toHaveTextContent("Enable sign-in (OIDC)");
+    fireEvent.click(screen.getByText("Needs attention"));
     const empty = await screen.findByTestId("needs-empty-group");
-    expect(empty).toHaveTextContent("Supply chain has no members");
-    fireEvent.click(within(empty).getByRole("button", { name: "Add members" }));
+    expect(empty).toHaveAccessibleName("Add members to Supply chain");
+    fireEvent.click(empty);
     await waitFor(() => expect(api.getLevelGrants).toHaveBeenCalledWith({ principal: "group:supply-chain" }));
     // A manager lands in the Add member dialog, the group open behind it.
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("Add a member to Supply chain")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("User or agent to add to Supply chain")).toBeInTheDocument();
   });
 
   // Audit R11 — 0.2% attributed read as "every call carries a person": most calls carrying none is said, with the counts.
@@ -88,8 +109,8 @@ describe("Settings ▸ Access", () => {
     api.getAdminUsers.mockResolvedValue(users({ total_calls: 4408, unattributed_calls: 4349, coverage: 0.013 }));
     render(<RolesPanel />);
     const attribution = await screen.findByTestId("needs-attribution");
-    expect(attribution).toHaveTextContent("4,349 of 4,408 recorded calls carry no person");
-    expect(attribution).toHaveTextContent("59 carry one.");
+    expect(attribution).toHaveTextContent("No user identified for 4,349 of 4,408 calls");
+    expect(attribution).toHaveTextContent("59 attributed.");
   });
 
   it("draws nothing to set up when calls carry people and every group has members", async () => {
@@ -103,11 +124,81 @@ describe("Settings ▸ Access", () => {
     expect(screen.queryByTestId("needs-empty-group")).toBeNull();
   });
 
+  it("combines empty groups and opens the selected group's dialog", async () => {
+    api.getGroups.mockResolvedValue({ ...GROUPS, groups: [
+      ...GROUPS.groups, { ...GROUPS.groups[0], id: "finance", name: "Finance" },
+    ] });
+    render(<RolesPanel />);
+    const summary = (await screen.findByTestId("access-to-set-up")).querySelector("summary")!;
+    await waitFor(() => expect(summary).toHaveTextContent("2 empty groups · 2,223 calls without a user"));
+    expect(summary.parentElement).not.toHaveAttribute("open");
+    fireEvent.click(summary);
+    expect(screen.getByText("Add members to 2 empty groups")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Add members to Finance" }));
+    expect(await screen.findByRole("dialog", { name: "New member of Finance" })).toBeVisible();
+  });
+
+  it("keeps deletion inside the group and lets the user cancel before a write", async () => {
+    render(<><RolesPanel /><ConfirmHost /></>);
+    const group = await screen.findByRole("button", { name: /Supply chain.*members/ });
+    expect(screen.queryByRole("button", { name: /Delete group/ })).toBeNull();
+    fireEvent.click(group);
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(await screen.findByRole("button", { name: "Delete group Supply chain" }));
+    expect(await screen.findByText("Delete “Supply chain”?")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.deleteGroup).not.toHaveBeenCalled();
+  });
+
+  it("opens the default access levels separately from editable groups", async () => {
+    render(<RolesPanel />);
+    const builtIn = await screen.findByRole("button", { name: /Built-in groups/ });
+    expect(builtIn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(builtIn);
+    expect(screen.getByText("Default access to all resources")).toBeVisible();
+    expect(screen.getByText("own")).toBeVisible();
+  });
+
+  it("links overview figures to the corresponding sections and transfers focus", async () => {
+    render(<RolesPanel />);
+    for (const [id, name] of [["fig-you", "Roles"], ["fig-assignments", "Role assignments"],
+      ["fig-groups", "Groups"], ["fig-attributed", "User activity"]]) {
+      fireEvent.click(await screen.findByTestId(id));
+      expect(screen.getByRole("region", { name })).toHaveFocus();
+    }
+  });
+
+  it("names affected users and opens the chosen role with a reviewable permission list", async () => {
+    render(<RolesPanel />);
+    const roles = await screen.findByTestId("access-roles");
+    fireEvent.click(within(roles).getByRole("button", { name: /Owner.*4 permissions/ }));
+    expect(within(roles).getByText("Assigned to mallory")).toBeVisible();
+    expect(within(roles).getByText("Assign and revoke roles")).toBeVisible();
+    fireEvent.click(within(roles).getByRole("button", { name: "Assign Owner" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Assign a role" }));
+    expect(dialog.getByText("Full control.")).toBeVisible();
+    fireEvent.click(dialog.getByText("4 permissions"));
+    expect(dialog.getByText("admin.manage_roles")).toBeVisible();
+    change(dialog.getByRole("combobox", { name: "Role" }), { target: { value: "viewer" } });
+    expect(dialog.getByText("Read-only access.")).toBeVisible();
+    expect(dialog.queryByText("admin.manage_roles")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(api.assignRole).not.toHaveBeenCalled();
+  });
+
+  it("checks the role and user before revoking access", async () => {
+    render(<><RolesPanel /><ConfirmHost /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Owner from mallory" }));
+    expect(await screen.findByText("Revoke Owner from mallory?")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.revokeRole).not.toHaveBeenCalled();
+  });
+
   it("keeps each role's permissions behind its Details", async () => {
     render(<RolesPanel />);
     const roles = await screen.findByTestId("access-roles");
     expect(within(roles).queryByText("admin.manage_roles")).toBeNull();
-    fireEvent.click(within(roles).getByRole("button", { name: /^4 permissions/ }));
+    fireEvent.click(within(roles).getByRole("button", { name: /Owner.*4 permissions/ }));
     expect(within(roles).getByText("admin.manage_roles")).toBeInTheDocument();
   });
 });
@@ -119,7 +210,7 @@ describe("Settings ▸ Access — creating is a dialog", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveAttribute("data-testid", "group-new");
-    expect(within(dialog).getByPlaceholderText("new group id (e.g. supply-chain)")).toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: "Group id" })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.saveGroup).not.toHaveBeenCalled();
@@ -140,11 +231,11 @@ describe("Settings ▸ Access — creating is a dialog", () => {
 
   it("Add member opens a dialog on the open group; Cancel closes it", async () => {
     render(<RolesPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Supply chain.*members/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Add member" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveAttribute("data-testid", "group-member-new");
-    expect(within(dialog).getByLabelText("Add a member to Supply chain")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("User or agent to add to Supply chain")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.addGroupMember).not.toHaveBeenCalled();
@@ -162,7 +253,7 @@ describe("Settings ▸ Access — assigning a role and granting a level are dial
     const open = await screen.findByRole("button", { name: "Assign a role" });
     expect(open).toHaveAttribute("aria-haspopup", "dialog");
     // No assignment form stands open on the card.
-    expect(within(roster()).queryByPlaceholderText("user id (e.g. alice@acme.com)")).toBeNull();
+    expect(within(roster()).queryByPlaceholderText("alice@acme.com")).toBeNull();
     fireEvent.click(open);
     const dialog = await screen.findByRole("dialog", { name: "Assign a role" });
     expect(dialog).toHaveAttribute("data-testid", "role-assign");
@@ -171,6 +262,7 @@ describe("Settings ▸ Access — assigning a role and granting a level are dial
     expect(within(dialog).getByRole("button", { name: "Assign" })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(open).toHaveFocus());
     expect(api.assignRole).not.toHaveBeenCalled();
     expect(within(roster()).getByText("mallory")).toBeInTheDocument();
   });
@@ -208,16 +300,16 @@ describe("Settings ▸ Access — assigning a role and granting a level are dial
   it("Add a grant opens a dialog titled for the open group, holding the securable and the level; Cancel closes it",
     async () => {
       render(<RolesPanel />);
-      fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Supply chain.*members/ }));
       const open = await screen.findByRole("button", { name: "Add a grant" });
       expect(open).toHaveAttribute("aria-haspopup", "dialog");
       // No grant form stands open in the group.
-      expect(screen.queryByPlaceholderText(/^securable/)).toBeNull();
+      expect(screen.queryByLabelText("Resource (securable)")).toBeNull();
       fireEvent.click(open);
       const dialog = await screen.findByRole("dialog", { name: "New grant for Supply chain" });
       expect(dialog).toHaveAttribute("data-testid", "group-grant-new");
-      expect(within(dialog).getByLabelText("Securable")).toBeInTheDocument();
-      expect(within(dialog).getByRole("combobox", { name: "Level" })).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Resource (securable)")).toBeInTheDocument();
+      expect(within(dialog).getByRole("combobox", { name: "Access level" })).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(api.addLevelGrant).not.toHaveBeenCalled();
@@ -227,11 +319,11 @@ describe("Settings ▸ Access — assigning a role and granting a level are dial
   it("a refused grant is said inside the dialog; an accepted one closes it and the group shows the grant", async () => {
     api.addLevelGrant.mockRejectedValueOnce(new Error("no such securable")).mockResolvedValueOnce({});
     render(<RolesPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Supply chain.*members/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Add a grant" }));
     const dialog = await screen.findByRole("dialog", { name: "New grant for Supply chain" });
-    fireEvent.change(within(dialog).getByLabelText("Securable"), { target: { value: "domain:ops" } });
-    change(within(dialog).getByRole("combobox", { name: "Level" }), { target: { value: "edit" } });
+    fireEvent.change(within(dialog).getByLabelText("Resource (securable)"), { target: { value: "domain:ops" } });
+    change(within(dialog).getByRole("combobox", { name: "Access level" }), { target: { value: "edit" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Grant" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("no such securable");
 

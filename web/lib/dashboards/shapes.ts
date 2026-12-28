@@ -18,6 +18,7 @@
 import type { DashboardFromObject, ShapeName, ShapeSignals } from "@/lib/api";
 import { CHART_DAYS, MAX_LABEL, MAX_TITLE, WIRE_NAME } from "@/lib/dashboards/catalog";
 import { everything, objectDashboardSpec } from "@/lib/dashboards/start";
+import { starterSpec } from "@/lib/dashboards/starterSpec";
 
 type El = { type: string; props: Record<string, unknown>; children: string[] };
 type Spec = { root: string; elements: Record<string, El>; sets?: Record<string, unknown>; values?: Record<string, unknown> };
@@ -68,12 +69,9 @@ function buttons(s: ShapeSignals, chosen: string, after?: string): El | null {
   };
 }
 
-function cockpit(title: string, filters: El | null, section: El, rest: Record<string, El>, extra: Partial<Spec> = {}): Spec {
-  const elements: Record<string, El> = { cockpit: { type: "Cockpit", props: { title: upTo(title, MAX_TITLE) }, children: [] } };
-  if (filters) { elements.filters = filters; elements.cockpit.children.push("filters"); }
-  elements.desk = section;
-  elements.cockpit.children.push("desk");
-  return { root: "cockpit", elements: { ...elements, ...rest }, ...extra };
+function shapeDashboard(title: string, filters: El | null, section: El, rest: Record<string, El>, extra: Partial<Spec> = {}): Spec {
+  const { root, elements } = starterSpec(upTo(title, MAX_TITLE), "desk", section, filters);
+  return { root, elements: { ...elements, ...rest }, ...extra };
 }
 
 /** A queue: what waits past the promise — or on a status not yet final — oldest first, with what to do about each. */
@@ -130,7 +128,7 @@ export function queueSpec(p: DashboardFromObject, s: ShapeSignals): Spec | null 
   const acts = buttons(s, chosen, "waiting");
   if (acts) { els.buttons = acts; desk.children.push("buttons"); }
   desk.props.title = upTo(title, MAX_TITLE);
-  return cockpit(title, filterColumn(p, "waiting"), desk, els, { sets, ...(Object.keys(values).length ? { values } : {}) });
+  return shapeDashboard(title, filterColumn(p, "waiting"), desk, els, { sets, ...(Object.keys(values).length ? { values } : {}) });
 }
 
 /** A map: each object placed by its coordinates, the one a click chooses beside it, and a list of them. */
@@ -144,7 +142,7 @@ export function mapSpec(p: DashboardFromObject, s: ShapeSignals): Spec | null {
     detail: { type: "ObjectDetail", children: [], props: { follows: "map", size: "small" } },
     list: { type: "ObjectTable", children: [], props: { entity: s.entity, ...(p.table.columns.length ? { columns: p.table.columns.slice(0, 4) } : {}), size: "full" } },
   };
-  return cockpit(title, filterColumn(p), desk, els);
+  return shapeDashboard(title, filterColumn(p), desk, els);
 }
 
 /** One object: one found by its name, its properties beside it, and a table of each kind of object that links to it. */
@@ -168,7 +166,7 @@ export function oneObjectSpec(p: DashboardFromObject, s: ShapeSignals): Spec | n
       : { type: "ObjectTable", children: [], props: { set: name, size: "full" } };
     desk.children.push(`linked-${i}`);
   });
-  return cockpit(title, null, desk, els, { sets });
+  return shapeDashboard(title, null, desk, els, { sets });
 }
 
 /** A timeline: each object a bar between its two moments, the chosen one beside it. */
@@ -180,7 +178,7 @@ export function timelineSpec(p: DashboardFromObject, s: ShapeSignals): Spec | nu
     timeline: { type: "ObjectTimeline", children: [], props: { entity: s.entity, start: s.moments.start, end: s.moments.end, ...(s.label ? { label: s.label } : {}), size: "wide" } },
     detail: { type: "ObjectDetail", children: [], props: { follows: "timeline", size: "small" } },
   };
-  return cockpit(title, filterColumn(p), desk, els);
+  return shapeDashboard(title, filterColumn(p), desk, els);
 }
 
 /** The spec a shape makes of a proposal — null when the proposal holds nothing that shape is laid out from. */

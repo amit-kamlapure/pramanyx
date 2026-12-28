@@ -100,7 +100,7 @@ def _measured_promise_rows():
 def _stub_transport(monkeypatch, sent: list):
     """The ONE stub: the outbound HTTP. A Jira-shaped trigger answers with a ticket
     key; everything before and after is real."""
-    def fake_fire(trigger, payload):
+    def fake_fire(trigger, payload, *, before_send=None):
         sent.append((trigger, payload))
         return SimpleNamespace(status="ok", error=None, id="log1",
                                resource_ref="OPS-123" if trigger.type == "jira" else "",

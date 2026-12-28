@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
-from copy import copy
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
 from pramanyx.automations.metric_lock import reserve
+from pramanyx.connectors.api.base_sync import MirrorSchemaError
 from pramanyx.db.connection import open_connection_for
 from pramanyx.db.registry import get_meta
 from pramanyx.pipeline import fabric
@@ -49,37 +49,28 @@ def collection(db, conn, provider, table):
 
 def checkpoint(db, obj):
     state = db.sync_status()["last_sync_per_object"].get(obj, {})
-    if state.get("failed_at") or not state.get("last_sync"):
+    if state.get("failed_at") or state.get("pending_since") or not state.get("last_sync"):
         return None
-    stamp = datetime.fromisoformat(state["last_sync"].replace("Z", "+00:00"))
+    try:
+        stamp = datetime.fromisoformat(state["last_sync"])
+    except (TypeError, ValueError):
+        return None
     if not stamp.tzinfo or stamp > datetime.now(timezone.utc):
         return None
     return stamp
 
 
-def _sync(db, obj, guard):
-    # Keep the pooled handle untouched. The connector buffers all pages before
-    # replacing the table. Check the grant on both sides of every provider call.
-    guarded = copy(db)
+def _sync(db, obj, guard, required=()):
+    def before_commit(columns):
+        # Check inside the transaction, even on a zero-row replacement. Losing
+        # the grant or either mapped column rolls back both rows and checkpoint.
+        if not set(required).issubset(columns):
+            raise MirrorSchemaError("The mapped columns are missing. Review the source mapping.")
 
-    def fetch(*args, **kwargs):
-        guard()
-        page = db._fetch_page(*args, **kwargs)
-        guard()
-        return page
-
-    def stage(*args, **kwargs):
-        db._load_records(*args, **kwargs)
-        # Staging a large set can take longer than the download itself.
-        # This is the last step before the connector swaps the temporary table.
-        guard()
-
-    guarded._fetch_page = fetch
-    guarded._load_records = stage
     started = datetime.now(timezone.utc)
     try:
         # A complete collection reconciles deletions and edits to old invoices.
-        count = guarded.sync_object(obj, since=None)
+        count = db.sync_object(obj, since=None, guard=guard, before_commit=before_commit)
     except Exception as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if status in (408, 429) or (status and 500 <= status < 600):
@@ -96,7 +87,7 @@ def _sync(db, obj, guard):
 @contextmanager
 def refreshed(source, guard):
     conn = source["conn_id"]
-    # A connection has one shared checkpoint file across all its collections.
+    # A connection has one shared mirror across all its collections.
     with reserve("fabric-mirror:" + conn) as acquired:
         if not acquired:
             raise TemporaryRead()
@@ -111,7 +102,7 @@ def refreshed(source, guard):
                 prior = store.execute("SELECT stamp FROM fabric_mirror_checks WHERE scope=?", (key,)).fetchone()
             if not (stamp and prior and prior[0] == stamp.isoformat()
                     and stamp + timedelta(seconds=60) > datetime.now(timezone.utc)):
-                stamp = _sync(db, obj, guard)
+                stamp = _sync(db, obj, guard, (source["key"], source["measure"]))
                 guard()
                 with fabric.journal() as store:
                     store.execute("""INSERT INTO fabric_mirror_checks(scope,stamp) VALUES(?,?)

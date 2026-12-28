@@ -39,7 +39,8 @@ def sent(monkeypatch):
     """Capture what would have gone over the wire, without going over it."""
     calls: list[tuple[ActionTrigger, ActionPayload]] = []
 
-    def _fake_fire(trigger, payload):
+    def _fake_fire(trigger, payload, *, before_send):
+        before_send()
         calls.append((trigger, payload))
         return ActionLog(
             id="log1", trigger_id=trigger.id, trigger_name=trigger.name,
@@ -49,6 +50,8 @@ def sent(monkeypatch):
         )
 
     import pramanyx.notifications.executor as executor
+    from pramanyx.notifications import store as triggers
+    monkeypatch.setattr("pramanyx.notifications.delivery_access.review_trigger", lambda key: triggers.get_trigger(key))
     monkeypatch.setattr(executor, "fire_action", _fake_fire)
     return calls
 

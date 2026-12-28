@@ -1,6 +1,6 @@
 """Local file upload connector — CSV, Parquet, Excel materialized into DuckDB.
 
-No external dependencies — DuckDB handles all file formats natively.
+Excel can use openpyxl offline. DuckDB materializes each source.
 
 DSN:   local://  (sentinel; storage is vended by the control plane, tenant-scoped)
 
@@ -40,15 +40,18 @@ import re
 import threading
 import shutil
 import tempfile
-import time
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
+from uuid import uuid4
 
 import duckdb
 from pramanyx.db.duckdb_ext import prepare_extensions
 
 from pramanyx.db.single_flight import single_flight_build
 from pramanyx.connectors.base import Connector
+from pramanyx.connectors.file.excel import workbook_source
 from pramanyx.db.doors import through_door
 from pramanyx.db.errors import classify_error
 from pramanyx.control_plane.contracts.execution import QueryResult
@@ -162,15 +165,16 @@ def _ensure_excel_extension(con) -> None:
 ensure_excel_extension = _ensure_excel_extension
 
 
-#: (source path, size, mtime) → the UTF-8 copy already produced for it.
+#: Source path and file revision → the UTF-8 copy already produced for it.
 #
 # The cache is the whole point, not an optimisation. This connector is constructed
 # fresh on every connection open and re-reads every uploaded file, so an uncached
 # transcode re-encodes each non-UTF-8 file EVERY time — for a 96 MB CSV that is a
 # ~96 MB write per open, into a new temp directory nobody deletes. Thirty-four of
 # them (2.7 GB) accumulated before this was caught, and the API died with them.
-_TRANSCODE_CACHE: dict[tuple[str, int, int], Path] = {}
+_TRANSCODE_CACHE: dict[tuple[str, int, int, int, int], Path] = {}
 _TRANSCODE_LOCK = threading.Lock()
+_TRANSCODE_DIR: tempfile.TemporaryDirectory | None = None
 
 #: connection id → (signature it was built from, the materialized DuckDB).
 #
@@ -182,6 +186,16 @@ _BASE_LOCK = threading.Lock()
 # Bound lock count independently of the number of tenants. Serialize publication
 # with opens of the same workspace, without blocking unrelated readers globally.
 _UPLOAD_LOCKS = tuple(threading.RLock() for _ in range(64))
+
+
+def _upload_mutation(method):
+    """Independent handles must merge deletions against the current on-disk intent."""
+    @wraps(method)
+    def mutate(self, *args, **kwargs):
+        with _UPLOAD_LOCKS[hash(self._upload_dir) % len(_UPLOAD_LOCKS)]:
+            self._removed_seed_schemas, self._removed_seed_tables = self._load_tombstone()
+            return method(self, *args, **kwargs)
+    return mutate
 
 
 def _shared_base(conn_id: str, upload_dir: Path, signature: tuple, *, build):
@@ -257,7 +271,7 @@ def _transcode_to_utf8(path: Path) -> Path | None:
     latin-1 maps to control characters — the range the file that prompted this
     actually contains.
 
-    Keyed on (path, size, mtime) so an edited or replaced file transcodes again
+    Keyed on file identity and revision so an edited or replaced file transcodes again
     rather than serving a stale copy, and written under ONE directory per process so
     the copies are findable and bounded instead of scattered across /tmp.
     """
@@ -268,7 +282,7 @@ def _transcode_to_utf8(path: Path) -> Path | None:
         stat = path.stat()
     except OSError:
         return None
-    key = (str(path), stat.st_size, int(stat.st_mtime))
+    key = (str(path.resolve()), stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
     with _TRANSCODE_LOCK:
         cached = _TRANSCODE_CACHE.get(key)
@@ -284,21 +298,21 @@ def _transcode_to_utf8(path: Path) -> Path | None:
     else:
         text = raw.decode("cp1252", errors="replace")
 
-    try:
-        root = Path(tempfile.gettempdir()) / "pramanyx-utf8"
-        # One sub-directory per (file, size, mtime) so distinct files never collide
-        # on name, and a re-transcode of the same file reuses its slot.
-        import hashlib
-        stamp = hashlib.sha1(f"{key}".encode()).hexdigest()[:12]
-        out_dir = root / stamp
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out = out_dir / path.name
-        out.write_text(text, encoding="utf-8")
-    except OSError:
-        logger.debug("utf-8 transcode could not be written", exc_info=True)
-        return None
-
+    # Transcodes contain the entire upload. Keep them in a private process
+    # directory with automatic cleanup and publish only the completed copy.
+    global _TRANSCODE_DIR
     with _TRANSCODE_LOCK:
+        cached = _TRANSCODE_CACHE.get(key)
+        if cached is not None and cached.exists():
+            return cached
+        try:
+            if _TRANSCODE_DIR is None:
+                _TRANSCODE_DIR = tempfile.TemporaryDirectory(prefix="pramanyx-utf8-")
+            out = Path(tempfile.mkdtemp(dir=_TRANSCODE_DIR.name)) / path.name
+            out.write_text(text, encoding="utf-8")
+        except OSError:
+            logger.debug("utf-8 transcode could not be written", exc_info=True)
+            return None
         _TRANSCODE_CACHE[key] = out
     logger.info("%s: transcoded to UTF-8 once (%.1f MB) — cached for reuse",
                 path.name, stat.st_size / 1_048_576)
@@ -475,7 +489,7 @@ _PINNABLE_BASE_TYPES = {
     "VARCHAR", "TEXT", "STRING", "CHAR", "BLOB",
     "BOOLEAN", "BOOL", "DATE", "TIME", "TIMESTAMP",
     "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_S", "TIMESTAMP_MS",
-    "TIMESTAMP_NS", "TIME WITH TIME ZONE", "UUID",
+    "TIMESTAMP_NS", "TIME WITH TIME ZONE", "UUID", "INTERVAL", "JSON",
 }
 
 # A bare scalar type name plus an optional numeric precision — e.g. BIGINT,
@@ -500,13 +514,41 @@ def _is_data_file(f: Path) -> bool:
     """A real uploaded data file — not a sidecar config, and a supported type."""
     return (
         f.is_file()
-        and not f.name.endswith(_SIDECAR_SUFFIX)
+        and not f.name.casefold().endswith(_SIDECAR_SUFFIX)
         and f.suffix.lower() in _SUPPORTED_EXTENSIONS
     )
 
 
-#: Public: the Spreadsheets home offers exactly the files this door reads (`pramanyx/sheets/files.py`).
-is_data_file = _is_data_file
+def _removed_uploads(root: Path) -> tuple[set, set]:
+    """Read the same deletion markers for reload, catalog and the Sheets picker."""
+    try:
+        marker = root / _TOMBSTONE_FILE
+        if marker.exists():
+            data = json.loads(marker.read_text())
+            return set(data.get("schemas") or []), set(data.get("tables") or [])
+    except Exception:
+        logger.debug("Upload tombstone unreadable; treating as empty", exc_info=True)
+    return set(), set()
+
+
+def is_data_file(f: Path) -> bool:
+    """An upload offered to Sheets, including the table name chosen at import.
+
+    A restored file may survive a deletion. Internal storage maintenance still
+    uses _is_data_file to find those bytes without exposing them in the picker.
+    """
+    root = f.parent.parent
+    with _UPLOAD_LOCKS[hash(root) % len(_UPLOAD_LOCKS)]:
+        if not _is_data_file(f):
+            return False
+        schemas, tables = _removed_uploads(root)
+        schema = f.parent.name
+        if schema in schemas:
+            return False
+        if not tables:
+            return True
+        table = LocalUploadConnection._read_sidecar(f).get("table_name") or _safe_ident(f.stem)
+        return f"{schema}.{table}" not in tables
 
 
 def _safe_ident(name: str, fallback: str = "table") -> str:
@@ -516,6 +558,27 @@ def _safe_ident(name: str, fallback: str = "table") -> str:
     if not s or not re.match(r"[a-z_]", s[0]):
         s = f"{fallback}_{s}" if s else fallback
     return s[:63]
+
+
+def _storage_prefix(cap) -> str:
+    return f"uploads/{cap.org_id}/{cap.conn_id}"
+
+
+def _active_uploads(directory: Path) -> dict[str, tuple[Path, dict]]:
+    """Last published import per table, independent of the source filename.
+
+    Keep original files. Legacy imports with equal or absent timestamps retain
+    their old sorted-filename tie break.
+    """
+    active = {}
+    for path in sorted(directory.iterdir()):
+        if not _is_data_file(path):
+            continue
+        cfg = LocalUploadConnection._read_sidecar(path)
+        name = cfg.get("table_name") or _safe_ident(path.stem)
+        if name not in active or str(cfg.get("created_at") or "") >= str(active[name][1].get("created_at") or ""):
+            active[name] = (path, cfg)
+    return active
 
 
 def uploaded_tables(connection_id: str, meta: dict | None = None) -> dict[str, list[str]] | None:
@@ -547,30 +610,27 @@ def uploaded_tables(connection_id: str, meta: dict | None = None) -> dict[str, l
     what the user removed, and a listing that disagreed would resurrect deletions.
     """
     try:
-        root = vend_storage(connection_id).root
+        cap = vend_storage(connection_id)
+        root = cap.root
     except Exception:
         logger.debug("uploaded_tables: storage vending failed for %s", connection_id,
                      exc_info=True)
         return None
+    with _UPLOAD_LOCKS[hash(root) % len(_UPLOAD_LOCKS)]:
+        return _list_uploaded_tables(cap, meta)
+
+
+def _list_uploaded_tables(cap, meta):
+    root = cap.root
     # The files under this root ARE the truth; on a serverless instance they arrive
     # from the object store first. Best-effort, exactly as the connector's own open is.
     try:
         from pramanyx.control_plane.object_store import mirror_down
-        mirror_down(root, f"uploads/{connection_id}" if connection_id else "uploads")
+        mirror_down(root, _storage_prefix(cap))
     except Exception:
         logger.debug("uploaded_tables: mirror_down is best-effort", exc_info=True)
 
-    removed_schemas: set = set()
-    removed_tables: set = set()
-    try:
-        tomb = root / _TOMBSTONE_FILE
-        if tomb.exists():
-            data = json.loads(tomb.read_text())
-            removed_schemas = set(data.get("schemas") or [])
-            removed_tables = set(data.get("tables") or [])
-    except Exception:
-        logger.debug("uploaded_tables: tombstone unreadable; treating as empty",
-                     exc_info=True)
+    removed_schemas, removed_tables = _removed_uploads(root)
 
     out: dict[str, list[str]] = {}
     try:
@@ -581,17 +641,13 @@ def uploaded_tables(connection_id: str, meta: dict | None = None) -> dict[str, l
         # database precisely for the connection that has nothing in it.
         return {}
     except OSError:
-        logger.debug("uploaded_tables: upload root unreadable for %s", connection_id,
+        logger.debug("uploaded_tables: upload root unreadable for %s", cap.conn_id,
                      exc_info=True)
         return None
     for sdir in dirs:
         if not sdir.is_dir() or sdir.name in removed_schemas:
             continue
-        for f in sorted(sdir.iterdir()):
-            if not _is_data_file(f):
-                continue
-            cfg = LocalUploadConnection._read_sidecar(f)
-            table = cfg.get("table_name") or _safe_ident(f.stem)
+        for table in _active_uploads(sdir):
             if f"{sdir.name}.{table}" in removed_tables:
                 continue
             out.setdefault(sdir.name, []).append(table)
@@ -673,24 +729,10 @@ class LocalUploadConnection(Connector):
         self._upload_dir = self._cap.root
         self._upload_dir.mkdir(parents=True, exist_ok=True)
         (self._upload_dir / DEFAULT_SCHEMA).mkdir(exist_ok=True)
-        # Durable-store materialization (Blob on Vercel; no-op locally): the files
-        # under this root ARE the truth this connection rebuilds from, so a cold
-        # instance fetches them before the tombstone load and file reload below.
-        # Best-effort — an object-store outage must degrade to local-only, not
-        # block the connection.
-        try:
-            from pramanyx.control_plane.object_store import mirror_down
-            mirror_down(self._upload_dir, self._blob_prefix())
-        except Exception as exc:
-            from pramanyx.kernel.errors import tolerate
-            tolerate(exc, "upload-store materialization is best-effort; local files serve",
-                     counter="uploads.mirror_down", conn_id=connection_id or None)
         # Tables materialized from a read-only seed DB (e.g. the sample catalog).
         self._seed_path = (meta or {}).get("seed_duckdb")
         self._seeded: set[tuple[str, str]] = set()
         self._seed_failed: str | None = None  # reason string when seeding broke
-        # Seed schemas/tables the user removed — loaded BEFORE seeding so re-seed skips them.
-        self._removed_seed_schemas, self._removed_seed_tables = self._load_tombstone()
 
         # Materialize ONCE per (connection, file set) and hand out cursors after that.
         #
@@ -706,6 +748,18 @@ class LocalUploadConnection(Connector):
         # exists to stop one schema's query resolving to a sibling's same-named table —
         # stays per-connection. Closing a cursor leaves the base and its siblings alive.
         with _UPLOAD_LOCKS[hash(self._upload_dir) % len(_UPLOAD_LOCKS)]:
+            # Fetch before loading deletion markers or building from the files.
+            # An outage degrades to local-only for this handle.
+            self._mirror_complete = False
+            try:
+                from pramanyx.control_plane.object_store import mirror_down
+                mirror_down(self._upload_dir, self._blob_prefix())
+                self._mirror_complete = True
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "upload-store materialization is best-effort; local files serve",
+                         counter="uploads.mirror_down", conn_id=connection_id or None)
+            self._removed_seed_schemas, self._removed_seed_tables = self._load_tombstone()
             base = _shared_base(self._connection_id, self._upload_dir, self._seed_signature(),
                                 build=self._materialize)
         self._duckdb = base.cursor()
@@ -877,9 +931,10 @@ class LocalUploadConnection(Connector):
         return self._upload_dir / _safe_ident(schema, DEFAULT_SCHEMA)
 
     def list_schemas(self) -> list[str]:
+        removed, _ = self._load_tombstone()
         names = {DEFAULT_SCHEMA}
         for d in self._upload_dir.iterdir():
-            if d.is_dir():
+            if d.is_dir() and d.name not in removed:
                 names.add(d.name)
         return sorted(names)
 
@@ -888,28 +943,21 @@ class LocalUploadConnection(Connector):
     def _load_tombstone(self) -> tuple[set, set]:
         """``(removed_schemas, removed_tables)`` the user deleted from the seed catalog.
         Fail-open to empty (a corrupt/absent tombstone never blocks the connection)."""
-        schemas: set = set()
-        tables: set = set()
-        try:
-            p = self._upload_dir / _TOMBSTONE_FILE
-            if p.exists():
-                data = json.loads(p.read_text())
-                schemas = set(data.get("schemas") or [])
-                tables = set(data.get("tables") or [])
-        except Exception as exc:
-            logger.debug("removed-seed tombstone load failed for %s: %s", self._connection_id, exc)
-        return schemas, tables
+        return _removed_uploads(self._upload_dir)
 
     def _blob_prefix(self) -> str:
         """This connection's namespace in the durable object store — the same
         {org}/{conn} shape the vended local path uses."""
-        return f"uploads/{self._cap.org_id}/{self._cap.conn_id}"
+        return _storage_prefix(self._cap)
 
     def _persist_uploads(self) -> None:
         """Mirror the upload root to the durable store after a mutation. Deletions
         propagate as remote strays; the tombstone rides along as a regular file.
         Best-effort: a failed mirror must not fail the ingest/delete that worked
         locally — the next mutation (or instance) retries by construction."""
+        if not self._mirror_complete:
+            # A partial local directory cannot identify remote strays.
+            return
         try:
             from pramanyx.control_plane.object_store import mirror_up
             mirror_up(self._upload_dir, self._blob_prefix())
@@ -919,16 +967,15 @@ class LocalUploadConnection(Connector):
                      counter="uploads.mirror_up", conn_id=self._connection_id or None)
 
     def _save_tombstone(self) -> None:
-        try:
-            (self._upload_dir / _TOMBSTONE_FILE).write_text(json.dumps(
-                {"schemas": sorted(self._removed_seed_schemas),
-                 "tables": sorted(self._removed_seed_tables)}))
-        except Exception as exc:
-            logger.debug("removed-seed tombstone save failed for %s: %s", self._connection_id, exc)
-        # Every drop/restore path funnels through here — the one mirror hook that
-        # makes deletions durable (the tombstone rides up; removed files become strays).
-        self._persist_uploads()
+        # Persist intent before removing any files. Mirror once the local change
+        # is complete, so the object store sees the corresponding deletion too.
+        with tempfile.TemporaryDirectory(dir=self._upload_dir.parent, prefix=".intent-") as tmp:
+            staged = Path(tmp) / _TOMBSTONE_FILE
+            staged.write_text(json.dumps({"schemas": sorted(self._removed_seed_schemas),
+                                         "tables": sorted(self._removed_seed_tables)}))
+            staged.replace(self._upload_dir / _TOMBSTONE_FILE)
 
+    @_upload_mutation
     def restore_seeds(self, schema: str | None = None) -> None:
         """Clear the tombstone (all, or one schema) so the sample catalog re-materializes on
         the next connector construction. The UI's 'restore sample data' affordance."""
@@ -940,7 +987,9 @@ class LocalUploadConnection(Connector):
             self._removed_seed_schemas.discard(s)
             self._removed_seed_tables = {t for t in self._removed_seed_tables if not t.startswith(f"{s}.")}
         self._save_tombstone()
+        self._persist_uploads()
 
+    @_upload_mutation
     def create_schema(self, name: str) -> str:
         schema = _safe_ident(name, "schema")
         self._schema_dir(schema).mkdir(parents=True, exist_ok=True)
@@ -954,17 +1003,11 @@ class LocalUploadConnection(Connector):
             self.restore_seeds(schema)
         return schema
 
+    @_upload_mutation
     def drop_schema(self, name: str) -> None:
         schema = _safe_ident(name, "schema")
         if schema == DEFAULT_SCHEMA:
             raise ValueError("The default 'main' schema cannot be deleted.")
-        d = self._schema_dir(schema)
-        if d.exists():
-            shutil.rmtree(d, ignore_errors=True)
-        try:
-            self._duckdb.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-        except Exception:
-            pass
         # Tombstone EVERY dropped schema — seed-backed OR uploaded — not just seeds. The
         # tombstone, not the `rmtree` above, is what keeps a schema gone: `ignore_errors=True`
         # can leave files behind and a restore-from-backup can re-create them, and
@@ -975,6 +1018,14 @@ class LocalUploadConnection(Connector):
         self._removed_seed_tables = {t for t in self._removed_seed_tables
                                      if not t.startswith(f"{schema}.")}
         self._save_tombstone()
+        d = self._schema_dir(schema)
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+        try:
+            self._duckdb.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        except Exception:
+            pass
+        self._persist_uploads()
 
     # ── Analyze (no persistence) ────────────────────────────────────────────────
 
@@ -987,9 +1038,8 @@ class LocalUploadConnection(Connector):
             raise ValueError(
                 f"Unsupported file type: {ext}. Supported: {sorted(_SUPPORTED_EXTENSIONS)}"
             )
-        con = duckdb.connect(":memory:")
-        src, kept = text_safe_source(con, file_path)
-        try:
+        with closing(duckdb.connect(":memory:")) as con, workbook_source(file_path) as excel:
+            src, kept = (excel, {}) if excel else text_safe_source(con, file_path)
             desc = con.execute(f"DESCRIBE SELECT * FROM {src}").fetchall()
             columns: list[dict] = []
             for row in desc:
@@ -1030,9 +1080,9 @@ class LocalUploadConnection(Connector):
             try:
                 total = con.execute(f"SELECT count(*) FROM {src}").fetchone()[0]
             except Exception:
+                if excel:
+                    raise
                 total = len(rows)
-        finally:
-            con.close()
 
         return {
             "columns": columns,
@@ -1101,8 +1151,22 @@ class LocalUploadConnection(Connector):
     ) -> str:
         """Copy a file into the given schema dir and register it as a DuckDB
         table, applying any per-column type overrides. Returns the table name."""
+        return self.ingest_file_with_name(file_path, table_name, schema, column_types, required_columns)[0]
+
+    @_upload_mutation
+    def ingest_file_with_name(
+        self,
+        file_path: Path,
+        table_name: str | None = None,
+        schema: str = DEFAULT_SCHEMA,
+        column_types: dict | None = None,
+        required_columns: tuple[str, ...] = (),
+    ) -> tuple[str, str]:
+        """Return both the SQL name and the filename accepted by the file APIs."""
         file_path = Path(file_path)
         ext = file_path.suffix.lower()
+        if file_path.name.casefold().endswith(_SIDECAR_SUFFIX):
+            raise ValueError("This filename is reserved for an import contract. Rename the file.")
         if ext not in _SUPPORTED_EXTENSIONS:
             raise ValueError(
                 f"Unsupported file type: {ext}. Supported: {sorted(_SUPPORTED_EXTENSIONS)}"
@@ -1113,17 +1177,33 @@ class LocalUploadConnection(Connector):
         sdir.mkdir(parents=True, exist_ok=True)
 
         table_name = _safe_ident(table_name or file_path.stem)
-        with _UPLOAD_LOCKS[hash(self._upload_dir) % len(_UPLOAD_LOCKS)]:
-            self._publish_upload(file_path, sdir, schema, table_name, column_types, required_columns)
-            key = f"{schema}.{table_name}"
-            if schema in self._removed_seed_schemas or key in self._removed_seed_tables:
-                self._removed_seed_schemas.discard(schema)
-                self._removed_seed_tables.discard(key)
-                self._save_tombstone()
-            self._persist_uploads()
-        return table_name
+        target = self._upload_target(sdir, file_path, table_name)
+        self._publish_upload(file_path, target, schema, table_name, column_types, required_columns)
+        self._persist_uploads()
+        return table_name, target.name
 
-    def _publish_upload(self, source, sdir, schema, table_name, column_types, required_columns=()):
+    def _upload_target(self, directory: Path, source: Path, table_name: str) -> Path:
+        """Keep each (original filename, table) pair at its own stable path.
+
+        Look for a previous collision even if the original filename is free
+        again. A refresh must keep the same file address after a sibling delete.
+        """
+        for path in sorted(directory.iterdir()):
+            if not _is_data_file(path):
+                continue
+            cfg = self._read_sidecar(path)
+            if ((cfg.get("table_name") or _safe_ident(path.stem)) == table_name
+                    and (cfg.get("source_file") or path.name) == source.name):
+                return path
+        target = directory / source.name
+        number = 2
+        while target.exists() or target.with_name(target.name + _SIDECAR_SUFFIX).exists():
+            target = directory / f"{table_name}-{number}{source.suffix}"
+            number += 1
+        return target
+
+    @contextmanager
+    def _upload_transaction(self):
         """Validate off the reload path. Undo published files if either rename or COMMIT fails.
 
         This handles ordinary failures in a local writer. The filesystem and DuckDB
@@ -1131,18 +1211,13 @@ class LocalUploadConnection(Connector):
         """
         with tempfile.TemporaryDirectory(dir=self._upload_dir.parent, prefix=".ingest-") as tmp:
             stage = Path(tmp)
-            candidate = stage / source.name
-            shutil.copy2(source, candidate)
-            published = []
+            files, published = [], []
             self._duckdb.execute("BEGIN TRANSACTION")
             try:
-                self._stage_table(candidate, schema, table_name, column_types)
-                if required_columns:
-                    self._check_required(schema, table_name, required_columns)
+                yield stage, files
                 backup = stage / "previous"
                 backup.mkdir()
-                for incoming in (candidate, stage / (source.name + _SIDECAR_SUFFIX)):
-                    target = sdir / incoming.name
+                for incoming, target in files:
                     old = backup / incoming.name
                     if target.exists():
                         try:
@@ -1162,6 +1237,80 @@ class LocalUploadConnection(Connector):
                 finally:
                     self._duckdb.rollback()
                 raise
+
+    def _publish_upload(self, source, target, schema, table_name, column_types, required_columns=()):
+        key = f"{schema}.{table_name}"
+        with self._upload_transaction() as (stage, files):
+            candidate = stage / source.name
+            shutil.copy2(source, candidate)
+            self._stage_table(candidate, schema, table_name, column_types)
+            if required_columns:
+                self._check_required(schema, table_name, required_columns)
+            # Stage under the original name so provenance and type detection
+            # are independent of the storage address chosen for a collision.
+            files.extend([(candidate, target),
+                          (stage / (source.name + _SIDECAR_SUFFIX), target.with_name(target.name + _SIDECAR_SUFFIX))])
+            if schema in self._removed_seed_schemas or key in self._removed_seed_tables:
+                # A failed reinstatement must roll back the files and deletion marker together.
+                intent = stage / "intent"
+                intent.write_text(json.dumps({"schemas": sorted(self._removed_seed_schemas - {schema}),
+                                              "tables": sorted(self._removed_seed_tables - {key})}))
+                files.append((intent, self._upload_dir / _TOMBSTONE_FILE))
+        self._removed_seed_schemas.discard(schema)
+        self._removed_seed_tables.discard(key)
+
+    @_upload_mutation
+    def alter_column_type(self, schema: str, table_name: str, column: str, new_type: str) -> str:
+        """Rebuild only the active upload. Keep its source, provenance and other pins intact."""
+        if (schema != _safe_ident(schema, DEFAULT_SCHEMA) or table_name != _safe_ident(table_name)
+                or schema in self._removed_seed_schemas or f"{schema}.{table_name}" in self._removed_seed_tables):
+            raise LookupError("Uploaded table not found.")
+        directory = self._schema_dir(schema)
+        active = _active_uploads(directory).get(table_name) if directory.is_dir() else None
+        if not active or not active[1]:
+            raise LookupError("No active import for this table.")
+        source, cfg = active
+        before = self._describe_contract(schema, table_name)
+        if column not in before:
+            raise LookupError("Uploaded column not found.")
+        if cfg.get("schema_contract") and cfg["schema_contract"] != before:
+            raise ValueError("The import changed. Refresh the table and try again.")
+        requested = new_type.strip().upper()
+        if not _is_pinnable_type(requested) and requested != "TIMESTAMPTZ":
+            raise ValueError("Unsupported upload column type.")
+        try:
+            target = str(duckdb.sqltype(requested))
+        except duckdb.Error as exc:
+            raise ValueError("Invalid upload column type.") from exc
+        if not _is_pinnable_type(target):
+            raise ValueError("Unsupported upload column type.")
+        if before[column] == target and cfg.get("schema_contract"):
+            return target
+
+        contract = {**before, column: target}
+        types = {**(cfg.get("column_types") or {}), column: requested}
+        transforms = dict(cfg.get("column_transforms") or {})
+        with self._upload_transaction() as (stage, files), workbook_source(source) as excel:
+            # Changing a decorated number to text drops its transform. Switching
+            # back to numeric must rediscover it from the original file.
+            if requested in _COSTUME_CAST_TYPES and column not in transforms:
+                detected = self._detect_costumes(source, skip=set(before) - {column}, excel=excel)
+                if column in detected:
+                    transforms[column] = detected[column]
+            transforms = self._reconcile_transforms(transforms, {column: requested})
+            self._register_file(source, table_name, schema, types, contract, transforms,
+                                excel=excel, strict_column=column)
+            if list(self._describe_contract(schema, table_name).items()) != list(contract.items()):
+                raise ValueError("The file no longer matches the requested schema.")
+            if before != contract:
+                cfg["schema_revision"] = uuid4().hex
+            cfg.update(column_types=types, schema_contract=contract, column_transforms=transforms)
+            sidecar = source.with_name(source.name + _SIDECAR_SUFFIX)
+            staged = stage / sidecar.name
+            staged.write_text(json.dumps(cfg, indent=2))
+            files.append((staged, sidecar))
+        self._persist_uploads()
+        return target
 
     def _check_required(self, schema, table_name, required):
         # Run after type conversion, inside the same transaction and before
@@ -1192,6 +1341,17 @@ class LocalUploadConnection(Connector):
                 f"Data {label} {sample}{'…' if total > len(rows) else ''}. No changes saved."
             )
 
+    def _active_import(self, schema: str, table_name: str) -> dict:
+        directory = self._schema_dir(schema)
+        if not directory.is_dir():
+            return {}
+        active = _active_uploads(directory).get(table_name)
+        return active[1] if active else {}
+
+    def schema_revision(self, schema: str, table_name: str) -> str:
+        """The last change of contract, independent of refreshes of the rows."""
+        return self._active_import(schema, table_name).get("schema_revision", "")
+
     def _stage_table(self, file_path, schema, table_name, column_types):
         ext = file_path.suffix.lower()
         clean_types = self._clean_types(column_types)
@@ -1208,18 +1368,23 @@ class LocalUploadConnection(Connector):
         # one-click chip — fell through to a plain TRY_CAST over '₹1,099' and emptied
         # the column at ingest. The one action the UI recommends must not be the one
         # that destroys the data.
-        transforms = self._reconcile_transforms(self._detect_costumes(file_path), clean_types)
+        # Reuse the same parsed worksheet for decoration checks and materialization.
+        with workbook_source(file_path) as excel:
+            transforms = self._reconcile_transforms(self._detect_costumes(file_path, excel=excel), clean_types)
+            self._register_file(file_path, table_name, schema, clean_types,
+                                column_transforms=transforms, excel=excel)
 
-        # Materialize the table first (applying any user overrides), THEN pin the
-        # result: DESCRIBE the created table to capture the full effective
-        # {column: type} contract — a pinned schema hint. On reload we
-        # reproduce these exact types instead of re-sniffing the file, which can
-        # drift across DuckDB versions / sampling and silently re-type a column.
-        self._register_file(file_path, table_name, schema, clean_types,
-                            column_transforms=transforms)
+        # Pin the effective types after applying overrides.
         contract = self._describe_contract(schema, table_name)
         if not contract:
             raise RuntimeError("Could not record the uploaded table's schema")
+
+        # Publish the revision in the same rollback unit as the data and contract.
+        # A -> B -> A is a new review even if nobody opened a preview during B.
+        previous = self._active_import(schema, table_name)
+        before = previous.get("schema_contract")
+        unchanged = isinstance(before, dict) and list(before.items()) == list(contract.items())
+        revision = previous.get("schema_revision", "") if unchanged else uuid4().hex
 
         # Persist the import config + the pinned contract + provenance, so reload
         # is deterministic and the table's origin is inspectable (surfaced by
@@ -1231,10 +1396,11 @@ class LocalUploadConnection(Connector):
                 "column_types": clean_types,
                 "column_transforms": transforms,
                 "schema_contract": contract,
+                "schema_revision": revision,
                 "source_file": file_path.name,
                 "format": ext.lstrip("."),
                 "created_by": "upload",
-                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             }, indent=2)
         )
 
@@ -1249,7 +1415,7 @@ class LocalUploadConnection(Connector):
         except Exception:
             return {}
 
-    def _detect_costumes(self, path: Path, skip: set | None = None) -> dict:
+    def _detect_costumes(self, path: Path, skip: set | None = None, *, excel: str | None = None) -> dict:
         """``{column: {"cast_to", "unit", "sample"}}`` for every decorated-number column.
 
         Probed on a throwaway connection against the file itself, so detection sees the
@@ -1259,7 +1425,7 @@ class LocalUploadConnection(Connector):
         found: dict = {}
         con = duckdb.connect(":memory:")
         try:
-            src, _kept = text_safe_source(con, path)
+            src, _kept = (excel, {}) if excel else text_safe_source(con, path)
             for row in con.execute(f"DESCRIBE SELECT * FROM {src}").fetchall():
                 name, dtype = row[0], str(row[1])
                 if name in skip or not dtype.upper().startswith("VARCHAR"):
@@ -1328,34 +1494,42 @@ class LocalUploadConnection(Connector):
         column_types: dict | None = None,
         schema_contract: dict | None = None,
         column_transforms: dict | None = None,
+        *, excel: str | None = None, strict_column: str | None = None,
     ) -> None:
-        # DE-5's hygiene: a column pinned or overridden to VARCHAR is read as the file's text —
-        # a TRY_CAST to VARCHAR over the sniffed read would keep the parsed value's spelling,
-        # 1.2345678901234568e+22 for a 23-digit id — and a numeric-sniffed column a number
-        # would mangle is read as text on its own. Same regimes as `_build_select`.
-        pin = schema_contract if schema_contract else (column_types or {})
-        pinned_text = {c for c, t in pin.items() if str(t).upper().startswith("VARCHAR")}
-        # A failed UTF-8 probe aborts a DuckDB transaction, even when the
-        # fallback decoder succeeds. Isolate sniffing from the table swap.
-        probe = self._duckdb.cursor()
-        try:
-            src, kept = text_safe_source(probe, path, pinned_text)
-        finally:
-            probe.close()
-        if kept:
-            logger.info("%s: read as text — %s", path.name,
-                        ", ".join(f"{c} ({why})" for c, why in sorted(kept.items())))
-        select_sql = self._build_select(src, column_types, schema_contract,
-                                        column_transforms)
-        fq = f'"{schema}"."{table_name}"'
-        try:
-            self._duckdb.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
-            self._duckdb.execute(f"DROP TABLE IF EXISTS {fq}")
-            self._duckdb.execute(f"CREATE TABLE {fq} AS {select_sql}")
-        except Exception as e:
-            raise RuntimeError(
-                f"Failed to load {path.name} as table '{schema}.{table_name}': {e}"
-            ) from e
+        # Cold opens have only the original file and its pinned sidecar.
+        with (nullcontext(excel) if excel else workbook_source(path)) as source:
+            if source:
+                src = source
+            else:
+                # DE-5's hygiene: a column pinned or overridden to VARCHAR is read as the file's text —
+                # a TRY_CAST to VARCHAR over the sniffed read would keep the parsed value's spelling,
+                # 1.2345678901234568e+22 for a 23-digit id — and a numeric-sniffed column a number
+                # would mangle is read as text on its own. Same regimes as `_build_select`.
+                pin = schema_contract if schema_contract else (column_types or {})
+                pinned_text = {c for c, t in pin.items() if str(t).upper().startswith("VARCHAR")}
+                # A failed UTF-8 probe aborts a DuckDB transaction, even when the
+                # fallback decoder succeeds. Isolate sniffing from the table swap.
+                probe = self._duckdb.cursor()
+                try:
+                    src, kept = text_safe_source(probe, path, pinned_text)
+                finally:
+                    probe.close()
+                if kept:
+                    logger.info("%s: read as text — %s", path.name,
+                                ", ".join(f"{c} ({why})" for c, why in sorted(kept.items())))
+            select_sql = self._build_select(src, column_types, schema_contract,
+                                            column_transforms, strict_column=strict_column)
+            fq = f'"{schema}"."{table_name}"'
+            try:
+                self._duckdb.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+                self._duckdb.execute(f"DROP TABLE IF EXISTS {fq}")
+                self._duckdb.execute(f"CREATE TABLE {fq} AS {select_sql}")
+            except Exception as e:
+                if strict_column is not None and isinstance(e, duckdb.InvalidInputException):
+                    raise ValueError("The column contains values that cannot be converted to this type.") from e
+                raise RuntimeError(
+                    f"Failed to load {path.name} as table '{schema}.{table_name}': {e}"
+                ) from e
 
     def _build_select(
         self,
@@ -1363,6 +1537,7 @@ class LocalUploadConnection(Connector):
         column_types: dict | None = None,
         schema_contract: dict | None = None,
         column_transforms: dict | None = None,
+        *, strict_column: str | None = None,
     ) -> str:
         """Build the SELECT that materializes a file into a table.
 
@@ -1391,14 +1566,13 @@ class LocalUploadConnection(Connector):
             desc = con.execute(f"DESCRIBE SELECT * FROM {src}").fetchall()
             cols = [r[0] for r in desc]
         except Exception:
+            if strict_column is not None:
+                raise
             return f"SELECT * FROM {src}"
         parts = []
         for name in cols:
             esc = name.replace('"', '""')
             spec = tf.get(name)
-            if isinstance(spec, dict) and spec.get("cast_to") in _COSTUME_CAST_TYPES:
-                parts.append(f'{_costume_clean_sql(name, spec["cast_to"])} AS "{esc}"')
-                continue
             t = pin.get(name)
             cast_to = None
             if t:
@@ -1406,10 +1580,19 @@ class LocalUploadConnection(Connector):
                     cast_to = str(t) if _is_pinnable_type(t) else None
                 elif str(t).upper() in _ALLOWED_CAST_TYPES:
                     cast_to = str(t).upper()
-            if cast_to:
-                parts.append(f'TRY_CAST("{esc}" AS {cast_to}) AS "{esc}"')
+            if isinstance(spec, dict) and spec.get("cast_to") in _COSTUME_CAST_TYPES:
+                expr = _costume_clean_sql(name, spec["cast_to"])
+            elif cast_to:
+                expr = f'TRY_CAST("{esc}" AS {cast_to})'
             else:
                 parts.append(f'"{esc}"')
+                continue
+            if name == strict_column:
+                # Only an explicit type edit is strict. Keep genuine NULLs, but
+                # reject any value the reload expression would silently erase.
+                expr = (f'CASE WHEN "{esc}" IS NOT NULL THEN '
+                        f"coalesce({expr}, error('Invalid column conversion')) END")
+            parts.append(f'{expr} AS "{esc}"')
         return f"SELECT {', '.join(parts)} FROM {src}"
 
     def _reload_existing_files(self) -> None:
@@ -1429,11 +1612,7 @@ class LocalUploadConnection(Connector):
                 self._duckdb.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             except Exception:
                 pass
-            for f in sorted(sdir.iterdir()):
-                if not _is_data_file(f):
-                    continue
-                cfg = self._read_sidecar(f)
-                table_name = cfg.get("table_name") or _safe_ident(f.stem)
+            for table_name, (f, cfg) in _active_uploads(sdir).items():
                 if f"{schema}.{table_name}" in self._removed_seed_tables:
                     continue  # user deleted this table — do not resurrect a surviving file
                 column_types = cfg.get("column_types") or {}
@@ -1464,18 +1643,22 @@ class LocalUploadConnection(Connector):
 
     def list_files(self) -> list[dict]:
         """Metadata for all ingested files across schemas."""
+        removed, tables = self._load_tombstone()
         result = []
         for sdir in sorted(self._upload_dir.iterdir()):
-            if not sdir.is_dir():
+            if not sdir.is_dir() or sdir.name in removed:
                 continue
             schema = sdir.name
             for f in sorted(sdir.iterdir()):
                 if not _is_data_file(f):
                     continue
                 cfg = self._read_sidecar(f)
+                table_name = cfg.get("table_name") or _safe_ident(f.stem)
+                if f"{schema}.{table_name}" in tables:
+                    continue
                 result.append({
                     "filename": f.name,
-                    "table_name": cfg.get("table_name") or _safe_ident(f.stem),
+                    "table_name": table_name,
                     "schema": schema,
                     "size_bytes": f.stat().st_size,
                     "extension": f.suffix.lower(),
@@ -1488,11 +1671,14 @@ class LocalUploadConnection(Connector):
                 })
         return result
 
+    @_upload_mutation
     def delete_table(self, table: str, schema: str = DEFAULT_SCHEMA) -> None:
         """Remove a single table: drop it from DuckDB and delete its backing file(s).
         Matches by the table's resolved name (sidecar table_name, else the file stem)."""
         schema = _safe_ident(schema, DEFAULT_SCHEMA)
         tbl = _safe_ident(table, "table")
+        self._removed_seed_tables.add(f"{schema}.{tbl}")
+        self._save_tombstone()
         sdir = self._schema_dir(schema)
         if sdir.exists():
             for f in list(sdir.iterdir()):
@@ -1510,31 +1696,31 @@ class LocalUploadConnection(Connector):
             self._duckdb.execute(f'DROP TABLE IF EXISTS "{schema}"."{tbl}"')
         except Exception:
             pass
-        # Tombstone the table — seed-backed OR uploaded — so a surviving backing file (or a
-        # re-materialized seed) is not silently re-registered on the next construction.
-        self._removed_seed_tables.add(f"{schema}.{tbl}")
-        self._save_tombstone()
+        self._persist_uploads()
 
+    @_upload_mutation
     def delete_file(self, filename: str, schema: str = DEFAULT_SCHEMA) -> None:
         schema = _safe_ident(schema, DEFAULT_SCHEMA)
         sdir = self._schema_dir(schema)
         path = sdir / Path(filename).name
+        if not _is_data_file(path):
+            return
         cfg = self._read_sidecar(path)
         table_name = cfg.get("table_name") or _safe_ident(path.stem)
-        if path.exists():
-            path.unlink()
+        active = _active_uploads(sdir)[table_name][0].samefile(path)
+        if active:
+            self._removed_seed_tables.add(f"{schema}.{table_name}")
+            self._save_tombstone()
+        path.unlink()
         sc = path.with_name(f"{path.name}{_SIDECAR_SUFFIX}")
         if sc.exists():
             sc.unlink()
-        try:
-            self._duckdb.execute(f'DROP TABLE IF EXISTS "{schema}"."{table_name}"')
-        except Exception:
-            pass
-        # Tombstone the table so a surviving copy of this file isn't re-registered on reload
-        # (delete_file previously wrote NO tombstone at all — its sole protection against
-        # resurrection was the unlink having succeeded).
-        self._removed_seed_tables.add(f"{schema}.{table_name}")
-        self._save_tombstone()
+        if active:
+            try:
+                self._duckdb.execute(f'DROP TABLE IF EXISTS "{schema}"."{table_name}"')
+            except Exception:
+                pass
+        self._persist_uploads()
 
     # ── DatabaseConnection ABC ─────────────────────────────────────────────────
 
@@ -1582,8 +1768,6 @@ class LocalUploadConnection(Connector):
         if _rp is not None:
             return _rp
 
-        _t0 = time.monotonic()
-
         def _attempt(statement: str) -> QueryResult:
             try:
                 if params:
@@ -1615,10 +1799,9 @@ class LocalUploadConnection(Connector):
 
         # The refusal `DuckDBConnection` heals is healed here too: this class is DuckDB-backed but inherits
         # none of that class's overrides (see `execute_with_params`).
-        from pramanyx.db.connection import heal_duckdb_refusal
-        result = heal_duckdb_refusal(_attempt(sql), sql, _attempt)
-        elapsed_ms = (time.monotonic() - _t0) * 1000
-        return security_post(self._connection_id, hypothesis_id, result.sql, result, elapsed_ms)
+        from pramanyx.db.query_profile import run
+        result, elapsed_ms, profile = run(self._duckdb, _attempt, sql, bound=bool(params))
+        return security_post(self._connection_id, hypothesis_id, result.sql, result, elapsed_ms, profile=profile)
 
     def make_reader(self) -> "LocalUploadConnection":
         """Return a clone safe for use in a parallel thread.
@@ -1637,6 +1820,7 @@ class LocalUploadConnection(Connector):
         clone._schema_name = self._schema_name
         clone._upload_dir = self._upload_dir
         clone._cap = getattr(self, "_cap", None)
+        clone._mirror_complete = self._mirror_complete
         clone._seed_path = self._seed_path
         clone._seeded = set(self._seeded)
         clone._seed_failed = self._seed_failed
@@ -1702,13 +1886,9 @@ class LocalUploadConnection(Connector):
                     cols = self._duckdb.execute(
                         f'DESCRIBE "{tschema}"."{tname}"'
                     ).fetchall()
-                    from pramanyx.db.type_overrides import get_table_overrides
-                    _overrides = get_table_overrides(self._connection_id or "", tname)
                     samples = self._column_samples(tschema, tname, [c[0] for c in cols])
                     for col in cols:
                         col_name, col_type = col[0], col[1]
-                        if col_name in _overrides:
-                            col_type = _overrides[col_name]
                         parts.append(f"  {col_name}  {col_type}"
                                      + samples.get(col_name, ""))
                 except Exception:

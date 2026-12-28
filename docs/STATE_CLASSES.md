@@ -72,13 +72,14 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 | `ontology_overrides_draft` | `pramanyx/ontology/overrides.py` | ontology overrides drafted, not yet published |
 | `ontology_recommendations` | `pramanyx/ontology/recommendations.py` | fixes to the ontology the platform proposed, for review |
 | `.pramanyx_key` | `pramanyx/db/keyfile.py` | the key every stored secret decrypts with; never copied by a backup — keep your own copy |
+| `.hosted-recovery` | `pramanyx/cloud/recovery_gate.py` | the initial EBS volume binding or local hosted restore generation, volume identity when supplied and approval status. Each restore starts a new generation. Backups exclude this record so a snapshot cannot supply its own approval. |
 
 ## Evidence
 
 | Name | Written by | What it holds |
 |---|---|---|
 | `audit.db` | `pramanyx/security/audit.py` | every statement run against a warehouse, and by whom |
-| `departures.db` | `pramanyx/govern/departure_store.py` | every send's gate decision, departed or held, and whether it arrived |
+| `departures.db` | `pramanyx/govern/departure_store.py` | every send's gate decision, departed or held, and whether it arrived. For confirmed alert summaries, the private `alert_summary_deliveries` table links the known schedule creator and workspace to the departure and action log. This survives schedule deletion until connection purge. |
 | `evidence_ledger.db` | `pramanyx/record/evidence_fold.py` | the claims deep analyses staged until 2026-11-30, with the reviews people gave them; folded once into the Record's claims at the next start, then kept as it was — nothing writes it |
 | `verdicts.db` | `pramanyx/feedback/verdicts.py` | the verdicts people gave on findings |
 | `decisions.db` | `pramanyx/learning/decisions.py` | each closed-set choice the platform made, in a shape it can learn from |

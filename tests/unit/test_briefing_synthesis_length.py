@@ -129,7 +129,14 @@ def test_per_finding_attribution_reads_every_paragraph(fake, monkeypatch):
 
     monkeypatch.setattr("pramanyx.explorer.dossier.update_dossier", fake_update)
     data = {"sales": [{"id": f"s{i}", "finding": f"finding {i}", "sql": "SELECT 1"} for i in range(4)]}
-    generate_narrative(data, patterns=[], connection_id="c")
+    from pramanyx.knowledge.briefing import attributed_sentences
+    private = generate_narrative(data, patterns=[], connection_id="c")
+    assert not captured, "private standing sentences reached the shared dossier"
+    sentences = attributed_sentences(private["narrative"])
+    assert "Conversion surged" in sentences["1"]
+    assert "Refund costs" in sentences["4"]
+    generate_narrative(data, patterns=[], connection_id="c",
+                       period=dict(period="day", label="Day", covers="today", compared_with="yesterday"))
     # ref [1] maps to the first ranked insight; its attributed text is drawn from the lede
     assert captured, "no finding received an attributed narrative"
     assert any("Conversion surged" in t for t in captured.values())

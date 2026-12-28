@@ -17,6 +17,7 @@ from typing import Any, Optional
 #: The most links a filter is followed across — as `focus.MAX_HOPS`.
 MAX_HOPS = 3
 _TO_ONE = ("N:1", "1:1")
+_CHOOSE_ROLE = "choose a relationship"
 
 
 def _catalog(connection_id: str, schema: Optional[str]) -> list[dict]:
@@ -35,6 +36,16 @@ class Paths:
         self.tables = tables if tables is not None else tables_of(connection_id, schema)
         self.by_id = {t.get("id"): t for t in self.types}
         self.by_snake = {t.get("object_type"): t for t in self.types}
+        self.metric_dimensions = None
+
+    @classmethod
+    def for_metric(cls, planner, metric):
+        """Use the same authorized, role-specific intersection as metric discovery."""
+        entities = planner.graph.entities.values()
+        tables = {e.id: e.source_tables[0] for e in entities if e.source_tables}
+        paths = cls("", types=[{"id": e.id, "object_type": e.api_name} for e in entities], tables=tables)
+        paths.metric_dimensions = planner.dimensions(metric)
+        return paths
 
     def entity_of(self, name: str) -> str:
         """The entity id for an id, a snake name, or a table an entity is built from; "" when none."""
@@ -47,54 +58,74 @@ class Paths:
     def _props(self, entity: str) -> set[str]:
         return {p for names in (self.by_id.get(entity, {}).get("properties") or {}).values() for p in names or []}
 
-    def path_to(self, start: str, table: str, column: str) -> tuple[str, str]:
-        """``(path, why_not)``: the path from ``start`` to ``table``'s ``column`` across to-one links, or why there is none."""
+    def _routes(self, start: str, target: str, *, to_one: bool):
+        # Track visited entities per path. A global visited set erased every competing role.
+        queue = deque([(start, (), {start})])
+        while queue:
+            here, links, seen = queue.popleft()
+            if here == target:
+                yield links
+                continue
+            if len(links) >= MAX_HOPS:
+                continue
+            for lk in self.by_id.get(here, {}).get("links") or []:
+                if not lk.get("usable", True) or (to_one and lk.get("cardinality") not in _TO_ONE):
+                    continue
+                nxt = self.entity_of(str(lk.get("to")))
+                if nxt and nxt not in seen:
+                    queue.append((nxt, (*links, str(lk["name"])), seen | {nxt}))
+
+    def path_to(self, start: str, table: str, column: str, *, via: str = "") -> tuple[str, str]:
+        """Return only an explicit or unique route to the requested column."""
         target = self.entity_of(table)
         if not target:
             return "", f"{table} is not a table any entity of this connection is built from"
+        if self.metric_dimensions is not None:
+            options = [d["path"] for d in self.metric_dimensions
+                       if d["reach"] == f"{target}.{column}" and (not via or via == d["via"])]
+            if len(options) > 1:
+                return "", f"{_CHOOSE_ROLE} from {start} to {target} before filtering"
+            if not options:
+                return "", "this dimension is unavailable on one or more metric inputs"
+            return options[0], ""
         if column not in self._props(target):
             return "", f"{target} has no property {column}"
-        seen, queue = {start}, deque([(start, [])])
-        while queue:
-            here, links = queue.popleft()
-            if here == target:
-                return ".".join([*links, column]), ""
-            if len(links) >= MAX_HOPS:
-                continue
-            for lk in self.by_id.get(here, {}).get("links") or []:
-                if not lk.get("usable", True) or str(lk.get("cardinality")) not in _TO_ONE:
-                    continue
-                nxt = self.entity_of(str(lk.get("to")))
-                if nxt and nxt not in seen:
-                    seen.add(nxt)
-                    queue.append((nxt, [*links, str(lk.get("name"))]))
-        return "", f"no link from {start} reaches {target} without counting a row twice"
+        routes = self._routes(start, target, to_one=True)
+        if via:
+            routes = (r for r in routes if ".".join(r) == via)
+        first = next(routes, None)
+        if first is None:
+            if via:
+                return "", f"the selected relationship {via} is unavailable from {start}"
+            return "", f"no link from {start} reaches {target} without counting a row twice"
+        if next(routes, None) is not None:
+            return "", f"{_CHOOSE_ROLE} from {start} to {target} before filtering"
+        return ".".join((*first, column)), ""
 
     def member_path(self, start: str, table: str, column: str) -> str:
-        """The path from ``start`` to ``table``'s ``column`` across any links — a FILTER's path, never a grouping's: an
-        object is kept when any object it reaches holds the value (an order shipped from a centre, whichever of its
-        lines did), so an object reaching several is in each. "" when none reaches it."""
+        """A membership filter may traverse a to-many link, but still needs one unambiguous route."""
         target = self.entity_of(table)
         if not target or column not in self._props(target):
             return ""
-        seen, queue = {start}, deque([(start, [])])
-        while queue:
-            here, links = queue.popleft()
-            if here == target:
-                return ".".join([*links, column])
-            if len(links) >= MAX_HOPS:
-                continue
-            for lk in self.by_id.get(here, {}).get("links") or []:
-                if not lk.get("usable", True):
-                    continue
-                nxt = self.entity_of(str(lk.get("to")))
-                if nxt and nxt not in seen:
-                    seen.add(nxt)
-                    queue.append((nxt, [*links, str(lk.get("name"))]))
-        return ""
+        routes = self._routes(start, target, to_one=False)
+        first = next(routes, None)
+        return ".".join((*first, column)) if first is not None and next(routes, None) is None else ""
 
     def column_of(self, start: str, path: str) -> Optional[dict]:
         """The table and column a path from ``start`` ends on — what a click on its value filters the dashboard by."""
+        if self.metric_dimensions is not None:
+            choices = [d for d in self.metric_dimensions if d["path"] == path or d["reach"] == path]
+            if len(choices) != 1:
+                return None
+            choice = choices[0]
+            target, column = choice["reach"].split(".", 1)
+            table = self.tables.get(target)
+            if not table:
+                return None
+            result = {"table": table, "column": column}
+            if choice["via"] and not self.path_to(start, table, column)[0]:
+                result["via"] = choice["via"]
+            return result
         here = start
         parts = [p for p in (path or "").split(".") if p]
         for part in parts[:-1]:
@@ -103,7 +134,12 @@ class Paths:
             if not here:
                 return None
         table = self.tables.get(here, "")
-        return {"table": table, "column": parts[-1]} if table and parts else None
+        if not table or not parts:
+            return None
+        result = {"table": table, "column": parts[-1]}
+        if len(parts) > 1 and not self.path_to(start, table, parts[-1])[0]:
+            result["via"] = ".".join(parts[:-1])
+        return result
 
 
 def filters_for(paths: Paths, start: str, focus: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -114,9 +150,12 @@ def filters_for(paths: Paths, start: str, focus: list[dict]) -> tuple[list[dict]
         table, column = str(f.get("table") or ""), str(f.get("column") or "")
         if not table or not column:
             continue
-        path, why = paths.path_to(start, table, column)
+        path, why = paths.path_to(start, table, column, via=str(f.get("via") or ""))
         if not path:
-            unfollowed.append({"table": table, "column": column, "why": why})
+            item = {"table": table, "column": column, "why": why}
+            if f.get("via") or why.startswith(_CHOOSE_ROLE):
+                item["requires_role"] = True
+            unfollowed.append(item)
             continue
         # the web says eq · in · not_in · between · dates · contains (`web/lib/dashboards/focus.ts`)
         op = str(f.get("op") or ("in" if f.get("values") else "eq"))

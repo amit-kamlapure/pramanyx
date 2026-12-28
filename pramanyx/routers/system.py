@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -327,12 +328,16 @@ def _lead_with_package(connection_id: str, suggestions: list[dict]) -> list[dict
 @router.get("/suggestions")
 async def get_suggestions(connection_id: str = BUILTIN_ID):
     """Return 6 starter questions tailored to the schema of the given connection."""
+    # Opening a cold connector can itself download every worksheet. Keep the
+    # entire synchronous pipeline, including open and close, off the API loop.
+    return await asyncio.to_thread(_build_suggestions, connection_id)
+
+
+def _build_suggestions(connection_id: str) -> dict:
     from pramanyx.semantic.suggestions_cache import (
         schema_fingerprint, get_cached, store as cache_store, compute_once,
     )
     from pramanyx.db.connection import open_connection_for
-
-    loop = asyncio.get_running_loop()
 
     try:
         db = open_connection_for(connection_id)
@@ -340,8 +345,8 @@ async def get_suggestions(connection_id: str = BUILTIN_ID):
         raise HTTPException(status_code=404, detail="Connection not found")
 
     try:
-        schema_summary: str = await loop.run_in_executor(None, db.get_schema)
-        db.close()
+        with closing(db):
+            schema_summary = db.get_schema()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -354,8 +359,7 @@ async def get_suggestions(connection_id: str = BUILTIN_ID):
     _starters: list[dict] | None = None
     try:
         from pramanyx.starters import starter_payload
-        _starters = await loop.run_in_executor(
-            None, lambda: starter_payload(connection_id))
+        _starters = starter_payload(connection_id)
     except Exception as _st_exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(_st_exc, "starter library is best-effort",
@@ -426,8 +430,7 @@ async def get_suggestions(connection_id: str = BUILTIN_ID):
     try:
         # Single-flighted: concurrent requests for the same (connection, schema) share
         # one model call instead of each buying the identical answer.
-        suggestions = await loop.run_in_executor(
-            None, lambda: compute_once(connection_id, fingerprint, _llm_work))
+        suggestions = compute_once(connection_id, fingerprint, _llm_work)
     except Exception as e:
         # No model key, or the model failed: the starters above need none, so they are still
         # served — with the suggestions said to be missing and why, never a 500 (CT-5's

@@ -85,3 +85,70 @@
 .evidence table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
 .evidence th, .evidence td { padding: 6px 10px; border: 1px solid var(--divide); min-width: 80px; }
 .evidence th { background: var(--bg-1); color: var(--t1); font-weight: 600; }
+
+.slackAnswer {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+  border: 1px solid var(--divide); border-radius: 12px; padding: 14px;
+  margin: 10px 0; background: var(--bg-1); min-width: 0;
+}
+.slackAnswer summary { cursor: pointer; font-weight: 500; text-transform: capitalize; }
+.slackAnswer .trace { font-size: 12px; color: var(--t2); }
+.figures { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(132px,100%),1fr)); gap: 12px; }
+.figures > div { display: grid; gap: 3px; color: var(--t2); font-size: 12px; }
+.figures strong { font-size: 19px; color: var(--t1); font-variant-numeric: tabular-nums; }
+
+.share, .snapshot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
+.share label { font-weight: 600; cursor: pointer; }
+.share label span { display: block; margin-left: 20px; font-size: 13px; font-weight: 400; color: var(--t2); }
+.share textarea, .snapshot { padding: 12px; border-radius: 8px; border: 1px solid var(--divide); background: var(--bg-1); }
+.snapshot { margin-block: 8px; font-size: 14px; gap: 6px; }
+.snapshot .evidence { max-height: 32vh; }
+.limits { padding: 8px 10px; border-left: 3px solid var(--amber-9); background: var(--amber-3); color: var(--t1); border-radius: var(--r2); }
+.limits p { margin: 0; }
+.limits p + p { margin-top: 4px; }
+.limits:focus-visible { outline: 2px solid var(--accent-9); outline-offset: 2px; }
+.privateLink { font-size: 13px; color: var(--blue4); }
+
+
+.day { display: flex; align-items: center; justify-self: stretch; gap: 12px; color: var(--t2); font-size: 12px; font-weight: 600; }
+.day::before, .day::after { content: ""; height: 1px; flex: 1; background: var(--divide); }
+@media (hover: hover) and (pointer: fine) {
+  .thread .message:not(:hover,:focus-within) .actions button:not([aria-pressed=true],[aria-expanded=true]) { opacity: 0; }
+  .message:is(:hover,:focus-within) .actions { background: var(--bg-1); border-radius: 7px; box-shadow: 0 0 0 1px var(--divide); }
+}
+
+.analyze, .anchor, .opinions {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--divide);
+  border-inline-start: 3px solid var(--blue4);
+  border-radius: 9px;
+  background: var(--bg-1);
+  color: var(--t1);
+  font-size: 13px;
+}
+.analyze textarea {
+  background: var(--bg-0, transparent);
+  color: inherit;
+  border: 1px solid var(--divide);
+  border-radius: 7px;
+  font-size: 14px;
+  resize: vertical;
+  width: 100%;
+  padding: 8px 10px;
+}
+.choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); gap: 10px; }
+.choices label { display: grid; gap: 4px; min-width: 0; color: var(--t2); }
+.choices select { width: 100%; min-width: 0; color: var(--t1); }
+.analyze .trace, .anchor details, .opinions small { color: var(--t2); font-size: 12px; }
+.anchor { display: flex; flex-wrap: wrap; align-items: baseline; font-variant-numeric: tabular-nums; gap: 4px 12px; padding: 6px 10px; }
+.anchor strong { text-transform: capitalize; }
+.anchor summary, .opinions summary { color: var(--blue4); cursor: pointer; }
+.anchor a { text-decoration: underline; }
+.opinions { display: block; }
+.opinions .choices { margin-top: 8px; }
+.opinions section { padding: 8px; border: 1px solid var(--divide); border-radius: 6px; }
+.opinions section > p { white-space: pre-wrap; margin-block: 5px; }

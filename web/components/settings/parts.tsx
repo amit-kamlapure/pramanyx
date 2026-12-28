@@ -7,28 +7,48 @@
  * says a screen is laid out; none of them fetches or writes.
  */
 import { DropdownMenu } from "@radix-ui/themes";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import styles from "./Settings.module.css";
+import { Children, isValidElement, useState, type CSSProperties, type ReactNode } from "react";
 
-import { MUTED, ROW } from "@/components/clarity/kit";
+import { Figures, ROW } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { formatCount } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 
-/** The column a section's cards stand in, 14px apart, across the whole width (the Settings screen scrolls and pads
- *  it already, so this is not the kit's `Page`). */
 export function Stack({ children, testId }: { children: ReactNode; testId?: string }) {
+  return <div data-testid={testId} className={styles.stack}>{children}</div>;
+}
+
+export function Status({ children, testId }: { children: ReactNode; testId: string }) {
+  return <Figures className={styles.status} testId={testId}>{children}</Figures>;
+}
+
+/** Keep the problem visible while the steps and actions are folded away. */
+export function Setup({ children, testId, title }: { children: ReactNode; testId: string; title: string }) {
+  const rows = Children.toArray(children).filter(Boolean);
+  if (!rows.length) return null;
+  const headlines = rows.flatMap(row => isValidElement<{title?: ReactNode}>(row) && typeof row.props.title === "string"
+    ? [row.props.title] : []);
+  const preview = headlines.slice(0, 2).join(" · ");
   return (
-    <div data-testid={testId} style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%", minWidth: 0 }}>
-      {children}
-    </div>
+    <details className={styles.setup} data-testid={testId} aria-label={title}>
+      <summary>
+        <strong><Icon name="warning" size={16} />{title}</strong>
+        <span>{preview}{rows.length > 2 ? ` · ${formatCount(rows.length - 2)} more` : ""}</span>
+        <span className={styles.expand}>Details <Icon name="chevd" size={13} /></span>
+      </summary>
+      {rows}
+    </details>
   );
 }
+
+export { SectionJump } from "@/components/ui/section-jump";
 
 /** Two related cards side by side; one column when the screen is narrow. */
 export function Pair({ children, min = 340 }: { children: ReactNode; min?: number }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))`, gap: 14,
+    <div className={styles.pair} style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))`, gap: "20px 28px",
       alignItems: "start" }}>
       {children}
     </div>
@@ -46,7 +66,7 @@ export function Field({ label, htmlFor, children, meta }: {
 }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-      <label className="aug-fs-xs" htmlFor={htmlFor} style={{ ...MUTED, ...ROW, gap: 6 }}>{label}{meta}</label>
+      <label className="aug-fs-chrome" htmlFor={htmlFor} style={{ color: "var(--t2)", ...ROW, gap: 6 }}>{label}{meta}</label>
       {children}
     </div>
   );

@@ -131,3 +131,46 @@ def test_registered_checkout_is_scoped_by_org(monkeypatch):
         assert key != connection.open_connection_for("same")
         assert key != connection.open_connection_for_with_schema("same", "retail")
     assert key.startswith("same|")
+
+
+def test_remote_health_check_cannot_stall_another_warehouse():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    pool = _pool()
+    checking = Event()
+    release = Event()
+
+    class Slow(FakeConn):
+        def is_healthy(self):
+            checking.set()
+            return release.wait(5)
+
+    remote = pool.acquire("postgres", Slow)
+    remote.close()
+    warehouse = pool.acquire("bigquery", FakeConn)
+    warehouse.close()
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        slow = workers.submit(pool.acquire, "postgres", Slow)
+        try:
+            assert checking.wait(2)
+            independent = workers.submit(pool.acquire, "bigquery", FakeConn)
+            assert independent.result(timeout=1) is warehouse
+        finally:
+            release.set()
+        assert slow.result(timeout=2) is remote
+
+
+def test_eviction_while_health_check_is_running_discards_old_connection():
+    pool = _pool()
+
+    class Evicted(FakeConn):
+        def is_healthy(self):
+            pool.clear_conn("warehouse")
+            return True
+
+    old = pool.acquire("warehouse|schema", Evicted)
+    old.close()
+    fresh = pool.acquire("warehouse|schema", FakeConn)
+    assert fresh is not old
+    assert old.closed == 1

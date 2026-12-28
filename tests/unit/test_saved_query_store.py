@@ -86,3 +86,12 @@ class TestDelete:
 
     def test_delete_missing_is_false(self):
         assert S.delete_saved_query("nope") is False
+
+
+def test_identical_names_are_scoped_and_preserve_author_and_schema():
+    a = S.create_saved_query("a", "Revenue", "SELECT 1", owner="Alice", schema_name="east")
+    b = S.create_saved_query("b", "Revenue", "SELECT 2", owner="Bob", schema_name="west")
+    assert S.list_saved_queries("a") == [a]
+    assert S.list_saved_queries("b") == [b]
+    edited = S.update_saved_query(a.id, sql="SELECT 3")
+    assert (edited.owner, edited.schema_name) == ("Alice", "east")

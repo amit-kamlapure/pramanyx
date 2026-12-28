@@ -236,6 +236,26 @@ describe("Arc AP-8c — a value summed over a set, read from a query, yes or no,
     expect(screen.getByTestId("value-holds")).toHaveTextContent("read on the page");
   });
 
+  it("preserves text codes and commas in both the starting list and its choices", () => {
+    const onChange = vi.fn();
+    const spec = desk();
+    const regions = ["001", "North, East"];
+    spec.values!.regions = { label: "Regions", kind: "list", value: regions, from: { by: "reader", options: regions } };
+    render(<ValueSetup spec={spec} name="regions" onChange={onChange} onGone={vi.fn()} connectionId="thelook" />);
+    const box = screen.getByLabelText("The value");
+    const choices = screen.getByLabelText("The choices offered");
+    for (const input of [box, choices]) {
+      expect(input).toHaveValue('"001", "North, East"');
+      fireEvent.blur(input);
+    }
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(choices, { target: { value: '"001", "North, East", West' } });
+    fireEvent.blur(choices);
+    expect(onChange.mock.calls[0][0].values.regions).toMatchObject({
+      value: regions, from: { by: "reader", options: [...regions, "West"] },
+    });
+  });
+
   it("is yes or no by a switch of two, and a list typed with a comma between — kept among its choices", () => {
     const onChange = vi.fn();
     const spec = desk();

@@ -305,6 +305,10 @@ def decision_rows(decisions: list, allowed: set, today: Optional[str] = None) ->
         if due:
             continue
         reopened = list((d.extra or {}).get("reopened") or [])
+        # A correction has its own owner-only Inbox link. Never cache the
+        # decision question in the general maintenance lane for that event.
+        if d.outcome and reopened and reopened[-1].get("outcome") == d.outcome:
+            continue
         out.append(_opening(row("decision_reopened", d.key or d.id, d.question, tab="record",
                                 connection_id=d.connection_id,
                                 since=(reopened[-1].get("at") if reopened else None) or d.recorded_at,

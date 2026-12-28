@@ -1603,7 +1603,17 @@ export interface ReleaseRow {
   elements: number;
 }
 
+export interface ReleaseOwnership {
+  release_id: string;
+  version: string;
+  current_owner: string | null;
+  owner_needs_review?: boolean;
+  may_assign: boolean;
+  handoffs: { from_owner: string | null; to_owner: string; by: string; at: string }[];
+}
+
 export interface ReleaseState {
+  ownership?: ReleaseOwnership;
   checkpoint?: { phase: "prepared" | "applying"; by: string; at: string; committed: boolean } | null;
   review_id?: string;
   connection_id: string;
@@ -1611,6 +1621,18 @@ export interface ReleaseState {
   published: ReleaseRow | null;
   releases: ReleaseRow[];
   draft: ReleaseChange[];
+}
+
+export async function assignReleaseOwner(
+  connectionId: string, schema: string, reviewed: ReleaseOwnership, ownerId: string,
+): Promise<ReleaseOwnership> {
+  const query = new URLSearchParams({ connection_id: connectionId, schema_name: schema });
+  const res = await fetch(`${getApiBase()}/ontology/release/owner?${query}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ release_id: reviewed.release_id, version: reviewed.version, owner_id: ownerId }),
+  });
+  if (!res.ok) throw new Error(await detailOf(res));
+  return res.json();
 }
 
 /** The scope's published release and the changes waiting in its draft. */

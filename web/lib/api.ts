@@ -3,6 +3,7 @@ import type { DocumentAccess } from "@/lib/documentAccess";
 import type { AppEdits } from "@/lib/apps/edits";
 import type { EvalBasis } from "./agentEval";
 import { getActiveWorkspace } from "./workspace";
+import { signedInEmail } from "./auth";
 import { getApiBase } from "./config";
 import { hostedElsewhere } from "./hostRoot";
 import { installUpsellInterceptor } from "./upsell";
@@ -29,19 +30,21 @@ export interface Connection {
   builtin: boolean;
   /** Whether this connection is opted into Briefings (opt-out: true unless disabled). */
   briefings_enabled?: boolean;
+  last_check?: string | null;
   /** SE-0 — the SQL dialect its statements run in (`connection_traits`), e.g. "duckdb", "bigquery". */
   dialect?: string | null;
 }
 
 export interface TestResult {
+  checked_at?: string;
   ok: boolean;
   message: string;
 }
 
 export class SignInRequired extends Error {}
 
-export async function getConnections(): Promise<Connection[]> {
-  const res = await fetch(`${getApiBase()}/connections`);
+export async function getConnections(signal?: AbortSignal, includeChecks = false): Promise<Connection[]> {
+  const res = await fetch(`${getApiBase()}/connections${includeChecks ? "?include_checks=true" : ""}`, { signal });
   if (res.status === 401) throw new SignInRequired("Sign in to view connections.");
   if (!res.ok) throw new Error("Failed to fetch connections");
   return res.json();
@@ -189,8 +192,8 @@ export async function getWorkspaceMembershipOptions(): Promise<Pick<Connection, 
   return res.json();
 }
 
-export async function getWorkspaces(): Promise<Workspace[]> {
-  const res = await fetch(`${getApiBase()}/workspaces`);
+export async function getWorkspaces(signal?: AbortSignal): Promise<Workspace[]> {
+  const res = await fetch(`${getApiBase()}/workspaces`, { signal });
   if (res.status === 401) throw new SignInRequired("Sign in to open your workspaces.");
   if (res.status === 403) throw new Error("Ask a workspace owner for access.");
   if (!res.ok) throw new Error("Could not load workspaces. Check the server connection.");
@@ -1062,9 +1065,9 @@ export interface RichSchema {
   warnings: SchemaWarning[];
 }
 
-export async function getSchemaRich(id: string, schemaName?: string | null): Promise<RichSchema> {
+export async function getSchemaRich(id: string, schemaName?: string | null, signal?: AbortSignal): Promise<RichSchema> {
   const query = schemaName ? `?schema_name=${encodeURIComponent(schemaName)}` : "";
-  const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(id)}/schema/rich${query}`);
+  const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(id)}/schema/rich${query}`, { signal });
   if (!res.ok) throw new Error("Failed to fetch rich schema");
   return res.json();
 }
@@ -1196,6 +1199,11 @@ export async function getCatalogTree(workspaceId?: string): Promise<CatalogTree>
   return asked;
 }
 
+export async function refreshSheetSnapshot(id: string): Promise<void> {
+  const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(id)}/sheets/refresh`, { method: "POST" });
+  if (!res.ok || !(await res.json()).sheet_snapshot_at) throw new Error("Sheet refresh failed");
+}
+
 export async function refreshSchemaCache(id: string): Promise<void> {
   const res = await fetch(`${getApiBase()}/connections/${id}/schema/refresh`, { method: "POST" });
   if (!res.ok) throw new Error("Failed to refresh schema cache");
@@ -1204,6 +1212,7 @@ export async function refreshSchemaCache(id: string): Promise<void> {
 // ── Metrics Catalog ───────────────────────────────────────────────────────────
 
 export interface Metric {
+  definition_digest?: string;
   name: string;
   label: string;
   sql: string;
@@ -1520,12 +1529,12 @@ export async function getHealthScorecard(connId: string): Promise<ScorecardItem[
   return res.json();
 }
 
-export async function getMetrics(connectionId?: string, schema?: string | null): Promise<Metric[]> {
+export async function getMetrics(connectionId?: string, schema?: string | null, signal?: AbortSignal): Promise<Metric[]> {
   const params = new URLSearchParams();
   if (connectionId) params.set("connection_id", connectionId);
   if (connectionId && schema) params.set("schema", schema);
   const q = params.size ? `?${params}` : "";
-  const res = await fetch(`${getApiBase()}/metrics${q}`);
+  const res = await fetch(`${getApiBase()}/metrics${q}`, { signal });
   if (!res.ok) throw new Error("Failed to fetch metrics");
   return res.json();
 }
@@ -1979,7 +1988,10 @@ export async function getDefinitionReport(name: string, connId: string, schema?:
 
 /** M3 — a metric's window: a running total, the last N periods summed, the figure N periods before, or a stock's first
  *  or last reading in each period. */
-export interface MetricWindow { kind: "cumulative" | "trailing" | "offset" | "first" | "last"; n?: number }
+export interface MetricWindow {
+  kind: "cumulative" | "trailing" | "offset" | "first" | "last"; n?: number;
+  basis?: "calendar" | "observed"; missing?: "omit" | "null" | "zero"; timezone?: string;
+}
 
 /** M1 — one kept version of a metric's definition: every save that changed it, superseded and never deleted. */
 export interface MetricVersion { version: number; at: string; by: string; definition: Partial<Metric> }
@@ -2037,6 +2049,7 @@ export async function getMetricDimensions(name: string, connection: string, sche
 /** M2 — one metric grouped by dimensions, by a grain over a period: compiled by the engine (joins from the ontology's
  *  links only), run through the object door. A metric the engine cannot compile is refused with why. */
 export interface MetricQueryAsk {
+  capture_for_review?: boolean;
   metric: string; connection_id: string; schema_name?: string | null; by?: string[]; grain?: string | null;
   start?: string | null; end?: string | null; filters?: { path: string; op: string; value?: unknown; values?: unknown[] }[];
   /** a window for this read, in place of the one the metric declares; `{}`: none */
@@ -2046,6 +2059,13 @@ export interface MetricQueryAsk {
   focus?: { table: string; column: string; op?: string; value?: unknown; values?: unknown[]; low?: unknown; high?: unknown }[];
 }
 export interface MetricQueryResult {
+  semantic_plan?: {
+    id: string; metric: string; connection_id: string; schema: string; definition_digest: string; version: number;
+    measure?: string | null; filters: string[]; effective_from?: string | null; aggregation_grain?: string;
+    policy?: string | null; dependencies: { metric: string; definition_digest: string }[];
+  };
+  receipt_id?: string;
+  snapshot_reason?: string;
   metric: string; label: string; unit: string | null; unit_why?: string; format?: FigureFormat | null; by: string[]; grain: string | null;
   columns: string[]; rows: unknown[][]; caveats: string[]; sql: string;
   links: { link: string; from: string; to: string; cardinality: string; treatment?: string }[];
@@ -2703,10 +2723,10 @@ export interface AutonomyLevel {
   usage_count?: number;          // present on the per-skill variant
 }
 
-export async function getLearnedSkills(connectionId: string, schemaName?: string): Promise<QueryTemplate[]> {
+export async function getLearnedSkills(connectionId: string, schemaName?: string, signal?: AbortSignal): Promise<QueryTemplate[]> {
   const q = new URLSearchParams({ connection_id: connectionId });
   if (schemaName) q.set("schema_name", schemaName);
-  const res = await fetch(`${getApiBase()}/ontology/skills?${q}`);
+  const res = await fetch(`${getApiBase()}/ontology/skills?${q}`, { signal });
   if (!res.ok) throw new Error("Failed to load learned skills");
   return (await res.json()).skills ?? [];
 }
@@ -2918,8 +2938,8 @@ export interface DatasetsView {
   exclusion_reasons: string[];
 }
 
-export async function getDatasets(connId: string): Promise<DatasetsView> {
-  const res = await fetch(`${getApiBase()}/exploration/${encodeURIComponent(connId)}/datasets`);
+export async function getDatasets(connId: string, signal?: AbortSignal): Promise<DatasetsView> {
+  const res = await fetch(`${getApiBase()}/exploration/${encodeURIComponent(connId)}/datasets`, { signal });
   if (!res.ok) throw await refused(res, "Reading the datasets");
   return res.json();
 }
@@ -3191,6 +3211,7 @@ export interface StoredCardRefresh {
 }
 
 export interface StoredCard {
+  publication?: { connection: string; owner: string; dashboard: string; version: number };
   id: string;
   connection_id: string;
   scope: string;
@@ -3339,6 +3360,8 @@ export interface QueryPreview {
 }
 
 export interface QueryAsked {
+  query_ref?: string;
+  viz?: Record<string, unknown>;
   sql: string; shown: Partial<QueryShown>; title?: string; replaces?: string;
   /** Arc AP-8 — the dashboard's values it reads, as the page holds them now; each bound by the engine. */
   values?: Record<string, { kind: string; value: unknown }>;
@@ -3396,6 +3419,21 @@ export async function keepDashboardQuery(connectionId: string, asked: QueryAsked
   }
   if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The query could not be kept"));
   return res.json();
+}
+
+/** Create the private chart and draft together. Never retry as two separate saves. */
+export async function startQueryDashboard(connectionId: string, asked: QueryAsked & { query_ref: string }): Promise<string> {
+  const res = await fetch(dashboardUrl("/dashboards/queries/start", connectionId), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(asked),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (Array.isArray(body.detail?.refused)) throw new QueryRefused(body.detail.refused);
+    if (Array.isArray(body.detail?.sentences)) throw new DashboardRefused(body.detail);
+    throw new Error(fastApiError(body, "Could not create the private dashboard."));
+  }
+  if (!body.kept || !body.cockpit_id) throw new Error("Check your private dashboards before trying again.");
+  return body.cockpit_id;
 }
 
 // ── PENDING 54 — a question on a dashboard: asked by the agent on a rhythm, shown as the Data Canvas shows an answer ──
@@ -3635,7 +3673,7 @@ export async function saveVizConfig(
 /** Recompute a card's value now (guard-on-read). Returns the current result + the rolling
  *  last/prev value for a delta. */
 export async function runCard(cardId: string, range?: BriefingRange | null,
-  opts: { compare?: boolean; values?: Record<string, { kind: string; value: unknown }>; filters?: QueryNarrowing[];
+  opts: { publication?: StoredCard["publication"]; compare?: boolean; values?: Record<string, { kind: string; value: unknown }>; filters?: QueryNarrowing[];
     /** The board study — the dashboard's focus this card is asked with: each cuts it, or `cut` says why not. */
     focus?: { table: string; column: string; value: string | number | boolean; op?: string; values?: (string | number | boolean)[];
       low?: string | number | null; high?: string | number | null }[] } = {}): Promise<CardRunResult> {
@@ -3648,7 +3686,14 @@ export async function runCard(cardId: string, range?: BriefingRange | null,
   }
   // The path is one template and the query a plain suffix: the API-contract test reads the
   // template as the route, and a conditional inside it read as "/run${qs".
-  const url = `${getApiBase()}/cards/${encodeURIComponent(cardId)}/run`;
+  let url = `${getApiBase()}/cards/${encodeURIComponent(cardId)}/run`;
+  if (opts.publication) {
+    url = `${getApiBase()}/cards/${encodeURIComponent(cardId)}/published`;
+    q.set("owner", opts.publication.owner);
+    q.set("connection_id", opts.publication.connection);
+    q.set("dashboard_id", opts.publication.dashboard);
+    q.set("version", String(opts.publication.version));
+  }
   const qs = q.toString();
   // Arc AP-8 — a query that reads the dashboard's values is sent them; every other card is run as it always was
   const res = await fetch(qs ? `${url}?${qs}` : url, opts.values || opts.filters || opts.focus?.length
@@ -3699,6 +3744,7 @@ export interface DashboardVersion {
   state?: "draft" | "published" | "archived";
   /** Arc ED-4 — on the newest version only: the version the App's readers read, null while it reaches nobody. */
   published_version?: number | null;
+  published_title?: string;
   /** Arc CA — which kind of app this is: a dashboard (a spec of cards and pieces) or a custom app (one page a model wrote). */
   kind?: "dashboard" | "custom_app";
   /** Arc CA — a custom app's own fields; `html` only when the app itself is read, never in a list. */
@@ -5319,6 +5365,8 @@ export async function updateCanvas(
 // Persist a Query Builder query (SQL + visual builder spec) so it survives reloads.
 
 export interface SavedQuery {
+  owner?: string;
+  schema_name?: string;
   id: string;
   connection_id: string;
   name: string;
@@ -5333,9 +5381,9 @@ export interface SavedQuery {
   updated_at: string;
 }
 
-export async function listSavedQueries(connectionId?: string): Promise<SavedQuery[]> {
+export async function listSavedQueries(connectionId?: string, signal?: AbortSignal): Promise<SavedQuery[]> {
   const qs = connectionId ? `?connection_id=${encodeURIComponent(connectionId)}` : "";
-  const res = await fetch(`${getApiBase()}/saved-queries${qs}`);
+  const res = await fetch(`${getApiBase()}/saved-queries${qs}`, { signal });
   if (!res.ok) throw new Error("Failed to fetch saved queries");
   return res.json();
 }
@@ -5447,13 +5495,13 @@ export async function restoreSavedQuery(queryId: string, version: number): Promi
 
 export async function createSavedQuery(
   connectionId: string, name: string, sql: string, spec: Record<string, unknown>,
-  paramDefs?: Record<string, unknown>,
+  paramDefs?: Record<string, unknown>, schemaName?: string,
 ): Promise<SavedQuery> {
   const res = await fetch(`${getApiBase()}/saved-queries`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      connection_id: connectionId, name, sql, spec,
+      connection_id: connectionId, name, sql, spec, schema_name: schemaName,
       ...(paramDefs && Object.keys(paramDefs).length ? { param_defs: paramDefs } : {}),
     }),
   });
@@ -5468,7 +5516,7 @@ export async function updateSavedQuery(
   id: string,
   patch: {
     name?: string; sql?: string; spec?: Record<string, unknown>;
-    param_defs?: Record<string, unknown>;
+    param_defs?: Record<string, unknown>; schema_name?: string;
   },
 ): Promise<SavedQuery> {
   const res = await fetch(`${getApiBase()}/saved-queries/${encodeURIComponent(id)}`, {
@@ -5748,6 +5796,8 @@ export interface TypedColumn {
 }
 
 export interface TypedQueryResult {
+  /** Start of the actual worksheet export. Null when its age cannot be verified. */
+  sheet_snapshot_at?: string | null;
   columns: string[];
   columns_typed: TypedColumn[];
   /** Cells are JSON-safe; a real SQL NULL arrives as null, distinct from "". */
@@ -5763,6 +5813,7 @@ export interface TypedQueryResult {
   cached: boolean;
   error: string | null;
   receipt_id?: string | null;
+  run_id?: string | null;
   caveats?: string[];
   format: "typed";
   /** DE-5f — a result the panel opened from a cell carries the bound values its statement ran with, and a
@@ -5965,6 +6016,7 @@ export async function runWorkbenchQuery(
    *  the server's cancel signal — it interrupts the engine mid-statement rather
    *  than letting a runaway query finish into a response nobody will read. */
   signal?: AbortSignal,
+  schemaName?: string,
 ): Promise<TypedQueryResult> {
   let res: Response;
   try {
@@ -5972,7 +6024,7 @@ export async function runWorkbenchQuery(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        conn_id: connId, sql, limit,
+        conn_id: connId, sql, limit, schema_name: schemaName,
         use_cache: false, use_bulk: false,
         format: "typed",
         // Names this surface for the audit trail and for gate_user_sql's policy.
@@ -6040,6 +6092,19 @@ export async function describeStatements(connId: string, statements: string[]): 
 export async function getQueryHistory(
   connectionId: string, limit = 40, label = "query_workbench",
 ): Promise<AuditRecord[]> {
+  if(label==="query_workbench"){
+    const res=await fetch(getApiBase()+"/query/history/"+encodeURIComponent(connectionId),{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({recent:true}),cache:"no-store",
+    });
+    if(!res.ok)throw await refused(res,"Reading recent runs");
+    type Row={id:string;finished:string;status:string;ms:number;rows:number;sql:string;written:string};
+    const {items}=await res.json() as {items:Row[]};
+    return items.slice(0,limit).map(r=>({
+      id:r.id,ts:r.finished,connection_id:connectionId,hypothesis_id:label,sql_digest:"",
+      sql_full:r.sql,sql_written:r.written,verdict:r.status==="Blocked"?"blocked":"safe",
+      row_count:r.rows,duration_ms:r.ms,error:r.status==="Failed"?"Failed":null,
+    }));
+  }
   const params = new URLSearchParams({
     limit: String(limit), connection_id: connectionId, label,
   });
@@ -8449,6 +8514,15 @@ export async function sendFindingToTrigger(
 // ── Scheduled Brief subscriptions ───────────────────────────────────────────────
 
 export interface BriefSubscription {
+  approval?: {
+    state: "legacy" | "unassigned" | "pending" | "approved" | "reapproval_required";
+    owner_id: string;
+    assigned_by: string;
+    assigned_at: string;
+    approved_by: string;
+    approved_at: string;
+    scope: string;
+  };
   workspace_id?: string;
   workspace_wide?: boolean;
   reader?: string;
@@ -8480,6 +8554,12 @@ export interface BriefSubscription {
   last_sent_at: string | null;
   last_status: string | null;
   last_error: string | null;
+  last_delivery?: {
+    calculation: { publication_owner?: string; submitter: string; runner: string; source: string; audience: string; published_version: number };
+    checked_at?: string;
+    decision?: string;
+    departure_id?: string;
+  };
 }
 
 export async function getBriefSubscriptions(connId?: string): Promise<BriefSubscription[]> {
@@ -8628,6 +8708,7 @@ export function conceptIfConfident(col: ColumnProfileData): string {
 }
 
 export interface SchemaProfile {
+  withheld?: string[];
   available: boolean;
   tables: TableProfileData[];
   columns: ColumnProfileData[];
@@ -9829,28 +9910,48 @@ export function investigationExportUrl(invId: string, fmt: ExportFormat, narrate
   return `${getApiBase()}/investigations/${encodeURIComponent(invId)}/export?${q.toString()}`;
 }
 
-/** Trigger a browser download of an investigation export. The endpoint replies
- *  with Content-Disposition: attachment, so the file saves without navigating. */
 export type ExportFormat = "pdf" | "pptx" | "xlsx" | "docx";
 
-export function downloadInvestigationExport(invId: string, fmt: ExportFormat, narrate = false): void {
+/** Send the same workspace and sign-in headers as the report view. */
+export async function downloadInvestigationExport(invId: string, fmt: ExportFormat, narrate = false): Promise<void> {
+  const workspace = getActiveWorkspace();
+  const reader = signedInEmail();
+  const endpoint = investigationExportUrl(invId, fmt, narrate);
+  const checkContext = () => {
+    if (workspace !== getActiveWorkspace() || reader !== signedInEmail() || endpoint !== investigationExportUrl(invId, fmt, narrate)) {
+      throw new Error("Workspace changed. Reopen the answer.");
+    }
+  };
+  const response = await fetch(endpoint, { cache: "no-store" });
+  if (!response.ok) throw await refused(response, "Downloading the answer");
+  const blob = await response.blob();
+  // A grant can disappear while the response is in transit. Ask the server
+  // again before handing the completed file to the browser.
+  checkContext();
+  const access = await fetch(endpoint, { method: "HEAD", cache: "no-store", redirect: "error" });
+  if (access.status !== 204) throw new Error("Couldn’t confirm download access. Reopen the answer.");
+  checkContext();
+  const filename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1];
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = investigationExportUrl(invId, fmt, narrate);
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  try {
+    a.href = url;
+    a.download = filename || `Pramanyx-answer.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 
-/** The stored report an answer's PDF is built from: its run, or a quick answer's receipt (as Export always read it).
- *  None when the answer was never stored. Spelled here, beside the wire it mirrors. */
-export function storedReportOf(turn: { investigationId?: string | null; receiptId?: string | null }): string | null {
-  return turn.investigationId ?? turn.receiptId ?? null;
+/** A saved report can explain why a figure was withheld. */
+export function storedReportOf(turn: { investigationId?: string | null; receiptId?: string | null; storedReportId?: string }): string | null {
+  return turn.investigationId ?? turn.receiptId ?? turn.storedReportId ?? null;
 }
 
-/** An answer as a PDF, the one download at an answer's foot (2026-11-20). */
-export function downloadAnswerPdf(stored: string): void {
-  downloadInvestigationExport(stored, "pdf", false);
+export function downloadAnswerPdf(stored: string): Promise<void> {
+  return downloadInvestigationExport(stored, "pdf", false);
 }
 
 // ── LLM inference provider config (Settings → Inference) ────────────────────────
@@ -10262,6 +10363,7 @@ export async function getAuditStats(connectionId?: string): Promise<AuditStats> 
  *  recompute, instead of re-running a deep analysis to reconstruct it. */
 export interface FindingDossier {
   dossier_version: number;
+  data_version?: string | null;
   /** "briefing" when the Briefing MEASURED it (a metric's move) rather than the explorer asking it. */
   asked_by?: string;
   question: string;
@@ -10445,6 +10547,9 @@ export async function patchAgent(
 /** Live re-validation of a finding's dossier — re-runs the stored SQL and re-grounds
  *  the claim. `confirmed` = numbers still hold; `drifted` = a number moved. */
 export interface RevalidateResult {
+  evidence?: "pinned" | "fingerprint" | "mixed" | "expired" | "withheld" | "unavailable";
+  reproduced?: boolean | null;
+  interpretation?: string;
   status: "confirmed" | "drifted" | "error";
   grounded?: boolean;
   checked?: number;
@@ -10462,6 +10567,8 @@ export async function revalidateInsight(connId: string, insightId: string): Prom
     `${getApiBase()}/exploration/${encodeURIComponent(connId)}/findings/${encodeURIComponent(insightId)}/revalidate`,
     { method: "POST" },
   );
+  if (res.status === 403 || res.status === 404) return {status: "error", evidence: "withheld",
+    error: "This receipt is unavailable under current access."};
   if (!res.ok) return { status: "error", error: `HTTP ${res.status}` };
   return res.json();
 }
@@ -10471,7 +10578,8 @@ export async function getInsightReceipt(connId: string, insightId: string): Prom
   const res = await fetch(
     `${getApiBase()}/exploration/${encodeURIComponent(connId)}/findings/${encodeURIComponent(insightId)}/receipt`,
   );
-  if (!res.ok) return null;
+  if (res.status === 404 && (await res.json().catch(() => null))?.detail?.startsWith("No receipt —")) return null;
+  if (!res.ok) throw new Error("Historical evidence could not be verified.");
   return res.json();
 }
 
@@ -10554,7 +10662,8 @@ export interface PublicReceipt {
   confidence: { level: string | null; capped_by: string | null };
   data_trust: { window: string | null; coverage_notes: string | null };
   /** The model that actually answered — a fallback named as one (`said` is the platform's one sentence). */
-  model: { role: string; id: string | null; backend?: string; fallback?: boolean; said?: string };
+  model: { role: string; id: string | null; backend?: string; fallback?: boolean; said?: string;
+    release?: { checkpoint: string; runtime: string; publication: string } };
   /** The dates the question's relative period was read as, on the person's clock; null when it named none. */
   period?: { start: string; end: string; clock: string; said: string } | null;
   /** Wave H2 — the user-defined persona this answer ran as, or null when unbound. */
@@ -11498,8 +11607,8 @@ export async function restoreAgentRevision(
   return (await res.json()).agent as UserAgent;
 }
 
-export async function listUserAgents(): Promise<UserAgent[]> {
-  const res = await fetch(`${getApiBase()}/agents/custom`);
+export async function listUserAgents(signal?: AbortSignal): Promise<UserAgent[]> {
+  const res = await fetch(`${getApiBase()}/agents/custom`, { signal });
   if (!res.ok) throw await refused(res, "Reading the custom agents");
   return res.json();
 }
@@ -11892,6 +12001,7 @@ export interface AgentObservability {
   runs_scanned: number;
   runs: AgentRunSummary[];
   trace_stats: AgentTraceStats | null;
+  mlflow_configured?: boolean;
   spend: UserAgentSpend;
 }
 
@@ -13903,6 +14013,7 @@ export interface OwnModel {
   engine?: string; dir?: string;
   measure: { before: OwnModelMeasure; after: OwnModelMeasure };
   served_as: string; recorded_at: string; published_at: string; note: string;
+  checkpoint_digest?: string; runtime_digest?: string; runtime_removed?: boolean | null;
 }
 
 export interface OwnModelEvent {
@@ -14077,4 +14188,25 @@ export async function getFactoryRuns(): Promise<FactoryRun[]> {
   const res = await fetch(`${getApiBase()}/ai-factory/runs`);
   if (!res.ok) throw await refused(res, "Reading the runs");
   return ((await res.json()) as { runs: FactoryRun[] }).runs;
+}
+
+export interface CatalogAccess {
+  id: string; label: string; external_name: string; engine: string; authority: string;
+  source_identity: string; actor: string; roles: string[]; holdings: string[];
+  unavailable: string[]; workspace: string | null; manage: boolean; rename: boolean;
+  supported: string[]; unsupported: string[];
+  paths: { id: string; name: string; member: boolean; granted: boolean | null; current: boolean; visible: boolean | null }[];
+}
+
+export async function catalogAccess(id: string, signal: AbortSignal): Promise<CatalogAccess> {
+  const res = await fetch(`${getApiBase()}/metastore/catalogs/${encodeURIComponent(id)}/access`, { signal, cache: "no-store" });
+  if (!res.ok) throw new Error("Could not verify access. Refresh to try again.");
+  return res.json();
+}
+
+export async function renameCatalog(id: string, expected: string, label: string) {
+  const res = await fetch(`${getApiBase()}/metastore/catalogs/${encodeURIComponent(id)}/label`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expected, label }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "Could not rename the catalog."));
 }

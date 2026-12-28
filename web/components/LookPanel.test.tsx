@@ -21,7 +21,21 @@ describe("the look panel", () => {
     expect(screen.getByRole("radio", { name: "Blue" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "Indigo" })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByRole("radio", { name: "Teal" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByRole("button", { name: "Back to the default" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset colours and layout" })).toBeNull();
+  });
+
+  it("moves keyboard focus and selection together in a colour group", () => {
+    panel();
+    const group = within(screen.getByRole("radiogroup", { name: "Accent" }));
+    const selected = group.getByRole("radio", { name: "Blue" });
+    fireEvent.keyDown(selected, { key: "End" });
+    const radios = group.getAllByRole("radio");
+    const last = radios[radios.length - 1];
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute("aria-checked", "true");
+    expect(selected).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(last, { key: "ArrowRight" });
+    expect(radios[0]).toHaveFocus();
   });
 
   it("moves the page and writes the person's own setting, one key per knob", () => {
@@ -54,7 +68,7 @@ describe("the look panel", () => {
     panel();
     fireEvent.click(screen.getByRole("radio", { name: "Sage" }));
     putMyPreference.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Back to the default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset colours and layout" }));
     expect(getLook()).toEqual(DEFAULT_LOOK);
     expect(Object.fromEntries(putMyPreference.mock.calls)).toEqual(DEFAULT_LOOK);
   });

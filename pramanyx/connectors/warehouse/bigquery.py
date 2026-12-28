@@ -282,7 +282,7 @@ class BigQueryConnection(Connector):
                     passed("repaired:date-literals")
 
         elapsed_ms = (_time.monotonic() - _t0) * 1000
-        return security_post(self._connection_id, hypothesis_id, result.sql, result, elapsed_ms)
+        return security_post(self._connection_id, hypothesis_id, result.sql, result, elapsed_ms, profile=result._telemetry)
 
     def _run_job(self, hypothesis_id: str, sql: str, max_rows: int = MAX_ROWS) -> QueryResult:
         """One BigQuery job → a QueryResult; an error is a value, never a raise. Its raw values are offered to a typed
@@ -291,22 +291,36 @@ class BigQueryConnection(Connector):
             from pramanyx.connectors.base import stage_type
             from pramanyx.db.connection import offer_typed_rows
             job_config = self._job_config()
-            with self._running(self._client.query(sign(sql), job_config=job_config)) as job:
+            # A monitor can run every minute. Keep the SDK's transient-only
+            # predicates but avoid nested ten-minute retries on job submission.
+            # Execution and result polling keep their normal budgets.
+            submission = {}
+            if hypothesis_id == "__monitor__":
+                from google.cloud.bigquery.retry import DEFAULT_JOB_RETRY, DEFAULT_RETRY
+                submission = dict(timeout=10, retry=DEFAULT_RETRY.with_timeout(30),
+                                  job_retry=DEFAULT_JOB_RETRY.with_timeout(45))
+            with self._running(self._client.query(sign(sql), job_config=job_config, **submission)) as job:
                 # one row past the cap: a read the cap cut counts more rows than it keeps
                 rows_it = job.result(max_results=max_rows + 1)
                 schema = list(rows_it.schema)
+                import time as _time
+                from pramanyx.db.query_profile import bigquery
+                fetch_start = _time.monotonic()
                 raw = [list(row.values()) for row in rows_it]
+                telemetry = bigquery(job, (_time.monotonic() - fetch_start) * 1000)
                 _say_what_it_cost(job)
             offer_typed_rows(raw[:max_rows], truncated=len(raw) > max_rows,
                              types=[stage_type(getattr(field, "field_type", ""), getattr(field, "precision", None),
                                                getattr(field, "scale", None)) for field in schema])
-            return QueryResult(
+            result = QueryResult(
                 hypothesis_id=hypothesis_id,
                 sql=sql,
                 columns=[field.name for field in schema],
                 rows=[[str(v) if v is not None else "NULL" for v in row] for row in raw[:max_rows]],
                 row_count=len(raw),
             )
+            result._telemetry = telemetry
+            return result
         except Exception as e:
             from pramanyx.sql.user_errors import without_project
             # The handler must not raise itself: an error is a value here, and a connection that never finished
@@ -398,6 +412,15 @@ class BigQueryConnection(Connector):
         """The datasets of the project, by id, at most ``limit`` — what a project-wide connection's catalog lists, one
         dataset at a time. Raises when the project cannot be listed: that is "could not look", never "nothing there"."""
         return [d.dataset_id for d in self._client.list_datasets(self._project, max_results=limit)]
+
+    def readiness_check(self) -> tuple[bool, str]:
+        datasets = ([f"{self._project}.{self._dataset}"] if self._dataset else
+                    [d.reference for d in self._client.list_datasets(self._project, max_results=5)])
+        for dataset in datasets:
+            table = next(iter(self._client.list_tables(dataset, max_results=1)), None)
+            if table and self._client.get_table(table.reference).schema:
+                return True, "BigQuery table and column types visible"
+        return False, "Connected. No visible columns in the checked datasets. Check dataset selection."
 
     def test(self) -> tuple[bool, str]:
         try:

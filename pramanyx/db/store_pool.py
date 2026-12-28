@@ -101,6 +101,7 @@ import os
 import threading
 import weakref
 import time
+from contextlib import contextmanager
 from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,31 @@ def _trim(bucket: dict, stamps: dict) -> int:
         _drop(bucket, stamps, min(stamps, key=lambda k: stamps[k]))
         n += 1
     return n
+
+
+@contextmanager
+def hold_cursor(conn: Any):
+    """Keep a live cursor out of reach of nested opens on this thread.
+
+    While held the socket still consumes its process-wide retention permit.
+    Restore it only if the thread has space and no newer socket for that key.
+    Unpooled connections remain the caller's responsibility.
+    """
+    bucket = _bucket()
+    key = next((k for k, existing in bucket.items() if existing is conn), None)
+    if key is None:
+        yield
+        return
+    del bucket[key]
+    _stamps().pop(key, None)
+    try:
+        yield
+    finally:
+        if key in bucket or len(bucket) >= _MAX_PER_THREAD:
+            _close_now(conn)
+        else:
+            bucket[key] = conn
+            _stamps()[key] = time.time()
 
 
 def _is_reusable(conn: Any) -> bool:

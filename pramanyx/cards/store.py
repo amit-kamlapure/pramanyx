@@ -156,6 +156,58 @@ def _row_to_card(row: sqlite3.Row) -> StoredCard:
 
 # ── CRUD ─────────────────────────────────────────────────────────────────────
 
+def _card_fields(card: StoredCard) -> tuple:
+    return (
+        card.id, card.connection_id, card.scope, card.scope_ref, card.source, card.kind,
+        card.title, card.sql, card.query_ref, card.body, card.author,
+        json.dumps(card.render or {}), card.refresh.model_dump_json(),
+        json.dumps(card.thresholds or {}), card.provenance.model_dump_json(),
+        json.dumps(card.links or []), card.created_at, card.updated_at, current_org_id(),
+    )
+
+
+_INSERT_CARD = """INSERT INTO {schema}dashboard_cards
+    (id, connection_id, scope, scope_ref, source, kind, title, sql, query_ref, body,
+     author, render_json, refresh_json, thresholds_json, provenance_json, links_json,
+     created_at, updated_at, org_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
+
+
+def new_private_card(card: StoredCard, owner: str) -> StoredCard:
+    """Prepare a fresh private query card for validation, without writing it."""
+    if card.id or not owner or not card.connection_id:
+        raise ValueError("Expected a new private card.")
+    now = _now()
+    return card.model_copy(update={"id": uuid.uuid4().hex, "scope": "user", "scope_ref": owner,
+                                   "created_at": now, "updated_at": now})
+
+
+def insert_with_dashboard(conn, card: StoredCard) -> None:
+    """Insert only, on the first dashboard version's dedicated transaction.
+
+    Validation has already opened the card store and initialized its schema.
+    Never upsert a colliding ID or commit this connection here.
+    """
+    from pramanyx.db.backend import store_schema
+
+    org = tenant_scope()
+    if org:
+        check_owner("connection", card.connection_id, Principal(user_id=current_user_id(), org_id=org))
+    if isinstance(conn, sqlite3.Connection):
+        main = conn.execute("PRAGMA database_list").fetchone()[2]
+        schema = "main."
+        if not Path(main).samefile(_DB_PATH):
+            conn.execute("ATTACH DATABASE ? AS card_store", (str(_DB_PATH),))
+            schema = "card_store."
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        schema = f'"{store_schema(_DB_PATH)}".'
+    sql = _INSERT_CARD.format(schema=schema)
+    params = _card_fields(card)
+    if conn.execute(sql, params).rowcount != 1:
+        raise RuntimeError("The private chart was not inserted.")
+
+
 def upsert_card(card: StoredCard) -> StoredCard:
     """Create or update a card. Assigns an id + created_at on first write; always bumps
     updated_at. Returns the persisted card."""
@@ -177,12 +229,7 @@ def upsert_card(card: StoredCard) -> StoredCard:
     created_at = existing["created_at"] if existing else (card.created_at or now)
     card = card.model_copy(update={"id": cid, "created_at": created_at, "updated_at": now})
     result = c.execute(
-        """INSERT INTO dashboard_cards
-            (id, connection_id, scope, scope_ref, source, kind, title, sql, query_ref, body,
-             author, render_json, refresh_json, thresholds_json, provenance_json, links_json,
-             created_at, updated_at, org_id)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-           ON CONFLICT(id) DO UPDATE SET
+        _INSERT_CARD.format(schema="") + """ ON CONFLICT(id) DO UPDATE SET
              connection_id=excluded.connection_id, scope=excluded.scope,
              scope_ref=excluded.scope_ref, source=excluded.source, kind=excluded.kind,
              title=excluded.title, sql=excluded.sql, query_ref=excluded.query_ref,
@@ -191,16 +238,7 @@ def upsert_card(card: StoredCard) -> StoredCard:
              provenance_json=excluded.provenance_json, links_json=excluded.links_json,
              updated_at=excluded.updated_at
            WHERE ? = 0 OR dashboard_cards.org_id = excluded.org_id""",
-        (
-            card.id, card.connection_id, card.scope, card.scope_ref, card.source, card.kind,
-            card.title, card.sql, card.query_ref, card.body, card.author,
-            json.dumps(card.render or {}),
-            card.refresh.model_dump_json(),
-            json.dumps(card.thresholds or {}),
-            card.provenance.model_dump_json(),
-            json.dumps(card.links or []),
-            card.created_at, card.updated_at, current_org_id(), int(org is not None),
-        ),
+        (*_card_fields(card), int(org is not None)),
     )
     if not result.rowcount:
         c.rollback()

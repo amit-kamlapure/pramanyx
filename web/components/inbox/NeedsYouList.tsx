@@ -62,7 +62,11 @@ export function NeedsYouList({ workspaceId, limit = 6, testId = "needs-you-list"
   }, [inspector]);
 
   const open = (r: WaitingRow) => {
-    inspector.inspect(r.lane === "for_you" ? forYouSubject(r as ForYouRow, { done }) : waitingSubject(r, { onOpenRun, done }));
+    if (r.source === "outcome_review" && r.resolve.href?.startsWith("?tab=record&")) {
+      openInApp("/" + r.resolve.href);
+    } else {
+      inspector.inspect(r.lane === "for_you" ? forYouSubject(r as ForYouRow, { done }) : waitingSubject(r, { onOpenRun, done }));
+    }
     if (!r.read) {
       setView((v) => (v ? { ...v, badge: Math.max(0, v.badge - 1),
         lanes: v.lanes.map((l) => ("rows" in l ? { ...l, rows: l.rows.map((x) => (x.key === r.key ? { ...x, read: true } : x)) } : l)) as NeedsYou["lanes"],

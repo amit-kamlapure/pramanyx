@@ -405,12 +405,17 @@ def test_regenerating_a_brief_supersedes_rather_than_accumulates():
     assert g.nodes["brief:c1"].summary == "Rewritten."
 
 
-def test_note_brief_lands_on_the_committed_artifact(_graph_store):
+def test_private_brief_projects_with_edges_without_landing_in_shared_storage(_graph_store, monkeypatch):
     from pramanyx.ontology import context_graph_build as build_mod
     build_mod.note_finding("c1", _L1_FINDING, org_id="org1")
 
-    assert build_mod.note_brief("c1", _L1_BRIEF, org_id="org1") is True
-    g = _graph_store.load_graph("org1", "c1", "main")
+    from pramanyx.org.context import using_org
+    monkeypatch.setattr(build_mod, "load_briefs", lambda cid: [_L1_BRIEF])
+    with using_org("org1"):
+        assert build_mod.note_brief("c1", _L1_BRIEF, org_id="org1") is True
+        g = _graph_store.load_graph("org1", "c1", "main")
+        _graph_store.save_graph(g)
+    assert _L1_BRIEF["text"] not in _graph_store.graph_path("org1", "c1", "main").read_text()
     assert g.nodes["brief:c1"].kind == "brief"
     assert any(e.kind == "derived_from" and e.to_id == "finding:rcpt1"
                for e in g.edges.values())

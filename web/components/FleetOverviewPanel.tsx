@@ -26,6 +26,9 @@
  * **Unknown is never zero.** Unpriced calls, runs that reported no usage, runs a restart cut off and a built-in
  * agent with no runs of its own each say so as a chip, never as a 0 or a dash.
  */
+import { SectionJump } from "./ui/section-jump";
+import styles from "./agentops/Ops.module.css";
+import layout from "./clarity/WorkspaceSummary.module.css";
 import { saidState } from "@/lib/runState";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -37,7 +40,7 @@ import { UsageLists, type EventsFilter } from "@/components/agentops/UsageLists"
 import { RANGE_LABELS, rangeParams, type TimeRange } from "@/components/agentops/useTimeRange";
 import { Sparkline } from "@/components/brief/Sparkline";
 import {
-  CARD, Card, Chip, Dot, Empty, Figure, Figures, Fold, MUTED, NUM, ONE_LINE, ROW, RULE,
+  Card, Chip, Dot, Empty, Figure, Figures, Fold, MUTED, NUM, ONE_LINE, ROW, RULE,
 } from "@/components/clarity/kit";
 import { TraceExplorerPanel } from "@/components/TraceExplorerPanel";
 import { Button } from "@/components/ui/button";
@@ -128,13 +131,14 @@ export function foldRuns(runs: FleetJob[], connections: ReadonlyArray<Connection
   return [...groups.values()];
 }
 
-export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, connections = [], onOpenTrace, traceFocus = null }: {
+export function FleetOverviewPanel({ onOpenAgent, rangeControl, range, onBrush, onClearBrush, connections = [], onOpenTrace, traceFocus = null }: {
   /** The workspace's connections, so a run on one is named by its name rather than its id. */
   connections?: ReadonlyArray<ConnectionName>;
   /** A trace opened from another layer: the "Every trace" fold opens on it and scrolls into view. */
   traceFocus?: TraceFocus | null;
   onOpenTrace?: (traceId: string) => void;
   onOpenAgent?: (id: string, kind: "charter" | "persona") => void;
+  rangeControl?: React.ReactNode;
   range: TimeRange;
   onBrush: (since: string, until: string) => void;
   onClearBrush: () => void;
@@ -292,10 +296,10 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
   };
 
   if (error && !data) {
-    return <ReadFailed what="the overview" error={error} onRetry={load} style={{ padding: 24 }} />;
+    return <div style={{ padding: 20 }}>{rangeControl}<ReadFailed what="the overview" error={error} onRetry={load} style={{ paddingBlock: 24 }} /></div>;
   }
   if (!data) {
-    return <Loading what="the overview" style={{ padding: 24 }} />;
+    return <div style={{ padding: 20 }}>{rangeControl}<Loading what="the overview" style={{ paddingBlock: 24 }} /></div>;
   }
 
   const { tiles } = data;
@@ -357,18 +361,22 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
     <div style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", minHeight: 0,
       background: "var(--bg-0)" }}>
       <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
-        <div data-testid="ao-overview" style={{ display: "flex", flexDirection: "column", gap: 14,
-          padding: "16px 22px 28px", width: "100%" }}>
+        <div data-testid="ao-overview" className={`${layout.workspace} ${styles.overview}`} data-ops-sections="">
 
+          <div className={styles.tools}>
+            <h2 className={styles.heading}>Agent activity</h2>
+            {rangeControl}
+            <SectionJump />
+          </div>
           {/* ── the figures, each a door ──────────────────────────────────────────── */}
-          <Figures testId="ao-figures">
+          <Figures className={`${layout.overviewFigures} ${styles.figures}`} testId="ao-figures">
             <Figure testId="ao-fig-runs" label={showRunners ? "Runs · with background" : "Runs"}
               value={formatCount(tiles.runs_started)}
               title={`Agent runs started in ${rangeWords} — open for where this number comes from`}
               sub={<>
                 {tiles.truncated && <Chip tone="amber" title="This range holds more runs than one read returns">a floor</Chip>}
-                <span>{tiles.p50_duration_ms == null ? "none finished yet"
-                  : `typical ${duration(tiles.p50_duration_ms)} · slow ${duration(tiles.p95_duration_ms)}`}</span>
+                {tiles.runs_started > 0 && <span>{tiles.p50_duration_ms == null ? "No completed runs"
+                  : `typical ${duration(tiles.p50_duration_ms)} · slow ${duration(tiles.p95_duration_ms)}`}</span>}
               </>}
               onOpen={() => setProv({
                 eyebrow: "Where this number comes from", title: "Runs", value: formatCount(tiles.runs_started),
@@ -387,7 +395,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
               tone={tiles.failed_runs > 0 ? "red" : undefined}
               title="Runs that failed for a reason the agent produced — open for where this number comes from"
               sub={<>
-                <span>{tiles.error_rate == null ? "nothing finished yet" : `${pct(tiles.error_rate)} of finished runs`}</span>
+                {tiles.error_rate != null && <span>{pct(tiles.error_rate)} of finished runs</span>}
                 {tiles.orphaned_runs > 0 && (
                   <Chip tone="amber" title="A server restart cut these runs off — infrastructure, counted apart">
                     +{formatCount(tiles.orphaned_runs)} cut off by a restart
@@ -513,11 +521,11 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
                 );
               })}
               {!tokens && (
-                <label className="aug-fs-xs" style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto",
+                <label className="aug-fs-sm" style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto",
                   color: "var(--t2)", cursor: "pointer" }}
                   title="The automation engine's per-minute check — background work, not an agent's. Counted apart unless switched in.">
                   <Checkbox checked={showRunners} onChange={e => setShowRunners(e.target.checked)} />
-                  <span style={NUM}>include {formatCount(tiles.runner_runs)} background runs</span>
+                  <span style={NUM}>Include {formatCount(tiles.runner_runs)} background runs</span>
                 </label>
               )}
             </div>
@@ -529,7 +537,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
             ) : shownChart.series.every(s => !s.total) ? (
               <Empty>{tokens ? "No model calls in this range." : "No agent runs in this range."}</Empty>
             ) : (
-              <ActivityChart window={shownChart.window} edges={shownChart.edges}
+              <ActivityChart measure={tokens ? "tokens" : "runs"} window={shownChart.window} edges={shownChart.edges}
                 series={shownChart.series} runners={[]} showRunners={false}
                 hidden={shownHidden} order={shownOrder} selection={selection}
                 onBrush={onBrush} onPickBucket={onBrush} />
@@ -557,9 +565,9 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
           <UsageLists data={usage} error={usageError} onRetry={load} onOpenEvents={openEvents} />
 
           {/* ── the runs behind the figures ───────────────────────────────────────── */}
-          <section ref={runsRef} aria-label="Runs" data-testid="ao-runs" style={CARD}>
-            <div className="aug-label" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              Runs
+          <section ref={runsRef} aria-label="Runs" data-testid="ao-runs" className="aug-section">
+            <div className={styles.tools}>
+              <h2 className={styles.heading}>Runs</h2>
               <span className="aug-fs-xs" style={{ marginLeft: "auto", fontWeight: 400, color: "var(--t3)" }}>
                 <Segmented label="Which runs" value={runFilter} onChange={setRunFilter}
                   options={RUN_FILTERS.map(f => ({ value: f.value, label: f.label, title: f.title }))} />
@@ -645,21 +653,20 @@ function AgentRow({ row, first, live, expanded, onToggle, onPause, busy, onOpen,
 
   return (
     <div id={`ao-row-${row.id}`} data-testid="ao-agent-row" style={{ padding: "8px 0", ...(first ? {} : RULE) }}>
-      <div style={{ display: "grid", alignItems: "center", gap: 12,
-        gridTemplateColumns: "minmax(0, 1fr) 96px 84px 56px auto" }}>
+      <div className={layout.agent}>
         <div style={{ minWidth: 0 }}>
           <Button variant="plain" size="xs" aria-expanded={expanded} onClick={onToggle}
             title={expanded ? "Hide the details" : "Details"}
             style={{ height: "auto", padding: 0, margin: 0, gap: 7, color: "var(--t1)", fontWeight: 600, maxWidth: "100%" }}>
             <span aria-hidden style={{ width: 9, height: 9, borderRadius: 2, flex: "0 0 auto",
               background: hue }} />
-            <span className="aug-fs-chrome" style={ONE_LINE}>{row.name}</span>
+            <span className="aug-fs-chrome" title={row.name} style={ONE_LINE}>{row.name}</span>
             <Icon name={expanded ? "chevu" : "chevd"} size={12} />
           </Button>
           <div className="aug-fs-sm" style={{ ...ROW, gap: 6, color: "var(--t2)", marginTop: 2 }}>
             {!row.enabled ? <Chip tone="amber">paused</Chip>
               : live > 0 ? <Chip tone="accent"><Dot color="var(--blue4)" />{live} running</Chip> : null}
-            <span style={ONE_LINE}>{role}</span>
+            <span title={role} style={ONE_LINE}>{role}</span>
             {tokens > 0 && <span style={NUM}>· {compactNumber(tokens)} tokens</span>}
             {failed > 0 && <span style={{ ...NUM, color: "var(--red4)" }}>· {formatCount(failed)} failed</span>}
             {orphaned > 0 && <Chip tone="amber" title="A server restart cut these off — infrastructure, not the agent">+{orphaned} cut off</Chip>}
@@ -667,7 +674,7 @@ function AgentRow({ row, first, live, expanded, onToggle, onPause, busy, onOpen,
             {noKinds && <Chip title="This agent owns no kind of run, so it never shows runs here">not counted as runs</Chip>}
           </div>
         </div>
-        <span>{spark.some(v => v > 0) && <Sparkline values={spark} width={92} height={16} color={hue} />}</span>
+        <span className={layout.spark}>{spark.some(v => v > 0) && <Sparkline values={spark} width={92} height={16} color={hue} />}</span>
         <span className="aug-fs-chrome" style={{ ...NUM, textAlign: "right", color: runs ? "var(--t1)" : "var(--t3)" }}>
           {noKinds ? "—" : <><b style={{ fontWeight: 600 }}>{formatCount(runs)}</b> {runs === 1 ? "run" : "runs"}</>}
         </span>

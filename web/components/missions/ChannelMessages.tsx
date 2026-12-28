@@ -1,21 +1,32 @@
 "use client";
 
 import { Popover } from "@radix-ui/themes";
+import { EvidenceTag, PointAnalysis, Opinions, usePointSelection } from "./PointAnalysis";
+import { lazy, Suspense } from "react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { formatCount, formatTableNumber, formatFileSize, formatTimestamp } from "@/lib/format";
-import type { MissionDiscussion } from "@/lib/record";
-import { unread, type useReadPositions } from "./channelState";
+import { Textarea } from "@/components/ui/textarea";
+import type { MissionDiscussion, RoomState } from "@/lib/record";
+import { readPosition, type useReadPositions } from "./channelState";
 import styles from "./ChannelMessages.module.css";
 import ui from "./ChannelThread.module.css";
 
 export type Post = MissionDiscussion["posts"][number];
+const SlackAnswer = lazy(() => import("./SlackAnswer").then(m => ({default:m.SlackAnswer})));
+const Shared = lazy(() => import("./Discuss").then(m => ({default:m.Shared})));
+const Breakdown = lazy(() => import("./Discuss").then(m => ({default:m.Breakdown})));
+const Watch = lazy(() => import("./Watch").then(m => ({default:m.Watch})));
 export const position = (post: Post) => post.at + "/" + post.id;
 
 type Props = {
+  room?: RoomState; busy?: boolean;
+  manage?: (change:{action:string;[key:string]:unknown})=>Promise<boolean>;
+  correct?: (post:Post)=>void;
+  focused?: string; analyze?: () => void;
   posts: Post[]; reader: string; channel: string; by: string; limited: boolean;
   reply?: (root: Post) => void; mark: ReturnType<typeof useReadPositions>;
   onReact?: (id: string, emoji: string) => void;
@@ -204,6 +215,8 @@ function messageLink(channel: string, post: Post) {
   if (coworker) {
     const conn = new URLSearchParams(window.location.search).get("conn");
     if (conn) url.searchParams.set("conn", conn);
+    const space = new URLSearchParams(window.location.search).get("workspace_id");
+    if (space) url.searchParams.set("workspace_id", space);
   } else url.searchParams.set("id", post.ref);
   url.searchParams.set("missionChannel", channel);
   url.searchParams.set("missionMessage", channel + "." + post.id);
@@ -255,25 +268,49 @@ export function ChannelMessages(props: Props) {
   return <Messages key={scope} scope={scope} {...props} />;
 }
 
-function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, onDownload, onPin, scope }: Props & { scope: string }) {
+function PointTools({post}: {post:Post}) {
+  const grid = post.shared && "snapshot" in post.shared ? post.shared.snapshot : post.grid;
+  const selection = usePointSelection(grid);
+  return grid ? <PointAnalysis post={post} grid={grid} {...selection} /> : null;
+}
+
+function Messages({ room, manage, busy, correct, posts, reader, channel, by, limited, reply, mark, onReact, onDownload, onPin, scope, focused, analyze }: Props & { scope: string }) {
   const [failed, fail] = useState(false);
   const [query, search] = useState("");
   const [savedOnly, filterSaved] = useState(false);
   const [mentions, filterMentions] = useState(false);
-  const { saved, toggle, error } = useSaved(scope);
+  const local = useSaved(scope);
+  const {error}=local;
+  const saved=new Set([...local.saved,...(room?.saved??[])]);
+  async function toggle(id:string) {
+    if(busy)return;
+    if(!manage) return local.toggle(id);
+    if(await manage({action:"save",post:id,active:!saved.has(id)}) && local.saved.has(id)) local.toggle(id);
+  }
+  const [editing,setEdit]=useState<{id:string;version:string;text:string}>();
+  const mutation=useRef(manage);
+  mutation.current=manage;
   const filtering = !!query.trim() || savedOnly || mentions;
+  const [confirmed,confirmRead] = useState("");
+  const through = readPosition(reader,channel,room?.read_through);
+  const boundary = through > confirmed ? through : confirmed;
+  const firstUnread=posts.find(p=>p.sender!==by && position(p)>boundary);
   const [target, setTarget] = useState(() => {
-    if (typeof window === "undefined") return "";
+    if (focused || typeof window === "undefined") return "";
     const linked = new URLSearchParams(window.location.search).get("missionMessage");
-    return linked?.startsWith(channel + ".") ? linked.slice(channel.length + 1) : "";
+    if(linked?.startsWith(channel + ".")) return linked.slice(channel.length + 1);
+    return room?.read_through && firstUnread ? firstUnread.id : "";
   });
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const latest = posts.at(-1)?.id;
+  const initialMessage = useRef(latest);
+  const ownLatest = posts.at(-1)?.sender === by;
   useEffect(() => {
     const node = bottom.current;
-    if (node && !target && !filtering && follow.current) node.scrollTop = node.scrollHeight;
-  }, [latest, filtering, target]);
+    if (node && !target && !filtering && (!focused || latest !== initialMessage.current)
+        && (follow.current || (focused && ownLatest))) node.scrollTop = node.scrollHeight;
+  }, [latest, filtering, target, focused, ownLatest]);
   const destination = useRef<HTMLDivElement>(null);
   const found = !!target && posts.some(p => p.id === target);
   useEffect(() => {
@@ -290,13 +327,27 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
   const last = useRef<HTMLDivElement>(null);
   const incoming = posts.filter(p => p.sender !== by).at(-1);
   const cursor = incoming && position(incoming);
-  const fresh = cursor && unread(reader, channel, cursor);
+  const fresh = cursor && cursor>boundary;
+  const incomingId=incoming?.id;
+  const sending=useRef("");
+  async function acknowledge(id:string, through:string) {
+    if(!mutation.current) { fail(!mark(reader,channel,through)); return; }
+    if(sending.current===through)return;
+    sending.current=through;
+    const ok=await mutation.current({action:"read",post:id});
+    if(ok) {
+      confirmRead(previous=>previous>through?previous:through);
+      mark(reader,channel,through);
+      fail(false);
+    }
+    else { sending.current=""; fail(true); }
+  }
   useEffect(() => {
-    if (filtering || !fresh || !last.current || !cursor || failed || !window.IntersectionObserver) return;
+    if (focused || (target && target !== incomingId) || filtering || !fresh || !last.current || !cursor || failed || !window.IntersectionObserver) return;
     // A background tab, unopened channel or a reader still up the page stays unread.
     let visible = false;
     const seen = () => {
-      if (visible && !document.hidden) fail(!mark(reader, channel, cursor));
+      if (visible && !document.hidden && incomingId) void acknowledge(incomingId,cursor);
     };
     const observer = new IntersectionObserver(entries => {
       visible = entries.some(e => e.isIntersecting);
@@ -308,7 +359,7 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
       observer.disconnect();
       document.removeEventListener("visibilitychange", seen);
     };
-  }, [reader, channel, cursor, fresh, mark, failed, filtering]);
+  }, [reader, channel, cursor, fresh, mark, failed, filtering, incomingId, focused, target]);
 
   const content = useMemo(() => new Map(posts.map(p => [p.id, parts(p.text, by)])), [posts, by]);
   const { matches, highlight } = searchTerms(query, by);
@@ -323,7 +374,10 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
     replies.set(p.reply_to, group);
   }
   function message(p: Post) {
+    const following=room?.following?.includes(p.id);
+    const followLabel=following?"Unfollow thread":"Follow thread";
     const conversation = p.conversation && webLink(p.conversation);
+    const source = p.origin && posts.find(root => root.slack_root && root.id === p.reply_to);
     return <div key={p.id} tabIndex={p.id === target ? -1 : undefined} ref={node => {
       if (p === incoming) last.current = node;
       if (p.id === target) destination.current = node;
@@ -337,16 +391,53 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
           {" · "}<time dateTime={p.at}>{formatTimestamp(p.at, "short")}</time>{p.revision > 0 && <> · <a href={`/?tab=missions&id=${encodeURIComponent(p.ref)}`}>Mission v{p.revision}</a></>}
           {p === incoming && fresh && <> <Badge>Unread</Badge></>}</div>
         <div className={ui.actions}>
+        {manage && !focused && !filtering && p.sender!==by && position(p)>boundary &&
+          <Button variant="ghost" size="icon-xs" title="Mark read through here" aria-label="Mark read through here"
+            onClick={()=>void acknowledge(p.id,position(p))}><Icon name="check" size={15}/></Button>}
+        {manage && !p.reply_to && <Button variant="ghost" size="icon-xs" title={followLabel}
+          aria-label={followLabel} aria-pressed={following} disabled={busy}
+          onClick={()=>void manage({action:"follow",post:p.id,active:!following})}><Icon name="bell" size={15}/></Button>}
+        {manage && p.editable && room?.writable!==false && <Button variant="ghost" size="icon-xs" title="Edit message"
+          aria-label="Edit message" disabled={busy} onClick={()=>setEdit({id:p.id,version:p.edit_id||"",text:p.text})}>
+          <Icon name="edit" size={15}/></Button>}
+        {correct && p.sender===by && p.ask_connection && !p.slack_root && !p.point &&
+          <Button variant="ghost" size="icon-xs" title="Revise as a follow-up" aria-label="Revise as a follow-up"
+            onClick={()=>correct(p)}><Icon name="edit" size={15}/></Button>}
         {onPin && <Button variant="ghost" size="icon-xs" aria-label={p.pinned ? "Unpin message" : "Pin message"}
           title={p.pinned ? "Unpin message" : "Pin message"} aria-pressed={!!p.pinned}
           onClick={() => onPin(p)}><Icon name="pin" size={15} /></Button>}
         <Actions post={p} channel={channel} saved={saved.has(p.id)} toggle={() => toggle(p.id)} onReact={onReact} />
         </div>
       </div>
+      {manage && editing?.id===p.id && <div className={ui.body}>
+        <Textarea autoFocus aria-label="Correct message" value={editing.text} maxLength={2000}
+          onChange={e=>setEdit({...editing,text:e.target.value})} onKeyDown={e=>{if(e.key==="Escape") setEdit(undefined);}}/>
+        <Button size="xs" variant="outline" disabled={!editing.text.trim() || busy} onClick={async()=>{
+          if(await manage({action:"edit",post:p.id,version:editing.version,text:editing.text})) setEdit(undefined);
+        }}>Save correction</Button>
+        <Button size="xs" variant="ghost" onClick={()=>setEdit(undefined)}>Cancel</Button>
+      </div>}
+      {!!p.history?.length && <details className={ui.body}><summary>Edited · Previous versions</summary>
+        {p.history.map((v,i)=><p key={i}>{v}</p>)}</details>}
+      {p.evidence && <EvidenceTag data={p.evidence} />}
+      {p.method && !p.failed && !p.unverified && <div className={ui.trace}>{p.method==="calculation"
+        ? "Calculated from saved values" : p.method==="breakdown" ? "Live breakdown · Both days reconciled"
+        : "Analyst assessment · Check evidence before attributing cause"}</div>}
       {p.text !== p.attachment?.name &&
         <div className={styles.text + " " + ui.body}>{richText(content.get(p.id)!, highlight)}</div>}
-      {p.agent && !!p.warnings?.length && <div className={ui.body}>{p.warnings.map(note => <p key={note}>{note}</p>)}</div>}
+      {(p.agent || p.watch_event) && !!p.warnings?.length && <div className={ui.body}>{p.warnings.map(note => <p key={note}>{note}</p>)}</div>}
+      {p.watch_source && p.watch_agent && <Suspense fallback={null}>
+        <Watch source={p.watch_source} agent={p.watch_agent} revision={p.watch_event}/>
+      </Suspense>}
+      {source && p.agent && <Suspense fallback={<p>Opening saved answer…</p>}>
+        <SlackAnswer post={p} analyze={analyze ?? (reply ? () => reply(source) : undefined)} />
+      </Suspense>}
       {p.agent && <Evidence post={p} by={by} />}
+      {p.method==="analysis" && !filtering && <Opinions posts={posts} answer={p} />}
+      {p.shared && <Suspense fallback={null}><Shared content={p.shared} post={p} /></Suspense>}
+      {p.method==="breakdown" && p.grid && !p.unverified && !p.failed
+        ? <Suspense fallback={null}><Breakdown post={p} connection={posts.find(q=>q.id===p.answer_to)?.ask_connection}/></Suspense>
+        : !source && p.agent && p.grid && <PointTools post={p} />}
       {conversation && <a href={p.conversation} target="_blank" rel="noopener noreferrer">
         Open conversation on {highlight(conversation.hostname)} · linked by {highlight(participantName(p.by))}
       </a>}
@@ -370,7 +461,7 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
   </div>;
   return <>
     <div className={ui.tools}>
-      <Input type="search" aria-label="Search messages" placeholder="Search messages" leading={<Icon name="search" />}
+      <Input type="search" aria-label="Search messages" placeholder={focused ? "Search this thread" : "Search messages"} leading={<Icon name="search" />}
         title={'Search words, "exact phrases" or from:me'} className={ui.search} value={query}
         onChange={e => { setTarget(""); search(e.target.value); }}
         onKeyDown={e => {
@@ -382,14 +473,16 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
         onClick={() => { setTarget(""); filterMentions(!mentions); }}>
         <span aria-hidden="true">@</span>Mentions
       </Button>
-      <Button variant="secondary" size="xs" aria-pressed={savedOnly} title="Saved in this browser"
+      <Button variant="secondary" size="xs" aria-pressed={savedOnly} title={manage?"Saved messages":"Saved in this browser"}
         onClick={() => { setTarget(""); filterSaved(!savedOnly); }}><Icon name="bookmark" />Saved</Button>
-      {fresh && <Button size="xs" variant="outline" onClick={() => fail(!mark(reader, channel, cursor))}>
+      {firstUnread && manage && !focused && firstUnread!==incoming &&
+        <Button variant="ghost" size="xs" onClick={()=>jump(firstUnread.id)}>First unread</Button>}
+      {fresh && !focused && <Button size="xs" variant="outline" onClick={() => incomingId && void acknowledge(incomingId,cursor)}>
         Mark channel read
       </Button>}
     </div>
     {unavailable}
-    {failed && <p role="alert">This browser couldn’t save your read position.</p>}
+    {failed && <p role="alert">Couldn’t save your read position. Try marking the channel read again.</p>}
     {error && <p role="alert">This browser couldn’t access saved messages.</p>}
     {filtering && <div className={ui.tools}>
       <span role="status">{results.length ? results.length + (results.length === 1 ? " result" : " results") :
@@ -399,17 +492,28 @@ function Messages({ posts, reader, channel, by, limited, reply, mark, onReact, o
     <div className={styles.timeline} ref={bottom} onScroll={e => {
       const el = e.currentTarget;
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 85;
-    }} data-filtering={filtering || undefined}>
-    {(filtering ? results : posts).map(p => {
-      if (!filtering && p.reply_to && roots.has(p.reply_to)) return null;
-      const thread = !filtering && replies.get(p.id);
+    }} data-filtering={filtering || undefined} data-focused={focused || undefined}>
+    {(filtering ? results : posts).map((p, index, list) => {
+      if (!focused && !filtering && p.reply_to && roots.has(p.reply_to)) return null;
+      const thread = !focused && !filtering ? replies.get(p.id) : undefined;
+      // Leave the original chart in the conversation. Keep follow-ups together
+      // in its own thread unless a search or a message link needs to show them.
+      const compact = p.slack_root && reply && thread && thread.length > 1 &&
+        !thread.some(r => r.id === target);
+      const day = new Date(p.at);
+      const newDay = !filtering && Number.isFinite(day.valueOf()) && (!index ||
+        new Date(list[index-1].at).toDateString() !== day.toDateString());
       return <article className={`aug-item ${styles.thread} ${ui.thread}`} key={p.id} data-testid="channel-thread">
+        {newDay && <div className={ui.day}>{day.toDateString() === new Date().toDateString()
+          ? "Today" : day.toLocaleDateString(undefined, {weekday:"long",month:"short",day:"numeric",year:"numeric"})}</div>}
         {p.reply_to && !roots.has(p.reply_to) && <p>Original message outside available records.</p>}
         {message(p)}
-        {thread && <div className={styles.replies + " " + ui.replies}>{thread.map(message)}</div>}
+        {thread && <div className={styles.replies + " " + ui.replies}>
+          {(compact ? thread.filter(r => r.answer_to === p.id) : thread).map(message)}
+        </div>}
         {filtering ? <Button size="xs" variant="link" onClick={() => jump(p.id)}>Jump to message</Button> :
           reply && !p.reply_to && <Button size="xs" variant="link" onClick={() => reply(p)}>
-            {thread ? `Reply in thread (${thread.length})` : "Reply"}
+            {compact ? `View thread · ${thread!.length} replies` : thread ? `Reply in thread (${thread.length})` : "Reply"}
           </Button>}
       </article>;
     })}

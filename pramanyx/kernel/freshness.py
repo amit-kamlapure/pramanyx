@@ -278,6 +278,10 @@ FINGERPRINTS: dict[str, FingerprintSpec] = {
         ),
         # ── content: identity for dedup / idempotency, NOT staleness ──
         FingerprintSpec(
+            "trained_checkpoint", "pramanyx.training.serve", "fingerprint", "content",
+            "Identify the reviewed checkpoint manifest and verify its files before model release.",
+        ),
+        FingerprintSpec(
             "metric_snapshot", "pramanyx.db.metric_snapshot", "source_fingerprint", "content",
             "SHA-256 of the frozen projection and rows. Identifies a saved metric source version "
             "and verifies its contents before counterfactual replay.",

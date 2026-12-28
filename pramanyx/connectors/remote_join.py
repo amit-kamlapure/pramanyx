@@ -33,8 +33,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, Callable
+from contextlib import closing
+from typing import TYPE_CHECKING, Callable, Iterable
 
+from pramanyx.connectors.join_economics import (
+    JoinBudget, JoinMeter, JoinResult, SourceTime, TransferRefused, preview_join as preview_join,
+    projection_stamp,
+)
 from pramanyx.control_plane.contracts.execution import QueryResult
 
 if TYPE_CHECKING:
@@ -131,25 +136,170 @@ def _chunks(items: list, size: int):
         yield items[start:start + size]
 
 
-def _dedup(items: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for x in items:
-        if x and x not in seen:
-            seen.add(x)
-            out.append(x)
-    return out
+def _dedup(items: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(x for x in items if x))
 
 
 def _distinct_keys(rows: list, li: int) -> list[str]:
     """Distinct, order-preserving, non-empty RAW key strings from a result's key column."""
-    return _dedup([str(row[li]) for row in rows if row[li] is not None])
+    return _dedup(str(row[li]) for row in rows if row[li] is not None)
+
+
+def _checks_content(conn) -> bool:
+    return getattr(conn, "dialect", None) in ("duckdb", "postgres")
+
+
+def _count_source(conn, source: str, meter: JoinMeter, key: str | None = None, *, side="right") -> list[int]:
+    """Scalar metadata only. Never send keys or fetch data rows to decide whether a join fits."""
+    extra = f", COUNT(DISTINCT {_qident(key)})" if key else ""
+    checked = _checks_content(conn)
+    if checked:
+        extra += f", {projection_stamp('__estimate', conn.dialect)} AS __px_stamp"
+    meter.probes += 1
+    try:
+        statement = _right_statement(conn, f"SELECT COUNT(*){extra} FROM {_SUBQUERY_SLOT} AS __estimate",
+                                     source.rstrip().rstrip(";") + "\n")
+        result = conn.execute_bounded("__remote_join_count__", statement, 1, internal=True)
+        if not result.error and result.row_count == len(result.rows) == 1:
+            row = result.rows[0]
+            if checked:
+                if len(row) != (3 if key else 2) or result.columns[-1].lower() != "__px_stamp":
+                    raise TransferRefused("missing source content check")
+                meter.observe(side, row[-1])
+                row = row[:-1]
+            if len(row) == (2 if key else 1) and all(str(n).isascii() and str(n).isdigit() for n in row):
+                counts = [int(n) for n in row]
+                if key:
+                    if counts[1] > counts[0]:
+                        raise TransferRefused("distinct key count exceeds source rows")
+                    meter.key_bounds[key] = counts[1]
+                return counts
+    except TransferRefused:
+        raise
+    except Exception as exc:
+        raise TransferRefused("transfer budget could not be checked at source") from exc
+    raise TransferRefused("transfer budget needs a valid source row count")
+
+
+def _guarded_payload(conn, sql: str, limit: int, key_bounds: dict[str, int], *,
+                     source=None, stamp=None) -> str:
+    # A projection can gain distinct keys without growing in rows. Check
+    # outgoing reservations in the same statement as the payload. Preserve
+    # NULL separately because bounded readers can spell it as the text "NULL".
+    count = "COUNT(*)"
+    flags = ""
+    if key_bounds:
+        growth = " OR ".join(f"COUNT(DISTINCT {_qident(key)}) > {bound}"
+                             for key, bound in key_bounds.items())
+        count = f"CASE WHEN COUNT(*) <= {limit} AND ({growth}) THEN -1 ELSE COUNT(*) END"
+        flags = "".join(f", CASE WHEN __px_rows.{_qident(key)} IS NULL THEN 1 ELSE 0 END AS __px_null_{i}"
+                        for i, key in enumerate(key_bounds))
+    full = extra = ""
+    payload = _SUBQUERY_SLOT
+    fragment = sql
+    if source is not None:
+        # All batches compare the same full projection, including keys that
+        # fall outside this batch. Never hash just the filtered result.
+        full = f"__px_full AS {_SUBQUERY_SLOT}, "
+        fragment = source
+        payload = f"({sql})"
+    if source is not None or stamp is not None:
+        relation = "__px_full" if source is not None else "__px_rows"
+        observed = f"(SELECT {projection_stamp('__estimate', conn.dialect)} FROM {relation} AS __estimate)"
+        if stamp is None:
+            # A materialized driver's planner bound can skip the count probe.
+            # Carry the first batch's scalar even if it matched no rows.
+            extra = f", {observed} AS __px_stamp"
+            flags += ", __px_size.__px_stamp"
+        else:
+            count = (f"CASE WHEN ({count}) BETWEEN 0 AND {limit} "
+                     f"AND {observed} IS DISTINCT FROM '{stamp}' THEN -2 ELSE {count} END")
+    guard = f"""WITH {full}__px_rows AS (SELECT * FROM {payload} AS __px_source),
+        __px_size AS (SELECT {count} AS __px_n{extra} FROM __px_rows)
+        SELECT __px_rows.*{flags}, __px_size.__px_n FROM __px_size
+        LEFT JOIN __px_rows ON __px_size.__px_n BETWEEN 1 AND {limit}"""
+    return _right_statement(conn, guard, fragment.rstrip().rstrip(";") + "\n")
+
+
+def _unpack_payload(res: QueryResult, limit: int, meter: JoinMeter, side: str, capture: bool) -> QueryResult:
+    key_bounds = meter.key_bounds
+    metadata = [f"__px_null_{i}" for i in range(len(key_bounds))]
+    if capture:
+        metadata.append("__px_stamp")
+    metadata.append("__px_n")
+    width = len(res.columns) - len(metadata)
+    if (width <= 0 or [c.lower() for c in res.columns[width:]] != metadata or not res.rows
+            or any(len(row) != len(res.columns) for row in res.rows)):
+        raise TransferRefused("missing source transfer count")
+    raw = str(res.rows[0][-1])
+    if raw == "-2":
+        meter.changed(side)
+    if raw == "-1":
+        raise TransferRefused(f"{side} source exceeded its distinct key reservation")
+    if not raw.isascii() or not raw.isdigit():
+        raise TransferRefused("missing source transfer count")
+    n = int(raw)
+    if n > limit:
+        raise TransferRefused(f"{side} source exceeded remaining transfer or read limit ({n:,} > {limit:,})")
+    if len(res.rows) != max(1, n) or res.row_count != len(res.rows):
+        raise TransferRefused(f"incomplete {side} source read")
+    if capture:
+        meter.observe(side, res.rows[0][-2])
+    columns = res.columns[:width]
+    positions = [_idx(columns, key) for key in key_bounds]
+    if -1 in positions:
+        raise TransferRefused(f"missing {side} link column")
+    rows = []
+    for row in (res.rows if n else ()):
+        values = row[:width]
+        for i, pos in enumerate(positions, width):
+            flag = str(row[i])
+            if flag == "1":
+                values[pos] = None
+            elif flag != "0":
+                raise TransferRefused(f"missing {side} key presence")
+        rows.append(values)
+    return res.model_copy(update={"columns": columns, "row_count": n, "rows": rows})
+
+
+def _read(conn, label: str, sql: str, limit: int, meter: JoinMeter, side: str, *, source=None) -> QueryResult:
+    """A connector's execute_bounded can fetchall before slicing. With a budget,
+    guard the payload IN the source statement too, even if the estimate went stale.
+    A zero or excessive count yields only a count with NULLs and no source data.
+    """
+    statement = sql
+    if meter.budget is not None:
+        limit = min(limit, meter.budget.max_rows - meter.left_rows - meter.right_rows)
+        stamp = meter.stamps.get(side)
+        statement = _guarded_payload(conn, sql, limit, meter.key_bounds, source=source, stamp=stamp)
+    res = conn.execute_bounded(label, statement, max(1, limit), internal=True)
+    if meter.budget is not None:
+        # Empty drivers can be returned directly. Keep internal checks out of
+        # the public SQL and don't expose diagnostic excerpts of the guard.
+        res = res.model_copy(update={"sql": sql})
+        if res.error and (source is not None or stamp is not None):
+            raise TransferRefused(f"could not verify the {side} source read")
+    if res.error:
+        return res
+    if meter.budget is not None:
+        res = _unpack_payload(res, limit, meter, side, source is not None and stamp is None)
+    meter.received(side, len(res.rows))
+    return res
+
+
+def _lookup_source(conn, from_clause, subquery, right_cols, right_key):
+    # Bind the key too, even if the caller asks to return just the label.
+    if subquery:
+        return subquery
+    names = list(dict.fromkeys([*right_cols, right_key])) if right_cols else []
+    columns = ", ".join(_qident(c) for c in names) or "*"
+    return _right_statement(conn, f"SELECT {columns} FROM {from_clause}", None)
 
 
 def _fetch_right(
     right_conn: "DatabaseConnection", from_clause: str, right_cols: list[str] | None,
     jk_expr: str, in_values: list[str], key_chunk: int, max_rows: int, *, canon: bool = True,
-    subquery: str | None = None,
+    subquery: str | None = None, meter: JoinMeter, right_key: str, retryable: bool = False,
 ) -> tuple[list[str], dict[str, list[list]], int, str | None]:
     """Fetch right rows whose join-key expression ``jk_expr`` is IN ``in_values`` (batched).
 
@@ -160,11 +310,30 @@ def _fetch_right(
     right_columns: list[str] = []
     by_key: dict[str, list[list]] = {}
     fetched = 0
+    snapshot = None
+    if meter.budget is not None:
+        batches = (len(in_values) + key_chunk - 1) // key_chunk
+        meter.preflight(0, len(in_values), batches)
+        # Without a planner's matching-row bound, conservatively reserve the
+        # whole right relation. A transformed key can hit a different set.
+        source = _lookup_source(right_conn, from_clause, subquery, right_cols, right_key)
+        if meter.right_bound is None:
+            meter.right_bound, = _count_source(right_conn, source, meter)
+        meter.preflight(meter.right_bound, len(in_values), batches)
+        if _checks_content(right_conn) and ("right" in meter.stamps or batches > 1 or retryable):
+            snapshot = source
+            from_clause, subquery = "__px_full", None
     for chunk in _chunks(in_values, key_chunk):
         in_list = ", ".join(_sql_literal(v) for v in chunk)
         sql = f"SELECT {sel}, {jk_expr} AS __jk FROM {from_clause} WHERE {jk_expr} IN ({in_list})"
         try:
-            res = right_conn.execute_bounded("__remote_join__", _right_statement(right_conn, sql, subquery), max_rows, internal=True)
+            statement = _right_statement(right_conn, sql, subquery)
+            meter.keys_sent += len(chunk)
+            meter.batches += 1
+            res = _read(right_conn, "__remote_join__", statement, max_rows - fetched, meter, "right",
+                        source=snapshot)
+        except TransferRefused:
+            raise
         except Exception as exc:  # noqa: BLE001 — fail-safe: never raise into the query path
             return [], {}, 0, str(exc)
         if res.error:
@@ -174,18 +343,22 @@ def _fetch_right(
             return [], {}, 0, (f"the right side holds more than {max_rows:,} rows for these keys, and a join is "
                                "never taken from part of them")
         cols = list(res.columns)
-        jki = _idx(cols, "__jk")
-        if jki < 0:
+        # The join expression is appended last. A user column can itself be
+        # named __jk, and DuckDB can suffix the appended name in a subquery.
+        if not cols or not (cols[-1] == "__jk" or (
+                re.fullmatch(r"__jk_[0-9]+", cols[-1]) and any(c.lower() == "__jk" for c in cols[:-1]))):
             return [], {}, 0, "join-key expression missing from projection"
         if not right_columns:
-            right_columns = [c for i, c in enumerate(cols) if i != jki]
+            right_columns = cols[:-1]
+        # The source may compare more broadly than the local hash join
+        # (collation, numeric coercion). Charge every physical row, but only
+        # the batch requesting its local key can contribute it to the join.
+        requested = set(chunk)
+        fetched += len(res.rows)
         for r in res.rows:
-            k = _canon_key(str(r[jki])) if canon else str(r[jki])
-            by_key.setdefault(k, []).append([v for i, v in enumerate(r) if i != jki])
-            fetched += 1
-        if fetched >= max_rows:
-            logger.warning("remote_join: right-row cap %d hit — join is partial", max_rows)
-            break
+            k = _canon_key(str(r[-1])) if canon else str(r[-1])
+            if k in requested:
+                by_key.setdefault(k, []).append(r[:-1])
     return right_columns, by_key, fetched, None
 
 
@@ -193,7 +366,7 @@ def _match_rate(keys: list[str], by_key: dict[str, list[list]]) -> float:
     return (sum(1 for k in keys if k in by_key) / len(keys)) if keys else 0.0
 
 
-def _hash_join(
+def hash_join(
     left: QueryResult, li: int, keyfn: Callable[[str], str],
     right_columns: list[str], by_key: dict[str, list[list]], how: str, max_out: int,
 ) -> tuple[list[str], list[list]]:
@@ -229,14 +402,43 @@ def batched_foreach_join(
     key_chunk: int = _KEY_CHUNK,
     max_right_rows: int = _MAX_RIGHT_ROWS,
     max_out_rows: int = _MAX_OUT_ROWS,
-) -> QueryResult:
+    budget: JoinBudget | None = None,
+    right_rows: int | None = None,
+    left_time: SourceTime = SourceTime(),
+    right_time: SourceTime = SourceTime(),
+    max_age_seconds: int | None = None,
+) -> JoinResult:
     """Join an already-executed LEFT result to a RIGHT source on a DIFFERENT connection, N+1-free.
 
     The right side is either ``right_table`` (a whole table) or ``right_sql`` (a grounded sub-query);
     exactly one is required. Returns a merged :class:`QueryResult` (left columns + right columns, right
     names disambiguated). Fail-safe: a bad/empty left key returns the LEFT result unchanged; a
-    right-query error returns an error result (see the module note)."""
+    right-query error returns an error result (see the module note).
+
+    A budget includes the driver rows already read. Use cross_source_join to check
+    both legs before loading the driver. right_rows is an optional planner bound
+    for the matching rows, including fan-out, never a client assertion of safety.
+    """
+    meter = JoinMeter(budget, left_time, right_time, max_age_seconds, left_rows=len(left.rows), left_read=True,
+                      right_bound=right_rows, right_id=getattr(right_conn, "connection_id", None)
+                      or getattr(right_conn, "_connection_id", None))
+    try:
+        result = _join(left, left_key, right_conn, right_key, right_table, right_sql, right_cols,
+                       how, reconcile, key_chunk, max_right_rows, max_out_rows, meter)
+    except TransferRefused as exc:
+        result = _join_refused(str(exc))
+    return meter.finish(result)
+
+
+def _join(left, left_key, right_conn, right_key, right_table, right_sql, right_cols,
+          how, reconcile, key_chunk, max_right_rows, max_out_rows, meter: JoinMeter) -> QueryResult:
+    if key_chunk <= 0:
+        return _join_refused("key_chunk must be positive")
+    if meter.budget:
+        meter.preflight(0)
     li = _idx(left.columns, left_key)
+    if meter.budget and not left.error and (li < 0 or not (right_table or right_sql)):
+        return _join_refused("a budgeted join requires a driver key and a lookup source")
     if left.error or li < 0 or not left.rows or not (right_table or right_sql):
         return left
     if left.row_count > len(left.rows):
@@ -251,10 +453,12 @@ def batched_foreach_join(
     if not raw_keys:
         return left if how == "left" else _empty_like(left)
 
-    keys = _dedup([_canon_key(k) for k in raw_keys])   # canonicalized: for the IN-list + match rate
+    keys = _dedup(_canon_key(k) for k in raw_keys)   # canonicalized: for the IN-list + match rate
+    meter.distinct_keys = len(keys)
     rk = _qident(right_key)
-    right_columns, by_key, fetched, err = _fetch_right(
-        right_conn, from_clause, right_cols, rk, keys, key_chunk, max_right_rows, canon=True, subquery=subquery)
+    right_columns, by_key, _, err = _fetch_right(
+        right_conn, from_clause, right_cols, rk, keys, key_chunk, max_right_rows, canon=True,
+        subquery=subquery, meter=meter, right_key=right_key, retryable=reconcile)
     if err:
         logger.warning("remote_join: right query failed: %s", err)
         return _join_failed(err)
@@ -264,8 +468,9 @@ def batched_foreach_join(
     chosen_note = f"{len(keys)} keys, raw match {raw_rate:.0%}"
 
     if reconcile and raw_rate < _RECON_LOW:
+        meter.right_bound = None  # the raw-key bound cannot price a different predicate
         healed = _try_reconcile(right_conn, from_clause, right_cols, right_key,
-                                raw_keys, raw_rate, key_chunk, max_right_rows, subquery=subquery)
+                                raw_keys, raw_rate, key_chunk, max_right_rows, subquery=subquery, meter=meter)
         if healed:
             name, pyfn, right_columns, by_key = healed
             keyfn = pyfn                                       # reconcile keys are not canonicalized
@@ -274,7 +479,7 @@ def batched_foreach_join(
             from pramanyx.stats import bump
             bump("federation.remote_join.reconciled")
 
-    out_cols, out_rows = _hash_join(left, li, keyfn, right_columns, by_key, how, max_out_rows)
+    out_cols, out_rows = hash_join(left, li, keyfn, right_columns, by_key, how, max_out_rows)
     if len(out_rows) > max_out_rows:
         return _join_refused(f"the join produces more than {max_out_rows:,} rows, and it is never cut to part of them")
 
@@ -284,7 +489,7 @@ def batched_foreach_join(
     merged = QueryResult(
         hypothesis_id="__remote_join__",
         sql=(f"-- batched foreach join: left.{left_key} = {right_label}.{right_key} ({how}); "
-             f"{chosen_note}, {fetched} right rows, {len(out_rows)} joined"),
+             f"{chosen_note}, {meter.right_rows} right rows, {len(out_rows)} joined"),
         columns=out_cols, rows=out_rows, row_count=len(out_rows),
     )
     # Track D2 — the answer says its rows were joined to another source's: the left read's own doors first,
@@ -298,7 +503,7 @@ def batched_foreach_join(
 def _try_reconcile(
     right_conn: "DatabaseConnection", from_clause: str, right_cols: list[str] | None,
     right_key: str, raw_keys: list[str], raw_rate: float, key_chunk: int, max_rows: int, *,
-    subquery: str | None = None,
+    subquery: str | None = None, meter: JoinMeter,
 ) -> tuple[str, Callable[[str], str], list[str], dict[str, list[list]]] | None:
     """Try each paired normalization; return the first that materially lifts the match rate."""
     rk = _qident(right_key)
@@ -308,7 +513,7 @@ def _try_reconcile(
             continue
         right_columns, by_key, _fetched, err = _fetch_right(
             right_conn, from_clause, right_cols, tmpl.format(col=rk), norm_keys,
-            key_chunk, max_rows, canon=False, subquery=subquery)
+            key_chunk, max_rows, canon=False, subquery=subquery, meter=meter, right_key=right_key)
         if err:
             continue
         rate = _match_rate(norm_keys, by_key)
@@ -391,7 +596,12 @@ def cross_source_join(
     right_cols: list[str] | None = None,
     reconcile: bool = False,
     label: str = "cross_source_join",
-) -> QueryResult:
+    budget: JoinBudget | None = None,
+    right_rows: int | None = None,
+    left_time: SourceTime = SourceTime(),
+    right_time: SourceTime = SourceTime(),
+    max_age_seconds: int | None = None,
+) -> JoinResult:
     """Run ``left_sql`` on one connection and batched-foreach-join it to a table/sub-query on another.
 
     The by-connection-id entry point the planner and API surface call — the right side is either
@@ -400,25 +610,57 @@ def cross_source_join(
     Both reads run under plumbing labels, which skip the security gates, so the gates run here: the caller gates the
     left SQL as user SQL at its door (``gate_user_sql``), the right connection passes the pre-execution gate, and the
     joined answer passes the post-execution one — PII redaction, the stricter of the two row budgets, and an audit
-    record on each connection."""
+    record on each connection.
+
+    When a transfer budget is supplied, only aggregate probes run until both
+    legs fit. With no matching-row bound from the planner we reserve the entire
+    right relation. The guard inside each read also covers changes after preflight.
+    """
     import time
 
     from pramanyx.db.connection import open_connection_for, security_post, security_pre
+    from pramanyx.metastore.sync import require_visible
     started = time.monotonic()
+    meter = JoinMeter(budget, left_time, right_time, max_age_seconds, right_bound=right_rows,
+                      left_id=left_conn_id, right_id=right_conn_id)
+    if budget is not None and left_conn_id == right_conn_id:
+        return meter.finish(_join_refused("a transfer budget requires two different connections"))
     columns = ", ".join(_qident(c) for c in right_cols) if right_cols else "*"
     right_read = right_sql or f"SELECT {columns} FROM {_qident(right_table or '')}"
     blocked = security_pre(right_conn_id, label, right_read)
     if blocked is not None:
-        return blocked
-    left_conn = open_connection_for(left_conn_id)
-    left = left_conn.execute_bounded("__remote_join_left__", left_sql, _MAX_OUT_ROWS, internal=True)
-    right_conn = open_connection_for(right_conn_id)
-    joined = batched_foreach_join(
-        left, left_key, right_conn, right_key,
-        right_table=right_table, right_sql=right_sql,
-        right_cols=right_cols, how=how, reconcile=reconcile,
-    )
+        return meter.finish(blocked)
+    try:
+        with (closing(open_connection_for(left_conn_id)) as left_conn,
+              closing(open_connection_for(right_conn_id)) as right_conn):
+            driver_limit = _MAX_OUT_ROWS
+            if budget is not None:
+                rows, keys = _count_source(left_conn, left_sql, meter, left_key, side="left")
+                batches = (keys + _KEY_CHUNK - 1) // _KEY_CHUNK
+                meter.preflight(rows, keys, batches)
+                if rows > _MAX_OUT_ROWS:
+                    raise TransferRefused(f"driver exceeds the {_MAX_OUT_ROWS:,} row read limit")
+                driver_limit = rows  # growth must not spend the rows reserved for the other leg
+                if keys:
+                    if meter.right_bound is None:
+                        source = _lookup_source(right_conn, _qident(right_table or ""), right_sql, right_cols, right_key)
+                        meter.right_bound, = _count_source(right_conn, source, meter)
+                    meter.preflight(rows + meter.right_bound, keys, batches)
+                # Scalar probes can be slow. Recheck both workspace grants
+                # before moving the driver or disclosing any keys.
+                require_visible(left_conn_id)
+                require_visible(right_conn_id)
+            left = _read(left_conn, "__remote_join_left__", left_sql, driver_limit, meter, "left")
+            require_visible(left_conn_id)
+            require_visible(right_conn_id)
+            joined = _join(left, left_key, right_conn, right_key, right_table, right_sql, right_cols,
+                           how, reconcile, _KEY_CHUNK, _MAX_RIGHT_ROWS, _MAX_OUT_ROWS, meter)
+    except TransferRefused as exc:
+        joined = _join_refused(str(exc))
     read = (f"{left_sql.rstrip().rstrip(';')}\n"
             f"-- joined ({how}) on {left_key} = {right_key} to {right_conn_id}: {right_read}")
-    return security_post(left_conn_id, label, read, joined, (time.monotonic() - started) * 1000,
+    safe = security_post(left_conn_id, label, read, joined, (time.monotonic() - started) * 1000,
                          also_read=[right_conn_id])
+    require_visible(left_conn_id)
+    require_visible(right_conn_id)
+    return meter.finish(safe)

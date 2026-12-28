@@ -105,10 +105,11 @@ def _audit(request: Request, *, tool: Optional[str], allowed: bool, code: Option
         text = json.dumps(args, ensure_ascii=False)
         if len(text) > _ARGS_CAP:
             args = {"truncated": True, "head": text[:_ARGS_CAP] + "…"}
+        verified = getattr(request.state, "agent_principal", None)
         Ledger.default().emit("mcp.tool_call", {
             "tool": tool, "method": request.method, "route": request.scope.get("route").path
             if request.scope.get("route") is not None else request.url.path,
-            "actor": current_user_id() or (request.headers.get("X-Pramanyx-User") or "mcp"),
+            "actor": verified.user_id if verified else current_user_id() or (request.headers.get("X-Pramanyx-User") or "mcp"),
             "org_id": org_id, "agent": AGENT_MARK,
             "allowed": allowed, "code": code, "required_level": required, "policy_level": policy.level,
             "policy_source": policy.source, "connection": connection, "args": args,
@@ -141,6 +142,17 @@ async def enforce_agent_policy(request: Request) -> AsyncIterator[None]:
     required = route_level(request.method, template, tool)
     body = await _body_json(request)
     connection = _connection_named(request, body)
+    # Match the parameters actually consumed by these handlers. A query alias
+    # must never authorise the different connection in the POST body.
+    metric_post = request.method == "POST" and template == "/metrics/query"
+    metric_list = request.method == "GET" and template == "/metrics"
+    if metric_post:
+        target = (body or {}).get("connection_id")
+        connection = target if isinstance(target, str) and target.strip() else None
+    elif metric_list or template == "/metrics/{name}/dimensions":
+        connection = request.query_params.get("connection_id")
+    elif template == "/metrics/{name}/value":
+        connection = request.query_params.get("conn_id")
 
     code: Optional[str] = None
     if template.startswith("/org-settings/agent-policy") and request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -149,7 +161,8 @@ async def enforce_agent_policy(request: Request) -> AsyncIterator[None]:
         code = CODE_TOOL
     elif not policy.allows_level(required):
         code = CODE_LEVEL
-    elif not policy.allows_connection(connection):
+    elif (not policy.allows_connection(connection) or (metric_post and not connection)
+          or (metric_list and not connection and policy.connections is not None)):
         code = CODE_CONNECTION
 
     # Arc ED, ED-2 — then the presenting service principal's own grant (`rbac/principal_grant.py`): it narrows what
@@ -157,9 +170,10 @@ async def enforce_agent_policy(request: Request) -> AsyncIterator[None]:
     # the organisation's or its grant's.
     detail, principal = "", ""
     grant = principal_grant.grant_for(request)
-    if grant is not None:
+    service = principal_grant.principal_of(request) if grant is not None else None
+    if service is not None:
         from pramanyx.security.service_principals import principal_id, name_of
-        principal = principal_id(name_of(principal_grant.principal_of(request)))
+        principal = principal_id(name_of(service))
     if code is None and grant is not None:
         held = principal_grant.refusal(
             grant, method=request.method, template=template, tool=tool, connection=connection,
@@ -167,6 +181,12 @@ async def enforce_agent_policy(request: Request) -> AsyncIterator[None]:
             action=principal_grant.named(request, body, ("action_id",)))
         if held is not None:
             code, detail = held
+        elif metric_list and not connection and grant.get("connections"):
+            from pramanyx.mcp.policy import CODE_GRANT_CONNECTION
+            code, detail = CODE_GRANT_CONNECTION, "Select a connection within the grant."
+        elif template == "/metrics/{name}/value" and grant.get("entities"):
+            from pramanyx.mcp.policy import CODE_ENTITY
+            code, detail = CODE_ENTITY, "An entity grant requires a structured metric query."
 
     def audit(allowed: bool, refused_code: Optional[str]) -> None:
         _audit(request, tool=tool, allowed=allowed, code=refused_code, required=required, policy=policy,
@@ -185,20 +205,31 @@ async def enforce_agent_policy(request: Request) -> AsyncIterator[None]:
         raise HTTPException(status_code=403, detail=refusal(
             code, tool=tool, policy_level=policy.level, required=required, connection=connection, detail=detail))
     entities = list((grant or {}).get("entities") or [])
-    if not entities:
+    check_metric = metric_post and service is not None and (tool == "get_metric" or bool(entities))
+    if not entities and not check_metric:
         audit(True, None)
         yield
         return
-    token = principal_grant.hold(entities, lambda held_code, said: refusal(
-        held_code, tool=tool, policy_level=policy.level, required=required, connection=connection, detail=said))
+    token = None
+    if entities:
+        token = principal_grant.hold(entities, lambda held_code, said: refusal(
+            held_code, tool=tool, policy_level=policy.level, required=required, connection=connection, detail=said))
     refused_code: Optional[str] = None
     try:
+        if check_metric:
+            from starlette.concurrency import run_in_threadpool
+            await run_in_threadpool(principal_grant.check_metric_read, body, service)
         yield
     except principal_grant.GrantRefused as exc:
         refused_code = exc.code
         raise
+    except HTTPException as exc:
+        if check_metric:
+            refused_code = f"HTTP_{exc.status_code}"
+        raise
     finally:
-        principal_grant.release(token)
+        if token is not None:
+            principal_grant.release(token)
         audit(refused_code is None, refused_code)
 
 

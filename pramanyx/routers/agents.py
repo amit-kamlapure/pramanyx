@@ -851,6 +851,7 @@ def user_agent_observability(agent_id: str, range: str = "", since: str = "",
         "runs_scanned": len(scanned),
         "runs": runs,
         "trace_stats": telemetry.agent_trace_stats(agent_id),
+        "mlflow_configured": telemetry.mlflow_configured(),
         "spend": _agent_spend(agent_id, win),
     }
 
@@ -969,3 +970,10 @@ def instance_transcript(session_id: str, scope=Depends(_instances)):
              dependencies=[gate_permission(Permission.RESOURCE_EXPORT)])
 def publish_instance_result(session_id: str, scope=Depends(_instances)):
     return {"id": scope.publish(session_id)}
+
+
+@router.post("/agents/custom/{agent_id}/publications/{publication_id}/calculate",
+             dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+def calculate_published_metric(publication_id: str, scope=Depends(_instances)):
+    """Measure a shared definition in this reader's current agent and workspace."""
+    return scope.calculate(publication_id)

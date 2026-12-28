@@ -272,6 +272,7 @@ export interface Decision {
 export type OutcomeVerdict = "as_expected" | "better" | "worse" | "missed" | "cannot_tell";
 
 export interface Outcome {
+  extra?: { measurement_scope?: string };
   id: string;
   of: string;
   measured_on: string;
@@ -691,6 +692,7 @@ export interface HeldItem {
 export interface AttentionBudget {
   addressee: string; week_start: string; slots: number; used: number; left: number;
   held: HeldItem[]; held_count: number; note: string;
+  on_hold?: boolean; can_set?: boolean; review?: string;
 }
 
 export interface TriageTerm { term: string; label: string; weight: number; read_today: string }
@@ -700,8 +702,11 @@ export const getAttentionBudget = (addressee: string) =>
 export const getAttentionHeld = (addressee?: string) =>
   read<{ week_start: string; held: HeldItem[] }>(`/attention/held${qs({ addressee })}`);
 export const getTriageTerms = () => read<{ terms: TriageTerm[]; held_state: string }>("/attention/terms");
-export const setAttentionSlots = (addressee: string, slots: number) =>
-  send<AttentionBudget>("/attention/slots", { addressee, slots });
+export const setAttentionSlots = (addressee: string, slots: number, review?: string) =>
+  review ? read<AttentionBudget>("/attention/slots", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Pramanyx-Budget-Review": review },
+    body: JSON.stringify({ addressee, slots }),
+  }) : send<AttentionBudget>("/attention/slots", { addressee, slots });
 
 // ── the authority table (the action centre) ──────────────────────────────────────────────
 
@@ -808,7 +813,8 @@ export interface ServicePrincipal {
 
 /** Arc ED, ED-2 — the areas a principal's grant may name, as the API names them (`security/service_principals.AREAS`). */
 export const PRINCIPAL_AREAS: { area: string; words: string }[] = [
-  { area: "catalog:read", words: "Read connections, metrics, findings and past runs" },
+  { area: "catalog:read", words: "Read the catalog, connections, metrics, findings and past runs" },
+  { area: "catalog:read:org", words: "Read the catalog across the organisation within connection limits (requires catalog:read)" },
   { area: "objects:read", words: "Read objects and the ontology's contract" },
   { area: "actions:propose", words: "Propose a declared action for a person to approve" },
   { area: "analysis:run", words: "Ask questions and start analyses (spends model calls)" },
@@ -944,10 +950,16 @@ export const linkMissionInquiry = (id: string, inquiry: string) =>
   send(`/record/missions/${encodeURIComponent(id)}/inquiries/${encodeURIComponent(inquiry)}`);
 
 export type InstanceResult = { metric: string; value: number; unit: string };
+export type ReaderCalculation = { value: number; unit: string; calculated_at: string };
+export type PublishedMetric = {
+  id: string; metric: string; label: string; published_at: string; publication_owner: string;
+  calculation?: ReaderCalculation;
+  original?: InstanceResult & { measured: string };
+};
 export type InstanceHistory = {
   instances: { id: string; name: string; revision: string }[];
   sessions: { id: string; instance: string; at: string; revision: string; result: InstanceResult | null }[];
-  publications: (InstanceResult & { id: string; measured: string })[];
+  publications: PublishedMetric[];
   metrics: { id: string; label: string; revision: string }[];
   traces: boolean;
 };
@@ -962,6 +974,7 @@ export function instanceClient(agent: string, connection: string) {
     transcript: (id: string) =>
       read<{steps: string[]}>(path(`sessions/${encodeURIComponent(id)}/transcript`), { cache: "no-store" }),
     publish: (id: string) => send(path(`sessions/${encodeURIComponent(id)}/publish`)),
+    calculate: (id: string) => send<ReaderCalculation>(path(`publications/${encodeURIComponent(id)}/calculate`)),
   };
 }
 
@@ -989,7 +1002,11 @@ export interface OutcomeComparison {
   checks: { metric: string; cost: string; service: string };
 }
 export type CollabAgent = { id: string; handle: string; name: string; purpose: string };
-export interface MissionChannel {
+export interface RoomState {
+  id: string; name: string; read_through?: string; saved?: string[]; following?: string[]; muted?: boolean;
+  owner?: string; writable?: boolean; mode?: string; policy_id?: string;
+}
+export interface MissionChannel extends RoomState {
   agent?: CollabAgent;
   activity?: { id: string; flags: string[]; at: string; sender: string; text: string; replies: number; last: string; author: string }[];
   private?: boolean;
@@ -1007,26 +1024,76 @@ export const missionChannels = (connection_id: string, workspace: string, signal
   channelRead<{ channels: MissionChannel[]; limited: boolean }>(
     `/record/mission-channels${qs({ connection_id })}`, workspace, signal);
 
+export async function resumeSlack(token: string, workspace: string, signal: AbortSignal) {
+  if (!/^[a-f0-9]{32}$/.test(token)) throw Error("Invalid Slack link");
+  // Slack opens the URL and delivers the signed action independently.
+  for (let i = 0; ; i++) {
+    try {
+      return await read<{connection:string; channel:string; root:string}>("/me/slack-continuations/" + token, {
+        method:"POST", signal, cache:"no-store", headers:{"X-Pramanyx-Workspace":workspace},
+      });
+    } catch (error) {
+      if (signal.aborted || !(error instanceof RecordError) || error.status !== 425 || i >= 12) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
+export type SelectedPoint = {source:string; row:number; column:number; baseline?:number | null};
+export type PointAnalysisEvidence = {
+  field:string; cells:{label:string;value:string}[]; change?:string; relative?:string;
+  scope:string; at:string; receipt?:string; warnings:string[];
+  revision?:number; versions?:Record<string, string | number>;
+};
+export type SharedAnalysis = { link: string } | { snapshot: {
+  monitor?:{agent:string};
+  revision?:number; versions?:Record<string,string|number>; period?:string[]; comparison?:string[];
+  at:string; scope:string; warnings:string[]; figures:{label:string;value:string;note?:string}[];
+  columns:string[]; rows:unknown[][];
+} };
+export type ShareReview = { preview:{text:string; channel:string; shared:SharedAnalysis}; digest:string };
+export function shareAnalysis(conn:string, workspace:string, body:{
+  agent:string; answer:string; audience:string; destination:string;
+  note:string; mode:"link"|"snapshot"; confirm?:string;
+}) {
+  return read<ShareReview | {id:string}>("/me/collab-shares/" + encodeURIComponent(conn), {
+    method:"POST", cache:"no-store", headers:{"Content-Type":"application/json","X-Pramanyx-Workspace":workspace},
+    body:JSON.stringify(body),
+  });
+}
+
 export interface MissionDiscussion {
   cursor?: string | null;
   reader: string;
   audience: string; mission: string; by: string; members: string[]; limited: boolean;
-  channels: { id: string; name: string }[];
+  channels: RoomState[];
   posts: (ReviewEntry & { channel?: string; sender: string; text: string; conversation?: string; reply_to?: string;
     grid?: { columns: string[]; rows: unknown[][]; row_count?: number } | null;
     answer_to?: string; warnings?: string[]; details?: string; sources?: string[];
+    editable?: boolean; history?: string[]; edit_id?: string;
+    slack_root?: boolean;
+    watch_event?:number; watch_source?:string; watch_agent?:string;
+    point?: SelectedPoint; evidence?: PointAnalysisEvidence; method?:"calculation"|"analysis"|"breakdown";
+    shared?: SharedAnalysis;
+    origin?: {source:string; at:string; revision?:number; question:string; connection:string; schema:string;
+      reads?:{metric:string;version?:number;run_id?:string;start:string;stop:string;grain:string;paths:string[]}[];
+      filters?:Record<string,string>; period?:string[]; comparison?:string[];
+      run?:string; figures:{label:string;value:string;note?:string}[]; versions?:Record<string, string | number>;
+      chart?:{chart_type:string; chart_config?:Record<string, unknown>} | null; drill?:string; focus?:string;
+      breakdown?:{label:string;value:string;previous:string;change:string}[]};
     addressed?: string; retry_id?: string;
     agent?: string; routed?: boolean; unverified?: boolean; models?: string[]; receipt?: string; failed?: boolean; target?: string; ask_connection?: string;
     pinned?: boolean; attachment?: { name: string; size: number }; reactions?: { emoji: string; count: number; mine: boolean }[] })[];
   comparisons: OutcomeComparison[];
 }
 const discussionPath = (id: string) => `/record/missions/${encodeURIComponent(id)}/discussion`;
-export const missionDiscussion = (id: string) => read<MissionDiscussion>(discussionPath(id), { cache: "no-store" });
-export const channelDiscussion = (id: string, workspace: string, signal: AbortSignal) =>
-  channelRead<Omit<MissionDiscussion, "comparisons">>(discussionPath(id) + "?compact=true", workspace, signal);
+export const missionDiscussion = (id: string, target?: string) =>
+  read<MissionDiscussion>(discussionPath(id) + qs({ target }), { cache: "no-store" });
+export const channelDiscussion = (id: string, workspace: string, signal: AbortSignal, target?: string) =>
+  channelRead<Omit<MissionDiscussion, "comparisons">>(discussionPath(id) + qs({ compact: true, target }), workspace, signal);
 const teamPath = (conn: string) => `/record/team-channels/${encodeURIComponent(conn)}`;
-export const teamDiscussion = (conn: string, workspace: string, signal: AbortSignal) =>
-  channelRead<Omit<MissionDiscussion, "comparisons">>(teamPath(conn), workspace, signal);
+export const teamDiscussion = (conn: string, workspace: string, signal: AbortSignal, target?: string) =>
+  channelRead<Omit<MissionDiscussion, "comparisons">>(teamPath(conn) + qs({ target }), workspace, signal);
 const privatePath = (conn: string) => "/record/private-channels/" + encodeURIComponent(conn);
 export const privateChannels = (conn: string, workspace: string, signal: AbortSignal) =>
   channelRead<{ people: { id: string; name: string }[]; channels: MissionChannel[] }>(privatePath(conn) + "?agents=true", workspace, signal);
@@ -1041,8 +1108,8 @@ function threadPath(id: string, team: boolean, privateConn?: string) {
   if (privateConn) return privatePath(privateConn) + "/" + encodeURIComponent(id);
   return team ? teamPath(id) : discussionPath(id);
 }
-export const privateDiscussion = (conn: string) => (id: string, workspace: string, signal: AbortSignal) =>
-  channelRead<Omit<MissionDiscussion, "comparisons">>(threadPath(id, false, conn), workspace, signal);
+export const privateDiscussion = (conn: string) => (id: string, workspace: string, signal: AbortSignal, target?: string) =>
+  channelRead<Omit<MissionDiscussion, "comparisons">>(threadPath(id, false, conn) + qs({ target }), workspace, signal);
 export const channelFile = (id: string, team: boolean, privateConn: string | undefined, post: string,
   workspace: string, signal: AbortSignal) =>
   channelRead<{name: string; data: string}>(threadPath(id, team, privateConn) + "/files/" + encodeURIComponent(post),
@@ -1051,6 +1118,20 @@ export const channelChanges = (id: string, team: boolean, privateConn: string | 
   workspace: string, signal: AbortSignal) =>
   channelRead<{ changed: boolean; offline?: boolean }>(
     threadPath(id, team, privateConn) + "/changes" + qs({ cursor }), workspace, signal);
+
+export function collabHub<T>(conn:string, workspace:string, action:"manage"|"find", body:object, signal?:AbortSignal) {
+  return read<T>("/record/collab/"+encodeURIComponent(conn)+"/"+action, {
+    method:"POST",cache:"no-store",signal,headers:{"Content-Type":"application/json","X-Pramanyx-Workspace":workspace},
+    body:JSON.stringify(body),
+  });
+}
+
+export function watchThread<T>(conn:string,workspace:string,body:object) {
+  return read<T>("/catalog/fabric/collab/"+encodeURIComponent(conn)+"/watch", {
+    method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-Pramanyx-Workspace":workspace},
+    body:JSON.stringify(body),
+  });
+}
 
 export function askCollab(conn: string, workspace: string, body: object) {
   return read<{saved: boolean}>("/record/collab/" + encodeURIComponent(conn) + "/ask", {

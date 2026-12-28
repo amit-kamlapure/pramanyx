@@ -26,6 +26,9 @@ def test_a_row_that_never_uses_the_new_fields_is_stored_exactly_as_before():
 @pytest.fixture
 def sent(monkeypatch):
     """A Day subscription whose build and gate are stubbed; the bot's post is recorded."""
+    from pramanyx.slackbots.models import SlackBot
+    monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "0")
+    monkeypatch.setenv("PRAMANYX_LOCAL_USER", "fixture-owner")
     posts: list[tuple[str, str]] = []
     monkeypatch.setattr(delivery, "build_period_departure", lambda sub, runner=None: {
         "brief": {}, "held_lines": [], "summary": "Daily Briefing — 2026-09-10",
@@ -33,14 +36,24 @@ def sent(monkeypatch):
     monkeypatch.setattr("pramanyx.govern.departure.gate_departure", lambda **kw: DepartureVerdict(
         state="departed", record_id="dep1", receipt={"measured_by": "the day briefing's queries"}))
 
-    class _Bot:
-        name, enabled, bot_token = "TheLook Analyst", True, "not-a-real-token"
+    bot = SlackBot(id="sb_1", name="TheLook Analyst", bot_token="not-a-real-token", team_id="fixture")
+    monkeypatch.setattr("pramanyx.slackbots.store.get_bot", lambda bot_id: bot)
+    monkeypatch.setattr("pramanyx.slackbots.store.get_bot_decrypted", lambda bot_id: bot)
 
-    monkeypatch.setattr("pramanyx.slackbots.store.get_bot_decrypted", lambda bot_id: _Bot())
-    monkeypatch.setattr("pramanyx.slackbots.post.post_as_bot",
-                        lambda token, channel, text, thread_ts=None, delivery_key="", departure_id="": (posts.append((channel, text)) or True, {"ts": "1"}))
+    def post(token, channel, text, *, delivery_key, departure_id, before_send):
+        before_send()
+        posts.append((channel, text))
+        return True, {"ts": "1"}
+
+    monkeypatch.setattr("pramanyx.slackbots.post.post_as_bot", post)
     monkeypatch.setattr("pramanyx.knowledge.period_brief.refusal", lambda period: None)
     return posts
+
+
+def _approve(sub):
+    from pramanyx.briefing.approval import approve_schedule, assign_owner
+    pending = assign_owner(sub.id, "fixture-owner", principal=None)
+    return approve_schedule(sub.id, principal=None, expected_scope=pending.to_dict()["approval"]["scope"])
 
 
 def _automation():
@@ -61,6 +74,7 @@ def test_a_bot_subscription_posts_after_the_gate_and_pauses_what_it_replaces_on_
     sub = save_subscription(BriefSubscription(conn_id="c1", name="The Look — Day", period="day",
                                               content="briefing", bot_id="sb_1", channel="#pramanyx_canvas",
                                               supersedes=replaced.id))
+    sub = _approve(sub)
     for morning in range(1, SUPERSEDE_AFTER + 2):
         result = delivery.deliver_subscription(sub)
         assert result["status"] == "ok" and sub.delivered == morning
@@ -82,6 +96,7 @@ def test_a_held_send_is_not_a_delivered_morning(sent, monkeypatch):
                         lambda **kw: DepartureVerdict(state="held", reasons=["re-measured: 1,648 not in the analysis"]))
     sub = save_subscription(BriefSubscription(conn_id="c1", name="Day", period="day", content="briefing",
                                               bot_id="sb_1", channel="#ops"))
+    sub = _approve(sub)
     result = delivery.deliver_subscription(sub)
     assert result["status"] == "held" and sub.delivered == 0 and sent == []
 

@@ -31,6 +31,7 @@ import {
 import { getApiBase } from "@/lib/config";
 import { signedInEmail } from "@/lib/auth";
 import { formatTimestamp } from "@/lib/format";
+import styles from "../semantic/Workspace.module.css";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { SelectField } from "@/components/ui/select";
@@ -272,8 +273,8 @@ function MetricFileColumns() {
   }, [open, cols]);
   return (
     <div style={{ width: "100%" }} data-testid="metric-file-columns">
-      <Button size="xs" variant="ghost" onClick={() => setOpen(o => !o)}>
-        {open ? "▾" : "▸"} The metric file&rsquo;s columns
+      <Button size="xs" variant="ghost" aria-expanded={open} onClick={() => { setErr(""); setOpen(o => !o); }}>
+        {open ? "▾" : "▸"} Metric file columns
       </Button>
       {open && err && <p className="aug-fs-xs" style={{ color: "var(--red4)" }}>{err}</p>}
       {open && cols && (
@@ -346,9 +347,8 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
   };
 
   return (
-    <div style={{ borderRadius: "var(--r3)",
-      background: "var(--bg-2)", padding: 12 }}>
-      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 10 }}>
+    <div>
+      <div role="group" aria-label="Import source" className={styles.toolbar}>
         {DOORS.filter(d => d.id !== "wiki" || knowledgeConns.length > 0).map(d => (
           <Button key={d.id} size="xs" variant={door === d.id ? "secondary" : "ghost"} aria-pressed={door === d.id}
             onClick={() => { setDoor(d.id); setErr(""); setNote(""); }}>
@@ -374,23 +374,28 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
             onClick={() => downloadMetricTemplate().catch(e => setErr(e instanceof Error ? e.message : String(e)))}>
             <Icon name="download" size={13} /> Download the metric template
           </Button>
-          <span style={{ color: "var(--t3)" }}>
-            A metric file (CSV / TSV / XLSX) — its name, SQL, dataset, dates and grain, unit, caveats and
-            targets{schema ? <> (a row with no dataset belongs to <strong>{schema}</strong>)</> : null} —
-            a dbt <span style={{ fontFamily: "var(--font-mono)" }}>manifest.json</span> (its descriptions and its
-            metrics), a LookML <span style={{ fontFamily: "var(--font-mono)" }}>.lkml</span>, a Power BI model
-            (<span style={{ fontFamily: "var(--font-mono)" }}>model.bim</span> or a <span style={{ fontFamily: "var(--font-mono)" }}>.tmdl</span>),
-            a whole LookML or Power BI project as a <span style={{ fontFamily: "var(--font-mono)" }}>.zip</span>,
-            a metric view (<span style={{ fontFamily: "var(--font-mono)" }}>.yaml</span> — its measures as metrics
-            written as parts, its joins proposed as links), or a SKILL.md. Every object still waits for your verdict.
-          </span>
+          <div style={{ width: "100%" }} className={styles.detail}>
+            CSV, TSV, XLSX, dbt, LookML, Power BI, metric view YAML or SKILL.md
+            {schema && <div>Rows without a dataset use <strong>{schema}</strong>.</div>}
+            <details className={styles.preview}>
+              <summary>Supported formats</summary>
+              <dl className={styles.formats}>
+                <dt>Metrics</dt><dd>CSV, TSV or XLSX with names, SQL, datasets, dates, grain, units, caveats and targets</dd>
+                <dt>dbt</dt><dd>manifest.json with descriptions and metrics</dd>
+                <dt>LookML</dt><dd>.lkml file or .zip project</dd>
+                <dt>Power BI</dt><dd>model.bim, .tmdl file or .zip project</dd>
+                <dt>Metric view</dt><dd>YAML measures become metrics written as parts. Joins become proposed links.</dd>
+                <dt>Skills</dt><dd>SKILL.md</dd>
+              </dl>
+            </details>
+          </div>
           <MetricFileColumns />
         </div>
       )}
 
       {door === "paste" && (
         <div style={label}>
-          <Textarea value={yamlText} onChange={e => setYamlText(e.target.value)} rows={6}
+          <Textarea aria-label="YAML bundle" value={yamlText} onChange={e => setYamlText(e.target.value)} rows={6}
             placeholder={"version: 1\nsections:\n  metrics:\n    - name: revenue\n      sql: SUM(amount)"} style={{ ...input, resize: "vertical" }} />
           <div>
             <Button size="sm" disabled={busy || !yamlText.trim()}
@@ -404,9 +409,9 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
 
       {door === "sheet" && (
         <div className="aug-fs-sm" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <Input value={sheetUrl} onChange={e => setSheetUrl(e.target.value)}
+          <Input aria-label="Spreadsheet link or ID" value={sheetUrl} onChange={e => setSheetUrl(e.target.value)}
             placeholder="Spreadsheet link or id (link-shared)" style={{ ...input, flex: 2, minWidth: 220 }} />
-          <Input value={sheetTab} onChange={e => setSheetTab(e.target.value)}
+          <Input aria-label="Worksheet" value={sheetTab} onChange={e => setSheetTab(e.target.value)}
             placeholder="Worksheet (first tab if empty)" style={{ ...input, flex: 1, minWidth: 140 }} />
           <Button size="sm" disabled={busy || !sheetUrl.trim()}
             onClick={() => run(() => uploadIntakeSheet({
@@ -428,17 +433,17 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
                 })
                 .catch(e => setErr(e instanceof Error ? e.message : String(e)))
                 .finally(() => setBusy(false)); }}>
-            <Icon name="spark" size={13} /> Mine what this connection has witnessed
+            <Icon name="spark" size={13} /> Analyze usage
           </Button>
           <span style={{ color: "var(--t3)" }}>
-            Validated runs become trusted-query proposals; recurring guard fires become rules. No model call.
+            Validated runs suggest trusted queries. Recurring warnings suggest rules. No model call.
           </span>
         </div>
       )}
 
       {door === "wiki" && (
         <div className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <SelectField value={wikiConn} onChange={e => setWikiConn(e.target.value)} style={{ ...input, width: "auto" }}>
+          <SelectField aria-label="Wiki connection" value={wikiConn} onChange={e => setWikiConn(e.target.value)} style={{ ...input, width: "auto" }}>
             <option value="">Choose a wiki connection…</option>
             {knowledgeConns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </SelectField>
@@ -452,15 +457,15 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
                 .then(d => setNote(`${d.staged} page(s) staged, ${d.duplicates} unchanged, ${d.skipped} without a dictionary table.`))
                 .catch(e => setErr(e instanceof Error ? e.message : String(e)))
                 .finally(() => setBusy(false)); }}>
-            Walk its pages for definition tables
+            Find definition tables
           </Button>
-          <span style={{ color: "var(--t3)" }}>Deterministic — tables only; each page becomes its own bundle.</span>
+          <span style={{ color: "var(--t3)" }}>Each page with a definition table becomes a separate bundle. No model call.</span>
         </div>
       )}
 
       {door === "prose" && (
         <div style={label}>
-          <Textarea value={proseText} onChange={e => setProseText(e.target.value)} rows={5}
+          <Textarea aria-label="Text or Markdown" value={proseText} onChange={e => setProseText(e.target.value)} rows={5}
             placeholder="Paste prose or markdown that states definitions — e.g. “MRR is monthly recurring revenue, computed as …”" style={{ ...input, resize: "vertical" }} />
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <Button size="sm" disabled={busy || !proseText.trim()}
@@ -476,7 +481,7 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
               <Icon name="wand" size={13} /> Extract with the model — one call
             </Button>
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-              This is the lane&rsquo;s only model-spending door, and only this button presses it.
+              Only this import method uses a model.
               {stats && stats.edit_rate !== null && (
                 <> Running edit-rate on its candidates: <strong>{Math.round((stats.edit_rate ?? 0) * 100)}%</strong> (parks at {Math.round(stats.threshold * 100)}%).</>
               )}
@@ -529,14 +534,22 @@ export function IntakePanel({ connId, schema }: { connId: string; schema?: strin
       .catch(() => setKnowledgeConns([]));
   }, []);
 
+  const planRequest = useRef(0);
   const openPlan = useCallback(async (bundleId: string) => {
+    const request = ++planRequest.current;
+    setPlan(null);
     setSelected(bundleId); setDecisions({}); setEdits({}); setApplyErrors({});
     setResolveNote(""); setErr("");
-    try { setPlan(await getIntakePlan(bundleId)); }
-    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    try {
+      const next = await getIntakePlan(bundleId);
+      if (request === planRequest.current) setPlan(next);
+    } catch (e) {
+      if (request === planRequest.current) setErr(e instanceof Error ? e.message : String(e));
+    }
   }, []);
 
   function onStaged(r: IntakeStageResult) {
+    planRequest.current++;
     setRefused(r.refused ?? []);
     const view = r.mapped?.joins_proposed !== undefined || /\.ya?ml$/i.test(r.mapped?.file ?? "");
     setViewNote(view ? { joins: r.mapped?.joins_proposed ?? 0, said: r.mapped?.not_translated ?? [] } : null);
@@ -589,13 +602,10 @@ export function IntakePanel({ connId, schema }: { connId: string; schema?: strin
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {/* One line, not a paragraph (CLARITY §2): what the lane does and the one promise that matters — nothing lands
-          until a person accepts it. */}
-      <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: 0 }}>
-        Bring knowledge in from files, sheets, wikis or usage. Nothing lands until you accept it, and each accept goes
-        through its store&rsquo;s own governance.
-      </p>
-
+      <div>
+        <h2 className="aug-section-title">Import</h2>
+        <p className={styles.detail}>Review each item before accepting it. Existing approval rules still apply.</p>
+      </div>
       <Doors connId={connId} schema={schema} onStaged={onStaged} knowledgeConns={knowledgeConns} />
 
       {refused.length > 0 && (
@@ -636,22 +646,21 @@ export function IntakePanel({ connId, schema }: { connId: string; schema?: strin
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
-        {/* Imports rail */}
-        <div style={{ width: 260, flexShrink: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div className={styles.history}>
+        <div className={styles.imports}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span className="aug-label">Imports</span>
+            <h2 className="aug-section-title">Import history</h2>
             <Button size="xs" variant="ghost" onClick={doExport} disabled={busy}>
               <Icon name="download" size={12} /> Export
             </Button>
           </div>
           {bundles.length === 0 && (
             <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: "8px 0" }}>
-              Nothing imported yet — pick a door above to stage your first plan.
+              No imports yet.
             </p>
           )}
           {bundles.map(b => (
-            <Button key={b.id} variant="plain" onClick={() => openPlan(b.id)}
+            <Button key={b.id} variant="plain" aria-pressed={selected === b.id} disabled={busy} title={b.source} onClick={() => openPlan(b.id)}
               data-testid={`intake-bundle-${b.id}`}
               className="h-auto w-full flex-col items-start gap-0.5 whitespace-normal p-2 text-left font-normal"
               style={{ background: selected === b.id ? "var(--bg-sel)" : "var(--bg-2)",
@@ -671,12 +680,12 @@ export function IntakePanel({ connId, schema }: { connId: string; schema?: strin
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
           {!plan && (
             <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: "8px 0" }}>
-              {bundles.length ? "Select an import to review its plan." : ""}
+              {selected && !err ? "Loading import…" : bundles.length ? "Select an import to review its plan." : ""}
             </p>
           )}
           {plan && (
             <>
-              <div className="aug-fs-sm" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", color: "var(--t3)" }}>
+              <div className="aug-fs-chrome" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", color: "var(--t3)" }}>
                 <span style={{ color: "var(--t1)", fontWeight: 600 }}>{plan.bundle.source || "bundle"}</span>
                 <span style={{ color: "var(--grn4)" }}>{plan.summary.new} new</span>
                 <span style={{ color: "var(--blue4)" }}>{plan.summary.changed} changed</span>
@@ -724,7 +733,7 @@ export function IntakePanel({ connId, schema }: { connId: string; schema?: strin
 
               {pending.length === 0 && settled.length + noops.length > 0 && (
                 <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: "4px 0" }}>
-                  Every decision on this import is made.
+                  No pending decisions.
                 </p>
               )}
 

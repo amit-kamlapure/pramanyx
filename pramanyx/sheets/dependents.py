@@ -46,17 +46,20 @@ def _columns_reading(other: Sheet, sheet_id: str) -> tuple[list[str], list[str]]
     return empties, list(links.values())
 
 
-def _sheets_reading(sheet: Sheet, reader: str) -> list[dict]:
+def _sheets_reading(sheet: Sheet, reader: str) -> tuple[list[dict], dict[str, set[str]]]:
     out = []
+    via = {}
     for other in model.list_sheets():
         if other.id == sheet.id:
             continue
         empties, links = _columns_reading(other, sheet.id)
         if empties or links:
             shown = bool(sharing.level_of(other, reader).level)
+            if shown:
+                via[other.id] = {field for field, source in field_sources(other).items() if source == sheet.id}
             out.append({"id": other.id, "name": other.name, "maker": sharing.person_name(other.created_by),
                         "empties": empties if shown else [], "links": links if shown else [], "withheld": not shown})
-    return out
+    return out, via
 
 
 def _pieces_reading(spec: object, sheet: Sheet) -> list[str]:
@@ -98,7 +101,7 @@ def _cards_and_dashboards(sheet: Sheet, person: str) -> tuple[list[dict], list[d
     return dashboards, loose
 
 
-def bound_apps(sheet: Sheet, person: str, column: str = "") -> list[dict]:
+def bound_apps(sheet: Sheet, person: str, column: str = "", *, via: Optional[dict[str, set[str]]] = None) -> list[dict]:
     """A live edition can still use a sheet after the owner unlinks the draft.
     Never expose another owner's draft, title, connection or fields.
     """
@@ -126,7 +129,10 @@ def bound_apps(sheet: Sheet, person: str, column: str = "") -> list[dict]:
             for label, entry in editions:
                 app = entry.get("app") or {}
                 link = of(app.get("html") or "").get("binding", {})
-                if link.get("sheet") != sheet.id or (column and column not in link["fields"]):
+                linked = link.get("sheet")
+                if linked != sheet.id and not (via and linked in via and via[linked].intersection(link["fields"])):
+                    continue
+                if column and column not in link["fields"]:
                     continue
                 matches.append({"title": app.get("title") or "Untitled app", "edition": label}
                                if mine else {"withheld": True})
@@ -142,8 +148,9 @@ def dependents_of(sheet: Sheet, reader: str, person: str) -> dict:
     and such cards on no dashboard. ``reader`` is who the sheets' sharing knows them as; ``person`` is who the dashboards'
     does — the two differ on an install nobody signs in to."""
     dashboards, cards = _cards_and_dashboards(sheet, person)
-    return {"sheets": _sheets_reading(sheet, reader), "dashboards": dashboards, "cards": cards,
-            "entities": _entities_placed(sheet), "apps": bound_apps(sheet, person)}
+    sheets, via = _sheets_reading(sheet, reader)
+    return {"sheets": sheets, "dashboards": dashboards, "cards": cards,
+            "entities": _entities_placed(sheet), "apps": bound_apps(sheet, person, via=via)}
 
 
 def _entities_placed(sheet: Sheet) -> list[dict]:
@@ -181,6 +188,17 @@ def removed_words(error: str) -> str:
             "would be read in its place.")
 
 
+def field_sources(sheet: Sheet) -> dict[str, str]:
+    """Direct source sheet by field ID for links, lookups and totals."""
+    out = {}
+    for c in sheet.columns:
+        via = sheet.column(c.via) if c.role == "lookup" else None
+        read = c.link.sheet if c.link else via.link.sheet if via and via.link else c.sheet if c.role == "total" else ""
+        if read:
+            out[c.id] = read
+    return out
+
+
 def removed_reads(sheet: Sheet) -> dict[str, str]:
     """For each column of the sheet that reads a removed sheet — a link to it, a column looked up through one, a total
     of it — the removed sheet's name. Read when the sheet is, so a column says why it is empty."""
@@ -192,10 +210,4 @@ def removed_reads(sheet: Sheet) -> dict[str, str]:
             names[sheet_id] = other.name if other is not None and other.state == "archived" else ""
         return names[sheet_id]
 
-    out: dict[str, str] = {}
-    for c in sheet.columns:
-        via = sheet.column(c.via) if c.role == "lookup" else None
-        read = c.link.sheet if c.link else via.link.sheet if via and via.link else c.sheet if c.role == "total" else ""
-        if read and gone(read):
-            out[c.id] = gone(read)
-    return out
+    return {field: gone(read) for field, read in field_sources(sheet).items() if gone(read)}

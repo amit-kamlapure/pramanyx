@@ -217,11 +217,31 @@ def create(req: CreateRequest, request: Request) -> dict:
     return {"sheets": [_definition(s, who) for s in made]}
 
 
+def _live_inputs(sheet):
+    from pramanyx.sheets import projection
+    missing = projection.missing_sources(sheet)
+    if missing is None:
+        raise HTTPException(409, "Linked values are unavailable while a removed sheet is being reconciled.")
+    return missing
+
+
+def _check_live_read(sheet, missing, request):
+    """Live records can stay open while the owner removes a sheet or changes access."""
+    current = _sheet(sheet.id, request, VIEW)
+    if current.version != sheet.version or _live_inputs(current) != missing:
+        raise HTTPException(409, "The sheet or one of its sources changed. Refresh before reading it again.")
+
+
 @router.get("/{sheet_id}")
-def read(sheet_id: str, request: Request) -> dict:
-    out = _definition(_sheet(sheet_id, request, VIEW), _who(request))
+def read(sheet_id: str, request: Request, response: Response = None) -> dict:
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
+    sheet = _sheet(sheet_id, request, VIEW)
+    missing = _live_inputs(sheet)
+    out = _definition(sheet, _who(request))
     from pramanyx.discover.usage import note_opened
     note_opened(request, "sheet", sheet_id)
+    _check_live_read(sheet, missing, request)
     return out
 
 
@@ -280,13 +300,16 @@ def _versions(sheet, on_page: set[int]) -> dict[str, dict[str, int]]:
 
 @router.get("/{sheet_id}/rows")
 def rows(sheet_id: str, request: Request, view: str = "", filter: str = "", sort: str = "", search: str = "",
-         group: str = "", offset: int = 0, limit: int = 200) -> dict:
+         group: str = "", offset: int = 0, limit: int = 200, response: Response = None) -> dict:
     """One page of a view of a sheet — its rows, how many the view holds, its totals over those rows, its groups when
     grouped — and, for the cells on the page people have set, who set them, when, and at which version; and the rules
     marking each row on it."""
     from pramanyx.sheets import projection
     from pramanyx.sheets import views as _views
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
     sheet = _sheet(sheet_id, request, VIEW)
+    missing = _live_inputs(sheet)
     args = _view_args(sheet, view, filter, sort, search, _who(request))
     try:
         page = projection.read_rows(sheet, conditions=args["conditions"], sort=args["sort"], search=args["search"],
@@ -299,6 +322,7 @@ def rows(sheet_id: str, request: Request, view: str = "", filter: str = "", sort
     page["columns"] = [c.id for c in sheet.columns]
     page["source_rows"] = sheet.source.rows
     page["marks"] = _views.marks(sheet, on_page)
+    _check_live_read(sheet, missing, request)
     return page
 
 

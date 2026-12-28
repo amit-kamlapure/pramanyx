@@ -387,7 +387,7 @@ def population_of(db: Any, tables: Iterable[str], *, taken_at: str = "") -> Popu
     stamp = taken_at or _now()
     names = tuple(str(t) for t in (tables or ()) if str(t).strip())
     try:
-        from pramanyx.db.snapshot import as_of_supported, data_version
+        from pramanyx.db.snapshot import as_of_supported, data_version, native_version_id
     except Exception as exc:                                   # pragma: no cover - import guard
         return Population(UNPINNABLE, reason=f"the snapshot seam is unavailable: {exc}",
                           tables=names, taken_at=stamp)
@@ -404,8 +404,11 @@ def population_of(db: Any, tables: Iterable[str], *, taken_at: str = "") -> Popu
     except Exception:
         pinnable = False
 
-    if pinnable and token:
+    if pinnable and native_version_id(token) is not None:
         return Population(PINNED, token=token, tables=names, taken_at=stamp)
+    if token.startswith("mixed:"):
+        return Population(FINGERPRINTED, token=token, tables=names, taken_at=stamp,
+                          reason="Mixed inputs. At least one source lacks a verified snapshot.")
     if token:
         return Population(FINGERPRINTED, token=token, tables=names, taken_at=stamp)
     if not names:

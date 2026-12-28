@@ -884,3 +884,43 @@ def test_the_range_after_a_custom_quarter_is_the_next_quarter():
 def test_daily_prior_year_is_a_weekday_match():
     day, _ = ranges.resolve_range("yesterday", today=date(2026, 12, 25), lag_days=1, lag_source="learned")
     assert ranges.phrases(day)["last_year"] == "the same weekday 52 weeks earlier, 2025-12-25"
+
+
+def test_range_preview_does_not_publish_and_revocation_precedes_writes(con, narrator, approved, monkeypatch):
+    from unittest.mock import Mock
+
+    from pramanyx.briefing import approval, delivery
+    from pramanyx.briefing.models import BriefSubscription
+    from pramanyx.knowledge import period_brief
+
+    monkeypatch.setattr(period_brief, "scope_inputs", lambda *a: ({}, _profile()))
+    monkeypatch.setattr(ranges, "resolve_for", lambda cid, preset, **kw: ranges.resolve_range(
+        preset, today=SEP26, lag_days=13))
+    sub = BriefSubscription(id="preview", conn_id="c1", name="Weekly", period="week", content="briefing")
+    attach = Mock(return_value={})
+    graph = Mock()
+    monkeypatch.setattr(briefing_mod, "_kept_version", attach)
+    monkeypatch.setattr("pramanyx.ontology.context_graph_build.note_brief", graph)
+    preview = delivery.build_period_departure(sub, runner=_runner(con), preview=True)
+    assert "Revenue" in preview["markdown"]
+    assert not briefing_mod._store().load()
+    reject = Mock(side_effect=approval.Held("revoked"))
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "recheck", reject)
+        with pytest.raises(approval.Held, match="revoked"):
+            delivery.build_period_departure(sub, runner=_runner(con))
+    assert not briefing_mod._store().load()
+    graph.assert_not_called()
+    attach.assert_not_called()
+    delivery.build_period_departure(sub, runner=_runner(con))
+    stored = briefing_mod._store().load()
+    assert stored
+    monkeypatch.setattr(approval, "recheck", reject)
+    monkeypatch.setattr(briefing_mod, "_brief_rebuild_decision", lambda *a: (False, None))
+    monkeypatch.setattr(briefing_mod, "generate_narrative", lambda *a, **kw: pytest.fail("cache miss"))
+    with pytest.raises(approval.Held, match="revoked"):
+        delivery.build_period_departure(sub, runner=_runner(con))
+    assert briefing_mod._store().load() == stored
+    # Even an approved period issue must stay off the shared graph.
+    graph.assert_not_called()
+    attach.assert_called_once()

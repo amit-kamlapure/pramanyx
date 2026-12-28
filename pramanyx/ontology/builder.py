@@ -509,6 +509,7 @@ def _build_entity_properties(
     column_profiles: "dict[str, ColumnProfile]",
     glossary: dict,
     schema_name: str | None = None,
+    row_count: int = 0,
 ) -> "dict[str, EntityProperty]":
     """
     Build the EntityProperty dict for an entity from its column profiles.
@@ -548,6 +549,7 @@ def _build_entity_properties(
             description=description,
             is_primary_key=(col == grain_column),
             is_foreign_key=bool(cp.is_fk),
+            distinct_fraction=(cp.distinct_count / row_count if row_count and getattr(cp, "distinct_count", 0) else None),
             is_nullable=(cp.null_rate or 0) > 0,
             null_rate=round(cp.null_rate or 0, 4),
             value_interpretation=cp.value_interpretation or "",
@@ -874,6 +876,7 @@ def extract_structural_ontology(
         properties = _build_entity_properties(
             table=table,
             grain_column=identity if verified else "",
+            row_count=tp.row_count,
             column_profiles=column_profiles,
             glossary=glossary,
             schema_name=schema_name,

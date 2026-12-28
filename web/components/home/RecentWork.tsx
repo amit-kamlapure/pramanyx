@@ -17,6 +17,7 @@ import { useSearchVisibility } from "@/lib/searchVisibility";
 import { scheduleRead } from "@/lib/scheduleRead";
 import { Card, Empty } from "@/components/clarity/kit";
 import { inPlace, ItemRow, Said } from "@/components/discover/parts";
+import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { readDiscoverItems, type DiscoverItem, type DiscoverKind } from "@/lib/discover";
 import { relTime } from "@/lib/format";
@@ -71,6 +72,7 @@ export function RecentWork(props: RecentProps) {
 }
 
 function RecentList({ runs, workspaceId, onOpenRun, access, isPinned }: RecentProps & { access: ReturnType<typeof useSearchVisibility> }) {
+  const [view, setView] = useState("All");
   const [kinds] = useState(() => KINDS.filter(access.kind));
   const [items, setItems] = useState<DiscoverItem[] | null>(null);
   const [unread, setUnread] = useState<string[]>([]);
@@ -100,11 +102,17 @@ function RecentList({ runs, workspaceId, onOpenRun, access, isPinned }: RecentPr
   type Row = { at: string; item?: DiscoverItem; run?: RecentRun };
   const rows: Row[] = [...(items ?? []).filter(item => access.item(item) && !isPinned?.(item)).map(item => ({ at: item.updated_at, item })),
     ...conversations.map(run => ({ at: run.started_at ?? "", run }))]
+    .filter(row => view === "All" || ("item" in row ? view === "Assets" : row.run?.kind === "chat" ? view === "Conversations" : view === "Analyses"))
     .sort((a, b) => (b.at || "").localeCompare(a.at || ""))
     .slice(0, SHOWN);
-  if (!rows.length && items?.length && !unread.length && items.every(item => isPinned?.(item))) return null;
+  if (view === "All" && !rows.length && items?.length && !unread.length && items.every(item => isPinned?.(item))) return null;
   return (
-    <Card label="Recent work" testId="home-recent" style={{ paddingBottom: 0 }}>
+    <Card label="Continue working" testId="home-recent" style={{ paddingBottom: 0 }}>
+      {access.chat && kinds.length>0 && <div role="group" aria-label="Recent work type" style={{display:"flex",gap:4,flexWrap:"wrap",marginBottom:6}}>
+        {["All","Assets","Conversations","Analyses"].map(label =>
+          <Button key={label} size="xs" variant={view===label?"soft":"ghost"} aria-pressed={view===label}
+            onClick={()=>setView(label)}>{label}</Button>)}
+      </div>}
       {unread.length > 0 && <Said lines={[`Not read: ${unread.map(k => k.replace("_", " ")).join(", ")}.`]} />}
       {items === null && conversations.length === 0 ? <Empty>Reading what you worked on…</Empty>
         : rows.length === 0 ? <Empty>No recent work yet.</Empty>

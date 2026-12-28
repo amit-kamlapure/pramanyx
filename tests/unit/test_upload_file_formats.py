@@ -79,14 +79,11 @@ def test_latin1_csv_ingests_and_reads_back(conn, tmp_path) -> None:
 
 
 def test_xlsx_reads(conn, tmp_path, duckdb_extension) -> None:
-    """`read_excel` does not exist; `read_xlsx` does, once the extension loads.
+    """Use the local workbook reader where available, without installing an extension."""
+    from importlib.util import find_spec
 
-    The fixture is written with xlsxwriter rather than openpyxl deliberately —
-    openpyxl is not in this project's environment, so `importorskip` on it turned
-    the ONE test covering the broken format into a permanent skip. A test that
-    never runs would not have caught the bug it exists for.
-    """
-    duckdb_extension("excel")   # fetched from extensions.duckdb.org on first use
+    if find_spec("openpyxl") is None:
+        duckdb_extension("excel")  # native-only installs still need the extension
     xlsxwriter = pytest.importorskip("xlsxwriter")
     p = tmp_path / "book.xlsx"
     wb = xlsxwriter.Workbook(str(p))

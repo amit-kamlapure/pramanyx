@@ -28,6 +28,8 @@ import {
   Absent, ActorField, BackHeader, Fact, Gate, Ledger, Page, Section, day, useActor, useLoad, type LedgerColumn,
 } from "@/components/record/kit";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
+import { SectionJump } from "@/components/ui/section-jump";
+import { askConfirm } from "@/components/ui/confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -88,7 +90,8 @@ function AuthorityLedger({ connectionId, connections, onOpen, onOpenDeclared, on
     <Page wide>
       <Section label="Execution limits" meta={connectionLabel(connectionId, connections)}
         action={
-          <span style={{ display: "inline-flex", gap: 4 }}>
+          <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
+            <SectionJump />
             <Button size="xs" variant="ghost" onClick={onOpenDeclared}
               title="Each declaration, the overlay edits, and what waits on approval">Declared actions</Button>
             <Button size="xs" variant="ghost" onClick={onOpenApprovals}
@@ -170,7 +173,7 @@ function grantLimits(g: StandingGrant): string {
   return `${uses} · ${until}`;
 }
 
-/** A person's pre-authorisations: one action on one target value, each withdrawn in one gesture. */
+/** A person's pre-authorisations: one action on one target value, withdrawn after confirmation. */
 function GrantList({ grants, onChanged, onOpen, empty }: {
   grants: StandingGrant[]; onChanged: () => void; empty: string;
   /** On the connection's list, a grant opens its action's record. */
@@ -178,7 +181,9 @@ function GrantList({ grants, onChanged, onOpen, empty }: {
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const withdraw = async (id: string) => {
+  const withdraw = async ({ id, action_id, target_arg, target_value }: StandingGrant) => {
+    if (!await askConfirm({ title: "Withdraw standing grant?", destructive: true, confirm: "Withdraw grant",
+      body: `Remove approval for ${keyToWords(action_id)} where ${keyToWords(target_arg)} is ${target_value}.` })) return;
     setBusy(id);
     setError("");
     try { await revokeGrant(id); onChanged(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
@@ -190,7 +195,7 @@ function GrantList({ grants, onChanged, onOpen, empty }: {
     { head: "Limits", cell: g => grantLimits(g), width: 230 },
     { head: "Licensed by", cell: g => (g.graduation_receipt ? "its graduation receipt" : g.owner_kind === "manual" ? "a person, when approving" : `an ${g.owner_kind}`), width: 190 },
     { head: "", cell: g => (
-      <Button size="xs" variant="ghost" disabled={busy === g.id} onClick={e => { e.stopPropagation(); void withdraw(g.id); }}>Withdraw</Button>
+      <Button size="xs" variant="ghost" disabled={busy === g.id} onClick={e => { e.stopPropagation(); void withdraw(g); }}>Withdraw</Button>
     ), width: 100, control: true },
   ];
   return (

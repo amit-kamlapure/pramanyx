@@ -54,6 +54,7 @@ export function isVisualQuery(q: SavedQuery): boolean {
 }
 
 export function SavedQueryBar({
+  schemaName,
   connId,
   mode,
   binding,
@@ -65,6 +66,7 @@ export function SavedQueryBar({
   openRequest,
 }: {
   connId: string;
+  schemaName?: string;
   /** Which editor is up. Decides whether Save UPDATES the open query or creates a new
    *  one — see `updatable` below. */
   mode: "visual" | "sql";
@@ -83,7 +85,7 @@ export function SavedQueryBar({
   onActiveChange?: (q: SavedQuery | null) => void;
   /** The list this bar read for the connection — null when the read failed, so a starting point elsewhere on the
    *  screen can say so rather than show "none saved". */
-  onList?: (list: SavedQuery[] | null) => void;
+  onList?: (list: SavedQuery[] | null | undefined) => void;
   /** Open this saved query exactly as picking it from the menu does (a new nonce each time). */
   sqlTab?: string;
   openRequest?: { q: SavedQuery; nonce: number };
@@ -98,11 +100,18 @@ export function SavedQueryBar({
   const [draftName, setDraftName] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
 
+  // Reopening Saved cancels its list read, but an explicit Save can finish
+  // while the list refreshes. Only a source change retires that callback.
+  const generation = useRef(0);
+  const read = useRef<AbortController | null>(null);
   const refresh = useCallback(() => {
+    read.current?.abort();
     if (!connId) { setList([]); onList?.([]); return; }
-    listSavedQueries(connId)
-      .then(l => { setList(l); onList?.(l); })
-      .catch(() => { setList([]); onList?.(null); });
+    const controller = new AbortController();
+    read.current = controller;
+    listSavedQueries(connId, controller.signal)
+      .then(l => { if (!controller.signal.aborted) { setList(l); onList?.(l); } })
+      .catch(() => { if (!controller.signal.aborted) { setList([]); onList?.(null); } });
   }, [connId, onList]);
 
   // One place that says what is open, so every setter cannot forget to report it.
@@ -128,8 +137,11 @@ export function SavedQueryBar({
     setActive(null);
     setOpen(false);
     setNaming(false);
+    onList?.(undefined);
+    setList([]);
     refresh();
-  }, [connId, refresh, setActive]);
+    return () => { generation.current++; read.current?.abort(); };
+  }, [connId, refresh, setActive, onList]);
 
   // Close on Escape as well as on the backdrop. A menu that only closes by clicking
   // exactly where you are not looking is a menu people leave open.
@@ -152,7 +164,9 @@ export function SavedQueryBar({
     if (!connId || !cap || !name.trim()) return;
     setState("saving");
     try {
-      const q = await createSavedQuery(connId, name.trim(), cap.sql, cap.spec, cap.param_defs);
+      const source = generation.current;
+      const q = await createSavedQuery(connId, name.trim(), cap.sql, cap.spec, cap.param_defs, schemaName);
+      if (source !== generation.current) return;
       setActive(q);
       setNaming(false); setDraftName("");
       settleSaved();
@@ -168,10 +182,12 @@ export function SavedQueryBar({
     if (!active || !cap) return;
     setState("saving");
     try {
+      const source = generation.current;
       const q = await updateSavedQuery(active.id, {
-        name: activeName, sql: cap.sql, spec: cap.spec,
+        name: activeName, sql: cap.sql, spec: cap.spec, schema_name: schemaName,
         ...(cap.param_defs ? { param_defs: cap.param_defs } : {}),
       });
+      if (source !== generation.current) return;
       setActive(q);
       settleSaved();
       refresh();
@@ -219,12 +235,15 @@ export function SavedQueryBar({
 
   const remove = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const source = generation.current;
     // One click deleted it for good (audit 2026-12-08, R7a): asked first, naming it — the list may hold another's query.
     const name = list.find(x => x.id === id)?.name ?? "this saved query";
     if (!(await askConfirm({ title: `Delete “${name}”?`, confirm: "Delete", destructive: true,
       body: "It leaves the saved queries of everyone on this connection, and cannot be undone." }))) return;
     try {
+      if (source !== generation.current) return;
       await deleteSavedQuery(id);
+      if (source !== generation.current) return;
       if (active?.id === id) setActive(null);
       refresh();
     } catch { /* best-effort; the list refresh below tells the truth either way */ }

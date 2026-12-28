@@ -16,7 +16,8 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from pramanyx.agent.answer_preferences import AnswerPreferences
-from pramanyx.answer import collab
+from pramanyx.semantic.metric_engine import AmbiguousRole
+from pramanyx.answer import collab, disclosure
 from pramanyx.agent.chart_vocab import answer_chart_payload
 from pramanyx.canvas.scope import held_to_its_canvas
 from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
@@ -24,6 +25,7 @@ from pramanyx.db.history import (
     create_investigation,
     get_investigation,
     get_session_turns,
+    investigation_for_reader,
     list_investigations,
     save_chat_turn,
 )
@@ -233,9 +235,10 @@ def _not_a_sentence(headline: str) -> bool:
     return not re.search(r"\d", body) or bool(_LABEL_FIGURE_RE.fullmatch(body))
 
 
-def _with_declared_filters(sql: str, connection_id: str, question: str, db, schema_name=None) -> str:
+def _with_declared_filters(sql: str, connection_id: str, question: str, db, schema_name=None,
+                           *, require_match: bool = False) -> Optional[str]:
     """``sql`` with the declared filters of the metrics the question names put on (`enforce_metric_filters`), when the
-    result still dry-runs; else as it was."""
+    result still dry-runs. A replacement may only displace the original if the filter binds."""
     try:
         from pramanyx.semantic.enforcement import rules_for_statement
         from pramanyx.sql.metric_filter_guard import enforce_metric_filters
@@ -243,11 +246,14 @@ def _with_declared_filters(sql: str, connection_id: str, question: str, db, sche
         if not rules:
             return sql
         rewritten, applied = enforce_metric_filters(sql, rules, dialect=db.dialect)
-        return rewritten if applied and db.dry_run(rewritten)[0] else sql
-    except Exception as exc:  # noqa: BLE001 — fail-open, as the first statement's guard is
+        if not applied:
+            return sql
+        if db.dry_run(rewritten)[0]:
+            return rewritten
+    except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "a repair's declared filters", counter="chat.declared_filter_guard", conn_id=connection_id)
-        return sql
+    return None if require_match else sql
 
 
 def _approved_named(question: str, connection_id: str, eff_schema: Optional[str]) -> str:
@@ -497,6 +503,29 @@ CORRECTION_STATE_SAID = {
     "given": "a correction — given to the writer of this statement, which differs from the one judged wrong",
     "shown": "a correction — shown to this answer; whether it changed a statement was not checked",
 }
+
+
+def _include_streamed_guards(edges: list, receipts: list[dict]) -> None:
+    """Keep the existing detailed checks and add omitted interventions without raw SQL or provider errors."""
+    from pramanyx.answer.receipts import ACTION_VERB
+
+    known = {ref for _, ref, _ in edges}
+    for receipt in receipts:
+        if not isinstance(receipt, dict):
+            continue
+        name = receipt.get("guard")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,79}", name):
+            continue
+        ref = f"guard:{name}"
+        if ref in known:
+            continue
+        action = str(receipt.get("action") or "")
+        relation = "flagged" if action in {
+            "caveated", "flagged", "caveated_headline", "refused", "said_not_as_asked",
+            "not_answered", "answered_at_the_limit", "said_empty", "said_not_converted",
+        } else "intervened"
+        edges.append((relation, ref, ACTION_VERB.get(action, "Recorded during the answer")))
+        known.add(ref)
 
 
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
@@ -1236,6 +1265,10 @@ class AskRequest(BaseModel):
     "Investigate deeper" escalations working through the one door.
     """
     model_config = ConfigDict(populate_by_name=True)
+    # Server-only state. Neither a parent nor a resolved choice is taken from request JSON.
+    _metric_parent: dict | None = None
+    _metric_resumed: bool = False
+    _metric_binding: str = ""
     question: str
     connection_id: str = BUILTIN_ID
     canvas_id: Optional[str] = None
@@ -2154,46 +2187,60 @@ def build_history_section(history, *, followup: bool = False) -> str:
 
 
 def _execute_chat_sql(db, sql: str, *, label: str = "chat"):
-    """Run a quick-path statement inside a tool span.
+    """Run the prepared statement in its engine's dialect and current request context.
 
-    The quick path calls ``db.execute`` directly rather than going through the
-    guarded executor, which is why it emitted no spans at all — the SQL that
-    actually ran was missing from the record, so a quick answer could not be
-    reconstructed even once a trace existed. Spanning it here restores that
-    without touching execution semantics (the span is a no-op when the obs flags
-    are off).
-
-    Called off the event loop by design: the sink's sqlite write then happens on a
-    worker thread instead of blocking the stream. It used to get there through its
-    own ``asyncio.to_thread``; now the whole of ``_answer_core`` is already on that
-    thread, so this is a direct call and the property is inherited rather than
-    re-established. Contextvars — trace id, span stack, identity — are copied at
-    the one remaining hop, so the row still lands correlated.
+    Quick owns de-fan, preflight, declared filters and the bounded model repair.
+    Supplying those inputs again would repeat rewrites. The executor owns the
+    catalogue refusal, read-only check, execution span and result guards.
     """
-    from pramanyx import telemetry
-    from pramanyx.sql.executor import catalog_refusal
-    # R14b — the quick path's statement is the model's: the warehouse's own catalogue is not its to read.
-    refused = catalog_refusal(sql, getattr(db, "dialect", None), label)
-    if refused is not None:
-        return refused
+    from pramanyx.control_plane.contracts.execution import QueryResult
+    from pramanyx.sql.executor import execute_guarded
+    from pramanyx.sql.user_errors import without_stamp
     from pramanyx.sql.authored_text import placeholder_columns
     placeholders = placeholder_columns(sql, getattr(db, "dialect", None))
     if placeholders:
-        from pramanyx.control_plane.contracts.execution import QueryResult
         return QueryResult(
             hypothesis_id=label, sql=sql, columns=[], rows=[], row_count=0,
             error=("The SQL supplied a constant NULL for " + ", ".join(placeholders)
                    + ". No value was measured. Calculate it from source columns at the correct grain "
                      "or explain which input is missing."))
-    attrs: dict = {"sql": sql, "query_id": label}
-    with telemetry.mlflow_tool_span("sql.execute", attrs):
-        result = db.execute(label, sql)
-        # Report what came back. The span re-reads its attributes on exit, so this
-        # lands as the row's row_count — "the query ran" and "the query returned
-        # nothing" are different facts and a zero-row answer is usually the
-        # interesting one.
-        attrs["row_count"] = getattr(result, "row_count", None)
-        return result
+
+    result = execute_guarded(db, sql, query_id=label)
+    actual = without_stamp(getattr(result, "sql", None) or "").strip()
+    if not result.error and "repaired:deterministic" in result.doors:
+        # The executor assigns its proposed text to retry.sql after the
+        # driver returns. The quick repair can certify a fresh read of its
+        # own proposal, never those rows against that overwritten field.
+        return QueryResult(hypothesis_id=label, sql=sql, columns=[], rows=[], row_count=0,
+                           error="The filter literal required a repair. Confirm its stored spelling.",
+                           doors=result.doors)
+    if not result.error and not actual.rstrip(";").strip():
+        return QueryResult(hypothesis_id=label, sql="", columns=[], rows=[], row_count=0,
+                           error="The executed statement could not be confirmed. The result was withheld.",
+                           doors=[*result.doors, "blocked:missing-statement"])
+    result.sql = actual
+    return result
+
+
+@dataclass(frozen=True)
+class _QuickReader:
+    org: str
+    workspace: Optional[str]
+    user: str
+    actor: str
+    policy: Optional[str]
+
+
+def _quick_reader() -> _QuickReader:
+    from pramanyx.db.connection import result_cache_tenancy
+    from pramanyx.org.context import current_actor, current_org_id, current_user_id
+    from pramanyx.workspace.context import current_workspace_id
+    return _QuickReader(current_org_id(), current_workspace_id(), current_user_id(), current_actor(),
+                        result_cache_tenancy())
+
+
+def _quick_narrowed(result):
+    return any(d == "row-policy" or d.startswith("object-policy:") for d in result.doors)
 
 
 @dataclass
@@ -2473,8 +2520,32 @@ def _answer_core(
         _emit_inner(name, payload)
 
     def _receipt(payload: dict) -> None:
+        payload = disclosure.guard_for_reader(payload)
         receipts.append(payload)
         emit("guard_receipt", payload)
+
+    reader = _quick_reader()
+
+    def held_answer(read=None):
+        """A refusal or change of reader must not become a model repair or a saved answer."""
+        policy = None
+        if reader != _quick_reader():
+            message = "Access changed while answering. Run the question again."
+            doors = ["blocked:reader-changed"]
+        elif read is not None and (
+            any(d.startswith("blocked:") or d == "pii-blocked" for d in read.doors)
+            or (read.error and _quick_narrowed(read))
+            or (read.error or "").startswith(("[ROW POLICY]", "[OBJECT POLICY]", "[RESULT POLICY]", "[BLOCKED]"))
+        ):
+            from pramanyx.agent.converse_tools import policy_receipt
+            policy = policy_receipt(read)
+            message = read.error or "This query was refused. The result was withheld."
+            doors = read.doors
+        else:
+            return None
+        _receipt(policy or {"guard": "answer_caveats", "action": "refused", "detail": message})
+        emit("error", _error_event(message=message, reason="query_failed"))
+        return _AnswerCoreResult(outcome="query_failed", error=message, guard_receipts=receipts, doors=doors)
 
     def _checkpoint() -> None:
         # Cooperative cancellation for the stretches that EMIT nothing. `emit` raises
@@ -2763,6 +2834,10 @@ def _answer_core(
                                  counter="chat.kb_definitional")
                     if kb_answer.strip():
                         _answer_text = kb_answer.strip()
+                        if disclosure.mixed_refusal(_answer_text):
+                            _answer_text = disclosure.refusal_text()
+                            _receipt({"guard": "unverified_answer", "action": "not_answered",
+                                      "detail": _answer_text})
                         # Emit as `headline` — the only text channel the chat turn
                         # renders for a no-SQL answer (final_text/definitional path).
                         # The previous `answer` event had no frontend handler, so the
@@ -2996,6 +3071,14 @@ def _answer_core(
                 # its repairs and its check read the tables it reads and the ones its words name, not the warehouse
                 from pramanyx.tools.schema import table_blocks as _table_blocks
                 _repair_schema = _table_blocks(_full_schema, _reading_tables(_reading, _full_schema)) or schema
+        except AmbiguousRole as exc:
+            message = str(exc)
+            emit("mode", {"query_mode": "final_text"})
+            _receipt({"guard": "metric_relationship", "action": "refused", "detail": message})
+            emit("headline", {"headline": message})
+            emit("done", {})
+            return _AnswerCoreResult(outcome="abstained", mode="final_text", headline=message,
+                                     guard_receipts=receipts)
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "the question could not be read into the platform's structure; the answer writes its own",
@@ -3071,6 +3154,14 @@ def _answer_core(
         # resort — SQL from the tables of the entities the question names (or, naming none, the few its words are most
         # about), with the definitions it names, the verified queries and corrections that match, and nothing more.
         _sql_system, _sql_request = None, ""
+        from pramanyx.agent.sql_context import date_filter_note, timestamp_window_hint
+        from pramanyx.kernel.clock import period_read
+        try:
+            _requested_period = period_read(question)
+            _window_hint = timestamp_window_hint(_requested_period)
+        except (OverflowError, ValueError):
+            # An out-of-range date in the question must not prevent an answer.
+            _requested_period, _window_hint = {}, ""
         from pramanyx.tools.schema import measurement_context
         if _reading is None and not (_typed is not None and _typed.compiled):
             from pramanyx.agent.prompts import last_resort_sql_system as _last_resort_system
@@ -3084,7 +3175,7 @@ def _answer_core(
             _repair_schema = _lr_schema or _repair_schema
             _sql_system = _last_resort_system()
             _sql_request = "\n\n".join(x for x in (
-                _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
+                _clock_block(settle_days=_learned_settle(connection_id)), _window_hint, _dialect_block,
                 _steering,
                 (_resolution.prompt_constraints if _resolution is not None else "") or "",
                 _approved_named(question, connection_id, canvas_scope_eff_schema),
@@ -3103,7 +3194,7 @@ def _answer_core(
             _repair_schema = _read_context or _repair_schema
             _sql_system = _completing_system()
             _sql_request = "\n\n".join(x for x in (
-                _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
+                _clock_block(settle_days=_learned_settle(connection_id)), _window_hint, _dialect_block,
                 _reading.request(question, schema_tables=_read_context),
                 (_xblk or "").strip(),
                 history_section.strip()) if x)
@@ -3123,7 +3214,7 @@ def _answer_core(
             _c_left = list(getattr(_reading, "leftover", None) or []) if _reading is not None else []
             _sql_system = _correcting_system()
             _sql_request = "\n\n".join(x for x in (
-                _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
+                _clock_block(settle_days=_learned_settle(connection_id)), _window_hint, _dialect_block,
                 ("THE PLATFORM'S STATEMENT — compiled from this organisation's own definitions. It answers: "
                  + _c_caption + ".\n" + _statement.strip()),
                 ("THE QUESTION ALSO ASKS (words the statement does not cover yet): " + ", ".join(_c_left)) if _c_left else "",
@@ -3254,16 +3345,7 @@ def _answer_core(
         # ratio like ROAS, a year filter, or a cross-entity join (brands⋈products): it compiled a
         # plausible-but-wrong shape and ran THAT instead of the LLM's correct SQL. We record the
         # receipt + emit the badge only when the LLM adopted the grounded query verbatim.
-        if _compiled_sql:
-            _norm = lambda s: " ".join((s or "").lower().split())
-            if _norm(final_sql) == _norm(_compiled_sql):
-                _rcpt["compiled"] = True
-                emit("compiled", {
-                    "intent_type": _compiled_intent.intent_type,
-                    "entity": _compiled_intent.entity or _compiled_intent.table,
-                    "measure": _compiled_intent.measure or _compiled_intent.metric,
-                    "dimension": _compiled_intent.dimension,
-                })
+        _started_compiled = bool(_compiled_sql and final_sql.strip() == _compiled_sql.strip())
         # …and whether it started from the governed metric it was handed: said on the stream, so the metric bar counts
         # the answers that used the engine, and kept on the receipt
         # A question asking for a governed metric and nothing else is answered by the PLATFORM running its definition,
@@ -3307,11 +3389,15 @@ def _answer_core(
         # (`sql/unit_scale`): disproved, the division is removed and said; not disproved, it is kept and said. On every
         # statement — the platform's own, a model's completion of it, a model's from scratch.
         _unit_said: list[str] = []
+        if refused := outside_canvas(final_sql) or held_answer():
+            return refused
         try:
             from pramanyx.sql.unit_scale import guard as _unit_guard
             from pramanyx.tools.profile_cache import column_profile as _column_profile
-            _unit = _unit_guard(final_sql, _persist_q or question, db, connection_id, dialect=db.dialect,
-                                profile_of=_column_profile)
+            # Neither whole-column profiles nor internal scale probes are
+            # evidence for a restricted reader. Keep the unverified-unit note.
+            _unit = _unit_guard(final_sql, _persist_q or question, None if reader.policy else db,
+                                connection_id, dialect=db.dialect, profile_of=None if reader.policy else _column_profile)
             if _unit is not None and _unit.action:
                 if _unit.action == "removed":
                     final_sql = _unit.sql
@@ -3329,12 +3415,31 @@ def _answer_core(
             if _governed.plain and not _governed.adopted_by(final_sql) and not _corrected:
                 final_sql, _platform_ran = _governed.sql, True
                 emit("sql", {"sql": final_sql})
-            _governed_frame = {**_governed.frame(final_sql), "ran_by": "platform" if _platform_ran else "model"}
             if _governed.quality:
                 _receipt({"guard": "metric_quality", "action": "flagged",
                           "detail": f"{_governed.label}: " + "; ".join(_governed.quality)})
-            _rcpt["governed"] = bool(_governed_frame["adopted"])
-            emit("governed_metric", _governed_frame)
+
+        # A writer can decline without producing a statement. After the
+        # governed fallback there is no query to parse, repair or execute.
+        if not final_sql.strip():
+            message = disclosure.refusal_text()
+            emit("mode", {"query_mode": "final_text"})
+            _receipt({"guard": "unverified_answer", "action": "not_answered", "detail": message})
+            emit("headline", {"headline": message})
+            saved = ""
+            # A conversation tool can still recover. Its outer turn owns the
+            # final answer, and evaluation frames must never create history.
+            if not frame_only and not persist_question and session_id:
+                try:
+                    saved = save_chat_turn(question=_persist_q, connection_id=connection_id,
+                                           headline=message, sql="", session_id=session_id,
+                                           chart_type="none", canvas_id=canvas_id)
+                except Exception as exc:
+                    from pramanyx.kernel.errors import tolerate
+                    tolerate(exc, "Could not save the withheld answer", counter="chat.abstain_save")
+            emit("done", {"has_receipt": False, **({"inv_id": saved, "stored_report_id": saved} if saved else {})})
+            return _AnswerCoreResult(outcome="abstained", mode="final_text", headline=message,
+                                     inv_id=saved, guard_receipts=receipts)
 
         # ── Semantic column alignment — deterministic pre-execution check ─────
         # Catches wrong entity column (e.g. product_id used for seller analysis)
@@ -3548,7 +3653,11 @@ def _answer_core(
         # raw binder error before any repair ran. preflight_repair runs the one chain all modes share
         # (identifier repair -> dry-run -> deterministic candidate substitution -> typed LLM fix)
         # BEFORE the user-facing execute, so there is no failed first attempt visible to the user.
-        if final_sql:
+        # Preflight's literal binder samples whole columns. A scoped read must
+        # reach the policy door before any such probe can supply a repair hint.
+        if refused := outside_canvas(final_sql) or held_answer():
+            return refused
+        if final_sql and not reader.policy:
             try:
                 from pramanyx.sql.safety import preflight_repair
                 _pf_before = final_sql
@@ -3587,30 +3696,22 @@ def _answer_core(
             except Exception as _gl_exc:
                 logger.debug("grounded-literal enforcement skipped: %s", _gl_exc)
 
-        # ── Filter value-domain guard — catch a guessed enum value ──────────────
-        # `order_status = 'cancelled'` when the data holds 'canceled' runs clean but
-        # silently matches ZERO rows, so every rate reads 0%. Probe the column's real
-        # domain and ask for a repair when an enumerable value is a near-miss typo.
-        # It reads the statement that will RUN — after the pre-flight has bound what it can. It used to read the
-        # model's statement before the pre-flight, so a finding the pre-flight had already fixed still asked the
-        # model for a repair; on theLook (2026-09-29) that repair re-wrote `country = 'Brasil'` back to 'Brazil',
-        # was adopted, and 0 shipped where the answer is 4,458. A novel literal (in no column) is an honest
-        # absence and never a repair target — a "fix" that drops the predicate answers another question; it is
-        # said as a caveat instead.
-        if final_sql:
+        # The evaluator stops before execution. Only it needs a separate
+        # filter check here. Live answers use the executor's post-policy check.
+        if refused := outside_canvas(final_sql) or held_answer():
+            return refused
+        if reader.policy:
+            _checked.append("unchecked:preflight")
+            if frame_only:
+                _checked.append("unchecked:filter-domain")
+        if frame_only and final_sql and not reader.policy:
             try:
                 from pramanyx.sql.join_guard import filter_domain_check
                 _frun = filter_domain_check(db, final_sql)
                 _checked.append(_frun.door)
-                _unchecked_caveats.extend(_frun.caveats())
-                _fw_actionable = [w for w in _frun.findings if not getattr(w, "novel", False)]
-                if _fw_actionable:
-                    _filter_fix_hint = " | ".join(w.to_prompt_text() for w in _fw_actionable)
             except Exception as _e:
                 logger.debug("chat filter value-domain guard is best-effort; skipped: %s", _e)
 
-        if refused := outside_canvas(final_sql):
-            return refused
         _checkpoint()   # before the user-facing execute — the query is not free either
         if frame_only:
             # AO-1c — the agent evaluation stops HERE: the statement is what the production
@@ -3626,37 +3727,6 @@ def _answer_core(
                 intent=getattr(answer, "intent", "") or "",
                 approach=list(getattr(answer, "approach", []) or []),
             )
-        # A declared metric is its formula AND the rows it is over: the filters of the metrics the PERSON asked about go
-        # on the statement before it runs, as the shared executor puts them on the conversation's and the deep runs'
-        # (`sql/executor.execute_guarded`). This path never went through it, so its answers carried the governed badge
-        # with the filter left off (the grounding audit, 2026-11-26). A rewrite that does not dry-run is not adopted,
-        # and the answer then says its figure is not the declared one.
-        try:
-            from pramanyx.semantic.enforcement import rules_for_statement
-            from pramanyx.sql.metric_filter_guard import enforce_metric_filters
-            _rules = rules_for_statement(connection_id, _persist_q or question, dialect=db.dialect,
-                                         schema_name=canvas_scope_eff_schema)
-            if _rules:
-                _checked.append("declared-filter")
-                _rw, _applied = enforce_metric_filters(final_sql, _rules, dialect=db.dialect)
-                if _applied:
-                    _what = "; ".join(dict.fromkeys(
-                        f"{a['metric']} is read over {a['said']}" if a.get("said")
-                        else f"{a['metric']} is declared over {a['filter']} on {a['table']}" for a in _applied))
-                    if db.dry_run(_rw)[0]:
-                        _receipt({"guard": "declared_filter", "action": "rewrote_sql", "before": final_sql, "after": _rw,
-                                  "detail": f"{_what} — every figure this statement computes there is over those rows"})
-                        final_sql = _rw
-                        _checked.append("repaired:declared-filter")
-                    else:
-                        _receipt({"guard": "declared_filter", "action": "flagged", "before": final_sql,
-                                  "detail": f"{_what} — the filter could not be added, so it executes as written"})
-                        _unchecked_caveats.append(f"declared-filter guard: {_what}, and this statement does not apply "
-                                                  "it — its figure is not the declared one")
-        except Exception as exc:
-            from pramanyx.kernel.errors import tolerate
-            tolerate(exc, "the declared-filter guard is fail-open; the statement executes as written",
-                     counter="chat.declared_filter_guard", conn_id=connection_id)
         # A declared business rule the question names ("completed orders" — orders.status in ('Complete')) is kept
         # to: a statement that reads it off another table is repaired once, and when the repair still misreads it the
         # answer says so — the deep analyst refused such a statement; this path had the rule as prompt text alone
@@ -3730,10 +3800,60 @@ def _answer_core(
         # an ontology action called by name (`ACTION:<id>()`) runs as its verified template
         from pramanyx.ontology.actions import expand_for as _expand_actions
         final_sql, _action_notes = _expand_actions(final_sql, connection_id)
+        # Apply the person's declared filters once to the final candidate.
+        # Neither a later rule repair nor action expansion can drop them.
+        try:
+            from pramanyx.semantic.enforcement import rules_for_statement
+            from pramanyx.sql.metric_filter_guard import enforce_metric_filters
+            _rules = rules_for_statement(connection_id, _persist_q or question, dialect=db.dialect,
+                                         schema_name=canvas_scope_eff_schema)
+            if _rules:
+                _checked.append("declared-filter")
+                _rw, _applied = enforce_metric_filters(final_sql, _rules, dialect=db.dialect)
+                if _applied:
+                    _what = "; ".join(dict.fromkeys(
+                        f"{a['metric']} is read over {a['said']}" if a.get("said")
+                        else f"{a['metric']} is declared over {a['filter']} on {a['table']}" for a in _applied))
+                    if db.dry_run(_rw)[0]:
+                        _receipt({"guard": "declared_filter", "action": "rewrote_sql", "before": final_sql, "after": _rw,
+                                  "detail": f"{_what} — every figure this statement computes there is over those rows"})
+                        final_sql = _rw
+                        _checked.append("repaired:declared-filter")
+                    else:
+                        _receipt({"guard": "declared_filter", "action": "flagged", "before": final_sql,
+                                  "detail": f"{_what} — the filter could not be added, so it executes as written"})
+                        _unchecked_caveats.append(f"declared-filter guard: {_what}, and this statement does not apply "
+                                                  "it — its figure is not the declared one")
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the declared-filter guard is fail-open; the statement executes as written",
+                     counter="chat.declared_filter_guard", conn_id=connection_id)
+        from pramanyx.semantic.metric_snapshot import pin
+        from pramanyx.kernel.registries.execution_hooks import collect_guard_receipts
+        if refused := outside_canvas(final_sql) or held_answer():
+            return refused
         emit("sql", {"sql": final_sql})
-        from pramanyx.db.metric_snapshot import pin
         with pin(getattr(_governed, "semantic_plan", None) if _platform_ran else None) as _snapshot:
-            result = _execute_chat_sql(db, final_sql)
+            with collect_guard_receipts() as _executed_guards:
+                result = _execute_chat_sql(db, final_sql)
+        _pinned_read = result
+        if refused := held_answer(result):
+            return refused
+        if "repaired:deterministic" in result.doors and (_platform_ran or _corrected or (_typed and _typed.compiled)):
+            emit("error", _error_event(message=result.error, reason="query_failed"))
+            return _AnswerCoreResult(outcome="query_failed", error=result.error, guard_receipts=receipts,
+                                     doors=result.doors)
+        if refused := outside_canvas(result.sql):
+            return refused
+        if result.sql and result.sql != final_sql:
+            final_sql = result.sql
+            emit("sql", {"sql": final_sql})
+        # Only fetch detailed suggestions when the shared check actually
+        # objected. Never turn an internal sample into a scoped reader's hint.
+        if not _quick_narrowed(result) and any(c.startswith("filter guard:") for c in result.caveats):
+            from pramanyx.sql.join_guard import filter_domain_check
+            _frun = filter_domain_check(db, final_sql)
+            _filter_fix_hint = " | ".join(w.to_prompt_text() for w in _frun.findings if not w.novel)
 
         from pramanyx.agent.investigate import _zero_row_suspicious
         _chat_zero_diag = None
@@ -3769,8 +3889,9 @@ def _answer_core(
         # definitions, and a model second-guessing them is the doubt the user refused ("This may not be right").
         # …nor on one a person's correction changed: the check reads the approved definition, would find the
         # correction's change "wrong", and its repair would undo what the person asked for.
-        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran and not _corrected \
-                and not _deadline.skip("the semantic check of the statement against the question"):
+        if (final_sql and not _other_fired and result.rows and not _platform_ran and not _corrected
+                and not _quick_narrowed(result)
+                and not _deadline.skip("the semantic check of the statement against the question")):
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
                 # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)
@@ -3802,16 +3923,17 @@ def _answer_core(
         # on a heuristic's word: the word checks are for statements a model wrote. LuxExperience, 2026-11-30: the
         # column check fired on the approved "Gross Profit per Order" statement, and its repair returned one row per order
         # in its place. An execution error still repairs.
-        if (_platform_ran or (_typed is not None and _typed.compiled) or _corrected) and not result.error:
+        if (_platform_ran or (_typed is not None and _typed.compiled) or _corrected or _quick_narrowed(result)) and not result.error:
             _held = [n for n, h in (("columns", _semantic_fix_hint), ("fan-out", _fanout_fix_hint), ("scope", _scope_fix_hint),
                                     ("filters", _filter_fix_hint), ("grain", _grain_fix_hint), ("id arithmetic", _idmath_fix_hint),
                                     ("ratio", _ratio_fix_hint), ("chasm", _chasm_fix_hint), ("result shape", _shape_fix_hint),
                                     ("no rows", _chat_zero_diag)) if h]
             if _held:
-                _receipt({"guard": "structured_reading", "action": "kept",
-                          "detail": ("compiled by the platform" + (" from the organisation's definitions" if _platform_ran
-                                                                     else " from the query the model chose")
-                                     + ", so not rewritten for: " + ", ".join(_held))})
+                reason = ("Access policy narrowed this read" if _quick_narrowed(result) else
+                          "The statement follows a correction" if _corrected else
+                          "The platform compiled this statement")
+                _receipt({"guard": "object_policy" if _quick_narrowed(result) else "structured_reading",
+                          "action": "kept", "detail": reason + ", so it was not rewritten for " + ", ".join(_held)})
             _semantic_fix_hint = _fanout_fix_hint = _scope_fix_hint = _filter_fix_hint = _grain_fix_hint = ""
             _idmath_fix_hint = _ratio_fix_hint = _chasm_fix_hint = _shape_fix_hint = ""
             _chat_zero_diag = None
@@ -3879,12 +4001,31 @@ def _answer_core(
                 or _inspect_fix_hint) and not _repair_cut:
             try:
                 fix = _writer2.fix(final_sql, _fix_error, hint=_combined_hint, max_retries=2)
+                retry_sql = None
                 if fix.ok:
                     # a repair keeps the declared filters too: the statement it rewrote had them put on before it ran,
                     # and a repair took the approved AOV's filter off it (theLook, 2026-11-30)
-                    fix.sql = _with_declared_filters(fix.sql, connection_id, _persist_q or question, db,
-                                                     canvas_scope_eff_schema)
-                    retry = _execute_chat_sql(db, fix.sql)
+                    if refused := outside_canvas(fix.sql) or held_answer():
+                        return refused
+                    proposal = fix.sql
+                    retry_sql = _with_declared_filters(proposal, connection_id, _persist_q or question, db,
+                                                       canvas_scope_eff_schema, require_match=True)
+                    if retry_sql is None:
+                        _receipt({"guard": "repair_recheck", "action": "kept_original",
+                                  "detail": "The repair could not apply the approved metric filter.",
+                                  "before": final_sql[:2000], "after": proposal[:2000]})
+                if retry_sql is not None:
+                    fix.sql = retry_sql
+                    if refused := outside_canvas(fix.sql) or held_answer():
+                        return refused
+                    with collect_guard_receipts() as _retry_guards:
+                        retry = _execute_chat_sql(db, fix.sql)
+                    if refused := held_answer(retry):
+                        return refused
+                    if retry.sql:
+                        fix.sql = retry.sql
+                    if refused := outside_canvas(fix.sql):
+                        return refused
                     # PENDING item 18 — a repair asked for by a check is adopted only once that
                     # check no longer fires on it; running cleanly was all this used to ask.
                     _triggered = {_n for _n, _h in (("fanout", _fanout_fix_hint),
@@ -3912,11 +4053,18 @@ def _answer_core(
                     # The filter guard is asked again of EVERY model repair, although it probes the warehouse
                     # (one DISTINCT per filtered column, on this path only): the model writes a new statement,
                     # and the one it wrote on theLook put back the literal the pre-flight had fixed.
-                    _frun_fix = None
-                    if _frun is not None and not retry.error:
+                    if "repaired:deterministic" in retry.doors:
+                        # The submitted repair introduced a bad literal. The
+                        # executor's own replacement cannot certify that proposal.
+                        _still.append("filter")
+                    elif not retry.error and not _quick_narrowed(retry) and (
+                        _frun is not None or "unchecked:filter-domain" in retry.doors
+                        or any(c.startswith("filter guard:") for c in retry.caveats)
+                    ):
+                        from pramanyx.sql.guard_run import GuardRun
                         from pramanyx.sql.join_guard import filter_domain_check as _fdc_re, filter_repair_holds
                         _frun_fix = _fdc_re(db, fix.sql)
-                        if not filter_repair_holds(_frun, _frun_fix):
+                        if not filter_repair_holds(_frun or GuardRun("filter-domain"), _frun_fix):
                             _still = [*_still, "filter"]
                     if _still or _broke:
                         _receipt({
@@ -3954,10 +4102,18 @@ def _answer_core(
                             "before": final_sql[:2000], "after": fix.sql[:2000]})
                         final_sql = fix.sql
                         result = retry
+                        # A replaced draft's interventions remain in the attempt
+                        # history. They cannot validate the replacement.
+                        _checked = [step for step in _checked if not step.startswith("repaired:")]
+                        _rcpt["defan"] = _rcpt["lint"] = False
+                        if proposal != retry_sql:
+                            _checked.append("repaired:declared-filter")
+                            _receipt({"guard": "declared_filter", "action": "rewrote_sql",
+                                      "detail": "The approved metric filter was restored on the repair.",
+                                      "before": proposal[:2000], "after": retry_sql[:2000]})
                         _checked.append("repaired")
                         _inspect_settled = bool(_inspect_fix_hint)
-                        if _frun_fix is not None:
-                            _frun = _frun_fix          # the filter run over the statement that now answers
+                        _executed_guards = _retry_guards
                         emit("sql", {"sql": final_sql})
             except Exception as exc:
                 from pramanyx.kernel.errors import tolerate
@@ -3967,26 +4123,31 @@ def _answer_core(
         # GM-3 — the path is a receipt: the connection's door stamped its own steps on the result; the
         # quick path's guards, and an adopted repair, follow them.
         from pramanyx.db.doors import add as _add_doors
-        _add_doors(result, [_c if ":" in _c else "repaired:model" if _c == "repaired" else f"guarded:{_c}"
-                            for _c in _checked])
         if _governed is not None and _governed.quality:
             _unchecked_caveats.extend(f"{_governed.label}: {q}" for q in _governed.quality)
         # The unit premise again, on the statement that ANSWERS: a repair after the first run writes fresh SQL and can
         # bring the division back (the proof run, 2026-12-08: the guard removed it, the figure read 1.3M, and a repair
         # then re-ran it divided — 13.4K). Tested once more here; a division the data disproves is removed and the
         # statement run again, so the rows shown are never the divided ones.
-        if not result.error:
+        if not result.error and not _quick_narrowed(result):
             try:
                 from pramanyx.sql.unit_scale import guard as _unit_guard
                 from pramanyx.tools.profile_cache import column_profile as _column_profile
-                _unit_again = _unit_guard(final_sql, _persist_q or question, db, connection_id, dialect=db.dialect,
-                                          profile_of=_column_profile)
+                _unit_again = _unit_guard(final_sql, _persist_q or question, None if reader.policy else db,
+                                          connection_id, dialect=db.dialect,
+                                          profile_of=None if reader.policy else _column_profile)
                 if _unit_again is not None and _unit_again.action == "removed":
-                    _undivided = _execute_chat_sql(db, _unit_again.sql, label="chat-unit")
+                    if refused := outside_canvas(_unit_again.sql) or held_answer():
+                        return refused
+                    with collect_guard_receipts() as _unit_guards:
+                        _undivided = _execute_chat_sql(db, _unit_again.sql, label="chat-unit")
+                    if refused := held_answer(_undivided):
+                        return refused
                     if not _undivided.error:
-                        _undivided.caveats = list(result.caveats or [])
-                        _add_doors(_undivided, list(getattr(result, "doors", None) or []))
-                        final_sql, result = _unit_again.sql, _undivided
+                        if refused := outside_canvas(_undivided.sql):
+                            return refused
+                        final_sql, result = _undivided.sql, _undivided
+                        _executed_guards = _unit_guards
                         emit("sql", {"sql": final_sql})
                         _receipt(_unit_again.receipt())
                         _rcpt["unit_premise"] = "removed"
@@ -4001,6 +4162,12 @@ def _answer_core(
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "the unit-premise re-check is fail-open; the result stands as it came back",
                          counter="chat.unit_premise", conn_id=connection_id)
+        if refused := held_answer(result):
+            return refused
+        _add_doors(result, [_c if ":" in _c else "repaired:model" if _c == "repaired" else f"guarded:{_c}"
+                            for _c in _checked])
+        for intervention in _executed_guards:
+            _receipt(intervention)
         # Text the model wrote into its own statement ('… are provisional.' AS note) is not data (`sql/authored_text`,
         # 2026-12-08): out of the rows before the headline, the narrator or a reader meets them, and said.
         if not result.error and not _platform_ran:
@@ -4023,11 +4190,16 @@ def _answer_core(
         if not result.error:
             try:
                 from pramanyx.answer import empty_period as _empty
-                _empty_said = _empty.explain(
-                    db, final_sql, list(result.columns or []), list(result.rows or []), dialect=db.dialect,
-                    label=(_governed.label if _governed is not None else ""),
-                    filters=(list(_governed.filters) if _governed is not None else None),
-                    figure=lambda col, v: f"{_humanize_col(col)} {_fmt_value(col, v)}")
+                if _quick_narrowed(result):
+                    if _empty.nothing_came_back(result.columns, result.rows):
+                        _empty_said = _empty.Said(sentence="No matching figure is visible under your current access.",
+                                                  kind="no_figure")
+                else:
+                    _empty_said = _empty.explain(
+                        db, final_sql, list(result.columns or []), list(result.rows or []), dialect=db.dialect,
+                        label=(_governed.label if _governed is not None else ""),
+                        filters=(list(_governed.filters) if _governed is not None else None),
+                        figure=lambda col, v: f"{_humanize_col(col)} {_fmt_value(col, v)}")
                 if _empty_said is not None:
                     result.rows, result.row_count = [], 0
                     _receipt(_empty_said.receipt())
@@ -4045,6 +4217,11 @@ def _answer_core(
             # the reader sees it with the answer (the envelope's caveats are the receipts' own), not only the receipt
             _receipt({"guard": "time_limit", "action": "answered_at_the_limit", "detail": _time_said,
                       "caveat": _time_said})
+        # Object and masking explanations already have dedicated frames.
+        from pramanyx.agent.converse_tools import masking_receipt as _masking_receipt, policy_receipt as _policy_receipt
+        _policies = [p for p in (_policy_receipt(result), _masking_receipt(result)) if p]
+        _policy_notes = {c for p in _policies for c in p.get("caveats", [])}
+        _unchecked_caveats.extend(c for c in result.caveats or [] if c not in _policy_notes)
         if _unchecked_caveats:
             result.caveats = list(dict.fromkeys([*(result.caveats or []), *_unchecked_caveats]))
             # said WITH the answer: the envelope a reader is shown collects caveats from receipts, so a caveat kept only on
@@ -4083,19 +4260,10 @@ def _answer_core(
                       "detail": "; ".join(f"verdict {c['id']}: {c['note'][:200]}" for c in _corr_out)[:600],
                       **({"before": _statement[:2000], "after": final_sql[:2000]} if _cstate == "applied" else {})})
             _rcpt["correction"] = _cstate
-        # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
-        # is never repaired — is said beside the number, as the shared executor says it.
-        if _frun is not None and _frun.findings:
-            _filter_said = list(dict.fromkeys(w.caveat() for w in _frun.findings))
-            result.caveats = list(dict.fromkeys([*(result.caveats or []), *_filter_said]))
-            _receipt({"guard": "answer_caveats", "action": "caveated", "detail": "; ".join(_filter_said)[:1500],
-                      "caveats": _filter_said})   # beside the number on the screen too, not only on the stored receipt
         # Arc ED, ED-1 — what the reader's access policy did to the read that answers (narrowed it, or refused it) is
         # said on the reader's answer, not only to the model in `caveats`: the conversation's `run_sql` receipt.
-        from pramanyx.agent.converse_tools import masking_receipt as _masking_receipt, policy_receipt as _policy_receipt
-        for _policy in (_policy_receipt(result), _masking_receipt(result)):   # R14b: what was masked, said too
-            if _policy is not None:
-                _receipt(_policy)
+        for _policy in _policies:
+            _receipt(_policy)
 
         if result.error:
             from pramanyx.agent.escalate import assess_escalation
@@ -4271,10 +4439,29 @@ def _answer_core(
         if _units:
             answer.chart_config = {**(answer.chart_config or {}), "column_units": _units}
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
+        if refused := held_answer():
+            return refused
+        # Award badges on the accepted read, never on a superseded draft.
+        if _started_compiled and final_sql == _compiled_sql.strip().rstrip(";"):
+            _rcpt["compiled"] = True
+            emit("compiled", {
+                "intent_type": _compiled_intent.intent_type,
+                "entity": _compiled_intent.entity or _compiled_intent.table,
+                "measure": _compiled_intent.measure or _compiled_intent.metric,
+                "dimension": _compiled_intent.dimension,
+            })
+        if _governed is not None:
+            _governed_frame = _governed.frame(final_sql)
+            _rcpt["governed"] = bool(_governed_frame["adopted"] and
+                                    (not _platform_ran or final_sql == _governed.sql.strip().rstrip(";")))
         _plan = getattr(_governed, "semantic_plan", None)
-        if _plan and (_plan.sql != final_sql or result.error or not _platform_ran or not _plan.matches(result)):
+        if _plan and (result is not _pinned_read or _plan.sql != final_sql or result.error or not _platform_ran
+                      or not _plan.matches(result) or _plan.explain().get("policy") != reader.policy):
             _plan = None
             _rcpt["governed"] = False
+        if _governed is not None:
+            emit("governed_metric", {**_governed_frame, "adopted": _rcpt["governed"],
+                                     "ran_by": "platform" if _platform_ran else "model"})
         if _plan:
             _receipt(_plan.receipt())
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
@@ -4313,6 +4500,8 @@ def _answer_core(
         # Persist, then mark DONE the moment the answer is ready — so the
         # "Completed in …" time reflects when the user got their answer, not when
         # the post-answer enrichment (inspect + follow-ups) finishes.
+        if refused := held_answer():
+            return refused
         _chat_inv_id = ""
         try:
             _chat_inv_id = save_chat_turn(
@@ -4376,6 +4565,10 @@ def _answer_core(
                 _guards.append(("trusted", f"query:{(_tq.get('question') or '')[:60]}", _tq.get('note')))
             # the accepted examples the writer was shown — only when a model wrote or completed the statement
             _model_wrote = not _platform_ran and not (_typed is not None and _typed.compiled and not _correcting)
+            if _model_wrote and _requested_period:
+                _zone_note = date_filter_note(final_sql, _writer_dialect(db), _requested_period)
+                if _zone_note:
+                    _guards.append(("flagged", "guard:date_boundaries", _zone_note))
             for _ex in (_examples_used if _model_wrote and not _correcting else []):
                 _exq = " ".join(str(_ex.get("question") or "").split())
                 _guards.append(("example", "answer:" + (_exq if len(_exq) <= 160 else _exq[:157].rsplit(" ", 1)[0] + "…"),
@@ -4386,7 +4579,10 @@ def _answer_core(
                                 + ": " + "; ".join(c["note"][:200] for c in _corr_out)[:500]))
             # A1b — what the answer tried: each statement it replaced (or would not), kept on its receipt
             from pramanyx.trust.answer_tried import tried as _tried_of
+            _include_streamed_guards(_guards, receipts)
             _tried = _tried_of(receipts)
+            if refused := held_answer():
+                return refused
             _receipts = _write_answer_receipt(
                 kind="chat_answer", natural_key=f"chat:{connection_id}:{_chat_inv_id}",
                 question=question, sqls=[final_sql], headline=_grounded_headline or question,
@@ -4427,7 +4623,7 @@ def _answer_core(
                          counter="chat.ontology_gaps")
 
         # Carry the turn id so the client can fetch this answer's Trust Receipt.
-        emit("done", {"inv_id": _chat_inv_id, "has_receipt": bool(_chat_inv_id and final_sql)})
+        emit("done", {"inv_id": _chat_inv_id, "has_receipt": bool(_receipt_id)})
 
         # ── Post-answer enrichment (streams in after DONE, never delays it) ──
         # ONE narrator call produces BOTH the narrative and the follow-up
@@ -4688,19 +4884,20 @@ def _answer_core(
             # orders" beside the plain model's "about 4% of the year's orders"): the whole is the same statement
             # without the condition the question named, derived by code and run through the same door.
             if (not _narrative_worth_it and len(result.rows) == 1 and len(result.columns or []) == 1
-                    and not result.error and final_sql):
+                    and not result.error and final_sql and not _quick_narrowed(result) and reader == _quick_reader()):
                 try:
                     from pramanyx.answer.part_of_whole import share_said, whole_of
                     _whole = whole_of(final_sql, question, getattr(db, "dialect", "duckdb") or "duckdb")
                     if _whole is not None:
                         _wres = _execute_chat_sql(db, _whole.sql, label="chat-whole")
-                        if not _wres.error and _wres.rows and _wres.rows[0]:
+                        if (not _wres.error and _wres.rows and _wres.rows[0] and not _quick_narrowed(_wres)
+                                and reader == _quick_reader()):
                             _share = share_said(result.rows[0][0], _wres.rows[0][0], _whole)
                             if _share:
                                 _share = _apply_currency(sign_money(_share, result.columns or [], [[_wres.rows[0][0]]],
                                                                    _units), _cur_sym, _cur_codes)
                                 _narrative_dict = {"narrative": _share, "anomalies": [], "trend": "",
-                                                   "confidence": "", "whole_sql": _whole.sql}
+                                                   "confidence": "", "whole_sql": _wres.sql}
                                 emit("narrative", _narrative_dict)
                                 emit("insight", _narrative_dict)
                                 if _chat_inv_id:
@@ -4885,6 +5082,7 @@ async def _stream_chat(
     surface: str = "",
     brief_period: str = "",
     reader_note: str = "",
+    verified_model: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """The streaming half: run ``_answer_core`` on a worker thread and yield what it says.
 
@@ -4907,7 +5105,17 @@ async def _stream_chat(
             assumed_default=assumed_default, surface=surface, brief_period=brief_period, reader_note=reader_note,
         )
 
-    _bridge = _core_frames(_run)
+    # Direct streams have no job to hold a verified pin. Keep it on the worker
+    # for the whole answer, even if the reader disconnects between frames.
+    def _pinned_run(emit, cancelled):
+        from pramanyx.llm import provider
+        token = provider.set_run_model(verified_model)
+        try:
+            return _run(emit, cancelled)
+        finally:
+            provider.reset_run_model(token)
+
+    _bridge = _core_frames(_pinned_run if verified_model is not None else _run)
     try:
         async for _frame_type, _frame_payload in _bridge:
             yield KEEP_ALIVE_SAID if _frame_type is _KEEP_ALIVE else _sse(_frame_type, _frame_payload)
@@ -5083,7 +5291,7 @@ async def _stream_converse(
             if cancelled():
                 raise _CoreCancelled()
             turn["steps"] += 1
-            emit("converse_step", {
+            emit("converse_step", disclosure.step_for_reader({
                 "index": turn["steps"],
                 "tool": step.tool,
                 "arguments": {k: str(v)[:400] for k, v in (step.arguments or {}).items()},
@@ -5092,7 +5300,7 @@ async def _stream_converse(
                 "result_chars": step.result_chars,
                 # the tool said no, its reason in `detail` (2026-11-20): drawn as a refusal, not a done step
                 "refused": bool(getattr(step, "refused", False)),
-            })
+            }))
             # The trail, in the log the flag's exit receipt reads. `name=step.tool` folds
             # into the existing per-tool reliability aggregate, which is the honest place
             # for it — these ARE tool calls.
@@ -5263,14 +5471,11 @@ async def _stream_converse(
                     "above — asking again, or more specifically, usually gets there."
                 )
         # An agent's working notes are never its answer (the user's rule; found live 2026-11-15, when one out of tool
-        # calls stopped mid-thought and the paragraph was shown at headline size). The loop hands a draft like that
-        # back once (`converse_tools.working_notes`); one that is still working at the end is not shown. What it
-        # wrote is kept on the receipt, where a reader can open it as what it is.
+        # calls stopped mid-thought and the paragraph was shown at headline size).
         from pramanyx.agent.converse_tools import working_notes
         if working_notes(answer):
             emit("guard_receipt", {"guard": "working_notes", "action": "withheld the answer",
-                                   "detail": "the model stopped with its own working, not an answer",
-                                   "before": answer[:500]})
+                                   "detail": "the model stopped with its own working, not an answer"})
             answer = ("I didn't reach an answer — I stopped while still working it out. What each step found is "
                       "above; asking again, or more narrowly, usually gets there.")
         # A unit premise the data disproved this turn is not restated in the answer's own words (`sql/unit_scale`,
@@ -5282,7 +5487,7 @@ async def _stream_converse(
             if _plain != answer:
                 emit("guard_receipt", {"guard": "unit_premise", "action": "rewrote_headline",
                                        "detail": "the answer's own words restated the unit the data disproved; "
-                                                 "those sentences were taken out", "before": answer[:500]})
+                                                 "those sentences were taken out"})
                 answer = _plain
         # Every other number this turn shows the user came from a result set; until
         # now the sentence above them did not, and nothing compared the two. A model
@@ -5292,7 +5497,10 @@ async def _stream_converse(
         answer, _ground_receipt = ground_answer_numbers(
             answer, turn["rows"] + citable_totals(turn["results"]), question=question)
         if _ground_receipt is not None:
-            emit("guard_receipt", _ground_receipt)
+            emit("guard_receipt", disclosure.guard_for_reader(_ground_receipt))
+        if disclosure.mixed_refusal(answer):
+            answer = disclosure.refusal_text()
+            emit("guard_receipt", {"guard": "unverified_answer", "action": "not_answered", "detail": answer})
 
         # The result shown is the one the answer stands on. Every reader keeps the last `sql`/`columns`/`rows` it was
         # sent, so when that is not the last one run, it is sent again, whole, before the headline.
@@ -5596,9 +5804,8 @@ async def _build_origin_finding(
     from pramanyx.explorer.scope import tables_in_sql
     if insight_id:
         try:
-            from pramanyx.kernel.ledger import Ledger
-            rec = await asyncio.to_thread(
-                Ledger.default().receipt, f"insight:{connection_id}:{insight_id}")
+            from pramanyx.routers.exploration import get_finding_receipt
+            rec = await asyncio.to_thread(get_finding_receipt, connection_id, insight_id)
             dossier = ((rec or {}).get("artifact", {}).get("payload", {}) or {}).get("dossier")
             if dossier:
                 sc = dossier.get("structural_ctx") or {}
@@ -5818,6 +6025,40 @@ def _refuse_unless_answerable(request: "Request | None", conn_id: str) -> None:
         refuse_if_foreign("connection", conn_id, get_principal(request))
 
 
+async def _direct_responder(req: ChatRequest | AskRequest, conn_id: str, *,
+                            reader_note: str = "") -> AsyncGenerator[str, None]:
+    """The two Responder streams outside the job kernel share its release check."""
+    from contextlib import aclosing
+    from pramanyx.evals.deployment import verify_job_release
+
+    try:
+        release = await asyncio.to_thread(verify_job_release, conn_id)
+    except Exception:
+        # Neither a registry error nor its private details belong in the transcript.
+        yield _sse("error", _error_event(
+            message="Could not verify the Responder model release. Ask an administrator to check it.",
+            reason="invalid_state"))
+        return
+
+    options = {}
+    if release is not None:
+        options["verified_model"] = release.model
+    if isinstance(req, AskRequest):
+        # Deep analysis needs tools. Only announce a direct answer after verification.
+        yield _sse("guard_receipt", {"guard": "deep_unavailable", "action": "caveated",
+                                     "detail": "a deep analysis needs a model that can call tools; this one cannot, "
+                                               "so the question was answered directly",
+                                     "caveats": ["A deep analysis needs a model that can call tools; this answer is a "
+                                                 "direct one."]})
+        options.update(skip_clarify=req.skip_clarify, purpose=req.purpose, schema_scope=req.schema_name,
+                       brief_period=req.brief_period, reader_note=reader_note,
+                       assumed_default=bool(req.skip_clarify and not req.clarify_reading))
+    async with aclosing(_stream_chat(req.question, conn_id, req.history, session_id=req.session_id,
+                                    canvas_id=req.canvas_id, surface=req.surface, **options)) as stream:
+        async for frame in stream:
+            yield frame
+
+
 @router.post("/chat")
 async def chat_endpoint(req: ChatRequest, request: Request):
     _thread_door(req.session_id or "")
@@ -5826,9 +6067,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
     # The legacy door gets the same session log as /ask — it has its own endpoint
     # rather than going through build_ask_stream, so without this it stays dark.
     stream = stream_with_session_log(
-        _stream_chat(req.question, conn_id, req.history,
-                     session_id=req.session_id, canvas_id=req.canvas_id,
-                     surface=req.surface),
+        _direct_responder(req, conn_id),
         question=req.question, conn_id=conn_id, door="chat",
         canvas_id=req.canvas_id or "")
     return StreamingResponse(
@@ -6236,13 +6475,22 @@ def _property_words(entities) -> set[str]:
     return {w for e in entities or [] for prop in (getattr(e, "properties", None) or {}) for w in _w(prop)}
 
 
-def _read_completely(req, conn_id: str, *, require_plan: bool = False) -> bool:
+def _relationship_choice(req, choice: AmbiguousRole):
+    if req.allow_clarify and not req.skip_clarify:
+        from pramanyx.agent.clarify import ClarifyDecision
+        decision = ClarifyDecision(True, source="underspecified", question=str(choice),
+                                   options=list(choice.options), reason="Several relationships reach this field.")
+        return _sse("clarify", decision.to_event())
+    return _sse("headline", {"headline": str(choice)})
+
+
+def _read_completely(req, conn_id: str, *, require_plan: bool = False) -> bool | AmbiguousRole:
     """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
     core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
     or how two things compare. An active agent can take this path only for a complete governed plan.
     Plain: asked on nothing on screen, not to keep going, not a follow-up of the
-    turn before — those are the conversation's to serve. Never raises: a question it cannot read is the conversation's,
-    as before. (2026-11-30: a partial reading sent to the conversation cost its loop seven steps of ~17,500 characters
+    turn before — those are the conversation's to serve. A relationship choice returns its clarification text.
+    (2026-11-30: a partial reading sent to the conversation cost its loop seven steps of ~17,500 characters
     and the core twice — 155,000 characters for one figure.)"""
     if (getattr(req, "focus", None) is not None or req.keep_going or req.insight_id or req.seed_sql
             or req.mode or (req.purpose or "") not in ("", "ask_again") or _sheet_ref(req)):
@@ -6277,6 +6525,8 @@ def _read_completely(req, conn_id: str, *, require_plan: bool = False) -> bool:
             return bool(text)
         left = [w for w in r.leftover if not w.startswith("(")]
         return r.complete or (len(r.leftover) <= _MOST_LEFT_FOR_THE_CORE and not set(left) & _ANALYTIC_WORDS)
+    except AmbiguousRole as exc:
+        return exc
     except Exception as exc:  # noqa: BLE001 — the conversation serves it
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the door could not read the question into the platform's structure", counter="ask.structure_door",
@@ -6873,12 +7123,29 @@ _AGENT_METRIC = object()  # Known local name, still needs the agent's normal rea
 
 
 def _exact_governed_answer(req, conn_id):
-    """Resolve only an entire approved metric name. Never drop a qualifier or a comparison."""
+    """Resolve an exact approved name or a fully governed cut of a clarified metric."""
     import re
+    from pramanyx.agent import metric_choice
     from pramanyx.canvas.scope import holding_its_canvas
     from pramanyx.metastore import scoped_to_workspace
     from pramanyx.semantic.execution_plan import definition_digest, read_scalar
-    from pramanyx.semantic.metrics import home_schema, list_metrics
+    from pramanyx.semantic.metrics import home_schema, resolve_metric_names
+
+    scope = req.schema_name if req.schema_name != "*" else None
+    names = resolve_metric_names(req.question, conn_id, scope)
+    if names.ambiguous:
+        prompt = metric_choice.PROMPT
+        if (req.allow_clarify or req.surface == collab.SURFACE) and not req.skip_clarify:
+            from pramanyx.agent.clarify import ClarifyDecision
+            choice = ClarifyDecision(True, source="metric_name", question=prompt, options=[],
+                                    reason="Multiple approved definitions match this wording.").to_event()
+            req._metric_binding = metric_choice.binding(req, conn_id, names)
+            if req.session_id and req.surface != collab.SURFACE and not req.principal_ref:
+                save_chat_turn(question=req.question, connection_id=conn_id, headline=prompt, sql="",
+                               session_id=req.session_id, canvas_id=req.canvas_id, chart_type="none",
+                               metric_prompt={"event": choice, "binding": req._metric_binding})
+            return [_sse("clarify", choice)]
+        return [_sse("headline", {"headline": prompt}), _sse("done", {"has_receipt": False})]
 
     # Semantic Layer supplies just the selected metric's id. It can corroborate an
     # exact question, never select between matches or override any other context.
@@ -6896,15 +7163,14 @@ def _exact_governed_answer(req, conn_id):
         return None
     if not scoped_to_workspace([{"connection_id": conn_id}]):
         return None
-    scope = req.schema_name if req.schema_name != "*" else None
-    try:
-        candidates = list_metrics(connection_id=conn_id, schema_name=scope)
-    except Exception as exc:
-        from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "metric lookup unavailable", counter="ask.metric_lookup", conn_id=conn_id)
-        return None
-    matches = [m for m in candidates
+    matches = [m for m in names.named
                if m.status == "approved" and title in (m.name.casefold(), (m.label or "").casefold())]
+    qualified = req._metric_resumed and not matches
+    if qualified:
+        from pramanyx.agent.source_scope import said
+        if said(req.question, conn_id):
+            return None
+        matches = [m for m in names.named if m.status == "approved"]
     if len(matches) != 1:
         return None
     metric = matches[0]
@@ -6937,38 +7203,57 @@ def _exact_governed_answer(req, conn_id):
         if (not agent or agent.id != req.agent_id or agent.instructions or agent.doc_ids
                 or agent.pack_ids or agent.purpose):
             return _AGENT_METRIC
+    chart_type = "none"
+    caveats = []
     with holding_its_canvas(conn_id, req.canvas_id):
-        bound, rows = read_scalar(metric, conn_id, scope or home_schema(metric))
-    if len(rows) != 1 or len(rows[0]) != 1:
-        raise ValueError("This measure needs a breakdown.")
+        if qualified:
+            cut = metric_choice.read_cut(req.question, metric, conn_id, scope or home_schema(metric))
+            if not cut:
+                message = ("I couldn't verify the full breakdown or period for this metric. "
+                           "Check its approved dimensions and date field, then ask again.")
+                inv = save_chat_turn(question=req.question, connection_id=conn_id, headline=message,
+                                     sql="", session_id=req.session_id, canvas_id=req.canvas_id, chart_type="none")
+                return [_sse("guard_receipt", {"guard": "metric_scope", "action": "not_answered", "detail": message}),
+                        _sse("headline", {"headline": message}), _sse("done", {"inv_id": inv, "has_receipt": False})]
+            bound, columns, rows, reading = cut
+            chart_type = reading.chart_type
+            caveats = [*reading.reference.caveats, *reading.reference.quality]
+            headline = reading.caption + (f" · {metric.unit}" if metric.unit else "")
+        else:
+            bound, rows = read_scalar(metric, conn_id, scope or home_schema(metric))
+            if len(rows) != 1 or len(rows[0]) != 1:
+                raise ValueError("This measure needs a breakdown.")
+            columns = [metric.name]
+            value = rows[0][0]
+            display = "No value" if value is None else str(value)
+            if re.fullmatch(r"-?\d{1,100}(?:\.\d{1,100})?", display):
+                from decimal import Decimal
+                display = format(Decimal(display), ",f")
+            headline = f"{metric.label or metric.name} · {display} {metric.unit or ''}".strip()
+    bound = bound.resolved(names)
     plan = bound.explain()
-    label = metric.label or metric.name
-    value = rows[0][0]
-    display = "No value" if value is None else str(value)
-    if re.fullmatch(r"-?\d{1,100}(?:\.\d{1,100})?", display):
-        from decimal import Decimal
-        display = format(Decimal(display), ",f")
-    headline = f"{label} · {display} {metric.unit or ''}".strip()
-    columns = [metric.name]
     tables = plan.get("tables") or []
     inv = save_chat_turn(question=req.question, connection_id=conn_id, headline=headline,
                          sql=bound.sql, session_id=req.session_id or "", columns=columns,
-                         rows=rows, chart_type="none", tables_used=tables,
+                         rows=rows, chart_type=chart_type, tables_used=tables,
                          intent="Approved metric", approach=[plan["why"]], canvas_id=req.canvas_id)
     written = write_answer_receipt(
         kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question,
         sqls=[bound.sql], headline=headline, schema="", connection_id=conn_id, canvas_id=req.canvas_id,
         schema_name=plan["schema"], surface=req.surface, result_rows=rows, source_snapshot=bound.snapshot,
         guard_edges=[("validated_by", "guard:semantic_plan", plan["why"])],
-        payload_extra={"semantic_plan": plan, "row_count": 1})
+        payload_extra={"semantic_plan": plan, "row_count": len(rows)})
     if not written.get("receipt_id"):
         raise ValueError("Could not verify the answer receipt.")
+    guard = bound.receipt()
+    if caveats:
+        guard["caveats"] = caveats
     return [
         _sse("route", {"depth": "quick", "mode": "quick", "tier": "simple", "body": "approved_metric",
-                   "reason": "Exact approved metric name"}),
-        _sse("guard_receipt", bound.receipt()), _sse("sql", {"sql": bound.sql}),
+                   "reason": "Clarified approved metric" if qualified else "Exact approved metric name"}),
+        _sse("guard_receipt", guard), _sse("sql", {"sql": bound.sql}),
         _sse("columns", {"columns": columns, "doors": []}), _sse("rows", {"rows": rows}),
-        _sse("headline", {"headline": headline}), _sse("chart_type", {"chart_type": "none"}),
+        _sse("headline", {"headline": headline}), _sse("chart_type", {"chart_type": chart_type}),
         _sse("tables_used", {"tables": tables}), _sse("receipt_id", receipt_frame(written)),
         _sse("done", {"inv_id": inv, "has_receipt": True}),
     ]
@@ -7125,6 +7410,10 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     planned = (req.depth == "auto" and not req.escalate and not req.seed_context
                and not req.clarify_reading and not req.brief_period
                and await asyncio.to_thread(_read_completely, req, conn_id, require_plan=True))
+    if isinstance(planned, AmbiguousRole):
+        yield _relationship_choice(req, planned)
+        yield _sse("done", {"has_receipt": False})
+        return
     if planned:
         from pramanyx.agent.ask_router import AskRoute
         route = AskRoute(depth="quick", mode="direct", tier="simple", score=0, confidence=1,
@@ -7152,7 +7441,12 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     # metric or an object query's part — is answered by the core, which runs that statement; the conversation's tool loop
     # is for what needs tools (2026-11-30: "orders by status" took the loop six model steps of ~13,500 characters each —
     # table health, the answer, the table list, the same query again — to say what the platform had already counted).
-    if _use_converse and not _decides and await asyncio.to_thread(_read_completely, req, conn_id):
+    structured = _use_converse and not _decides and await asyncio.to_thread(_read_completely, req, conn_id)
+    if isinstance(structured, AmbiguousRole):
+        yield _relationship_choice(req, structured)
+        yield _sse("done", {"has_receipt": False})
+        return
+    if structured:
         from dataclasses import replace as _replace
         route = _replace(route, why=STRUCTURE_WHY)
         _use_converse = False
@@ -7269,20 +7563,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         ):
             yield sse
     elif route.depth == "deep" and not _use_converse:
-        # One deep engine (the plan of record, 2026-11-27): the analyst. A model binding that cannot call tools cannot run
-        # it, so the question is answered directly and the reader is told why — the older graph engine that used to
-        # take these turns no longer answers anything.
-        yield _sse("guard_receipt", {"guard": "deep_unavailable", "action": "caveated",
-                                     "detail": "a deep analysis needs a model that can call tools; this one cannot, "
-                                               "so the question was answered directly",
-                                     "caveats": ["A deep analysis needs a model that can call tools; this answer is a "
-                                                 "direct one."]})
-        async for sse in _metered_stream(_stream_chat(
-                req.question, conn_id, req.history, session_id=req.session_id, canvas_id=req.canvas_id,
-                skip_clarify=req.skip_clarify, purpose=req.purpose, schema_scope=req.schema_name,
-                surface=req.surface, brief_period=req.brief_period, reader_note=reader_note,
-                assumed_default=bool(req.skip_clarify and not req.clarify_reading)),
-                budget=_insight_budget(conn_id)):
+        async for sse in _metered_stream(_direct_responder(req, conn_id, reader_note=reader_note),
+                                         budget=_insight_budget(conn_id)):
             yield sse
     else:
         # The two quick bodies are PEERS under one meter, not two parallel branches with
@@ -7517,6 +7799,9 @@ def build_ask_stream(req: "AskRequest", request: "Request | None") -> AsyncGener
         conn_id = scope.connection_id
         req = req.model_copy(update={"connection_id": conn_id, "schema_name": scope.eff_schema})
     _refuse_unless_answerable(request, conn_id)
+    from pramanyx.agent.metric_choice import resume
+    asked = req.question
+    req = resume(req, conn_id)
     if not req.schema_name or req.schema_name == "*":
         from pramanyx.semantic.metrics import ambiguous_dataset, metrics_named_in
         conflict = ambiguous_dataset(m for m in metrics_named_in(req.question, conn_id) if m.status == "approved")
@@ -7531,12 +7816,12 @@ def build_ask_stream(req: "AskRequest", request: "Request | None") -> AsyncGener
     # CP-4 — innermost of all: fold every frame the body emits into the one answer
     # envelope and END the stream with it, so the session log and every door above see
     # the finished structure as a frame like any other.
-    stream = stream_with_envelope(stream, question=req.question, conn_id=conn_id,
+    stream = stream_with_envelope(stream, question=asked, conn_id=conn_id,
                                   session_id=req.session_id or "")
     # Binds the run's trace id (so the quick path is correlated at all)
     # and records request/response, seeing the identity the outer wrappers pin.
     stream = stream_with_session_log(
-        stream, question=req.question, conn_id=conn_id, door="ask", depth=req.depth,
+        stream, question=asked, conn_id=conn_id, door="ask", depth=req.depth,
         canvas_id=req.canvas_id or "", schema=req.schema_name or "",
         purpose=req.purpose or "", agent_id=req.agent_id or "",
         # what the focus says, and only that: SP-15's `{kind, id}` as it always was; FA-2's subject without its empty fields
@@ -8143,7 +8428,7 @@ def get_indexed_ids():
 def get_investigation_detail(inv_id: str, principal=Depends(get_principal)):
     from pramanyx.security.authz import check_owner
     check_owner("investigation", inv_id, principal)  # SEC-05: no cross-org read
-    inv = get_investigation(inv_id)
+    inv = investigation_for_reader(inv_id)
     if not inv:
         raise HTTPException(status_code=404, detail="Investigation not found")
     if inv.get("status") == "running":
@@ -8265,7 +8550,7 @@ def investigation_envelope(inv_id: str, principal=Depends(get_principal)) -> dic
     from pramanyx.security.authz import check_owner
 
     check_owner("investigation", inv_id, principal)
-    inv = get_investigation(inv_id)
+    inv = investigation_for_reader(inv_id)
     if not inv:
         raise HTTPException(status_code=404, detail="Investigation not found")
     # P6 — the envelope the report supports today: a version-1 fold under a concluded report is
@@ -8277,6 +8562,51 @@ def investigation_envelope(inv_id: str, principal=Depends(get_principal)) -> dic
     return env
 
 
+def _require_export_access(inv: dict, principal) -> None:
+    """Apply current catalog and conversation access to each report, including decks."""
+    from pramanyx.metastore.sync import require_visible
+    from pramanyx.org.context import current_org_id
+    from pramanyx.routers.receipt import visible_receipt
+    from pramanyx.security.authz import check_owner
+
+    if principal is None:
+        return
+    check_owner("investigation", inv["id"], principal)
+    if inv.get("org_id") != current_org_id() or not inv.get("connection_id"):
+        raise HTTPException(404, "Answer unavailable")
+    require_visible(inv["connection_id"])
+    if inv.get("session_id"):
+        _seen_or_404(inv["session_id"])
+    elif inv.get("kind") == "chat":
+        from pramanyx.db.history import person_now
+        if not inv.get("asked_by") or inv["asked_by"] != person_now():
+            raise HTTPException(404, "Answer unavailable")
+    report = inv.get("report")
+    envelope = report.get("envelope") if isinstance(report, dict) else None
+    if isinstance(envelope, dict) and (receipt := (envelope.get("provenance") or {}).get("receipt_id")):
+        visible_receipt(receipt)
+
+
+def _report_for_export(inv_id: str, principal) -> dict:
+    from pramanyx.security.authz import check_owner
+
+    check_owner("investigation", inv_id, principal)
+    inv = investigation_for_reader(inv_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    _require_export_access(inv, principal)
+    return inv
+
+
+@router.head("/investigations/{inv_id}/export", include_in_schema=False)
+def check_export_access(inv_id: str, principal=Depends(get_principal)):
+    """Revalidate a completed transfer without rendering or narrating the report again."""
+    from fastapi.responses import Response
+
+    _report_for_export(inv_id, principal)
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/investigations/{inv_id}/export")
 def export_investigation(inv_id: str, format: str = "pdf", narrate: bool = False,
                          principal=Depends(get_principal)):
@@ -8286,12 +8616,8 @@ def export_investigation(inv_id: str, format: str = "pdf", narrate: bool = False
     `narrate=true` prepends an LLM-authored executive summary (best-effort; the
     export still succeeds if the model is slow or unavailable)."""
     from fastapi.responses import Response
-    from pramanyx.security.authz import check_owner
 
-    check_owner("investigation", inv_id, principal)  # SEC-05: no cross-org export
-    inv = get_investigation(inv_id)
-    if not inv:
-        raise HTTPException(status_code=404, detail="Investigation not found")
+    inv = _report_for_export(inv_id, principal)
     fmt = (format or "pdf").lower()
     if fmt not in ("pdf", "pptx", "xlsx", "docx"):
         raise HTTPException(status_code=400, detail="format must be one of pdf, pptx, xlsx, docx")
@@ -8323,10 +8649,12 @@ def export_investigation(inv_id: str, format: str = "pdf", narrate: bool = False
     except Exception:  # never leak a stack trace to the client
         logger.exception("export failed for %s", inv_id)
         raise HTTPException(status_code=500, detail="export failed")
+    # Rendering and optional narration can outlast a grant.
+    _require_export_access(inv, principal)
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"},
     )
 
 
@@ -8346,9 +8674,10 @@ def export_answers_route(ids: str, title: str = "", principal=Depends(get_princi
     invs = []
     for inv_id in wanted:
         check_owner("investigation", inv_id, principal)
-        inv = get_investigation(inv_id)
+        inv = investigation_for_reader(inv_id)
         if not inv:
             raise HTTPException(status_code=404, detail=f"Answer {inv_id} is not there any more")
+        _require_export_access(inv, principal)
         invs.append(inv)
     try:
         from pramanyx.export import ExportUnavailable, export_answers
@@ -8366,8 +8695,10 @@ def export_answers_route(ids: str, title: str = "", principal=Depends(get_princi
     except Exception:  # never leak a stack trace to the client
         logger.exception("deck export failed for %s", ",".join(wanted))
         raise HTTPException(status_code=500, detail="export failed")
+    for inv in invs:
+        _require_export_access(inv, principal)
     return Response(content=data, media_type=media_type,
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"})
 
 
 @router.delete("/investigations", status_code=200)
@@ -8761,7 +9092,9 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
         ]
 
     parts: list[dict] = [*work]
-    if t.get("headline"):
+    if t.get("clarify"):
+        parts.append({"type": "data-clarify", "data": t["clarify"]})
+    elif t.get("headline"):
         parts.append({
             "type": "text", "text": t["headline"], "state": "done",
             "providerMetadata": {"pramanyx": {"channel": "headline"}},
@@ -8808,6 +9141,10 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
         # The turn id IS the receipt key; the receipt surface 404-noops gracefully
         # if this turn predates receipts.
         parts.append({"type": "data-done", "data": {"has_receipt": True, "inv_id": t["id"]}})
+    elif t.get("status") == "complete" and envelope and not (t.get("clarify") or t.get("metric_prompt")):
+        # A saved answer can explain why a figure was withheld. An export
+        # handle does not make it a verified reading or a SQL receipt.
+        parts.append({"type": "data-done", "data": {"has_receipt": False, "stored_report_id": t["id"]}})
     parts.extend(envelope)
     return [
         # Who asked it (group conversations, 2026-11-17): '' for a turn from before that was kept.
@@ -8888,9 +9225,8 @@ def get_answer_receipt(connection_id: str, inv_id: str):
     # natural_key stays `ada:` — a persisted storage identity; renaming it would
     # orphan every receipt written before this rename. Only the URL path is de-deep-analysis'd.
     rec = Ledger.default().receipt(f"ada:{connection_id}:{inv_id}")
-    if rec is None:
-        raise HTTPException(status_code=404, detail="No receipt for this report")
-    return rec
+    from pramanyx.routers.receipt import require_receipt_sources
+    return require_receipt_sources(rec, connection_id=connection_id)
 
 
 @router.get("/ada/{connection_id}/{inv_id}/receipt", deprecated=True)
@@ -8909,9 +9245,8 @@ def get_chat_receipt(connection_id: str, turn_id: str):
     have none)."""
     from pramanyx.kernel.ledger import Ledger
     rec = Ledger.default().receipt(f"chat:{connection_id}:{turn_id}")
-    if rec is None:
-        raise HTTPException(status_code=404, detail="No receipt for this answer")
-    return rec
+    from pramanyx.routers.receipt import require_receipt_sources
+    return require_receipt_sources(rec, connection_id=connection_id)
 
 
 def _record_acceptance(inv_id: str, outcome, req: "OutcomeRequest", principal):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from pramanyx.briefing import approval
 from pramanyx.briefing.models import BriefSubscription
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ def render_period_markdown(block: dict, sections: list, cut: int) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
+def build_period_departure(sub: BriefSubscription, *, runner=None, preview=False) -> dict:
     """The Briefing for *sub*, judged line by line before it leaves (Arc BR-5): the subscription's
     period is read as its preset and sent as the RANGE Briefing its recipe writes (the Day: what is
     new since yesterday), for the subscription's scope — the same snapshot the Briefing tab shows.
@@ -175,13 +176,14 @@ def build_period_departure(sub: BriefSubscription, *, runner=None) -> dict:
         from pramanyx.orgsettings.allows import allows
         # a scheduled send is model work nobody asked for: it starts a deep analysis only where the organisation allows
         brief = W.compose(sub.conn_id, spec, scope_key=scope_key, schema=sub.schema_name or None,
-                          reader_id=reader, runner=runner, may_start_analysis=allows("scheduled_model_work"))
+                          reader_id=reader, runner=runner, persist=not preview,
+                          may_start_analysis=not preview and allows("scheduled_model_work"))
         sections = W.sheet_lines(brief)
         measurement = W.departure_measurement(sub.conn_id, brief, runner=runner)
     else:
         brief = ranges.build_range_briefing(sub.conn_id, spec, scope_key=scope_key, domain_data=domain_data,
                                             profile=profile, workspace_id=sub.workspace_id or None,
-                                            runner=runner)
+                                            runner=runner, persist=not preview)
         sections = ranges.sheet_lines(brief)
         measurement = ranges.fresh_measurement(sub.conn_id, brief, runner=runner)
     return _checked_departure(sub, brief, sections, measurement)
@@ -220,7 +222,8 @@ def _workspace_departure(sub, *, preview=False):
     from pramanyx.org.context import current_org_id
 
     reader = sub.reader.removeprefix("group:") if sub.reader.startswith("group:") else ""
-    parts = workspace.generate(sub.workspace_id, ranges.PERIOD_PRESET[sub.period], reader, scheduled=True)
+    parts = workspace.generate(sub.workspace_id, ranges.PERIOD_PRESET[sub.period], reader,
+                               scheduled=True, persist=not preview)
     summary = f"Workspace Briefing · {parts[0][2]['period']['covers']} · {len(parts)} sources"
     result = {"summary": summary, "brief": parts[0][2], "markdown": "", "held_lines": []}
     if not (sub.trigger_id or sub.bot_id):
@@ -263,7 +266,7 @@ def preview_subscription(sub: BriefSubscription) -> dict:
     if sub.content == "dashboard":
         from pramanyx.dashboards.subscribe import build_departure
         try:
-            built = build_departure(sub)
+            built = build_departure(sub, preview=True)
         except Exception as exc:  # noqa: BLE001 — a preview that fails says why
             return {"status": "failed", "error": str(exc), "sent": False}
         return {"status": "preview", "sent": False, "summary": built["summary"], "markdown": built["markdown"],
@@ -272,7 +275,8 @@ def preview_subscription(sub: BriefSubscription) -> dict:
     if off:
         return {"status": "failed", "error": off, "sent": False}
     try:
-        built = _workspace_departure(sub, preview=True) if sub.workspace_wide else build_period_departure(sub)
+        builder = _workspace_departure if sub.workspace_wide else build_period_departure
+        built = builder(sub, preview=True)
     except Exception as exc:  # noqa: BLE001 — a preview that fails says why
         return {"status": "failed", "error": str(exc), "sent": False}
     return {"status": "preview", "sent": False, "summary": built["summary"],
@@ -323,6 +327,11 @@ def _supersede(sub: BriefSubscription) -> str:
 _SUPERSEDED_UNTIL = "9999-12-31T00:00:00Z"
 
 
+def _delivery_actor(sub: BriefSubscription) -> str | None:
+    """The mechanism named at departure. It is not a person or an approval."""
+    return f"briefing:{sub.id}" if sub.id else None
+
+
 def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delivery_key: str = "") -> dict:
     """Build + send the brief for *sub*. Records last_sent_at/status when persist.
 
@@ -335,6 +344,7 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
     import datetime as _dt
     from pramanyx.notifications.store    import get_trigger
     from pramanyx.notifications.models   import ActionPayload
+    from pramanyx.notifications import delivery_access
     from pramanyx.notifications.executor import fire_action
     from pramanyx.briefing.store     import save_subscription
 
@@ -343,18 +353,51 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
 
     trigger = None if sub.bot_id else get_trigger(sub.trigger_id)
     if sub.content == "dashboard":
-        _deliver_dashboard(sub, trigger, result, delivery_key=delivery_key)
+        _deliver_dashboard(sub, trigger, result, delivery_key=delivery_key, stored=persist)
+        if result.get("duplicate"):
+            return result
     elif sub.bot_id and sub.content != "briefing":
         result["error"] = "a Slack-bot subscription sends the Briefing (content 'briefing')"
     elif trigger is None and not sub.bot_id and (not sub.workspace_wide or sub.trigger_id):
         result["error"] = "Delivery trigger not found"
     elif sub.content == "briefing":
-        _deliver_period(sub, trigger, result, delivery_key=delivery_key)
+        try:
+            with approval.scheduled(sub, stored=persist, trigger=trigger):
+                _deliver_edition_once(sub, trigger, result, delivery_key=delivery_key)
+            if result.get("duplicate"):
+                return result
+        except approval.Held as exc:
+            result.update(status="held", error=str(exc), summary=None, markdown=None, sent=False)
+            if result.get("departure_id"):
+                from pramanyx.govern import departure_store
+                departure_store.hold_before_transport(result["departure_id"], str(exc))
     else:
         try:
             from pramanyx.govern.departure import gate_departure
             from pramanyx.org.context import current_org_id
 
+            from pramanyx.briefing.delivery_access import require_workspace
+
+            reviewed = None
+
+            def current_summary():
+                nonlocal reviewed
+                require_workspace(sub)
+                if not persist and not delivery_key:
+                    return True
+                from pramanyx.briefing.store import review_row
+                row = review_row(sub.id)
+                if not row:
+                    return False
+                live = BriefSubscription(**row)
+                bookkeeping = {"last_sent_at", "last_status", "last_error", "last_delivery", "delivered", "updated_at"}
+                if not live.enabled or live.model_dump(exclude=bookkeeping) != sub.model_dump(exclude=bookkeeping):
+                    return False
+                reviewed = live
+                return True
+
+            authorize = delivery_access.before_attempt(conn_id=sub.conn_id, eligible=current_summary, trigger=trigger)
+            require_workspace(sub)
             _summary, _md, brief = build_brief_payload(sub)
             # HB-2 — the departure gate, line by line and then whole. A briefing is many
             # claims; the lines that fail a law on their own are cut (causal relationships
@@ -385,22 +428,51 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
                     delivery_key=delivery_key,
                     context={"receipt": verdict.receipt, "receipt_line": verdict.receipt_line()},
                 )
-                log = fire_action(trigger, payload)
+                log = fire_action(trigger, payload, before_send=authorize)
+                if delivery_key and _prior_transport(result, getattr(log, "not_sent_again", "") or
+                                                     (log.error if log.status == "timeout" else "")):
+                    result["status"] = log.status
+                    return result
                 result["status"] = log.status
                 result["http_status"] = log.http_status
                 result["error"] = log.error
+                # The schedule can disappear during the POST. Use the last checked
+                # row, before the bookkeeping read below, and never a replay.
+                if log.status == "ok" and reviewed and reviewed.content == "alert_summary":
+                    from pramanyx.govern.departure_store import retain_alert_summary_creator
+                    retain_alert_summary_creator(
+                        departure_id=verdict.record_id, action_log_id=getattr(log, "id", ""),
+                        subscription_id=reviewed.id, conn_id=reviewed.conn_id, trigger_id=reviewed.trigger_id,
+                        workspace=reviewed.workspace_id, scheduled_by=reviewed.scheduled_by)
+        except delivery_access.Held as exc:
+            result.update(status="held", error=str(exc), summary=None, markdown=None, sent=False)
+            delivery_access.record_hold(result.get("departure_id"), exc)
         except Exception as exc:  # digest build / delivery crash — non-fatal
             logger.error("Brief delivery for sub %s crashed: %s", sub.id, exc)
             result["error"] = str(exc)
 
     if persist:
-        if sub.workspace_wide and sub.id:
+        previous = None
+        if sub.content in ("briefing", "alert_summary", "dashboard"):
+            from fastapi import HTTPException
+            from pramanyx.briefing.store import review_row
+            try:
+                previous = review_row(sub.id)
+            except HTTPException:
+                return result
+            if previous is None or previous.get("content", "alert_summary") != sub.content:
+                return result
+            submitted = sub
+            sub = BriefSubscription(**previous)
+        elif sub.workspace_wide and sub.id:
             # A pause or edit during a long model run must survive completion.
             from pramanyx.briefing.store import get_subscription
             saved = get_subscription(sub.id)
             if saved is None:
                 return result
             sub = saved
+        if sub.content == "dashboard":
+            sub.last_delivery = result.get("access")
         sub.last_sent_at = _now()
         sub.last_status = result["status"]
         sub.last_error = result["error"]
@@ -408,7 +480,12 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
             sub.delivered = int(sub.delivered or 0) + 1
             result["superseded"] = _supersede(sub)
         try:
-            save_subscription(sub)
+            if previous is not None:
+                from pramanyx.briefing.store import replace_reviewed
+                replace_reviewed(previous, sub)
+                submitted.delivered = sub.delivered
+            else:
+                save_subscription(sub)
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "persisting last_sent/last_status is best-effort; the delivery already happened and is retried next cycle",
@@ -422,7 +499,10 @@ def deliver_subscription(sub: BriefSubscription, *, persist: bool = True, delive
         Ledger.default().emit(
             "brief.delivered",
             {"subscription_id": sub.id, "name": sub.name, "period": sub.period,
-             "status": result["status"], "error": result["error"]},
+             "status": result["status"], "error": result["error"],
+             # The general journal can be read outside the schedule's workspace.
+             **({"delivery_actor": _delivery_actor(sub)} if sub.content != "dashboard" else {}),
+             **({"departure_id": result["departure_id"]} if result.get("departure_id") else {})},
             conn_id=sub.conn_id,
         )
     except Exception:
@@ -437,10 +517,12 @@ def _book_delivery(sub: BriefSubscription, built: dict, verdict, result: dict, *
     if result.get("status") != "ok":
         return
     from pramanyx.briefing.deliveries import record_delivery
+    actors = {"scheduled_by": getattr(sub, "scheduled_by", "") or None, "delivery_actor": _delivery_actor(sub)}
     if built.get("parts"):
         for source, _, entry in built["parts"]:
             recorded = record_delivery(
                 conn_id=source.connection, scope_key=entry["scope"][2], briefing=entry, to=to, to_kind=to_kind,
+                **actors,
                 subscription_id=sub.id, subscription_name=sub.name, departure_id=verdict.record_id,
                 receipt_line=verdict.receipt_line(), held_lines=len(built["held_lines"]))
             result.setdefault("delivery_id", recorded)
@@ -448,6 +530,7 @@ def _book_delivery(sub: BriefSubscription, built: dict, verdict, result: dict, *
     scope_key = f"{sub.conn_id}:{sub.schema_name}" if sub.schema_name else sub.conn_id
     result["delivery_id"] = record_delivery(
         conn_id=sub.conn_id, scope_key=scope_key, briefing=built.get("brief") or {}, to=to, to_kind=to_kind,
+        **actors,
         subscription_id=sub.id, subscription_name=sub.name, departure_id=verdict.record_id,
         receipt_line=verdict.receipt_line(), held_lines=len(built.get("held_lines") or []))
 
@@ -482,7 +565,56 @@ def _paused_on_ended_data(sub: BriefSubscription) -> str:
             "resumes when new rows arrive")
 
 
-def _deliver_dashboard(sub: BriefSubscription, trigger, result: dict, *, delivery_key: str = "") -> None:
+def _deliver_dashboard(sub: BriefSubscription, trigger, result: dict, *, delivery_key: str = "",
+                       stored: bool = False) -> None:
+    from pramanyx.automations.email import DeliveryUncertain
+    from pramanyx.dashboards.delivery_access import Held
+    from pramanyx.govern import departure_store
+    from pramanyx.notifications import sent_once
+    from pramanyx.org.context import current_org_id
+
+    # Reserve the entire report, including its file, before making a new receipt.
+    scope = f"dashboard:{current_org_id()}:{sub.id}"
+    try:
+        prior = sent_once.claim(scope, delivery_key, required=True)
+    except RuntimeError as exc:
+        result.update(status="held", error=str(exc))
+        return
+    if prior is not None:
+        result.update(duplicate=True, status="ok" if prior["state"] == sent_once.DELIVERED else "timeout",
+                      departure_id=(prior.get("result") or {}).get("departure_id", ""),
+                      error=sent_once.why_not_sent(prior))
+        return
+
+    outcome = sent_once.UNCERTAIN
+    try:
+        _send_dashboard(sub, trigger, result, delivery_key=delivery_key, stored=stored)
+        if result["status"] == "ok":
+            outcome = sent_once.DELIVERED
+        elif result["status"] != "timeout" and not result.get("partial"):
+            outcome = sent_once.NOT_DELIVERED
+    except Held as exc:
+        result.update(status="held", error=str(exc), summary=None, markdown=None)
+        outcome = sent_once.NOT_DELIVERED
+        if result.get("access"):
+            result["access"].pop("send", None)
+            result["access"].update(checked_at=_now(), decision=str(exc))
+        if result.get("departure_id"):
+            departure_store.hold_before_transport(result["departure_id"], str(exc))
+    except DeliveryUncertain:
+        result.update(status="timeout", error=sent_once.MAY_HAVE_ARRIVED)
+    finally:
+        record_id = result.get("departure_id") or ""
+        sent_once.settle(scope, delivery_key, outcome, result={"departure_id": record_id})
+        if record_id:
+            departure_store.record_delivery(record_id, outcome)
+            # A cancellation during transport can already have removed the subscription.
+            if stored and result.get("access"):
+                departure_store.retain_dashboard_authorization(
+                    subscription_id=sub.id, conn_id=sub.conn_id, dashboard_id=sub.dashboard, access=result["access"])
+
+
+def _send_dashboard(sub: BriefSubscription, trigger, result: dict, *, delivery_key: str, stored: bool) -> None:
     """Send a published dashboard (the dashboards study's R21) through the same departure gate as the Briefing: as a file by
     email or to a Slack channel, or as its words through a trigger, which carries no file. Fills *result* in place."""
     import datetime as _dt
@@ -491,10 +623,22 @@ def _deliver_dashboard(sub: BriefSubscription, trigger, result: dict, *, deliver
     from pramanyx.notifications.executor import fire_action
     from pramanyx.notifications.models import ActionPayload
     from pramanyx.org.context import current_org_id
+    from pramanyx.dashboards.delivery_access import Held, recheck
+    from pramanyx.automations.email import DeliveryUncertain
+    from pramanyx.notifications import delivery_access
+    from copy import deepcopy
 
     try:
+        bot = None
+        if sub.bot_id and not sub.email_to:
+            from pramanyx.slackbots.store import get_bot_decrypted
+            bot = deepcopy(get_bot_decrypted(sub.bot_id))
+        trigger = deepcopy(trigger)
         built = build_departure(sub)
-        result["summary"], result["markdown"] = built["summary"], built["markdown"]
+        before = built["access"]
+        result["access"] = {"calculation": before.record(), "calculated_at": _now()}
+        if not before.signed:
+            result["summary"], result["markdown"] = built["summary"], built["markdown"]
         target = f"email:{sub.email_to}" if sub.email_to else sub.channel or sub.trigger_id
         verdict = gate_departure(
             kind="briefing", org_id=current_org_id(), conn_id=sub.conn_id, text=built["markdown"], target=target,
@@ -502,32 +646,69 @@ def _deliver_dashboard(sub: BriefSubscription, trigger, result: dict, *, deliver
             measurement=built["measurement"], declared_definition="each card's own statement, read for the period it says",
             held_lines=built["held_lines"])
         result["departure_id"] = verdict.record_id
+        access = result["access"]
+        access["departure_id"] = verdict.record_id
+        if not verdict.record_id:
+            raise Held("A delivery receipt could not be recorded. Nothing was sent.")
         if verdict.held:
             result["status"] = "held"
-            result["error"] = f"held at departure — {verdict.reason_sentence()}"
+            result["error"] = ("The departure checks held this file." if before.signed else
+                               f"held at departure — {verdict.reason_sentence()}")
             return
+
+        def authorize():
+            after = recheck(sub, before, scheduled=stored or bool(delivery_key))
+            try:
+                if sub.bot_id and not sub.email_to:
+                    if not bot or not bot.enabled:
+                        raise Held("The Slack bot is unavailable.")
+                    delivery_access.check_bot(sub.bot_id, bot)
+                elif trigger is not None and not sub.email_to:
+                    delivery_access.check_trigger(trigger)
+            except delivery_access.Held as exc:
+                raise Held(str(exc)) from exc
+            except Held:
+                raise
+            except Exception as exc:
+                raise Held("Cannot verify the dashboard destination.") from exc
+            access.update(send=after.record(), checked_at=_now(), decision="Current access and published version verified.")
+
+        authorize()
         receipt = verdict.receipt_line()
         text = f"{built['markdown']}\n\n{receipt}" if receipt else built["markdown"]
         data, filename, media = built["file"]
         if sub.email_to:
             from pramanyx.automations.email import send_email
-            ok, said = send_email(sub.email_to, built["summary"][:200], text, attachment=(data, filename, media))
+            ok, said = send_email(sub.email_to, built["summary"][:200], text,
+                                  attachment=(data, filename, media), before_send=authorize)
+            if not ok:
+                access["decision"] = "Email delivery failed."
             result["status"], result["error"] = "ok" if ok else "failed", None if ok else said
             return
         if sub.bot_id:
             from pramanyx.slackbots.post import post_as_bot, upload_file
-            from pramanyx.slackbots.store import get_bot_decrypted
-            bot = get_bot_decrypted(sub.bot_id)
-            if bot is None or not bot.enabled:
-                result["error"] = (f"unknown Slack bot: {sub.bot_id}" if bot is None else f"Slack bot '{bot.name}' is disabled")
-                return
-            ok, info = post_as_bot(bot.bot_token, sub.channel, text, delivery_key=delivery_key, departure_id=verdict.record_id)
+            ok, info = post_as_bot(bot.bot_token, sub.channel, text, delivery_key=delivery_key,
+                                   departure_id=verdict.record_id, before_send=authorize)
             result["status"], result["http_status"], result["error"] = _bot_outcome(ok, info)
+            if info.get("uncertain") or info.get("not_sent_again"):
+                result.update(status="timeout", error="The Slack post may already have arrived. Check before retrying.")
+                return
             if ok:
-                sent, told = upload_file(bot.bot_token, str(info.get("channel") or sub.channel), data=data, filename=filename,
-                                         title=built["summary"], thread_ts=info.get("ts"))
+                result["partial"] = True
+                try:
+                    authorize()
+                    sent, told = upload_file(bot.bot_token, str(info.get("channel") or sub.channel), data=data,
+                                             filename=filename, title=built["summary"], thread_ts=info.get("ts"),
+                                             before_send=authorize)
+                except Held:
+                    # checked_at remains the last successful authorization of an actual hop.
+                    access.update(decision="The message arrived. Access changed during file delivery.")
+                    result.update(status="timeout", error=access["decision"], summary=None, markdown=None)
+                    return
                 if not sent:
-                    result["status"], result["error"] = "failed", f"the words were posted and the file was not: {told.get('error')}"
+                    result["status"], result["error"] = "timeout", f"the words were posted and the file was not: {told.get('error')}"
+                else:
+                    result.pop("partial", None)
             return
         if trigger is None:
             result["error"] = "Delivery trigger not found"
@@ -536,13 +717,90 @@ def _deliver_dashboard(sub: BriefSubscription, trigger, result: dict, *, deliver
             investigation_id=f"brief:{sub.id}", rec_index=0, recommendation=built["summary"], metric_name=sub.conn_id,
             headline=built["markdown"][:_HEADLINE_CAP], trigger_id=sub.trigger_id,
             triggered_at=_dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z"), delivery_key=delivery_key,
-            context={"receipt": verdict.receipt, "receipt_line": receipt}))
+            context={"receipt": verdict.receipt, "receipt_line": receipt}), before_send=authorize)
         result["status"], result["http_status"], result["error"] = log.status, log.http_status, log.error
+    except (Held, DeliveryUncertain):
+        raise
     except ValueError as exc:
         result["error"] = f"not sent — {exc}"
     except Exception as exc:  # the build or the send crashed: said on the subscription, as the Briefing's is
         logger.error("Dashboard delivery for sub %s crashed: %s", sub.id, exc)
         result["error"] = str(exc)
+
+
+def _deliver_edition_once(sub, trigger, result, *, delivery_key: str) -> None:
+    """Reserve the scheduled occurrence across restarts, including its receipts and counter.
+
+    The transport's separate claim survives older workers and is scoped to a destination.
+    A newly approved destination must not receive a second copy of an occurrence.
+    """
+    from pramanyx.notifications import sent_once
+    from pramanyx.org.context import current_org_id
+
+    if not delivery_key or not (sub.trigger_id or sub.bot_id):
+        return _deliver_period(sub, trigger, result, delivery_key=delivery_key)
+    scope = f"briefing:{current_org_id()}:{sub.id}"
+    try:
+        prior = sent_once.claim(scope, delivery_key, required=True)
+    except RuntimeError as exc:
+        raise approval.Held(str(exc)) from exc
+    if prior is not None:
+        ids = prior.get("result") or {}
+        result.update(duplicate=True, sent=False, error=sent_once.why_not_sent(prior),
+                      status="ok" if prior["state"] == sent_once.DELIVERED else "timeout",
+                      **{k: ids[k] for k in ("departure_id", "delivery_id") if ids.get(k)})
+        return
+
+    outcome = sent_once.UNCERTAIN
+    try:
+        _deliver_period(sub, trigger, result, delivery_key=delivery_key)
+        if result["status"] == "ok":
+            outcome = sent_once.DELIVERED
+        elif result["status"] not in ("timeout", "uncertain"):
+            outcome = sent_once.NOT_DELIVERED
+    except approval.Held:
+        outcome = sent_once.NOT_DELIVERED
+        raise
+    finally:
+        ids = {k: result[k] for k in ("departure_id", "delivery_id") if result.get(k)}
+        sent_once.settle(scope, delivery_key, outcome, result=ids)
+
+
+def _authorize_edition(sub, *, trigger=None, bot=None) -> None:
+    """The job may have lost its grant since the message was judged."""
+    from pramanyx.govern.departure import job_authority_holds_delivery
+    from pramanyx.org.context import current_org_id
+
+    approval.recheck(transport=sub, trigger=trigger, bot=bot)
+    try:
+        if job_authority_holds_delivery(current_org_id()):
+            raise approval.Held("The job no longer has permission to send this Briefing.")
+        # Enabled is an operating switch, independent of the approved address.
+        if bot is not None:
+            from pramanyx.slackbots.store import get_bot
+            live = get_bot(sub.bot_id)
+        else:
+            from pramanyx.notifications.store import get_trigger
+            live = get_trigger(sub.trigger_id)
+        if not live or not live.enabled:
+            raise approval.Held("The Briefing destination is unavailable or disabled.")
+    except approval.Held:
+        raise
+    except Exception as exc:
+        raise approval.Held("Cannot verify permission to send this Briefing.") from exc
+
+
+def _prior_transport(result, reason) -> bool:
+    """A transport receipt from before occurrence tracking is not a new delivery."""
+    from pramanyx.govern import departure_store
+    from pramanyx.notifications import sent_once
+
+    if not sent_once.stopped(reason):
+        return False
+    departure_store.record_delivery(result.get("departure_id", ""), sent_once.NOT_DELIVERED)
+    result.pop("departure_id", None)
+    result.update(duplicate=True, sent=False, summary=None, markdown=None, error=reason)
+    return True
 
 
 def _deliver_period(sub: BriefSubscription, trigger, result: dict, *, delivery_key: str = "") -> None:
@@ -571,6 +829,7 @@ def _deliver_period(sub: BriefSubscription, trigger, result: dict, *, delivery_k
             result["status"], result["error"] = "paused", f"not sent — {paused}"
             return
         built = _workspace_departure(sub) if sub.workspace_wide else build_period_departure(sub)
+        approval.recheck()
         result["summary"], result["markdown"] = built["summary"], built["markdown"]
         if sub.workspace_wide and not (sub.trigger_id or sub.bot_id):
             result.update(status="ok", sent=False)
@@ -602,21 +861,34 @@ def _deliver_period(sub: BriefSubscription, trigger, result: dict, *, delivery_k
                 return
             receipt = verdict.receipt_line()
             text = built["markdown"]
+            _authorize_edition(sub, bot=bot)
             ok, info = post_as_bot(bot.bot_token, sub.channel, f"{text}\n\n{receipt}" if receipt else text,
-                                   delivery_key=delivery_key, departure_id=verdict.record_id)
+                                   delivery_key=delivery_key, departure_id=verdict.record_id,
+                                   before_send=lambda: _authorize_edition(sub, bot=bot))
             result["status"], result["http_status"], result["error"] = _bot_outcome(ok, info)
+            if result["status"] == "uncertain" and delivery_key:
+                result["status"] = "timeout"  # The scheduler's uncertain outcome.
+            if delivery_key and _prior_transport(result, info.get("not_sent_again") if ok else info.get("error")):
+                return
             _book_delivery(sub, built, verdict, result, to=f"{sub.channel} as {bot.name}", to_kind="slack")
             return
+        _authorize_edition(sub, trigger=trigger)
         log = fire_action(trigger, ActionPayload(
             investigation_id=f"brief:{sub.id}", rec_index=0, recommendation=built["summary"],
             metric_name=sub.conn_id, headline=built["markdown"][:_HEADLINE_CAP],
             trigger_id=sub.trigger_id,
             triggered_at=_dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z"),
             delivery_key=delivery_key,
-            context={"receipt": verdict.receipt, "receipt_line": verdict.receipt_line()}))
+            context={"receipt": verdict.receipt, "receipt_line": verdict.receipt_line()}),
+            before_send=lambda: _authorize_edition(sub, trigger=trigger))
         result["status"], result["http_status"], result["error"] = log.status, log.http_status, log.error
+        if delivery_key and _prior_transport(result, log.error if log.status == "timeout"
+                                             else getattr(log, "not_sent_again", "")):
+            return
         _book_delivery(sub, built, verdict, result, to=str(getattr(trigger, "name", "") or sub.trigger_id),
                        to_kind="trigger")
+    except approval.Held:
+        raise
     except Exception as exc:  # the period build / delivery crash — non-fatal, as the alert summary's
         logger.error("Period briefing delivery for sub %s crashed: %s", sub.id, exc)
         result["error"] = str(exc)

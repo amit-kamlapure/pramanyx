@@ -44,6 +44,8 @@ _ROUTES: tuple = (
     ("POST", "/exploration/", "analysis:run"),
     ("POST", "/jobs/", "analysis:run"),
     ("GET", "/connections", "catalog:read"),
+    ("GET", "/api/2.1/unity-catalog/", "catalog:read"),
+    ("GET", "/catalog/", "catalog:read"),
     ("GET", "/metrics", "catalog:read"),
     ("GET", "/exploration/", "catalog:read"),
     ("*", "/knowledge/", "catalog:read"),
@@ -58,10 +60,20 @@ _ROUTES: tuple = (
 _ENTITY_KEYS = ("entity", "object_type")
 
 
+def allows_org_catalog_read(grant: Optional[dict]) -> bool:
+    """Only a named pair allows organisation scope. Empty areas never opt in."""
+    areas = (grant or {}).get("areas") or ()
+    return {"catalog:read", "catalog:read:org"}.issubset(areas)
+
+
 def area_of(method: str, template: str, tool: Optional[str] = None) -> Optional[str]:
     """The area a route belongs to, or None when it is in none. A Spotlight call is placed by the tool it names: a
     read reads the catalog, an act stages a change for a person."""
     m = (method or "").upper()
+    # Exact match. Neither other metric POSTs nor a differently named tool
+    # inherit the catalog grant.
+    if m == "POST" and template == "/metrics/query" and tool == "get_metric":
+        return "catalog:read"
     if template.startswith("/spotlight/tools/") and m == "POST":
         from pramanyx.mcp.policy import spotlight_tool_level
         name = template.rsplit("/", 1)[-1]
@@ -81,7 +93,8 @@ def _word(name: str) -> str:
 def principal_of(request: Any):
     """The service principal a request presents, verified, or None — whether or not identity is enforced."""
     from pramanyx.security import service_principals as SP
-    principal = getattr(getattr(request, "state", None), "principal", None)
+    state = getattr(request, "state", None)
+    principal = getattr(state, "agent_principal", None) or getattr(state, "principal", None)
     if SP.is_service(principal):
         return principal
     return SP.resolve(request) if SP.headers_present(request) else None
@@ -180,6 +193,60 @@ def refused_here(detail: str) -> GrantRefused:
         from pramanyx.mcp.policy import refusal as body
         return GrantRefused(CODE_ENTITY, body(CODE_ENTITY, tool=None, policy_level="", detail=detail))
     return GrantRefused(CODE_ENTITY, held.refuse(CODE_ENTITY, detail))
+
+
+def check_metric_read(body: dict, principal: Any) -> None:
+    """Check the stored definition, never a client-supplied entity label.
+
+    The object compiler checks links. A metric's starting entity (including
+    each input of a composed measure) is implicit, so check it here as well.
+    A whole SQL statement cannot prove an entity boundary.
+    """
+    from pramanyx.routers.metrics import metric_for_read
+    from pramanyx.security.authz import refuse_if_foreign
+
+    # The tool grant covers the approved read only. Keep review capture, canvas
+    # focus and future route extensions out of that permission.
+    if body.keys() - {"metric", "connection_id", "schema_name", "coworker_digest", "by",
+                      "grain", "start", "end", "filters", "window", "limit"}:
+        raise HTTPException(403, "Only metric read parameters are permitted.")
+    connection = body["connection_id"]
+    schema, name = body.get("schema_name"), body.get("metric")
+    if not isinstance(name, str) or (schema is not None and not isinstance(schema, str)):
+        raise HTTPException(422, "Select a metric and dataset.")
+    refuse_if_foreign("connection", connection, principal)
+    metric = metric_for_read(name, connection, schema)
+    if metric is None or metric.status != "approved":
+        raise HTTPException(403, "Only an approved metric is available to this tool.")
+    if _held.get() is None:
+        return
+
+    from pramanyx.routers.ontology import served_ontology_graph
+    from pramanyx.semantic.metric_engine import NotCompiled, entity_of
+    from pramanyx.semantic.metric_structure import measure_refs, structured
+    from pramanyx.semantic.metrics import get_metric
+
+    graph = served_ontology_graph(connection, schema)
+    if not graph or graph.connection_id != connection:
+        raise refused_here("The metric's entity scope could not be verified.")
+    pending, seen = [metric], set()
+    while pending:
+        item = pending.pop()
+        if not item or item.status != "approved" or not structured(item):
+            raise refused_here("An entity grant requires approved, structured metric inputs.")
+        if item.name in seen:
+            continue
+        seen.add(item.name)
+        refs = measure_refs(item.measure)
+        if refs:
+            pending.extend(get_metric(ref, connection_id=connection, schema_name=schema) for ref in refs)
+            continue
+        try:
+            reason = outside(entity_of(item, graph))
+        except NotCompiled as exc:
+            raise refused_here("The metric's entity scope could not be verified.") from exc
+        if reason:
+            raise refused_here(reason)
 
 
 def grant_for(request: Any) -> Optional[dict]:

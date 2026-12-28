@@ -15,6 +15,7 @@ from pramanyx.db.metric_snapshot import source_fingerprint
 from pramanyx.kernel.ledger import Ledger
 from pramanyx.rbac import directory
 from pramanyx.record import buzz
+from pramanyx.record.investigation import Point, resolve_point
 from pramanyx.record import decisions as D
 from pramanyx.record import mission as M
 from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
@@ -56,6 +57,7 @@ class SharedFile(BaseModel):
 
 
 class MissionPost(ChannelChange):
+    point: Point | None = None
     kind: Literal["message", "channel", "handoff", "reaction", "pin"]
     text: str = Field(default="", max_length=2000)
     reply_to: str = Field(default="", max_length=64)
@@ -66,6 +68,8 @@ class MissionPost(ChannelChange):
 
     @model_validator(mode="after")
     def check_post(self):
+        if self.point and (self.kind != "message" or not self.reply_to or self.attachment):
+            raise ValueError("Point notes belong to a discussion thread.")
         if self.attachment and self.kind != "message":
             raise ValueError("Attach a file to a message.")
         if self.kind == "pin":
@@ -140,6 +144,19 @@ class ChannelLog:
         return f"{kind}:{self.scope}:"
 
     def _write(self, kind, key, data, ref, *, claim=None):
+        # All publishers, including agents, scheduled delivery and Slack handoffs.
+        if kind in ("mission_post", "mission_channel"):
+            from pramanyx.record.collab_hub import check_post, locked
+            name = data.get("channel") or "General"
+            if (isinstance(self, TeamChannels) and name != "General") or getattr(self, "group_owner", None):
+                with locked(self, "channel:" + self._channel_id(name)) as guard:
+                    check_post(self, name)
+                    if kind == "mission_channel" and self.ledger.artifact_latest(self._prefix(kind) + key):
+                        return
+                    return self._store(kind, key, data, ref, claim=claim or guard)
+        return self._store(kind, key, data, ref, claim=claim)
+
+    def _store(self, kind, key, data, ref, *, claim):
         payload = dict(data, by=self.who, revision=self.revision, scope=self.scope, ref=ref)
         sealed = encrypt_secret(json.dumps(payload))
         if not is_encrypted(sealed):
@@ -167,16 +184,56 @@ class ChannelLog:
     def answer_scope(self, key):
         return "collab:" + source_fingerprint([self.org, self.scope, key])
 
-    def discussion(self):
+    def _linked_posts(self, target):
+        """Resolve the channel.post link only inside this already authorized room."""
+        channel, _, post_id = target.partition(".")
+        unavailable = HTTPException(404, "Message unavailable.")
+        if not channel or not post_id or len(target) > 256 or "." in post_id:
+            raise unavailable
+        linked = {}
+
+        def load(key):
+            if key not in linked:
+                row = self.ledger.artifact_by_id(key)
+                if (not row or row["org_id"] != self.org or row["kind"] != "mission_post"
+                        or row["conn_id"] != self.connection or row["superseded_by"]
+                        or not row["natural_key"].startswith(self._prefix("mission_post"))):
+                    raise unavailable
+                post = self._read("mission_post", row)
+                if self._channel_id(post.get("channel") or "General") != channel:
+                    raise unavailable
+                linked[key] = post
+            return linked[key]
+
+        # Never chase an arbitrary chain. Reader projection may need both the
+        # original thread root and the question answered by this particular reply.
+        post = load(post_id)
+        root = post.get("reply_to") or post_id
+        if load(root).get("reply_to"):
+            raise unavailable
+        if question := post.get("answer_to"):
+            if (load(question).get("reply_to") or question) != root:
+                raise unavailable
+        return linked
+
+    def discussion(self, *, target=""):
         cursor = buzz.cursor(self.scope)
+        linked = self._linked_posts(target) if target else {}
         rows = self.ledger.artifacts_by_key_prefix(self._prefix("mission_post"), kind="mission_post")
+        posts = [self._read("mission_post", r) for r in rows if r["id"] not in linked]
+        posts.extend(linked.values())
+        return self._discussion(posts, cursor, len(rows) >= 5000, linked=bool(linked))
+
+    def _discussion(self, posts, cursor, posts_limited, *, linked=False):
+        """Share the reader projection with bounded search windows."""
         from pramanyx.answer.collab import thread_for_reader
-        posts = sorted((self._read("mission_post", r) for r in rows), key=lambda x: (x["at"], x["id"]))
+        posts.sort(key=lambda x: (x["at"], x["id"]))
         posts = thread_for_reader(posts)
         created = self.ledger.artifacts_by_key_prefix(self._prefix("mission_channel"), kind="mission_channel")
         # Old posts retain their channels without a migration or a write during a read.
         names = {"General", *(p.get("channel") or "General" for p in posts)}
-        names.update(self._read("mission_channel", r)["channel"] for r in created)
+        owners = {item["channel"]: item["by"] for r in created if (item := self._read("mission_channel", r))}
+        names.update(owners)
         channels = [dict(name=name, id=self._channel_id(name))
                     for name in sorted(names, key=lambda n: (n != "General", n.casefold(), n))]
         reactions = self.ledger.artifacts_by_key_prefix(self._prefix("mission_reaction"), kind="mission_reaction")
@@ -203,8 +260,13 @@ class ChannelLog:
                 post["pinned"] = True
             if items := totals.get(post["id"]):
                 post["reactions"] = list(items.values())
+        from pramanyx.record.collab_hub import decorate
+        limited = decorate(self, posts, channels, owners)
+        if linked and limited:
+            raise HTTPException(409, "Message or reader history incomplete. Refresh this conversation.")
         return dict(cursor=cursor, by=self.who, members=self.members, audience=self.audience, mission=self.subject,
-                    reader=self.reader, channels=channels, posts=posts, limited=max(len(rows), len(created), len(reactions), len(pins)) >= 5000)
+                    reader=self.reader, channels=channels, posts=posts,
+                    limited=posts_limited or limited or max(len(created), len(reactions), len(pins)) >= 5000)
 
     def attachment(self, post_id):
         row = self.ledger.artifact_by_id(post_id)
@@ -257,6 +319,10 @@ class ChannelLog:
                         text=f"{self.m.state} · {len(self.decisions)} visible decisions · {missing} awaiting outcomes")
         else:
             post = dict(text=change.text, sender=self.who)
+            if change.point:
+                posts = [p for p in self.discussion()["posts"] if p.get("channel") == change.channel]
+                post["evidence"] = resolve_point(posts, change.reply_to, change.point, self.connection)
+                post["point"] = change.point.model_dump()
             if change.reply_to:
                 post["reply_to"] = change.reply_to
             if change.kind == "handoff":
@@ -278,6 +344,7 @@ class TeamChannels(ChannelLog):
 
     def __init__(self, connection, scope, visible):
         from pramanyx.org.context import current_org_id
+        from pramanyx.record.collab_team_scope import shared_scope
 
         org, workspace, owner, policy = scope
         if (not workspace or not owner or not connection or org != current_org_id()
@@ -289,10 +356,13 @@ class TeamChannels(ChannelLog):
         self.revision = 0
         self.members = []
         self.who = "user:" + owner.removeprefix("local:") if owner.startswith("local:") else owner
-        self.scope = source_fingerprint(["team", org, workspace, policy, connection, owner.startswith("local:")])
-        self.reader = source_fingerprint([self.scope, self.who])
-        self.audience = source_fingerprint([self.scope, self.subject, self.who])
+        individual = source_fingerprint(["team", org, workspace, policy, connection, owner.startswith("local:")])
         self.ledger = Ledger.default()
+        self.scope = shared_scope(connection, scope, self.ledger, individual)
+        self.shared_policy = self.scope != individual
+        # AgentChat derives its private history key from this personal reader.
+        self.reader = source_fingerprint([individual, self.who])
+        self.audience = source_fingerprint([self.scope, self.subject, self.who])
 
     def save(self, change: MissionPost):
         if not isinstance(change, MissionPost) or change.audience != self.audience:
@@ -362,8 +432,8 @@ class Review(ChannelLog):
                     booked_baseline=outcome.baseline if outcome else None,
                     withheld=bool(d.outcome and not outcome), **compare(limits, outcome, usage))
 
-    def view(self):
-        data = self.discussion()
+    def view(self, *, target=""):
+        data = self.discussion(target=target)
         data["limited"] |= len(self.decisions) >= 2000
         data["comparisons"] = [self._evaluation(d) for d in self.decisions]
         return data
@@ -414,7 +484,7 @@ def activity(posts, who):
     return sorted(result, key=lambda item: item["at"], reverse=True)[:50]
 
 
-def channel_index(connection_id, scope, visible, *, team=None, with_activity=False):
+def channel_index(connection_id, scope, visible, *, team=None, with_activity=False, collect=None):
     """Current participant channels only. Do not send other missions or full transcripts."""
     from pramanyx.org.context import current_org_id
 
@@ -427,6 +497,9 @@ def channel_index(connection_id, scope, visible, *, team=None, with_activity=Fal
     def append(review, title, connections, shared=False):
         nonlocal limited
         try:
+            if collect:
+                collect(review, title)
+                return
             data = review.discussion()
         except HTTPException as exc:
             if exc.status_code != 409:

@@ -14,9 +14,12 @@ import React, { useCallback, useEffect, useState } from "react";
 
 import { ImpactResults } from "./ImpactResults";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { withUniqueKeys } from "@/lib/listKeys";
 import { countNoun, formatCount, formatTimestamp } from "@/lib/format";
 import { dayMonth } from "@/lib/home";
 import {
+  assignReleaseOwner,
   discardDraft,
   getRelease,
   prepareRelease,
@@ -25,6 +28,7 @@ import {
   type JoinPreview,
   type LinkImpact,
   type ReleaseChange,
+  type ReleaseOwnership,
   type ReleaseState,
 } from "@/lib/objectTypes";
 
@@ -97,6 +101,51 @@ function ChangeRow({ change, busy, onDiscard }: {
   );
 }
 
+function ReleaseOwner({ owner, busy, assign, refresh }: {
+  owner: ReleaseOwnership;
+  busy: boolean;
+  assign: (account: string) => Promise<void>;
+  refresh: () => void;
+}) {
+  const [account, setAccount] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
+  const target = account?.trim();
+  return <div className="aug-fs-sm" data-testid="release-ownership" style={{ margin: "8px 0", overflowWrap: "anywhere" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <span>Current owner · <strong>{owner.current_owner || "Unassigned"}</strong></span>
+      {owner.may_assign && account === null &&
+        <Button size="xs" variant="outline" disabled={busy} onClick={() => setAccount("")}>
+          {owner.current_owner ? "Change owner" : "Assign owner"}
+        </Button>}
+    </div>
+    {owner.owner_needs_review && <div role="status" style={{ color: "var(--t2)" }}>
+      The recorded owner no longer meets this workspace’s access requirements. Review the assignment.
+    </div>}
+    {owner.may_assign && account !== null && <>
+      <form style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0" }}
+        onSubmit={async e => {
+          e.preventDefault();
+          if (busy || !target || target === owner.current_owner) return;
+          setProblem("");
+          try { await assign(target); setAccount(null); }
+          catch (err) { setProblem(errorText(err)); }
+        }}>
+        <Input aria-label="New owner account" value={account} placeholder="Workspace member ID or email"
+          disabled={busy} maxLength={254} onChange={e => setAccount(e.target.value)} />
+        <Button size="xs" type="submit" disabled={busy || !target || target === owner.current_owner}>Confirm assignment</Button>
+        <Button size="xs" type="button" variant="ghost" disabled={busy}
+          onClick={() => { setAccount(null); setProblem(""); }}>Cancel</Button>
+      </form>
+      <span style={{ color: "var(--t2)" }}>The owner must already have access. This handoff is recorded for this release.</span>
+      {problem && <div role="alert">{problem} <Button size="xs" variant="outline" onClick={refresh}>Refresh release</Button></div>}
+    </>}
+    {withUniqueKeys(owner.handoffs, h => JSON.stringify([h.at, h.by, h.to_owner])).map(([key, h]) =>
+      <div key={key} className="aug-fs-xs" style={{ color: "var(--t2)" }}>
+        {formatTimestamp(h.at, "short")} · {h.by} assigned {h.to_owner}{h.from_owner && ` (previously ${h.from_owner})`}
+      </div>)}
+  </div>;
+}
+
 export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   connectionId: string;
   schema?: string;
@@ -131,6 +180,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const changes = state.draft;
   const breaking = changes.filter(c => c.class === "ERR").length;
   const published = state.published;
+  const owner = state.ownership;
   const checkpoint = state.checkpoint;
   const recovering = checkpoint?.phase === "applying";
   const integrity = published?.integrity;
@@ -232,6 +282,15 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
               <Button variant="ghost" size="xs" onClick={() => setShown(false)}>Close</Button>
             )}
           </div>
+          {owner?.version && published && owner.release_id === published.id && state.connection_id === connectionId &&
+            <ReleaseOwner key={owner.version} owner={owner} busy={busy || recovering} refresh={read}
+              assign={async account => {
+                setBusy(true);
+                try {
+                  const next = await assignReleaseOwner(state.connection_id, state.schema_name, owner, account);
+                  setState(current => current?.ownership?.version === owner.version ? { ...current, ownership: next } : current);
+                } finally { setBusy(false); }
+              }} />}
           {integrity && (integrity.matched ? <p className="aug-fs-xs">
             {countNoun(integrity.count, "declaration")} verified against release {published?.number}
           </p> : <div role="alert" style={{color:"var(--red5)"}}>

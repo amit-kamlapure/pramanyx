@@ -137,7 +137,8 @@ def record_llm(prompt_tokens: int = 0, completion_tokens: int = 0, ms: float = 0
         tolerate(exc, "llm metering", counter="metering")
 
 
-def record_model(backend: str, model: str, role: str = "", fallback_of: Optional[dict] = None) -> None:
+def record_model(backend: str, model: str, role: str = "", fallback_of: Optional[dict] = None,
+                 *, release: Optional[dict] = None) -> None:
     """Note the model that answered one call of the active run — and, when it stood in for another binding, which one
     and why (the provider's own hop: ``{"backend", "model", "why"}``). No-op when no run is active."""
     m = _current.get()
@@ -147,6 +148,10 @@ def record_model(backend: str, model: str, role: str = "", fallback_of: Optional
         with _lock:
             row = m._models.setdefault((str(backend or ""), str(model)), {"calls": 0, "role": str(role or ""),
                                                                            "fallback_of": None})
+            if not row["calls"]:
+                row["release"] = release
+            elif row.get("release") != release:
+                row["release"] = None  # No single version can account for these calls.
             row["calls"] += 1
             if fallback_of and not row["fallback_of"]:
                 row["fallback_of"] = {k: str(fallback_of.get(k) or "") for k in ("backend", "model", "why")}
@@ -172,6 +177,8 @@ def answered_by() -> Optional[dict]:
     stood_in = [(k, v) for k, v in rows if v.get("fallback_of")]
     (backend, model), row = max(stood_in or rows, key=lambda kv: kv[1]["calls"])
     out: dict = {"role": row.get("role") or "coder", "id": model, "backend": backend, "fallback": bool(stood_in)}
+    if row.get("release"):
+        out["release"] = row["release"]
     if stood_in:
         of = row["fallback_of"]
         out["primary"] = {"backend": of.get("backend", ""), "id": of.get("model", "")}

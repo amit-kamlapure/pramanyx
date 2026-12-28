@@ -123,6 +123,7 @@ describe("a row says where it came from and whether it can be computed", () => {
     await screen.findByText("Gross Merchandise Value");
     expect(screen.getByText("suggested · explorer")).toBeInTheDocument();
     expect(screen.getByText("not bound · financial_period")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
     expect(screen.getByText(/the banking package names data not bound here: financial_period/)).toBeInTheDocument();
     expect(screen.getByText("draft")).toBeInTheDocument();
   });

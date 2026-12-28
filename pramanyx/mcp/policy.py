@@ -139,6 +139,10 @@ def route_level(method: str, template: str, tool_name: Optional[str] = None) -> 
     """What a request to this route needs. A Spotlight call is classified by the tool it names;
     an automation run is an act; the rest by the map, then by method."""
     m = method.upper()
+    # The approved metric tool posts structured cuts, including for a single figure.
+    # Keep other POSTs (including definition changes) at their existing level.
+    if m == "POST" and template == "/metrics/query" and tool_name == "get_metric":
+        return tool_level(tool_name)
     if template.startswith("/spotlight/tools/"):
         name = template.rsplit("/", 1)[-1]
         if name.startswith("{") and tool_name:

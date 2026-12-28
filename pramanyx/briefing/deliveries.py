@@ -36,8 +36,23 @@ def briefing_key(conn_id: str, briefing: dict, *, scope_key: str) -> str:
                                  recipe=str(period.get("period") or ""))
 
 
+def _version_attribution(conn_id: str, scope_key: str, version_id: str) -> dict:
+    """Use the exact stored version, never names from rendered content or today's guide."""
+    from pramanyx.org.context import current_org_id
+    try:
+        row = _ledger().artifact_by_id(version_id)
+        if (row and row["org_id"] == current_org_id() and row["conn_id"] == conn_id
+                and row["kind"] == _versions.KIND and row["payload"].get("scope_key") == scope_key):
+            return _versions.attribution(row["payload"])
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "The delivered version's attribution is unavailable", counter="briefing.delivery.attribution")
+    return _versions.attribution({})
+
+
 def record_delivery(*, conn_id: str, scope_key: str, briefing: dict, to: str, to_kind: str,
                     subscription_id: str = "", subscription_name: str = "", departure_id: str = "",
+                    scheduled_by: Optional[str] = None, delivery_actor: Optional[str] = None,
                     receipt_line: str = "", held_lines: int = 0, now: Optional[str] = None) -> str:
     """Book one delivery of the Briefing as it was sent. Returns the entry's id, or "" when the
     Briefing carries no kept version (the standing Briefing measures nothing to keep) or the
@@ -49,7 +64,15 @@ def record_delivery(*, conn_id: str, scope_key: str, briefing: dict, to: str, to
     period = briefing.get("period") or {}
     sent_at = now or _now()
     key = briefing_key(conn_id, briefing, scope_key=scope_key)
-    payload = {"briefing_key": key, "version": kept.get("version"), "version_artifact_id": version_id,
+    from pramanyx.briefing.approval import publication
+    schedule = publication()
+    if schedule:
+        # The same version may have been produced earlier under a different schedule.
+        schedule["schedule_owner"] = schedule.pop("publication_owner")
+    payload = {**_version_attribution(conn_id, scope_key, version_id),
+               **schedule,
+               "scheduled_by": scheduled_by, "delivery_actor": delivery_actor,
+               "briefing_key": key, "version": kept.get("version"), "version_artifact_id": version_id,
                "covers": str(period.get("covers") or ""), "label": str(period.get("label") or ""),
                "scope_key": str(scope_key or ""), "sent_at": sent_at, "to": to, "to_kind": to_kind,
                "subscription_id": subscription_id, "subscription_name": subscription_name,

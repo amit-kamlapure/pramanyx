@@ -191,8 +191,9 @@ describe("every shape of answer reaches the thread", () => {
       { type: "done" },
     ]));
     expect(text).toContain("“Revenue” means two things here. Which do you mean?");
-    expect(text).toContain("• Gross revenue (Sales)");
-    expect(text).toContain("• Net revenue (Finance)");
+    expect(text).toContain("1. Gross revenue (Sales)");
+    expect(text).toContain("2. Net revenue (Finance)");
+    expect(text).toContain("choose 1");
     expect(turn).toBeNull();   // a question asked back is not an answer: no exhibits, nothing to ✅
   });
 
@@ -272,5 +273,33 @@ describe("a reply that cannot be posted", () => {
       expect(adapter).toHavePosted(THREAD, /I couldn't post the answer here \(msg_too_long\)/);
       expect(logged.mock.calls.some((c) => String(c[0]).includes("at all"))).toBe(true);
     } finally { logged.mockRestore(); }
+  });
+});
+
+it("carries a numbered reading only for the same sender and thread, once", async () => {
+  const requests: Record<string, unknown>[] = [];
+  const ask = createAskStream({}, async (url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return apiStreaming(sse(requests.length === 1
+      ? [{ type: "clarify", source: "rival_meanings", question: "Which?", options: ["Gross", "Net"] }, { type: "done" }]
+      : [{ type: "headline", headline: "Net selected" }, { type: "done" }]))(url, init);
+  });
+  async function send(question: string, principalRef = "slack:a", sessionId = THREAD) {
+    let text = "";
+    for await (const chunk of ask(question, { sessionId, principalRef }) as AsyncIterable<AskChunk>) {
+      if (typeof chunk === "string") text += chunk;
+    }
+    return text;
+  }
+  expect(await send("Revenue?")).toContain("1. Gross");
+  expect(await send("choose 2", "slack:b")).toContain("original question");
+  expect(await send("choose 2", "slack:a", "different")).toContain("original question");
+  expect(await send("choose 3")).toContain("1 to 2");
+  expect(await send("choose 2")).toContain("Net selected");
+  expect(await send("choose 1")).toContain("original question");
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({
+    question: "Revenue? — Net", clarify_subject: "Revenue?", clarify_reading: "Net",
+    clarify_source: "rival_meanings", skip_clarify: true, principal_ref: "slack:a", session_id: THREAD,
   });
 });

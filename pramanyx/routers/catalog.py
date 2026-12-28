@@ -13,11 +13,12 @@ from fastapi import APIRouter, Depends
 from pramanyx.db.connection import open_connection_for
 from pramanyx.db.registry import get_meta
 from pramanyx.security.authz import connection_owner_guard
+from pramanyx.metastore.sync import workspace_connection_guard
 
 logger = logging.getLogger(__name__)
 # DATA-06: the doors that name a connection (a column's use, a table's history) answer only the organisation that owns
 # it — the router-level guard every such router carries, so a door added here later is covered too.
-router = APIRouter(tags=["catalog"], dependencies=[Depends(connection_owner_guard)])
+router = APIRouter(tags=["catalog"], dependencies=[Depends(connection_owner_guard), Depends(workspace_connection_guard)])
 
 
 def _as_count(value) -> int | None:
@@ -342,7 +343,16 @@ def get_table_history(conn_id: str, table: str):
     another type, its row count moving (at most once a day), and a person's edit of its words with who. ``since`` is
     when its shape was first kept — before then nothing was watched, and that is said, not implied."""
     from pramanyx.db.table_history import history
-    return history(conn_id, table)
+    from pramanyx.ontology.security_sql import tables_held
+    result = history(conn_id, table)
+    held_for = tables_held(conn_id)
+    if held_for:
+        for change in result["changes"]:
+            held = held_for(change.get("table") or table)
+            if held and held.rows and "rows" in change:
+                change.pop("rows")
+                change["rows_withheld"] = True
+    return result
 
 
 def reader_schemas(conn_id: str, schemas: list[dict]) -> list[dict]:
@@ -387,6 +397,10 @@ async def get_catalog_tree(workspace_id: str | None = None):
         from pramanyx.metastore import accessible_catalog_ids
 
         # Data-path tenancy gate, now resolved through the metastore (grants).
+        from pramanyx.workspace.context import current_workspace_id
+        from fastapi import HTTPException
+        if workspace_id and current_workspace_id() not in (None, workspace_id):
+            raise HTTPException(409, "Workspace changed. Reopen the catalog.")
         allowed = accessible_catalog_ids(workspace_id)
         # Single catalog list. The Workspace (which now folds in the sample
         # ecommerce tables) is returned first by list_connections.
@@ -443,6 +457,10 @@ async def get_catalog_tree(workspace_id: str | None = None):
                 "read_at": _stamp(read_at) if read_at else "",
             })
 
+        # A grant can be withdrawn while the warehouses respond.
+        current = accessible_catalog_ids(workspace_id)
+        if current is not None:
+            entries = [entry for entry in entries if entry["conn_id"] in current]
         return {"sections": [{"id": "connections", "label": "Catalogs", "entries": entries}]}
 
     # Carry the caller's identity into the worker that scopes the returned counts.

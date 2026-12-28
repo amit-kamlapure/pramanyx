@@ -22,7 +22,7 @@ export interface ChartRequest {
   title: string;
 }
 
-export type ChartRenderer = (req: ChartRequest) => Promise<Buffer | null>;
+export type ChartRenderer = (req: ChartRequest, threadId?: string) => Promise<Buffer | null>;
 
 interface Env {
   PRAMANYX_API_URL?: string;
@@ -31,6 +31,47 @@ interface Env {
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// The Chat SDK's file transport cannot carry a data_visualization block.
+// Keep the SDK thread destination, including the empty root of a flat DM.
+export function slackCharts(env: Env, token: string, send: typeof fetch = fetch): ChartRenderer {
+  const png = createChartRenderer(env, send);
+  const base = (env.PRAMANYX_API_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+  return async (req, threadId) => {
+    const dest = /^slack:([DCG][A-Z0-9]+)(?::(\d+\.\d+)?)?$/.exec(threadId ?? "");
+    if (!dest || !token) return png(req);
+    let block;
+    try {
+      const res = await send(base + "/charts/slack", {
+        method: "POST", signal: AbortSignal.timeout(15000),
+        headers: { "content-type": "application/json",
+          ...(env.PRAMANYX_API_KEY ? { "x-api-key": env.PRAMANYX_API_KEY } : {}) },
+        body: JSON.stringify({ ...req, connection_id: env.PRAMANYX_CONNECTION_ID ?? "workspace" }),
+      });
+      block = res.status === 200 ? await res.json() : null;
+    } catch { return png(req); }
+    if (block?.type !== "data_visualization") return png(req);
+    try {
+      const response = await send("https://slack.com/api/chat.postMessage", {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+        headers: { authorization: "Bearer " + token, "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ channel: dest[1], thread_ts: dest[2], text: block.title,
+          blocks: [block], mrkdwn: false, unfurl_links: false, unfurl_media: false }),
+      });
+      const reply = await response.json();
+      if (reply.ok) {
+        console.info("Slack accepted native chart", block.chart.type);
+        return null;
+      }
+      if (reply.ok === false) {
+        console.warn("Slack refused native chart", reply.error);
+        return png(req);
+      }
+    } catch { /* An ambiguous send must never be retried. The table still goes out. */ }
+    console.warn("Could not confirm Slack chart delivery");
+    return null;
+  };
+}
 
 export function createChartRenderer(
   env: Env = process.env,

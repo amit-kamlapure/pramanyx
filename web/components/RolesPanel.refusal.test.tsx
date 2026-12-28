@@ -36,7 +36,7 @@ describe("RolesPanel — a refused write", () => {
     // Assigning is a dialog since 2026-11-08: the refusal is said inside it, where the person is looking.
     fireEvent.click(await screen.findByRole("button", { name: "Assign a role" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign a role" });
-    change(within(dialog).getByPlaceholderText("user id (e.g. alice@acme.com)"), { target: { value: "bo@elsewhere.com" } });
+    change(within(dialog).getByPlaceholderText("alice@acme.com"), { target: { value: "bo@elsewhere.com" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
 
     expect(await within(dialog).findByRole("alert"))

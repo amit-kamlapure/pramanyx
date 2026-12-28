@@ -311,10 +311,16 @@ def delete_subscription(subscription_id: str, principal=Depends(get_principal)) 
 def export_lines(kinds: list[str], connection_id: Optional[str], limit: int):
     from pramanyx.kernel.ledger import Ledger
     for art in Ledger.default().artifacts_of_kind(kinds, conn_id=connection_id, limit=limit):
+        # Handoffs identify workspace members. Only the authorized release review exposes them.
+        if art["kind"] == "ontology_release_handoff":
+            continue
         if not _visible(str(art.get("conn_id") or "")):
             continue
         row = {k: art.get(k) for k in ("kind", "id", "natural_key", "version", "created_at", "conn_id", "superseded_by")}
         row["payload"] = art.get("payload")
+        if art.get("kind") in ("finding", "insight") and isinstance(row["payload"], dict):
+            from pramanyx.knowledge.standing import shared_finding
+            row["payload"] = shared_finding(row["payload"])
         yield json.dumps(row, default=str) + "\n"
 
 

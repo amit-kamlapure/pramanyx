@@ -434,6 +434,39 @@ def test_a_viewer_gets_no_install_wide_admin_rows(monkeypatch):
         assert _source(name).read(_scope(curator=False), set(CONNS)) == [], name
 
 
+def test_inbox_overlaps_independent_reads_with_request_context_and_keeps_order(monkeypatch):
+    from contextvars import ContextVar
+    from threading import Barrier
+
+    caller = ContextVar("caller")
+    together = Barrier(3, timeout=4)
+    calls = []
+
+    def read(scope, allowed):
+        together.wait()
+        calls.append(caller.get())
+        return [{"connection_id": next(iter(allowed))}, {"connection_id": "other"}]
+
+    def pending(scope, allowed):
+        together.wait()
+        raise P.NotReadYet("pending")
+
+    sources = [P.PageSource(name, "settings", name, fn, concurrent=True)
+               for name, fn in [("catalog", read), ("documents", pending), ("spend", read)]]
+    # Register lazy readers before substituting the list, even when run alone.
+    P._load_sources()
+    monkeypatch.setattr(P, "PAGE_SOURCES", sources)
+    token = caller.set("reader")
+    try:
+        rows, failed = P.page_rows(_scope())
+        assert P.page_rows(_scope()) == (rows, failed)
+    finally:
+        caller.reset(token)
+    assert calls == ["reader", "reader"]
+    assert [r["source"] for r in rows] == ["catalog", "spend"]
+    assert failed == ["documents"]
+
+
 def test_the_rows_land_in_the_list_with_their_page_and_words(monkeypatch):
     import pramanyx.rbac.owners as O
     P._load_sources()       # every reader registered first, so only the one under test is read below

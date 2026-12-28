@@ -27,7 +27,7 @@ class StartConversation(BaseModel):
     title: str = Field(default="", max_length=120, pattern=r"^[^\x00-\x1f]*$")
 
 
-def _partition(org, user):
+def channel_access_partition(org, user):
     # No fallback role. Identical role names alone do not imply identical row or object access.
     roles = store.roles_for_user(org, user)
     if not roles:
@@ -76,11 +76,14 @@ class PrivateChannel(ChannelLog):
         self._post(change)
 
     def summary(self, with_activity=False):
-        posts = self.discussion()["posts"]
+        discussion = self.discussion()
+        posts = discussion["posts"]
+        state = discussion["channels"][0]
         last = posts[-1] if posts else {}
         incoming = next((p["at"] + "/" + p["id"] for p in reversed(posts) if p["sender"] != self.who), "")
         return dict(**({"activity": activity(posts, self.who)} if with_activity else {}),
                     private=True, id=self.subject, mission=self.subject, name="General", title=self.title,
+                    read_through=state["read_through"], muted=state["muted"],
                     connections=[self.connection], members=self.members, reader=self.reader, incoming=incoming,
                     at=last.get("at", ""), sender=last.get("sender", ""), preview=last.get("text", "")[:160])
 
@@ -96,7 +99,7 @@ class _Inbox(ChannelLog):
         self.connection = self.subject = team.connection
         self.ledger, self.revision, self.members = team.ledger, 0, []
         membership = _membership(self.org, self.who, directory.person(self.org, self.who))
-        self.partition = _partition(self.org, self.who.removeprefix("user:"))
+        self.partition = channel_access_partition(self.org, self.who.removeprefix("user:"))
         if (membership is None or not self.partition or reader().principals != [self.who]
                 or not policy.startswith("rp:")):
             raise HTTPException(403, "Sign in as an active coworker to use private conversations.")
@@ -118,7 +121,7 @@ class _Inbox(ChannelLog):
         if membership is None:
             return False
         user = person.email
-        if _partition(self.org, user) != self.partition:
+        if channel_access_partition(self.org, user) != self.partition:
             return False
         # Evaluate the same workspace profile without borrowing the sender's headers or
         # profile groups. Only the server's directory and existing assignments are inputs.
@@ -154,6 +157,8 @@ class _Inbox(ChannelLog):
         # make a partly delivered conversation available.
         if self.who != members[0] and not self.ledger.artifact_latest(self._key(members[0], log.subject)):
             return None
+        if len(members) > 2:
+            log.group_owner = entry["by"]
         return log
 
     def start(self, body):
@@ -228,8 +233,8 @@ def start_private_channel(connection_id: str, request: Request, response: Respon
 
 
 @router.get("/{private_id}")
-def private_discussion(log=Depends(private_session)):
-    return log.discussion()
+def private_discussion(log=Depends(private_session), target: str = ""):
+    return log.discussion(target=target)
 
 
 @router.post("/{private_id}", dependencies=_WRITE)

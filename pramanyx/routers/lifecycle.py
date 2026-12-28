@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from pramanyx.security.authz import connection_owner_guard
+from pramanyx.security.authz import acting_person, connection_owner_guard, get_principal
 
 #: DATA-06 — every connection a door of this router names, in its path, query or body, belongs to the caller's org.
 router = APIRouter(prefix="/lifecycle", tags=["lifecycle"], dependencies=[Depends(connection_owner_guard)])
@@ -27,6 +27,7 @@ class RevisionOut(BaseModel):
     state: str
     created_at: str = ""
     published_at: str = ""
+    publication_owner: str = ""
     artifact_id: str = ""
 
 
@@ -72,6 +73,10 @@ class FreezeIn(BaseModel):
 #: what its door measured and wrote to the tree; a publish or a revert here would add a version the tree never
 #: held — so the generic doors read its history and refuse to write it.
 _OWN_DOORS: dict[str, str] = {
+    "sheet": "Edit or restore the workbook in Spreadsheets so its data and sharing stay in sync.",
+    "own_model": "Use AI Factory to manage trained models and verify the running model.",
+    "ontology_release": "Use the ontology release review to publish a checked set of declarations.",
+    "ontology_release_handoff": "Assign the current owner from the active ontology release.",
     "ontology_declaration": "an ontology declaration changes only through the ontology's own doors, which "
                             "measure it before it is written",
     # Audit 2026-12-08, R7a: a version written here never reached the canvas — Revert recorded a revision while the
@@ -106,7 +111,8 @@ def _refuse_own_doors(kind: str) -> None:
 
 def _rev_out(r) -> RevisionOut:
     return RevisionOut(version=r.version, state=r.state, created_at=r.created_at,
-                       published_at=r.published_at, artifact_id=r.artifact_id)
+                       published_at=r.published_at, artifact_id=r.artifact_id,
+                       publication_owner=r.by if r.is_published else "")
 
 
 @router.get("/{kind}/history", response_model=HistoryOut)
@@ -121,6 +127,8 @@ def get_history(kind: str, natural_key: str = Query(...)):
     revs = history(kind, natural_key)
     viewer = resolve(kind, natural_key, audience="viewer")
     editor = resolve(kind, natural_key, audience="editor")
+    if viewer and all(r.version != viewer.version for r in revs):
+        revs.append(viewer)
     return HistoryOut(
         natural_key=natural_key,
         revisions=[_rev_out(r) for r in revs],
@@ -146,26 +154,26 @@ def get_diff(kind: str, natural_key: str = Query(...),
 
 
 @router.post("/{kind}/publish", response_model=RevisionOut)
-def post_publish(kind: str, natural_key: str = Query(...),
+def post_publish(request: Request, kind: str, natural_key: str = Query(...),
                  version: Optional[int] = Query(default=None)):
     """Publish a version (default: the latest draft), making it what viewers resolve."""
     from pramanyx.kernel.lifecycle import publish
     _refuse_own_doors(kind)
 
-    rev = publish(kind, natural_key, version=version)
+    rev = publish(kind, natural_key, version=version, by=acting_person(get_principal(request)))
     if rev is None:
         raise HTTPException(status_code=404, detail="nothing to publish for this artifact")
     return _rev_out(rev)
 
 
 @router.post("/{kind}/revert", response_model=RevisionOut)
-def post_revert(kind: str, natural_key: str = Query(...), to_version: int = Query(...),
+def post_revert(request: Request, kind: str, natural_key: str = Query(...), to_version: int = Query(...),
                 publish_now: bool = Query(default=False)):
     """Restore an earlier version's content as a NEW version (history is never rewound)."""
     from pramanyx.kernel.lifecycle import revert
     _refuse_own_doors(kind)
 
-    rev = revert(kind, natural_key, to_version, publish_now=publish_now)
+    rev = revert(kind, natural_key, to_version, publish_now=publish_now, by=acting_person(get_principal(request)))
     if rev is None:
         raise HTTPException(status_code=404, detail=f"version {to_version} does not exist")
     return _rev_out(rev)

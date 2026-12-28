@@ -1,4 +1,6 @@
 from contextlib import nullcontext
+from datetime import datetime, timezone
+from functools import partial
 from types import SimpleNamespace
 
 from pramanyx.automations import operational
@@ -6,6 +8,11 @@ from pramanyx.automations import operational
 
 def test_stopped_pipeline_resolves_to_its_owner_and_checkpoint(monkeypatch):
     from pramanyx.pipeline import incremental
+    from pramanyx.record import needs_you_pages
+
+    # Compare the two incident reads at the same instant, one second after the check.
+    now = datetime.fromtimestamp(124, timezone.utc)
+    monkeypatch.setattr(needs_you_pages, "waited_ms", partial(needs_you_pages.waited_ms, now=now))
     scope = SimpleNamespace(connections={"w1": "Source"})
     monkeypatch.setattr(incremental, "_owner", lambda req, cid: req + cid)
     monkeypatch.setattr(incremental, "_store", lambda: nullcontext("db"))
@@ -24,6 +31,7 @@ def test_stopped_pipeline_resolves_to_its_owner_and_checkpoint(monkeypatch):
     assert "checkpoint 0" in item["last_status"]
     assert "pipeline=a1" in item["edit"]
     task, = operational.incidents("alex", scope)
+    assert task["waiting_ms"] == 1000
     assert "id=a1" in task["resolve"]["href"]
     assert operational.incidents("alex", scope) == [task]
     clock.update(enabled=True, error="", checked=124)

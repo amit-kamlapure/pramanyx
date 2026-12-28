@@ -9,10 +9,9 @@ documents to catch regressions", which is the product admitting the chip goes st
 asking the user to remember.
 
 So the chip is never deleted on edit — that would destroy real evidence about what the
-agent used to do — it is LABELLED, and ``eval_basis`` is the label. The revision is a
-digest of the governing configuration rather than a save counter, which is what makes the
-labelling exact in both directions: edit away and the chip goes stale, edit back to a
-measured configuration and it is current again, because it genuinely is that agent again.
+agent used to do — it is LABELLED, and ``eval_basis`` is the label. The revision fingerprints
+the governing configuration. Changing it makes the chip stale. Restoring a measured
+configuration makes that measurement current again.
 
 Hermetic: the conftest-redirected agents DB and kernel ledger; no LLM, no warehouse.
 """
@@ -66,7 +65,7 @@ def _flag_on(monkeypatch):
 # ── the configuration fingerprint ────────────────────────────────────────────────
 
 def test_reordering_bound_documents_is_not_a_different_agent():
-    """A digest over a SET rendered as a list would make drag-and-drop look like an edit."""
+    """The fingerprint must ignore the order of document and pack IDs."""
     one = _agent(doc_ids=["a", "b"], pack_ids=["p", "q"])
     two = _agent(doc_ids=["b", "a"], pack_ids=["q", "p"])
     assert one.config_rev == two.config_rev
@@ -117,8 +116,7 @@ def test_stripping_the_retrieval_scope_also_stales_the_chip():
 
 
 def test_editing_back_to_a_measured_configuration_makes_the_chip_current_again():
-    """The payoff of a content digest over a save counter: this agent IS the one that was
-    measured, so pretending otherwise would be its own kind of dishonesty."""
+    """Restoring the measured configuration restores its evaluation status."""
     agent = _agent()
     _passed(agent.id)
     update_agent(agent.id, instructions=INVERTED)

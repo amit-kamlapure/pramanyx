@@ -147,11 +147,17 @@ ENTRIES: tuple[Entry, ...] = (
           "fixes to the ontology the platform proposed, for review"),
     Entry(".pramanyx_key", RECORD, "pramanyx/db/keyfile.py",
           "the key every stored secret decrypts with; never copied by a backup — keep your own copy"),
+    Entry(".hosted-recovery", RECORD, "pramanyx/cloud/recovery_gate.py",
+          "the initial EBS volume binding or local hosted restore generation, volume identity when supplied "
+          "and approval status. Each restore starts a new generation. "
+          "Backups exclude this record so a snapshot cannot supply its own approval."),
     # ── evidence ──────────────────────────────────────────────────────────────────────────────────────────────────
     Entry("audit.db", EVIDENCE, "pramanyx/security/audit.py",
           "every statement run against a warehouse, and by whom"),
     Entry("departures.db", EVIDENCE, "pramanyx/govern/departure_store.py",
-          "every send's gate decision, departed or held, and whether it arrived"),
+          "every send's gate decision, departed or held, and whether it arrived. For confirmed alert summaries, "
+          "the private `alert_summary_deliveries` table links the known schedule creator and workspace to the "
+          "departure and action log. This survives schedule deletion until connection purge."),
     Entry("evidence_ledger.db", EVIDENCE, "pramanyx/record/evidence_fold.py",
           "the claims deep analyses staged until 2026-11-30, with the reviews people gave them; folded once into the "
           "Record's claims at the next start, then kept as it was — nothing writes it"),

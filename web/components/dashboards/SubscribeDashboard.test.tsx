@@ -26,6 +26,20 @@ beforeEach(() => {
 });
 
 describe("subscribing to a dashboard", () => {
+  it("explains a held file and keeps the calculation identity on demand", async () => {
+    api.getBriefSubscriptions.mockResolvedValue([{ ...HELD, last_status: "held", last_error: "Recipient access changed.",
+      last_delivery: { calculation: { publication_owner: "publisher", submitter: "writer", runner: "reader", audience: "reader", source: "orders", published_version: 2 },
+        departure_id: "abc123" } }]);
+    draw();
+    expect(await screen.findByText("Recipient access changed.")).toBeVisible();
+    expect(screen.queryByText(/Calculated as/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Receipt" }));
+    expect(screen.getByText("Publication owner publisher")).toBeVisible();
+    expect(screen.getByText(/Scheduled by writer/)).toBeVisible();
+    expect(screen.getByText(/Calculated as reader/)).toBeVisible();
+    expect(screen.getByText("Receipt abc123")).toBeVisible();
+  });
+
   it("saves the dashboard, the rhythm, the address and the file", async () => {
     draw();
     expect(screen.getByTestId("dashboard-subscribe-save")).toBeDisabled();

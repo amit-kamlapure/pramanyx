@@ -354,6 +354,28 @@ def test_writing_sql_on_a_cockpit_follows_the_sql_editor_s_rule():
         assert required_permission("POST", path) == P.ANALYSIS_RUN
 
 
+@pytest.mark.parametrize("missing", ["analysis.run", "resource.write"])
+def test_start_saved_chart_requires_both_original_permissions(monkeypatch, missing):
+    from fastapi import Depends, FastAPI
+    from pramanyx.rbac import resolver
+    from pramanyx.rbac.deps import enforce_rbac
+    from pramanyx.routers import dashboards
+    from pramanyx.security import authz
+
+    principal = authz.Principal(user_id="private-reader", org_id="private-org")
+
+    monkeypatch.setattr(authz, "require_identity_enabled", lambda: True)
+    monkeypatch.setattr(authz, "get_principal", lambda _: principal)
+    monkeypatch.setattr(authz, "resolve_principal", lambda _: principal)
+    monkeypatch.setattr(resolver, "maybe_bootstrap_owner", lambda _: None)
+    monkeypatch.setattr(resolver, "has_permission", lambda _, perm: perm.value != missing)
+    api = FastAPI(dependencies=[Depends(enforce_rbac)])
+    api.dependency_overrides[authz.connection_owner_guard] = lambda: None
+    api.include_router(dashboards.router)
+    response = TestClient(api).post("/dashboards/queries/start?connection_id=test", json={"sql": "SELECT 1"})
+    assert response.status_code == 403 and response.json()["detail"]["permission"] == missing
+
+
 def _policed():
     from pramanyx.ontology.models import OntologyEntity, OntologyGraph, RowPolicy
     graph = OntologyGraph(connection_id=CONN, schema_name="ecommerce", schema_fingerprint="fp")
@@ -371,3 +393,259 @@ def test_the_door_keeps_no_query_over_a_table_a_row_policy_narrows_and_a_kept_on
     assert r.status_code == 422 and "Order has a row policy" in r.json()["detail"]["refused"][0]
     run = client.post(f"/cards/{kept['id']}/run").json()
     assert run["shown"] is None and "Order has a row policy" in run["error"]
+
+
+def test_saved_chart_binds_only_sql_slots_and_never_rewrites_data():
+    from pramanyx.sql.params import dashboard_sql
+    sql = "SELECT ':country', x::int FROM t WHERE x IN :xs AND y=:country OR z=:country -- :note"
+    values = {"xs": {"kind": "list", "value": [3, 7]}, "country": {"kind": "text", "value": "O'Neil"}}
+    moved = dashboard_sql(sql, values)
+    assert moved == "SELECT ':country', x::int FROM t WHERE x IN ({{xs}}) AND y={{country}} OR z={{country}} -- :note"
+    statement, args = Q.bind(moved, values)
+    assert "O'Neil" not in statement and args == {"v_xs_0": 3, "v_xs_1": 7, "v_country": "O'Neil"}
+    assert statement.count(":v_country") == 2
+
+
+@pytest.mark.parametrize("sql,values", [
+    ("SELECT :region", {}), ("SELECT :Region", {"Region": {}}),
+    ("SELECT {{region}}", {}), ("SELECT 1", {"unused": {}}),
+    ("SELECT :xs_0 WHERE x IN :xs", {"xs": {"kind": "list"}, "xs_0": {"kind": "text"}}),
+])
+def test_bad_handoffs_are_rejected_instead_of_losing_filters(sql, values):
+    from pramanyx.sql.params import dashboard_sql
+    with pytest.raises(ValueError):
+        dashboard_sql(sql, values)
+
+
+def test_saved_chart_snapshot_and_reader_boundary(client):
+    from pramanyx.cards.store import get_card
+    from pramanyx.dashboards.cards import for_reader
+    from pramanyx.security.authz import local_operator
+    from pramanyx.savedquery.store import create_saved_query
+
+    conn = f"q{uuid.uuid4().hex[:6]}"
+    sql = "SELECT 'North' AS region, 113 AS revenue WHERE 'North' = :region"
+    ref = create_saved_query(conn, "Regional sales", sql, owner=local_operator())
+    other = create_saved_query(conn, "Another person", sql, owner="other@example.invalid")
+    inputs = {"region": {"kind": "text", "value": "North"}}
+    request = {"sql": sql, "query_ref": ref.id, "values": inputs, "shown": {"as": "bar",
+               "summed": False, "x": "region", "series": [{"column": "revenue"}]}}
+
+    def keep(cid=conn, **change):
+        return client.post("/dashboards/queries", params={"connection_id": cid}, json={**request, **change})
+
+    assert keep(query_ref=other.id).status_code == 404
+    assert keep(cid=conn + "x").status_code == 404
+    assert keep(sql=sql + " LIMIT 1").status_code == 409
+    assert keep(values={}).status_code == 422
+    got = keep(viz={"yTitle": "Revenue", "sql": "not presentation"})
+    assert got.status_code == 201, got.text
+    card = get_card(got.json()["card"]["id"])
+    assert card.query_ref == ref.id and card.sql == sql.replace(":region", "{{region}}")
+    assert card.render["viz"] == {"yTitle": "Revenue"}
+    assert for_reader(card).query_ref is None
+    assert got.json()["preview"]["rows"] == [["North", 113]]
+    restyled = keep(sql=card.sql, query_ref="", replaces=card.id, shown={"as": "table"})
+    assert restyled.json()["card"]["query_ref"] == ref.id
+    revised = keep(sql="SELECT 123 AS new_total", query_ref="", replaces=restyled.json()["card"]["id"],
+                   shown={"as": "table"}, values={})
+    assert revised.json()["card"]["query_ref"] is None
+
+
+@pytest.fixture
+def saved_chart(client):
+    from pramanyx.savedquery.store import create_saved_query
+    from pramanyx.security.authz import local_operator
+
+    conn = f"q{uuid.uuid4().hex[:6]}"
+    sql = "SELECT 'North' AS region, 113 AS revenue WHERE 'North' = :region"
+    saved = create_saved_query(conn, "Regional sales", sql, owner=local_operator())
+    body = {"title": saved.name, "query_ref": saved.id, "sql": sql,
+            "values": {"region": {"label": "Region", "kind": "text", "value": "North", "from": {"by": "reader"}}},
+            "shown": {"as": "bar", "summed": False, "x": "region", "series": [{"column": "revenue"}]}}
+
+    def start(**change):
+        return client.post("/dashboards/queries/start", params={"connection_id": conn}, json={**body, **change})
+
+    return conn, body, start
+
+
+def test_start_saved_chart_refusal_retry_and_private_history(client, saved_chart, monkeypatch):
+    from pramanyx.cards.store import list_cards
+    from pramanyx.dashboards import home, validate, versions
+    from pramanyx.savedquery.store import get_saved_query
+
+    conn, body, start = saved_chart
+    original = get_saved_query(body["query_ref"])
+    # A pre-existing private card can have exactly the same SQL and reference.
+    first = client.post("/dashboards/queries", params={"connection_id": conn}, json=body)
+    assert first.status_code == 201, first.text
+    prior = list_cards(connection_id=conn)
+    assert len(prior) == 1
+    assert start(replaces=prior[0].id).status_code == 409
+    assert start(query_ref="").status_code == 422
+    assert start(sql="SELECT 1").status_code == 409
+    bad = start(values={"region": {**body["values"]["region"], "label": ""}})
+    assert bad.status_code == 422 and "label" in bad.text
+    with monkeypatch.context() as patch:
+        patch.setattr(validate, "_node_bin", lambda: None)
+        assert start().status_code == 503
+    assert list_cards(connection_id=conn) == prior
+    assert versions.of_person(conn, prior[0].scope_ref) == []
+
+    retry = start()
+    assert retry.status_code == 201, retry.text
+    result = retry.json()
+    board = home.Home(conn, prior[0].scope_ref, result["cockpit_id"])
+    draft = versions.latest(board)
+    assert result["kept"] and result["version"] == draft["version"] == 1
+    assert not draft["published_to"] and draft["spec"]["values"] == body["values"]
+    current = list_cards(connection_id=conn)
+    assert len(current) == 2 and prior[0] in current
+    card, = [c for c in current if c.id != prior[0].id]
+    assert (card.scope, card.scope_ref, card.query_ref) == ("user", board.owner, original.id)
+    assert result["card"]["id"] == card.id and result["preview"]["rows"] == [["North", 113]]
+    assert draft["spec"]["elements"][f"card-{card.id}"]["props"] == {"card": card.id, "size": "full"}
+    # Even a repeated draft ID after an uncertain response may not append or replace.
+    monkeypatch.setattr(home, "new_id", lambda _: board.cockpit_id)
+    assert start().status_code == 422
+    # Simulate a competing create after validation's initial existence check.
+    with monkeypatch.context() as patch:
+        patch.setattr(versions, "_latest_row", lambda _: None)
+        assert start().status_code == 422
+    assert versions.latest(board) == draft and list_cards(connection_id=conn) == current
+    assert get_saved_query(original.id) == original
+
+
+def test_start_saved_chart_lost_confirmation_keeps_the_committed_pair(saved_chart, monkeypatch):
+    from fastapi import HTTPException
+    from pramanyx.cards.store import list_cards
+    from pramanyx.dashboards import home, versions
+    from pramanyx.routers import dashboards
+
+    conn, _, start = saved_chart
+    confirmed = []
+
+    def lose_response(kept, **details):
+        assert kept.kept
+        confirmed.append(details["cockpit_id"])
+        raise HTTPException(503, "Synthetic failure after commit")
+
+    monkeypatch.setattr(dashboards, "_answer", lose_response)
+    assert start().status_code == 503
+    card, = list_cards(connection_id=conn)
+    board = home.Home(conn, card.scope_ref, confirmed[0])
+    assert versions.latest(board)["cards"] == [card.id]
+
+
+@pytest.mark.parametrize("failure", ["ABORT, 'synthetic write failure'", "IGNORE"])
+def test_start_saved_chart_rolls_back_insert_on_ledger_failure(saved_chart, monkeypatch, failure):
+    from pramanyx.cards import store
+    from pramanyx.dashboards import home, versions
+    from pramanyx.db.backend import is_postgres
+
+    if is_postgres():
+        pytest.skip("SQLite trigger injects a failure after the real card insert")
+    conn, _, start = saved_chart
+    insert = store.insert_with_dashboard
+    staged = []
+
+    def interrupt(db, card):
+        insert(db, card)
+        assert db.execute("SELECT id FROM dashboard_cards WHERE id=?", (card.id,)).fetchone()
+        db.execute(f"""CREATE TEMP TRIGGER reject_draft BEFORE INSERT ON main.artifacts
+                       BEGIN SELECT RAISE({failure}); END""")
+        staged.append(card)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "insert_with_dashboard", interrupt)
+        response = start()
+    assert response.status_code == 500 and len(staged) == 1
+    assert "synthetic write failure" not in response.text
+    assert store.list_cards(connection_id=conn) == []
+    assert versions.of_person(conn, staged[0].scope_ref) == []
+    ok = start()
+    assert ok.status_code == 201, ok.text
+    committed, = store.list_cards(connection_id=conn)
+    board = home.Home(conn, committed.scope_ref, ok.json()["cockpit_id"])
+    draft = versions.latest(board)
+    # An ID collision cannot upsert even a different title onto the committed row.
+    prepare = store.new_private_card
+    monkeypatch.setattr(store, "new_private_card", lambda card, owner:
+                        prepare(card, owner).model_copy(update={"id": committed.id}))
+    assert start(title="Unrelated change").status_code == 500
+    assert store.list_cards(connection_id=conn) == [committed]
+    assert len(versions.of_person(conn, committed.scope_ref)) == 1 and versions.latest(board) == draft
+
+
+def test_saved_multiselect_publication_preserves_text_and_withdraws_during_a_read(client, monkeypatch):
+    from pramanyx.cards.store import get_card
+    from pramanyx.dashboards import cards, home, sharing, versions
+    from pramanyx.routers import cards as runs
+    from pramanyx.savedquery.store import create_saved_query, update_saved_query
+    from pramanyx.security.authz import local_operator
+
+    conn = f"q{uuid.uuid4().hex[:6]}"
+    sql = ("SELECT region, SUM(amount) AS revenue FROM (VALUES "
+           "('001', 100), ('1', 9901), ('North, East', 13), ('North', 800), ('East', 900), ('West', 7)"
+           ") AS sales(region, amount) WHERE region IN :regions GROUP BY region ORDER BY region")
+    saved = create_saved_query(conn, "Regional sales", sql, owner=local_operator())
+    default = {"regions": {"kind": "list", "value": ["001", "North, East"]}}
+    shown = {"as": "bar", "summed": False, "x": "region", "series": [{"column": "revenue"}]}
+    values = {"regions": {**default["regions"], "label": "Regions", "from": {"by": "reader"}}}
+    kept = client.post("/dashboards/queries/start", params={"connection_id": conn},
+                       json={"sql": sql, "title": saved.name, "query_ref": saved.id, "values": values, "shown": shown})
+    assert kept.status_code == 201, kept.text
+    assert kept.json()["preview"]["rows"] == [["001", 100], ["North, East", 13]]
+    card = get_card(kept.json()["card"]["id"])
+    assert card.sql == sql.replace(":regions", "({{regions}})")
+    board = home.Home(conn, card.scope_ref, kept.json()["cockpit_id"])
+    spec = versions.latest(board)["spec"]
+    assert spec["values"] == values
+    owner = "user:" + local_operator()
+    audience = [{"kind": "group", "id": "regional", "name": "Regional"}]
+    monkeypatch.setattr(sharing, "audience_of", lambda _: {"groups": audience, "roles": []})
+    monkeypatch.setattr(home, "person_of", lambda _: "regional-reader")
+    params = dict(connection_id=conn, owner=board.owner, dashboard_id=board.cockpit_id, version=2)
+
+    def run(values):
+        return client.post(f"/cards/{card.id}/published", params=params, json={"values": values})
+
+    for version in (2, 4):
+        assert versions.publish(board, audience, approved_by=owner).version == version
+        params["version"] = version
+        public = sharing.read_shared(conn, board.owner, board.cockpit_id, reader="regional-reader")["cockpit"]
+        assert public["spec"]["values"] == spec["values"]
+        assert get_card(card.id).query_ref == saved.id
+        assert cards.published_cards(board, public["spec"])[0].query_ref is None
+        for selection, total in [
+            (["001", "North, East"], 113),
+            (["001", "North, East", "West"], 120),
+            (["1", "West"], 9908),
+            (["001", "North, East"], 113),
+        ]:
+            values = {"regions": {"kind": "list", "value": selection}}
+            response = run(values)
+            assert response.status_code == 200, response.text
+            assert response.json()["shown"]["as"] == "bar"
+            assert sorted(row[0] for row in response.json()["rows"]) == sorted(selection)
+            assert sum(row[1] for row in response.json()["rows"]) == total
+        if version == 2:
+            update_saved_query(saved.id, sql="SELECT 123 AS private_change")
+            spec["elements"][spec["root"]]["props"]["title"] = "Changed draft"
+            assert versions.keep(board, spec, approved_by=owner, source="rename", written_by_model=False).version == 3
+            still_public = sharing.read_shared(conn, board.owner, board.cockpit_id, reader="regional-reader")["cockpit"]
+            assert still_public["artifact_id"] == public["artifact_id"]
+            assert still_public["spec"] == public["spec"]
+            assert run(default).json()["rows"] == [["001", 100], ["North, East", 13]]
+    calculate = runs._run_card
+
+    def withdraw(*args, **kwargs):
+        result = calculate(*args, **kwargs)
+        assert result["rows"]
+        audience.clear()
+        return result
+
+    monkeypatch.setattr(runs, "_run_card", withdraw)
+    blocked = run(default)
+    assert blocked.status_code == 404 and "rows" not in blocked.json() and saved.id not in blocked.text

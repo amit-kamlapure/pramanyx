@@ -20,7 +20,7 @@ const setAgentGuardrailsFn = vi.fn();
 const getLlmConfigFn = vi.fn();
 // The roster and the create flow's reads — stubbed, or jsdom would reach the live API.
 const roster = vi.hoisted(() => ({
-  getAgents: vi.fn(async () => []), listUserAgents: vi.fn(async () => []),
+  getAgents: vi.fn(async () => []), listUserAgents: vi.fn(async (): Promise<UserAgent[]> => []),
   getFleetOverview: vi.fn(async () => ({ rows: [] })),
   listAgentTemplates: vi.fn(async () => []), getConnections: vi.fn(async () => []),
   listDocuments: vi.fn(async () => []), getPacks: vi.fn(async () => ({ packs: [] })),
@@ -316,6 +316,25 @@ describe("AgentModelPin", () => {
     await userEvent.click(screen.getByRole("button", { name: "Pin" }));
     expect(onPin).toHaveBeenCalledWith("typed-anyway", false);
   });
+});
+
+it("finds agents by scope and role, and clears the filter without reloading", async () => {
+  roster.listUserAgents.mockResolvedValueOnce([
+    agent({ id: "one", name: "Scout", schema_scope: "sales", enabled: true }),
+    agent({ id: "two", name: "Planner", purpose: "forecast volumes", enabled: true }),
+  ]);
+  render(<AgenticAgentsPanel />);
+  await screen.findByText("Scout");
+  const search = screen.getByRole("searchbox", { name: "Search agents" });
+  await userEvent.type(search, "SALES");
+  expect(screen.queryByText("Planner")).toBeNull();
+  expect(screen.getByText("Scout")).toBeInTheDocument();
+  await userEvent.clear(search);
+  await userEvent.type(search, "forecast");
+  expect(screen.getByText("Planner")).toBeInTheDocument();
+  expect(screen.queryByText("Scout")).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getAllByRole("link")).toHaveLength(2);
 });
 
 describe("Create agent", () => {

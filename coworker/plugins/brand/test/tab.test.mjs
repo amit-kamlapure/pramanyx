@@ -1,24 +1,22 @@
-/**
- * A coworker tab names what is open, and nothing else (the user, 2026-11-23: "'Whats Open' only").
- *
- *   node --test coworker/plugins/brand/test/
- */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { nameTheTab } from "../src/tab.js";
 
-import { whatIsOpen } from "../src/tab.js";
-
-test("a conversation's tab is its title, without the product's name", () => {
-  assert.equal(whatIsOpen("Count Orders by Status — DeepSeek Harness", ""), "Count Orders by Status");
-  assert.equal(whatIsOpen("Count Orders by Status — Pramanyx", ""), "Count Orders by Status");
-});
-
-test("with no conversation open, the tab is the page the sidebar marks, or the coworker itself", () => {
-  assert.equal(whatIsOpen("DeepSeek Harness", "Agents"), "Agents");
-  assert.equal(whatIsOpen("DeepSeek Harness", ""), "Coworker");
-  assert.equal(whatIsOpen("", ""), "Coworker");
-});
-
-test("a title the shell wrote some other way is kept as it was written", () => {
-  assert.equal(whatIsOpen("Settings", ""), "Settings");
+test("Coworker keeps its title through shell navigation and chat changes", () => {
+  const doc = { head: {}, title: "Pramanyx" };
+  let update;
+  class Observer {
+    constructor(callback) { update = callback; }
+    observe(target) { assert.equal(target, doc.head); }
+    disconnect() { update = undefined; }
+  }
+  const stop = nameTheTab(doc, Observer);
+  assert.equal(doc.title, "Coworker");
+  for (const title of ["Agents", "Orders — DeepSeek Harness", "Settings", ""]) {
+    doc.title = title;
+    update();
+    assert.equal(doc.title, "Coworker");
+  }
+  stop();
+  assert.equal(update, undefined);
 });

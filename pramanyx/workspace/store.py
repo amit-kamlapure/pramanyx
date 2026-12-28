@@ -26,7 +26,7 @@ _DB_PATH = resolve_db_path("PRAMANYX_WORKSPACES_DB", Path(__file__).parent.paren
 DEFAULT_WORKSPACE_ID = "default"
 
 
-def _default_id() -> str:
+def default_workspace_id() -> str:
     """Keep existing single-org links and give each additional org its own default."""
     org = current_org_id()
     if org == DEFAULT_ORG_ID:
@@ -42,6 +42,12 @@ _MIGRATIONS = [
               lambda c: add_column_if_missing(c, "workspaces", "settings_override_json", "TEXT DEFAULT '{}'")),
     Migration(3, "tenant key: org_id on workspaces",
               lambda c: add_column_if_missing(c, "workspaces", "org_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_ORG_ID}'")),
+    Migration(4, "remember deliberate membership removals during default repair",
+              lambda c: c.execute("""
+                  CREATE TABLE IF NOT EXISTS workspace_detachments (
+                      org_id TEXT NOT NULL, connection_id TEXT NOT NULL,
+                      PRIMARY KEY (org_id, connection_id)
+                  )""")),
 ]
 
 
@@ -145,6 +151,14 @@ def list_workspaces() -> List[Workspace]:
     return [_row_to_workspace(r) for r in rows]
 
 
+def _remember_removals(c, ws: Workspace, remaining: List[str]) -> None:
+    # This only suppresses automatic enrollment. An explicit add or grant still
+    # works, including when the catalog moves to another workspace.
+    for cid in set(ws.connection_ids) - set(remaining):
+        c.execute("INSERT INTO workspace_detachments (org_id, connection_id) VALUES (?, ?) "
+                  "ON CONFLICT(org_id, connection_id) DO NOTHING", (ws.org_id, cid))
+
+
 def update_workspace(
     workspace_id: str,
     name: Optional[str] = None,
@@ -162,11 +176,19 @@ def update_workspace(
     new_override = settings_override if settings_override is not None else existing.settings_override
     c = _conn()
     ensure_once(c, _ensure_schema)
-    c.execute(
-        "UPDATE workspaces SET name=?, description=?, connection_ids_json=?, settings_override_json=?, updated_at=? WHERE id=? AND org_id=?",
-        (new_name, new_desc, json.dumps(new_ids), json.dumps(new_override or {}), now, workspace_id, current_org_id()),
-    )
-    c.commit()
+    try:
+        if connection_ids is not None:
+            _remember_removals(c, existing, new_ids)
+        c.execute(
+            "UPDATE workspaces SET name=?, description=?, connection_ids_json=COALESCE(?, connection_ids_json), "
+            "settings_override_json=?, updated_at=? WHERE id=? AND org_id=?",
+            (new_name, new_desc, json.dumps(new_ids) if connection_ids is not None else None,
+             json.dumps(new_override or {}), now, workspace_id, current_org_id()),
+        )
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
     return get_workspace(workspace_id)
 
 
@@ -177,9 +199,14 @@ def delete_workspace(workspace_id: str) -> bool:
         return False
     c = _conn()
     ensure_once(c, _ensure_schema)
-    affected = c.execute("DELETE FROM workspaces WHERE id = ? AND org_id = ?",
-                         (workspace_id, current_org_id())).rowcount
-    c.commit()
+    try:
+        _remember_removals(c, existing, [])
+        affected = c.execute("DELETE FROM workspaces WHERE id = ? AND org_id = ?",
+                             (workspace_id, current_org_id())).rowcount
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
     return affected > 0
 
 
@@ -229,7 +256,7 @@ def join_connection(conn_id: str, workspace_id: Optional[str] = None) -> Optiona
 
     Returns the workspace joined, or None when there was nothing to join.
     """
-    target = workspace_id or _default_id()
+    target = workspace_id or default_workspace_id()
     ws = get_workspace(target)
     if ws is None:
         if workspace_id:
@@ -329,27 +356,27 @@ def workspace_for_connection(conn_id: Optional[str]) -> Optional[str]:
 # ── Default-workspace migration ───────────────────────────────────────────────
 
 def ensure_default_workspace() -> bool:
-    """Create the catch-all "Default" Workspace if it doesn't exist yet, and keep
-    it tracking every registered connection.
-
-    Idempotent — safe to call on every startup. The Default workspace always
-    reflects the full set of connections so a newly-added connection is visible
-    even before the user organises it into a custom workspace. Returns True when
-    it created or updated the default workspace.
-    """
+    """Repair new registrations only. Never reclaim a deliberately detached source."""
     try:
         from pramanyx.db.registry import list_connections
         all_ids = [c.get("id", "") for c in list_connections() if c.get("id")]
     except Exception:
         all_ids = []
 
-    default_id = _default_id()
+    default_id = default_workspace_id()
     existing = get_workspace(default_id)
+    c = _conn()
+    ensure_once(c, _ensure_schema)
+    tracked = {row["connection_id"] for row in c.execute(
+        "SELECT connection_id FROM workspace_detachments WHERE org_id=?", (current_org_id(),))}
+    for ws in list_workspaces():
+        tracked.update(ws.connection_ids)
+    untracked = [cid for cid in all_ids if cid not in tracked]
     if existing is None:
         create_workspace(
             name="Default",
-            connection_ids=all_ids,
-            description="All connections",
+            connection_ids=untracked,
+            description="Default workspace",
             is_default=True,
             workspace_id=default_id,
         )
@@ -357,12 +384,13 @@ def ensure_default_workspace() -> bool:
 
     # Keep the default workspace's membership in sync with the registry: add any
     # connection that isn't tracked by *any* workspace yet (newly registered).
-    tracked: set[str] = set()
-    for ws in list_workspaces():
-        tracked.update(ws.connection_ids)
-    untracked = [cid for cid in all_ids if cid not in tracked]
     if untracked:
         merged = list(dict.fromkeys([*existing.connection_ids, *untracked]))
-        update_workspace(default_id, connection_ids=merged)
-        return True
+        # A concurrent removal wins over an older startup observation.
+        wrote = c.execute(
+            "UPDATE workspaces SET connection_ids_json=?, updated_at=? "
+            "WHERE id=? AND org_id=? AND updated_at=?",
+            (json.dumps(merged), _now(), default_id, existing.org_id, existing.updated_at))
+        c.commit()
+        return wrote.rowcount > 0
     return False

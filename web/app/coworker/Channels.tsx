@@ -19,6 +19,7 @@ import { getActiveWorkspace, WORKSPACE_EVENT } from "@/lib/workspace";
 import { useExperience } from "@/lib/profiles";
 import { missionChannels, missionHistory, privateChannels, type CollabAgent, type MissionChannel } from "@/lib/record";
 import { ChannelRail, Activity, type Feed } from "./ChannelRail";
+import { Find } from "./Find";
 import { NewMessage } from "./NewMessage";
 import styles from "./Channels.module.css";
 
@@ -50,7 +51,8 @@ function Approvals({ channel }: { channel: MissionChannel }) {
   }}</Gate>;
 }
 
-function Conversation({ channel, creating, back, toggleList, agents, conn }: {
+function Conversation({ channel, creating, back, toggleList, agents, conn, railVisible }: {
+  railVisible?: boolean;
   agents: CollabAgent[]; conn: string;
   toggleList?: ReactNode;
   channel: MissionChannel; creating: boolean; back: () => void;
@@ -59,14 +61,14 @@ function Conversation({ channel, creating, back, toggleList, agents, conn }: {
   const [show, toggle] = useState(false);
   const canReview = !channel.private && !channel.team && allows("catalog") && allows("inbox") && canAnalyze && canWrite;
   return <>
-    <div className={styles.roomBar}>
+    {(!railVisible || canReview) && <div className={styles.roomBar}>
       {toggleList}
       <Button variant="link" onClick={back}><Icon name="back" />All channels</Button>
       <span className="flex-1" />
       {canReview && <Button variant="outline" aria-expanded={show} onClick={() => toggle(!show)}>
         {show ? "Close approvals" : "Approvals"}
       </Button>}
-    </div>
+    </div>}
     <ChannelReader agents={agents} conn={conn} channel={channel} creating={creating}>
       {canReview && show && <div className={styles.approvals}><Approvals channel={channel} /></div>}
     </ChannelReader>
@@ -143,6 +145,7 @@ function ChannelIndex({ conn, filters, filter, reopen, docked }: {
   function open(id: string | null, fresh = false, post?: string) {
     setFeed(undefined);
     const url = new URL(window.location.href);
+    url.searchParams.delete("thread");
     if (id) {
       url.searchParams.set("missionChannel", id);
       url.searchParams.set("view", "channels");
@@ -201,11 +204,14 @@ function ChannelIndex({ conn, filters, filter, reopen, docked }: {
     try { localStorage.setItem("pramanyx.collab.collapsed", collapsed ? "0" : "1"); }
     catch { /* Keep the choice in memory when storage is blocked. */ }
   }
-  const toggleList = docked && narrow && <Button ref={listButton} size="sm" variant="outline"
+  const toggleList = docked && narrow && <><Button ref={listButton} size="sm" variant="outline"
     aria-label="Show conversations" title="Show conversations" aria-controls="collab-list"
     aria-expanded={drawer} onClick={() => setDrawer(true)}>
-    <Icon name="panel" size={16} />Show list
-  </Button>;
+    <Icon name="panel" size={16} />
+  </Button>
+    {!feed && <Button size="sm" variant="ghost" aria-label="Catch up" title="Catch up"
+      onClick={()=>setFeed("Catch up")}><Icon name="clock" size={16}/></Button>}
+  </>;
   const rail = <div id="collab-list" className={styles.list}
     onKeyDown={e => { if (narrow && e.key === "Escape") closeDrawer(); }}>
       <ChannelRail conn={conn} active={selected} feed={feed} close={narrow ? closeDrawer : undefined}
@@ -235,13 +241,18 @@ function ChannelIndex({ conn, filters, filter, reopen, docked }: {
       </>}
     </div>;
   }
+  if (feed === "Search messages" || feed === "Catch up") return renderDock(
+    <Find key={feed} title={feed} conn={conn} workspace={workspace} toggleList={toggleList}
+      jump={(id, post) => open(id,true,post)} back={() => setFeed(undefined)} />
+  );
   if (feed) return renderDock(
     <Activity toggleList={toggleList} conn={conn} feed={feed} back={() => setFeed(undefined)} jump={(id, post) => open(id, true, post)} />
   );
   if (selected) {
     const channel = channels.find(c => c.id === selected);
     return renderDock(<div className={styles.room} data-testid="coworker-channels">
-      {channel ? <Conversation key={channel.id} conn={conn} agents={agentChats.map(c => c.agent!)} toggleList={toggleList} channel={channel} creating={creating && !channel.private} back={() => open(null)} /> : <>
+      {channel ? <Conversation key={channel.id} conn={conn} agents={agentChats.map(c => c.agent!)} toggleList={toggleList}
+        railVisible={docked && !narrow && !collapsed} channel={channel} creating={creating && !channel.private} back={() => open(null)} /> : <>
         {toggleList}
         {busy ? <Loading what="channels" /> : problem ||
           <p role="alert">This channel is unavailable in your current workspace or you no longer have access.</p>}
@@ -256,7 +267,7 @@ function ChannelIndex({ conn, filters, filter, reopen, docked }: {
   const people = new Map(directory?.people.map(p => [p.id, p.name]));
   const display = (id: string) => people.get(id) || participantName(id);
   const rows = channels.filter(c => !c.agent || c.at || filters.privateOnly || match || isFavourite(c)).map(c => ({
-    c, starred: isFavourite(c), isNew: unread(c.reader, c.id, c.incoming),
+    c, starred: isFavourite(c), isNew: unread(c.reader, c.id, c.incoming, c.read_through),
     heading: c.private ? c.title : "# " + c.name,
     members: c.members.map(display).join(" · "),
   })).filter(({ c }) => !filters.privateOnly || c.private);

@@ -120,6 +120,17 @@ def roles_for_user(org_id: str, user_id: str) -> List[str]:
     return [r["role"] for r in rows]
 
 
+def assignments_for_user(org_id: str, user_id: str) -> List[RoleAssignment]:
+    """Include grant generation so reassigning a role cannot revive an old approval."""
+    c = _conn()
+    ensure_once(c, _ensure_schema)
+    rows = c.execute(
+        "SELECT * FROM role_assignments WHERE org_id=? AND user_id=? ORDER BY role",
+        (org_id, user_id),
+    ).fetchall()
+    return [_row_to_assignment(row) for row in rows]
+
+
 def list_assignments(org_id: str) -> List[RoleAssignment]:
     """Every assignment in an org — the roster admin view (P3)."""
     c = _conn()

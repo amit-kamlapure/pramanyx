@@ -480,7 +480,7 @@ async def suggest_canvas_name(req: SuggestNameRequest):
 
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(req.connection_id)
+        db = await asyncio.to_thread(open_connection_for, req.connection_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -571,7 +571,7 @@ async def suggest_canvas_tables(req: SuggestTablesRequest):
         raise HTTPException(status_code=422, detail="Say what the canvas should do.")
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(req.connection_id)
+        db = await asyncio.to_thread(open_connection_for, req.connection_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 

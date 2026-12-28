@@ -5,7 +5,7 @@ builder / briefing figure) into one signed, inspectable contract — executed SQ
 tables, the guards that fired, caveats, governed-metric enforcement, cost and model — so
 every number a user sees can open the same "why this number" object.
 
-RBAC: a receipt is visible only when its connection is in the caller's org. A foreign (or
+RBAC: all recorded catalogs must still be available to the caller. A foreign (or
 missing) id returns 404 identically, so the surface never leaks which receipts exist.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from pramanyx.security.authz import connection_owner_guard
 
@@ -60,23 +60,129 @@ def _connection_view(conn_id: Optional[str]) -> dict:
         return {"id": conn_id, "name": None, "dialect": None}
 
 
+def _may_read_statement(request: Request, response: Response, artifact: dict) -> bool:
+    """A private statement ID follows the exact run's current Query History audience."""
+    from pramanyx.rbac.permissions import Permission
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.routers.query import visible_history_run
+    from pramanyx.security.authz import get_principal
+    from pramanyx.trust.warehouse_receipt import statement_id
+
+    payload = artifact["payload"]
+    stored = payload["warehouse_statement"]
+    conn_id = artifact.get("conn_id")
+    if (artifact.get("kind") != "builder" or not isinstance(stored, dict)
+            or not conn_id or stored.get("connection_id") != conn_id):
+        return False
+    run_id = statement_id(stored.get("history_id"))
+    if not run_id:
+        return False
+    try:
+        # Direct calls do not run FastAPI dependencies. Enforce the history permission
+        # here too. The local audit read checks actor, workspace, profile and row policy.
+        if not has_permission(get_principal(request), Permission.ANALYSIS_RUN):
+            return False
+        rows = visible_history_run(conn_id, request, response, run_id)
+        return (len(rows) == 1 and rows[0]["id"] == run_id and rows[0]["status"] == "Finished"
+                and rows[0]["source"] in ("query_builder", "query_workbench")
+                and rows[0]["written"] == payload.get("sql"))
+    except HTTPException:
+        return False
+    except Exception:
+        logger.warning("Warehouse evidence withheld because query access could not be checked")
+        return False
+
+
 @router.get("/receipt/{receipt_id}")
-def get_receipt(receipt_id: str) -> dict:
+def get_receipt(receipt_id: str, request: Request, response: Response) -> dict:
     """The unified public Trust Receipt for one answer id. 404 when absent OR outside the
     caller's org (fail-closed, no existence leak)."""
+    return _public_receipt(receipt_id, request, response)
+
+
+def receipt_source_ids(artifact: dict, lineage: list) -> set[str]:
+    """Read the recorded identifiers, never try to infer catalog names from SQL."""
+    ids = {artifact.get("conn_id")}
+    payload = artifact.get("payload") or {}
+    for item in (artifact, payload, payload.get("semantic_plan") or {}, payload.get("dossier") or {}):
+        for field in ("connection_id", "conn_id", "source_connection_id"):
+            if item.get(field):
+                ids.add(item[field])
+        for field in ("connection_ids", "conn_ids", "source_connection_ids"):
+            values = item.get(field, [])
+            if not isinstance(values, list):
+                raise ValueError("Invalid source list")
+            ids.update(values)
+    for edge in lineage:
+        kind, _, ref = (edge.get("ref") or "").partition(":")
+        if kind in ("connection", "catalog"):
+            ids.add(ref)
+    if not all(isinstance(cid, str) and cid for cid in ids):
+        raise ValueError("Missing catalog identity")
+    return ids
+
+
+def visible_receipt(receipt_id: str) -> dict:
+    """One access decision before projecting, signing or traversing the live graph."""
     from pramanyx.kernel.ledger import Ledger
+    return require_receipt_sources(Ledger.default().receipt_by_id(receipt_id))
+
+
+def require_receipt_sources(raw: dict | None, *, connection_id: str | None = None,
+                            finding: bool = False) -> dict:
+    """Apply the same rules to exact IDs and to the older natural-key endpoints."""
+    from pramanyx.metastore.sync import visible_ids
+    from pramanyx.org.context import current_org_id
     from pramanyx.security.authz import org_visible_conn_ids
+    from pramanyx.workspace.context import current_workspace_id
+
+    missing = HTTPException(status_code=404, detail="No such receipt")
+    if not raw or not (artifact := raw.get("artifact")):
+        raise missing
+    if connection_id and connection_id != artifact.get("conn_id"):
+        raise missing
+    if artifact.get("org_id", current_org_id()) != current_org_id():
+        raise missing
+    if artifact.get("kind") in ("agent_metric_session", "agent_metric_publication"):
+        raise missing
+    allowed, workspace = org_visible_conn_ids(), visible_ids()
+    if allowed is not None or workspace is not None:
+        try:
+            sources = receipt_source_ids(artifact, raw.get("lineage") or [])
+        except (ValueError, TypeError, AttributeError):
+            raise missing from None
+        if any(ids is not None and not sources.issubset(ids) for ids in (allowed, workspace)):
+            raise missing
+        payload = artifact.get("payload") or {}
+        if payload.get("answer_workspace") and payload["answer_workspace"] != current_workspace_id():
+            raise missing
+        if allowed is not None and artifact.get("kind") in ("chat_answer", "ada_report"):
+            from pramanyx.semantic.answer_comparison import visibility
+            if not visibility()(artifact):
+                raise missing
+        if not finding and artifact.get("kind") in ("finding", "insight"):
+            from pramanyx.explorer.access import visible_findings
+            if not visible_findings(artifact["conn_id"], [payload], payload.get("schema_name")).kept:
+                raise missing
+    if finding:
+        from pramanyx.routers.exploration import require_finding_receipt_access
+        require_finding_receipt_access(artifact["conn_id"], raw)
+    return raw
+
+
+def _public_receipt(receipt_id: str, request: Request | None = None, response: Response | None = None) -> dict:
     from pramanyx.trust.receipt import build_public_receipt
 
-    raw = Ledger.default().receipt_by_id(receipt_id)
-    if raw is None or not raw.get("artifact"):
-        raise HTTPException(status_code=404, detail="No such receipt")
-
+    raw = visible_receipt(receipt_id)
     conn_id = raw["artifact"].get("conn_id")
-    # DATA-06 read-path: under identity, only receipts on a connection this org can see.
-    visible = org_visible_conn_ids()
-    if visible is not None and (conn_id is None or conn_id not in visible):
-        raise HTTPException(status_code=404, detail="No such receipt")
+    payload = raw["artifact"].get("payload")
+    if isinstance(payload, dict) and "warehouse_statement" in payload:
+        if response is not None:
+            response.headers["Cache-Control"] = "private, no-store"
+        if request is None or response is None or not _may_read_statement(request, response, raw["artifact"]):
+            # Withhold before signing. A trace needs no private ID or second history read.
+            safe = {key: value for key, value in payload.items() if key != "warehouse_statement"}
+            raw = {**raw, "artifact": {**raw["artifact"], "payload": safe}}
 
     receipt = build_public_receipt(
         raw, connection=_connection_view(conn_id),
@@ -102,17 +208,10 @@ def _record_lines(raw: dict) -> Optional[dict]:
 def get_receipt_sources(receipt_id: str) -> dict:
     """What one answer stood on, for a person to open beside it: its metrics, Definitions and the objects it read. The same
     fail-closed org check as the receipt: an id outside the caller's org is 404, as one that does not exist."""
-    from pramanyx.kernel.ledger import Ledger
-    from pramanyx.security.authz import org_visible_conn_ids
     from pramanyx.trust.lineage_edges import sources_from_lineage
 
-    raw = Ledger.default().receipt_by_id(receipt_id)
-    if raw is None or not raw.get("artifact"):
-        raise HTTPException(status_code=404, detail="No such receipt")
+    raw = visible_receipt(receipt_id)
     conn_id = raw["artifact"].get("conn_id")
-    visible = org_visible_conn_ids()
-    if visible is not None and (conn_id is None or conn_id not in visible):
-        raise HTTPException(status_code=404, detail="No such receipt")
     payload = raw["artifact"].get("payload") or {}
     plan = payload.get("semantic_plan") if isinstance(payload, dict) else None
     scope = None
@@ -142,7 +241,7 @@ def get_receipt_trace(receipt_id: str) -> dict:
     """
     from pramanyx.ontology.answer_trace import trace_from_receipt
 
-    receipt = get_receipt(receipt_id)          # re-uses the 404 + org check above
+    receipt = _public_receipt(receipt_id)
     trace = trace_from_receipt(receipt)
     if trace is None:
         # No graph for this connection, or nothing in it that this answer touched. Say so

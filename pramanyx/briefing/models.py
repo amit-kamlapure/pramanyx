@@ -28,7 +28,8 @@ SUPERSEDE_AFTER = 7
 
 #: The fields BR-5 added. Written only when set, so every row stored before them — and every
 #: row that never uses them — stays byte-identical.
-_BR5_FIELDS = ("workspace_wide", "bot_id", "channel", "schema_name", "supersedes", "dashboard", "dashboard_owner", "file_format", "email_to")
+_BR5_FIELDS = ("workspace_wide", "bot_id", "channel", "schema_name", "supersedes", "dashboard", "dashboard_owner",
+               "scheduled_by", "file_format", "email_to")
 
 
 class BriefSubscription(BaseModel):
@@ -58,6 +59,7 @@ class BriefSubscription(BaseModel):
     #: ("pdf" or "png"), and the address it goes to when it goes by email.
     dashboard:    str = ""
     dashboard_owner: str = ""
+    scheduled_by: str = ""  # Schedule creator. Attribution only, never a grant or reader.
     file_format:  str = ""
     email_to:     str = ""
     #: Owning workspace; "" = UNOWNED, visible wherever its connection is.
@@ -75,6 +77,9 @@ class BriefSubscription(BaseModel):
     last_sent_at: Optional[str] = None
     last_status:  Optional[str] = None           # "ok" | "failed" | "timeout"
     last_error:   Optional[str] = None
+    last_delivery: Optional[dict] = None  # Dashboard authorization and receipt, never the file or values.
+    # Server-owned. A missing record on an existing schedule predates owner approval.
+    approval_record: Optional[dict] = Field(default=None, exclude=True)
 
     def resolved_cron(self) -> str:
         """The cron to schedule on — explicit send_cron wins, else period default."""
@@ -83,7 +88,17 @@ class BriefSubscription(BaseModel):
         return DEFAULT_CRON.get(self.period, DEFAULT_CRON["week"])
 
     def to_dict(self) -> dict:
+        row = self.storage_row()
+        row.pop("approval_record", None)
+        if self.content == "briefing":
+            from pramanyx.briefing.approval import approval_status
+            row["approval"] = approval_status(self)
+        return row
+
+    def storage_row(self) -> dict:
         row = self.model_dump()
+        if self.content == "briefing" and self.approval_record is not None:
+            row["approval_record"] = self.approval_record
         # An alert-summary subscription is written exactly as it was before `content` existed, so
         # every stored row and every API payload stays byte-identical until someone picks "briefing".
         if row.get("content") == "alert_summary":
@@ -91,6 +106,8 @@ class BriefSubscription(BaseModel):
         for k in _BR5_FIELDS:
             if not row.get(k):
                 row.pop(k, None)
+        if not self.last_delivery:
+            row.pop("last_delivery")
         if not row.get("delivered"):
             row.pop("delivered", None)
         return row

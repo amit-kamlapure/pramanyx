@@ -54,7 +54,16 @@ def test_a_declared_proxy_opens_the_seam_and_health_says_which(client, monkeypat
     monkeypatch.delenv("PRAMANYX_OIDC_ISSUER", raising=False)
     monkeypatch.setenv("PRAMANYX_IDENTITY_FROM_PROXY", "1")
     assert identity_unverifiable() == ""
-    r = client.get("/connections", headers={"X-Pramanyx-Org": "a2-proxy-org", "X-Pramanyx-User": "amit"})
+    headers = {"X-Pramanyx-Org": "a2-proxy-org", "X-Pramanyx-User": "amit"}
+    assert client.get("/connections", headers=headers).status_code == 403
+    from pramanyx.org.context import using_org
+    from pramanyx.workspace.store import ensure_default_workspace, list_workspaces
+    from pramanyx.metastore.store import add_grant
+    with using_org("a2-proxy-org"):
+        ensure_default_workspace()
+        ws = next(w for w in list_workspaces() if w.is_default)
+        add_grant("user:amit", "workspace:" + ws.id, privilege="catalog_read", source="explicit")
+    r = client.get("/connections", headers={**headers, "X-Pramanyx-Workspace": ws.id})
     assert r.status_code == 200, r.text
     assert client.get("/health").json()["identity"]["verified_by"] == "proxy"
 

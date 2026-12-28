@@ -55,15 +55,39 @@ export function valueFits(kind: string, v: unknown): boolean {
   return typeof v === "string" && v.trim() !== "" && v.length <= 120;
 }
 
-/** What a reader typed, as a value of `kind` — or null when it is not one. A list is typed with a comma between its items,
- *  each a number when it reads as one; yes or no as "yes" or "no". */
+/** Keep the identity of SQL text values such as "001" and "North, East" in an editable list. */
+export function listText(items: unknown[]): string {
+  return items.map(x => typeof x === "string" && (x !== x.trim() || /[",\r\n]/.test(x) || Number.isFinite(Number(x)))
+    ? JSON.stringify(x) : String(x)).join(", ");
+}
+
+/** Bare items retain the original number inference. Quoted items must be complete JSON strings. */
+export function listItems(text: string): (number | string)[] | null {
+  const items = new Set<number | string>();
+  const input = text + ",";
+  const token = /\s*("(?:[^"\\]|\\.)*"\s*|[^\s",][^,]*|),/y;
+  while (token.lastIndex < input.length) {
+    const match = token.exec(input);
+    if (!match) return null;
+    const item = match[1].trim();
+    if (!item) continue;
+    if (item.startsWith('"')) {
+      try { items.add(JSON.parse(item)); } catch { return null; }
+    } else {
+      items.add(Number.isFinite(Number(item)) ? Number(item) : item);
+    }
+  }
+  const unique = [...items];
+  return unique.every(fitsItem) ? unique : null;
+}
+
+/** What a reader typed, or null when it is not a value of the requested kind. */
 export function typedValue(kind: string, text: string): unknown {
   const t = text.trim();
   if (kind === "yesno") return /^(yes|true)$/i.test(t) ? true : /^(no|false)$/i.test(t) ? false : null;
   if (kind === "list") {
-    const items = t.split(",").map(x => x.trim()).filter(Boolean).map(x => (x !== "" && Number.isFinite(Number(x)) ? Number(x) : x));
-    const unique = [...new Map(items.map(x => [JSON.stringify(x), x])).values()];
-    return valueFits(kind, unique) ? unique : null;
+    const items = listItems(t);
+    return valueFits(kind, items) ? items : null;
   }
   const v = kind === "days" || kind === "number" ? (t === "" ? Number.NaN : Number(t)) : t;
   return valueFits(kind, v) ? v : null;

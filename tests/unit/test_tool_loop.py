@@ -32,6 +32,16 @@ def _tool(name="run_sql", fn=None, calls=None):
                     parameters=_PARAMS, run=fn or _default)
 
 
+def test_ambiguous_metric_asks_for_a_role_before_sql(provider):
+    calls = []
+    set_responses([FauxToolCall(payload={}, name="query_metric"),
+                   FauxToolCall(payload={"sql": "SELECT 1"}, name="run_sql")])
+    metric = _tool("query_metric", lambda _: {"refused": "Buyer or payer?", "clarify_relationship": True})
+    result = run_tool_loop(provider, "sys", "Average by country", [metric, _tool(calls=calls)])
+    assert result.answer == "Buyer or payer?" and not calls
+    assert [s.tool for s in result.steps] == ["query_metric"]
+
+
 def test_a_tool_is_called_and_its_result_reaches_the_answer(provider):
     """The whole point: look something up, then answer using what came back."""
     seen: list[dict] = []

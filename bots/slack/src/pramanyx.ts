@@ -122,10 +122,18 @@ export function answerText(parts: { headline?: unknown; figures?: unknown; body?
 }
 
 /** A clarifying question as a thread reads it: the question, then each reading on its own line. */
-export function clarifyText(frame: Record<string, unknown>): string {
+function choices(frame: Record<string, unknown>): string[] {
+  return Array.isArray(frame.options) ? frame.options.filter((o): o is string => typeof o === "string" && o.trim() !== "") : [];
+}
+
+export function clarifyText(frame: Record<string, unknown>, interactive = false): string {
   const question = asText(frame.question).trim() || "Which of these do you mean?";
-  const options = Array.isArray(frame.options) ? frame.options.filter((o): o is string => typeof o === "string" && o.trim() !== "") : [];
+  const options = choices(frame);
   if (!options.length) return `${question}\n\nAsk again with that detail and I'll answer.`;
+  if (interactive) {
+    const lines = options.map((option, i) => `${i + 1}. ${option}`);
+    return [question, ...lines, "", "Reply in this thread within 10 minutes with “choose” and the option number, for example “choose 1”. Pramanyx may remember that meaning."].join("\n");
+  }
   return `${question}\n${options.map((o) => `• ${o}`).join("\n")}\n\nAsk again, saying which one you mean.`;
 }
 
@@ -171,7 +179,31 @@ export function createAskStream(
     }
   }
 
+  // No shared cache between bot installations. Only the original sender can
+  // confirm a reading, in that thread, once. Never retain full answer frames.
+  type Pending = { subject: string; options: string[]; source: string; expires: number };
+  const pending = new Map<string, Pending>();
   return async function* ask(question, { sessionId, signal, onTurn, principalRef }) {
+    const key = sessionId && principalRef ? JSON.stringify([sessionId, principalRef]) : "";
+    for (const [id, entry] of pending) if (entry.expires <= Date.now()) pending.delete(id);
+    const previous = pending.get(key);
+    const choice = /^choose\s+(\d+)$/i.exec(question.trim());
+    let clarification = {};
+    if (choice) {
+      if (!previous) {
+        yield "I can't find a current choice for you in this thread. Ask the original question again.";
+        return;
+      }
+      const reading = previous.options[Number(choice[1]) - 1];
+      if (!reading) {
+        yield `Choose a number from 1 to ${previous.options.length}.`;
+        return;
+      }
+      question = `${previous.subject} — ${reading}`;
+      clarification = { skip_clarify: true, clarify_subject: previous.subject,
+        clarify_reading: reading, clarify_source: previous.source };
+    }
+    pending.delete(key);
     const res = await fetchImpl(`${base}/ask`, {
       method: "POST",
       signal,
@@ -185,6 +217,7 @@ export function createAskStream(
         connection_id: connection,
         depth: "auto",
         session_id: sessionId,
+        ...clarification,
         ...(principalRef ? { principal_ref: principalRef } : {}),
         ...(agentId ? { agent_id: agentId } : {}),
       }),
@@ -206,6 +239,7 @@ export function createAskStream(
     let narrative = "";
     let report = "";
     let clarify = "";
+    let offer: Pending | undefined;
     let failure = "";
     let settled = false;
     const cards = createProgressCards();
@@ -306,7 +340,9 @@ export function createAskStream(
             case "clarify":
               // The platform asked back instead of answering. Before 2026-12-08 this frame was not read here at
               // all, so the thread got nothing. A question asked back is an answer of its own kind: it is posted.
-              clarify = clarifyText(frame);
+              clarify = clarifyText(frame, !!key);
+              offer = key && choices(frame).length ? { subject: question, options: choices(frame),
+                source: asText(frame.source), expires: Date.now() + 10 * 60_000 } : undefined;
               break;
             case "error": {
               // The error frame carries R4's typed tail (reason/hint) AND the raw
@@ -342,6 +378,10 @@ export function createAskStream(
         return;
       }
       if (clarify) {
+        if (offer && !signal?.aborted) {
+          if (pending.size >= 256) pending.delete(pending.keys().next().value!);
+          pending.set(key, offer);
+        }
         yield clarify;       // a question asked back is not an answer: no exhibits follow it, nothing to ✅
         return;
       }

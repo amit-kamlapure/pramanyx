@@ -19,7 +19,9 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from fractions import Fraction
 from typing import Any, AsyncIterator, Optional
@@ -48,6 +50,7 @@ IDENTITY_USER_HEADER = "X-Pramanyx-User"
 AGENT_HEADER = "X-Pramanyx-Agent"
 #: `security.delegation.HEADER`, spelled here so the client imports nothing of the API's.
 DELEGATION_HEADER = "X-Pramanyx-Delegation"
+CURRENT_DELEGATION: ContextVar[Optional[str]] = ContextVar("pramanyx_mcp_delegation", default=None)
 
 
 def _kept_clock() -> str:
@@ -64,16 +67,24 @@ def _kept_clock() -> str:
     return readable_zone(zone)
 
 
-def _delegation() -> str:
-    """The delegation the coworker's host keeps (``PRAMANYX_DELEGATION_FILE``), or ""."""
+def current_delegation() -> str:
+    """Keep one identity through a tool call. A configured host must supply its person."""
+    pinned = CURRENT_DELEGATION.get()
+    if pinned is not None:
+        return pinned
     path = os.environ.get("PRAMANYX_DELEGATION_FILE", "").strip()
     if not path:
         return ""
     try:
-        with open(path, encoding="utf-8") as f:
-            return f.read(256).strip()
-    except OSError:
-        return ""
+        with open(path, encoding="ascii") as f:
+            secret = f.read(256)
+    except (OSError, UnicodeError):
+        raise DelegationError("Delegation unavailable. Reopen Coworker from the app.") from None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}\s*", secret) or len(secret) == 256:
+        raise DelegationError("Invalid delegation. Reopen Coworker from the app.")
+    return secret.strip()
+
+
 TOOL_HEADER = "X-Pramanyx-Tool"
 AGENT_MARK = "mcp"
 #: The MCP tool a request serves, set by the server around each call (`PolicedFastMCP`).
@@ -81,6 +92,8 @@ CURRENT_TOOL: ContextVar[str] = ContextVar("pramanyx_mcp_current_tool", default=
 #: Arc ED, ED-2 — a service principal's headers, spelled here as `security.service_principals` spells them (a test holds
 #: the two equal), and the HTTP caller a request acts as, set by the server around each list and call
 #: (`mcp/callers.py`): ``(name, key)``, or None for this process's own principal.
+WORKSPACE_HEADER = "X-Pramanyx-Workspace"
+CURRENT_WORKSPACE: ContextVar[Optional[str]] = ContextVar("pramanyx_mcp_workspace", default=None)
 SERVICE_NAME_HEADER = "X-Pramanyx-Service"
 SERVICE_KEY_HEADER = "X-Pramanyx-Service-Key"
 CURRENT_CALLER: ContextVar[Optional[tuple[str, str]]] = ContextVar("pramanyx_mcp_current_caller", default=None)
@@ -130,6 +143,10 @@ class PramanyxError(RuntimeError):
     (404) read cleanly rather than as raw stack traces."""
 
 
+class DelegationError(PramanyxError):
+    """Do not retry a failed delegation as the server's own account."""
+
+
 class PramanyxClient:
     """An async client over the Pramanyx REST API.
 
@@ -159,6 +176,7 @@ class PramanyxClient:
         org: Optional[str] = None,
         user: Optional[str] = None,
         bearer: Optional[str] = None,
+        workspace: Optional[str] = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("PRAMANYX_API_URL") or DEFAULT_BASE_URL).rstrip("/")
         self.api_key = api_key if api_key is not None else os.environ.get("PRAMANYX_API_KEY", "")
@@ -169,6 +187,7 @@ class PramanyxClient:
         # How long `get_investigation` waits on a run still going before it says how far it has got (`READ_WAIT_S`).
         self.read_wait = float(read_wait if read_wait is not None else READ_WAIT_S)
         self._transport = transport
+        self.workspace = (workspace if workspace is not None else os.environ.get("PRAMANYX_MCP_WORKSPACE", "")).strip()
         self.org = (org if org is not None else os.environ.get("PRAMANYX_MCP_ORG", "")).strip()
         self.user = (user if user is not None else os.environ.get("PRAMANYX_MCP_USER", "")).strip()
         self.bearer = (bearer if bearer is not None else os.environ.get("PRAMANYX_MCP_BEARER", "")).strip()
@@ -180,27 +199,27 @@ class PramanyxClient:
             h["X-Api-Key"] = self.api_key
         # Arc ED, ED-2 — an HTTP caller let in as itself: its own service principal, and none of this process's.
         caller = CURRENT_CALLER.get()
+        person = current_delegation() if caller is None else ""
+        # An external service must never inherit the process operator’s workspace.
+        workspace = CURRENT_WORKSPACE.get() if caller else ("" if person else self.workspace)
+        if workspace:
+            h[WORKSPACE_HEADER] = workspace
         if caller is not None:
             h[SERVICE_NAME_HEADER], h[SERVICE_KEY_HEADER] = caller
+        elif person:
+            h[DELEGATION_HEADER] = person
         # DE-2a — the principal this client acts as, so an API that requires identity can
         # resolve one: a verified bearer where an issuer is configured, the header seam where
         # not. The user defaults to `mcp` once an org is named, so the audit row says who.
         elif self.bearer:
             h["Authorization"] = f"Bearer {self.bearer}"
-        if self.org and caller is None:
+        if self.org and caller is None and not person:
             h[IDENTITY_ORG_HEADER] = self.org
             h[IDENTITY_USER_HEADER] = self.user or "mcp"
         # DE-2b — every call this client makes is an agent's own, and says which tool it serves,
         # so the API applies the organisation's agent policy to it and audits it with its principal.
         h[AGENT_HEADER] = AGENT_MARK
-        # People (2026-11-15) — the person the app handed the coworker, kept by the coworker's host in a file only
-        # this account reads (`security/delegation.py`). Read on every call, so a new one applies without a restart;
-        # never from a tool argument, so the model cannot choose who it acts for. Not for an HTTP caller let in as
-        # itself: that one is its own principal.
         if caller is None:
-            person = _delegation()
-            if person:
-                h[DELEGATION_HEADER] = person
             # 2026-11-17 — the person's clock, kept beside them by the coworker's host: the platform counts "yesterday"
             # from this person's today (`kernel/clock.py`).
             zone = _kept_clock()
@@ -212,7 +231,8 @@ class PramanyxClient:
             h[TOOL_HEADER] = tool
         return h
 
-    def _mk_client(self, timeout: Optional[float] = None) -> httpx.AsyncClient:
+    @asynccontextmanager
+    async def _mk_client(self, timeout: Optional[float] = None) -> AsyncIterator[httpx.AsyncClient]:
         kw: dict[str, Any] = {
             "base_url": self.base_url,
             "headers": self._headers(),
@@ -220,7 +240,24 @@ class PramanyxClient:
         }
         if self._transport is not None:
             kw["transport"] = self._transport
-        return httpx.AsyncClient(**kw)
+        async with httpx.AsyncClient(**kw) as client:
+            # Sign-in is optional on a local API. Ask its delegation resolver even there,
+            # immediately before each operation, with the same delegated credential.
+            if DELEGATION_HEADER in client.headers:
+                try:
+                    check = await client.get("/auth/delegation")
+                    who = check.json() if check.status_code == 200 else None
+                except (httpx.HTTPError, ValueError):
+                    who = None
+                if not isinstance(who, dict) or not all(isinstance(who.get(k), str) and who[k].strip()
+                                                        for k in ("user_id", "org_id")):
+                    raise DelegationError("Delegation ended or could not be verified. Reopen Coworker from the app.")
+                # The agent audit uses this label when sign-in is off. Only the API may
+                # supply it. Without an org header it cannot act as a proxy credential.
+                user = who["user_id"].strip()
+                if user.isascii() and user.isprintable():
+                    client.headers[IDENTITY_USER_HEADER] = user
+            yield client
 
     @staticmethod
     def _err_message(status: int, detail: str, path: str) -> str:
@@ -718,8 +755,9 @@ class PramanyxClient:
         A shell folder identifies a connection, not a sub-tenant. Never guess between
         several workspaces or let a model choose one. Other MCP callers retain their scope.
         """
-        if CURRENT_CALLER.get() is not None or not os.environ.get("PRAMANYX_DELEGATION_FILE"):
-            return {}
+        if CURRENT_CALLER.get() is not None or not current_delegation():
+            selected = CURRENT_WORKSPACE.get() if CURRENT_CALLER.get() else self.workspace
+            return {"workspace_id": selected} if selected else {}
         if not connection:
             raise PramanyxError("Select the conversation's connection before reading its metrics.")
         spaces = await self._get("/workspaces")
@@ -768,6 +806,13 @@ class PramanyxClient:
             raise PramanyxError(f"get_metric: '{name}' is defined on more than one connection ({', '.join(where)}), "
                                 "each its own way — name the connection")
         definition = found[0]
+        fingerprint = definition.get("definition_digest")
+        home = definition.get("home_schema")
+        if connection and not schema and home and home != "*":
+            schema = home
+            scope["schema"] = home
+        service = CURRENT_CALLER.get() is not None
+        require_receipt = bool(workspace or service or CURRENT_TOOL.get() == "get_metric")
 
         async def dimensions():
             info = await self._get(f"/metrics/{quote(name, safe='')}/dimensions",
@@ -779,52 +824,80 @@ class PramanyxClient:
                     "dimension_note": info.get("why") or "Groupable paths on this dataset. Other paths may be filter-only."}
 
         def checked_plan(response):
+            if not isinstance(response, dict):
+                raise PramanyxError("No metric result could be verified.")
             plan = response.get("semantic_plan")
-            fingerprint = definition.get("definition_digest")
             if fingerprint and (not isinstance(plan, dict) or plan.get("definition_digest") != fingerprint):
                 raise PramanyxError("The approved definition changed or could not be verified. Refresh the metric.")
-            if workspace and (not fingerprint or not response.get("receipt_id")):
-                raise PramanyxError("No approved definition or saved receipt could be verified for this workspace.")
+            if require_receipt or (fingerprint and not grouped):
+                if not isinstance(response.get("receipt_id"), str) or not response["receipt_id"].strip():
+                    raise PramanyxError("No saved receipt could be verified for this metric.")
             if plan or fingerprint or grouped or start or end or filters:
-                if (not plan or not plan.get("id") or plan.get("connection_id") != connection
+                if (not isinstance(plan, dict) or not isinstance(plan.get("id"), str) or not plan["id"].strip()
+                        or plan.get("connection_id") != connection or not isinstance(plan.get("cut", {}), dict)
                         or plan.get("metric") != name or not response.get("sql") or plan.get("sql") != response["sql"]
+                        or (home and plan.get("dataset") != home)
                         or (schema and schema != "*" and plan.get("schema") != schema)):
                     raise PramanyxError("Could not verify the metric, dataset and executed statement. No result returned.")
                 cut = plan.get("cut") or {}
                 requested = {"filters": filters, "by": by, "grain": grain, "window": window, "start": start, "end": end}
                 for key, expected in requested.items():
-                    if (cut.get(key) or None) != (expected or None):
+                    if json.dumps(cut.get(key) or None, sort_keys=True) != json.dumps(expected or None, sort_keys=True):
                         raise PramanyxError(f"The requested {key} could not be verified. No result returned.")
             return plan
+
+        def evidence(response, plan):
+            result.update(semantic_plan=plan, receipt_id=response.get("receipt_id"))
+            if plan:
+                result["scope"] = {"workspace_id": workspace.get("workspace_id"), "connection_id": connection,
+                                   "schema": plan.get("schema"), "dataset": plan.get("dataset")}
+                result["caller"] = "service" if service else "delegated" if current_delegation() else "server"
 
         result: dict[str, Any] = {"name": name, "definition": definition}
         if connection and definition.get("status") != "approved":
             raise PramanyxError(f"get_metric: '{name}' is not approved for execution")
         if dimensions_only:
             return {**result, **await dimensions(), "status": "dimensions_only"}
-        if connection and (grouped or start or end or filters or definition.get("structured")):
+        if connection and require_receipt and not fingerprint:
+            raise PramanyxError("Refresh the approved definition before reading this metric.")
+        # Match the Answers composer. Its scalar request pins the version BEFORE execution,
+        # including for a whole statement. Area-limited service grants retain their GET path.
+        compiled = bool(grouped or start or end or filters or definition.get("structured"))
+        scalar_digest = fingerprint if not grouped and (compiled or not service) else None
+        if connection and (compiled or scalar_digest):
             # the metric-views plan's M5 — grouped, by a period, across periods: the figure the platform computes (its
             # metric engine), never a formula the coworker re-derives; one the engine does not compile says why
             try:
                 read = await self._post("/metrics/query", params=workspace or None, json_body={
                     "metric": name, "connection_id": connection, "by": list(by or []), "grain": grain,
                     "window": window, "start": start, "end": end, **({"schema_name": schema} if schema else {}),
+                    **({"coworker_digest": scalar_digest} if scalar_digest else {}),
                     **({"filters": filters} if filters else {})})
                 plan = checked_plan(read)
                 rows = read.get("rows")
                 if (not isinstance(rows, list) or any(not isinstance(row, list) for row in rows)
-                        or (not grouped and (len(rows) > 1 or (rows and len(rows[0]) != 1)))):
+                        or (not grouped and (len(rows) != 1 or len(rows[0]) != 1))):
                     raise PramanyxError("Unexpected result shape. No single value could be verified.")
-                result["semantic_plan"] = plan
-                result["receipt_id"] = read.get("receipt_id")
-                result.update({"columns": read.get("columns"), "rows": read.get("rows"), "sql": read.get("sql"),
-                               "unit": read.get("unit"), "format": read.get("format"), "said": read.get("caveats")})
+                evidence(read, plan)
+                result.update({"columns": read.get("columns") or [name], "rows": rows, "sql": read["sql"],
+                               "unit": read.get("unit", definition.get("unit")), "format": read.get("format"),
+                               "said": read.get("caveats")})
                 if not grouped:
-                    result["value"] = rows[0][0] if rows else None
+                    value = rows[0][0]
+                    # Whole statements used to return MetricValue's numeric scalar. Keep
+                    # that contract where conversion is exact, and the original rows always.
+                    if not compiled and isinstance(value, str):
+                        if re.fullmatch(r"-?\d+", value):
+                            value = int(value)
+                        elif re.fullmatch(r"-?\d+\.\d+", value) and str(float(value)) == value:
+                            value = float(value)
+                    result["value"] = value
                 elif plan and len(rows) >= (plan.get("cut") or {}).get("limit", 1000):
                     result["coverage_note"] = "The group limit was reached. Do not infer a total from these rows."
+            except DelegationError:
+                raise
             except PramanyxError as e:
-                result["grouped_error"] = str(e)
+                result["grouped_error" if compiled else "value_error"] = str(e)
                 result["message"] = "No verified value. Keep all conditions. Ask which field to use if a mapping is unclear."
                 if "METRIC_NOT_COMPILED" in str(e) and (by or filters):
                     try:
@@ -834,9 +907,8 @@ class PramanyxClient:
             return result
         if connection:
             try:
-                val = await self._get(f"/metrics/{name}/value", params={"conn_id": connection, **scope})
-                result["semantic_plan"] = checked_plan(val)
-                result["receipt_id"] = val.get("receipt_id")
+                val = await self._get(f"/metrics/{quote(name, safe='')}/value", params={"conn_id": connection, **scope})
+                evidence(val, checked_plan(val))
                 result.update({"value": val.get("value"), "unit": val.get("unit"), "sql": val.get("sql")})
             except PramanyxError as e:
                 result["value_error"] = str(e)

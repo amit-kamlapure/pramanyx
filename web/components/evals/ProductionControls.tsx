@@ -23,6 +23,13 @@ type Schedule = {
 };
 type Routing = {
   live: string; stamp: string; blocked: string; workspace: string; workspace_id: string; connections: number;
+  trained?: boolean;
+  review?: {
+    id: string; action: "Promote" | "Roll back"; requester: string; approved: boolean; can_review: boolean;
+    mine: boolean; declined: boolean; report_id: string;
+    expires: number; gate: Partial<Gate>; from_version: string; to_version: string;
+    from_checkpoint: string; to_checkpoint: string;
+  };
   release_report?: string; manual_only: boolean; local_operator: boolean;
   options: { version: string; label: string }[]; rollback: boolean;
   events: { id: string; action: string; at: string; version: string; previous: string }[];
@@ -99,6 +106,9 @@ function VersionDetails({ url, agent, route, candidate }: {
 function Controls({ settings, agent, url, busy, reports, describe, submit }: Props & { settings: Settings }) {
   const { deployment: route, schedule, live } = settings;
   const manual = route?.manual_only;
+  const request = route?.review;
+  const waiting = !!request && !request.declined && (!request.approved || !request.mine);
+  const approval = request?.approved && request.mine ? request : undefined;
   const [details, setDetails] = useState(false);
   const released = route?.release_report;
   const latest = released && reports.find(r => r.run.version === live && r.run.baseline === released &&
@@ -117,7 +127,8 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
   const [consent, setConsent] = useState(false);
   const [paid, setPaid] = useState(false);
   const [confirm, setConfirm] = useState("");
-  const trial = reports.find(r => r.run.kind === (manual ? "Manual trial" : "Candidate"));
+  const trial = reports.find(r => r.run.kind === (manual ? "Manual trial" : "Candidate")
+    && (!approval?.report_id || r.run.id === approval.report_id));
   const gate = trial?.summary.gate;
   const promotable = !manual && trial?.run.verified && gate?.verdict === "Passed" && trial.run.version !== live &&
     route?.options.some(o => o.version === trial.run.version) && available.some(r => r.run.id === trial.run.baseline && r.run.verified);
@@ -125,6 +136,7 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
   const rules = { agent_id: agent, baseline: baseline?.run.id, floor, allowance, reviewed: true };
   const ids = baseline?.answers.map(a => a.case);
   const change = { workspace_id: route?.workspace_id, stamp: route?.stamp, confirmed: true };
+  const release = approval ? { ...change, review_id: approval.id } : change;
   const running = schedule?.enabled;
   const blocked = Boolean(settings.unavailable);
   const launch = (path: string, body: object, cases?: string[]) => {
@@ -234,6 +246,35 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
       </details>}
     {route && <div style={grid}>
       <strong>{manual ? "Manual evaluations" : "Responder deployment"} · {route.workspace}</strong>
+      {request && <section aria-label="ML release review" style={grid}>
+        <div style={ROW}>
+          <strong>{request.action} · MLflow v{request.from_version} → v{request.to_version}</strong>
+          <Chip tone={request.approved ? "up" : request.declined ? "down" : "amber"}>
+            {request.approved ? "Approved" : request.declined ? "Declined" : "Awaiting ML review"}
+          </Chip>
+        </div>
+        <span>Requested by {request.requester.replace(/^user:/, "")}{!request.declined && <> · Expires {formatDateTime(new Date(request.expires * 1000).toISOString())}</>}</span>
+        <span style={{ ...MUTED, overflowWrap: "anywhere" }}>
+          Current checkpoint <code>{request.from_checkpoint}</code>
+          <br />Proposed checkpoint <code>{request.to_checkpoint}</code>
+        </span>
+        {request.gate.verdict && <GateResult gate={request.gate as Gate} />}
+        {request.mine && !request.declined && !route.blocked && <div style={ROW}>
+          <Button size="xs" variant="outline" disabled={busy}
+            onClick={() => launch("/model-review", { ...change, request_id: request.id, approve: false, cancel: true })}>
+            Cancel release request
+          </Button>
+        </div>}
+        {request.can_review && !route.blocked && <>
+          <span>Approval lets the requester apply this change to all Responder jobs in {route.workspace}.</span>
+          <div style={ROW}>
+            <Button size="xs" disabled={busy} onClick={() => launch("/model-review", { ...change, request_id: request.id, approve: true })}>
+              Approve {request.action === "Promote" ? "promotion" : "rollback"}
+            </Button>
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => launch("/model-review", { ...change, request_id: request.id, approve: false })}>Decline</Button>
+          </div>
+        </>}
+      </section>}
       {released && <div style={grid}>
         {latest && latest.summary.gate ? <>
           <span>Checked against approved release · {formatDateTime(latest.run.at)}</span>
@@ -247,15 +288,17 @@ function Controls({ settings, agent, url, busy, reports, describe, submit }: Pro
       {route.blocked ? <span style={MUTED}>{route.blocked}</span> : <>
         <span style={MUTED}>Live changes affect new Responder jobs across {countNoun(route.connections, "connection")} in this workspace, including custom agents. Promotion requires a passing candidate and live baseline from the last 24 hours.</span>
         <div style={ROW}>
-          {promotable && <Button variant="outline" size="xs" disabled={busy} onClick={() => { setConfirm("promote"); setPaid(false); }}>Promote version</Button>}
-          {route.rollback && <Button variant="outline" size="xs" disabled={busy} onClick={() => setConfirm("rollback")}>Roll back</Button>}
+          {promotable && !waiting && approval?.action !== "Roll back" && <Button variant="outline" size="xs" disabled={busy} onClick={() => { setConfirm("promote"); setPaid(false); }}>Promote version</Button>}
+          {route.rollback && !waiting && approval?.action !== "Promote" && <Button variant="outline" size="xs" disabled={busy} onClick={() => setConfirm("rollback")}>Roll back</Button>}
         </div>
         {confirm && <div style={ROW}>
+          {route.trained && !request?.approved && <span>A designated ML reviewer must approve this change before you apply it.</span>}
           <strong>{confirm === "promote" ? "Promote " + version(trial?.run.version ?? "") : "Restore the previous routing"} for all Responder jobs in {route.workspace}?</strong>
           {confirm === "promote" && <label style={ROW}><Checkbox checked={paid} disabled={busy} onChange={e => setPaid(e.target.checked)} />Allow paid live calls</label>}
           <Button size="xs" disabled={busy} onClick={() => confirm === "promote"
-            ? launch("/promote", { ...change, agent_id: agent, report: trial?.run.id, allow_paid: paid })
-            : launch("/rollback", change)}>Confirm {confirm === "promote" ? "promotion" : "rollback"}</Button>
+            ? launch("/promote", { ...release, agent_id: agent, report: trial?.run.id, allow_paid: paid })
+            : launch("/rollback", release)}>{route.trained && !request?.approved ? "Request ML review" :
+              confirm === "promote" ? "Confirm promotion" : "Confirm rollback"}</Button>
           <Button size="xs" disabled={busy} variant="ghost" onClick={() => setConfirm("")}>Cancel</Button>
         </div>}
       </>}

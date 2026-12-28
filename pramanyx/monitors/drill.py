@@ -63,8 +63,9 @@ class DrillConnection:
         self.queries.append(sql)
         return cast(self.outlier) if cast else self.outlier
 
-    def get_schema(self):
-        return {}
+    def get_schema(self) -> str:
+        # Match the warehouse text interface without contacting a real catalog.
+        return ""
 
     def execute(self, *_a, **_k):
         raise RuntimeError("a drill never runs SQL against a warehouse")

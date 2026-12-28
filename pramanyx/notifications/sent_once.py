@@ -75,7 +75,7 @@ def _ledger():
     return Ledger.default()
 
 
-def claim(scope: str, key: str) -> Optional[dict]:
+def claim(scope: str, key: str, *, required: bool = False) -> Optional[dict]:
     """``None`` when this send may go: the key is now claimed for it, or it has none. Otherwise the
     claim already there (``{"state", "at", "result"}``), which says why it may not."""
     if not key:
@@ -92,6 +92,8 @@ def claim(scope: str, key: str) -> Optional[dict]:
                 return prior
         return {"state": CLAIMED, "at": mine["at"]}
     except Exception as exc:
+        if required:
+            raise RuntimeError("Cannot reserve this delivery. No message was sent.") from exc
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "sent-once claim unwritable — sending anyway, so a retry of this send could "
                       "duplicate it", counter="sent_once.claim_failed")

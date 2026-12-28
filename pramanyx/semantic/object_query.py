@@ -179,6 +179,7 @@ class ObjectQuery(BaseModel):
     grain: Grain = ""
     start: str = ""                        # ISO date, inclusive
     end: str = ""                          # ISO date, EXCLUSIVE — a quarter ends where the next begins
+    time_zone: str = ""
     order_by: str = ""
     descending: bool = True
     limit: Optional[int] = None
@@ -215,6 +216,10 @@ class ObjectQueryRefused(ValueError):
         super().__init__(reason)
         self.reason = reason
         self.available = list(available or [])
+
+
+class AmbiguousLink(ObjectQueryRefused):
+    """The caller must choose the relationship before any query is run."""
 
 
 class MaskedProperty(ObjectQueryRefused):
@@ -356,6 +361,27 @@ def object_links(graph: OntologyGraph, entity: OntologyEntity) -> list[ObjectLin
             out.append(ObjectLink(r, entity, graph.entities[r.from_entity], r.reverse_api_name,
                                   r.to_col, r.from_col, f"{right}:{left}", business=r.business_name()))
     return out
+
+
+def named_link(graph: OntologyGraph, entity: OntologyEntity, seg: str) -> Optional[ObjectLink]:
+    """Use exactly the same name precedence in discovery, composition and object queries."""
+    hops = object_links(graph, entity)
+    low = seg.lower()
+    named = [h for h in hops if low in (h.name.lower(), h.business.lower())]
+    if len(named) > 1:
+        for hop in named:
+            held_to_grant(hop.target)
+        raise AmbiguousLink(f"'{seg}' names {len(named)} links from {entity.id} "
+                            f"({', '.join(h.rel.id for h in named)}) — the ontology must tell them apart")
+    if named:
+        return named[0]
+    reaching = [h for h in hops if low in (h.target.api_name.lower(), h.target.id.lower())]
+    if len(reaching) > 1:
+        held_to_grant(reaching[0].target)
+        names = sorted(h.name for h in reaching)
+        raise AmbiguousLink(f"{len(reaching)} links reach {reaching[0].target.id} from {entity.id} — "
+                            f"name one: {', '.join(names)}", names)
+    return reaching[0] if reaching else None
 
 
 def link_problem(h: ObjectLink) -> str:
@@ -1429,21 +1455,7 @@ class _Compiler:
         return self._link_hop(entity, seg) or self._part_hop(entity, seg)
 
     def _link_hop(self, entity: OntologyEntity, seg: str) -> Optional[ObjectLink]:
-        hops = object_links(self.g, entity)
-        low = seg.lower()
-        # a link answers to its mechanical name and, beside it, to its business-verb name (ON-3b)
-        named = [h for h in hops if low in (h.name.lower(), h.business.lower())]
-        if len(named) > 1:
-            raise ObjectQueryRefused(f"'{seg}' names {len(named)} links from {entity.id} "
-                                     f"({', '.join(h.rel.id for h in named)}) — the ontology must tell them apart")
-        if named:
-            return named[0]
-        reaching = [h for h in hops if low in (h.target.api_name.lower(), h.target.id.lower())]
-        if len(reaching) > 1:
-            names = [h.name for h in reaching]
-            raise ObjectQueryRefused(f"{len(reaching)} links reach {reaching[0].target.id} from {entity.id} — "
-                                     f"name one: {', '.join(names)}", names)
-        return reaching[0] if reaching else None
+        return named_link(self.g, entity, seg)
 
     def _part_hop(self, entity: OntologyEntity, seg: str) -> Optional[ObjectLink]:
         """The one link from ``entity`` to the type whose own rows the detail binding named ``seg`` reads — None when
@@ -1485,7 +1497,7 @@ class _Compiler:
         if key in self._noted:
             return
         self._noted.add(key)
-        self.links.append({"link": h.name, "from": h.source.id, "to": h.target.id, "cardinality": h.label,
+        self.links.append({"link": h.name, "relationship_id": h.rel.id, "from": h.source.id, "to": h.target.id, "cardinality": h.label,
                            "measured": True, "on": f"{h.local_col} = {h.remote_col}", "treatment": treatment})
         self.plan.append(line)
 
@@ -2390,6 +2402,16 @@ class _Compiler:
         if not _is_temporal(p):
             raise ObjectQueryRefused(f"`time` '{path}' is not a date or timestamp ({p.data_type or p.semantic_type})")
         dtype = (p.data_type or "").upper()
+        if self.q.time_zone:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+            if self.dialect != "duckdb" or dtype not in ("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"):
+                raise ObjectQueryRefused("an explicit time zone requires a DuckDB timestamp with time zone")
+            try:
+                ZoneInfo(self.q.time_zone)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ObjectQueryRefused("choose a valid IANA time zone") from exc
+            zone = self.q.time_zone.replace("'", "''")
+            col = f"timezone('{zone}', {col})"
         if "DATE" in dtype and "TIME" not in dtype:
             self._date_cols.add(col)
         return col, path
@@ -2404,9 +2426,10 @@ class _Compiler:
             primary = f"{quote_ident(hit)} {'DESC' if q.descending else 'ASC'}"
             # A ranked query with tied values must select the same rows on replay.
             return ", ".join([primary, *(f"{quote_ident(n)} ASC" for n in names[:grouped] if n != hit)])
+        keys = [str(i + 1) for i in range(grouped)]
         if q.grain:
-            return "1"
-        return f"{grouped + 1} DESC" if grouped else ""
+            return ", ".join(keys)
+        return ", ".join([f"{grouped + 1} DESC", *keys]) if grouped else ""
 
     def object_set(self, scope: _Scope) -> list[str]:
         """The query's objects: its segment and its filters, as conditions on ``scope``."""
@@ -2542,7 +2565,7 @@ class _Compiler:
             return False
         return True
 
-    def build(self, *, include_first_ties: bool = False) -> CompiledObjectQuery:
+    def build(self, *, include_first_ties: bool = False, capture_tree=None) -> CompiledObjectQuery:
         q = self.q
         anchor = self.entity(q.object_type)
         scope = _Scope(entity=anchor, alias="t0")
@@ -2679,7 +2702,7 @@ class _Compiler:
         if q.limit is not None:
             sql += f" LIMIT {_MAX_LIMIT if ranked else int(q.limit)}"
         cross = self.split_far(sql) if self.far else None
-        return CompiledObjectQuery(sql=self.render(sql) if cross is None else self.display_far(sql), dialect=self.dialect,
+        return CompiledObjectQuery(sql=self.render(sql, capture_tree) if cross is None else self.display_far(sql), dialect=self.dialect,
                                    object_type=anchor.api_name,
                                    columns=names, plan=self.plan, links=self.links, caveats=self.caveats,
                                    dimensions=dims, measures=measure_names, overlay=self.overlay,
@@ -2718,7 +2741,7 @@ class _Compiler:
             text = re.sub(rf"\b__far_{alias}\b", lambda _m, shown=read.display(): shown, text)
         return text
 
-    def render(self, sql: str) -> str:
+    def render(self, sql: str, capture_tree=None) -> str:
         import sqlglot
         from sqlglot import exp
         try:
@@ -2738,7 +2761,12 @@ class _Compiler:
                         node.this.copy(), exp.Literal.string("start of month")
                     ]))
         try:
-            return tree.sql(dialect=self.dialect if self.dialect else "duckdb")
+            rendered = tree.sql(dialect=self.dialect if self.dialect else "duckdb")
+            # Only pass the final, local DuckDB statement to its immediate consumer.
+            # Never retain mutable trees in compiled objects or across requests.
+            if capture_tree is not None and self.dialect == "duckdb":
+                capture_tree(tree)
+            return rendered
         except Exception as exc:  # noqa: BLE001
             raise ObjectQueryRefused(f"the query could not be rendered for {self.dialect} ({exc})") from exc
 
@@ -2753,7 +2781,7 @@ class _Compiler:
 def compile_object_query(query: ObjectQuery | dict, graph: Optional[OntologyGraph], *, dialect: str = "duckdb",
                          fiscal_start_month: Optional[int] = None,
                          overlay: Optional[list] = None, metrics: Optional[list] = None,
-                         include_first_ties: bool = False) -> CompiledObjectQuery:
+                         include_first_ties: bool = False, _capture_tree=None) -> CompiledObjectQuery:
     """Compile an object query over the served graph, or raise `ObjectQueryRefused` with why. ``overlay``
     is the connection's accepted property edits (ON-4): a property they set reads like a column. ``metrics`` are the
     connection's approved metrics keyed to an entity (Arc OC-3, `keyed_metrics_for`): a measure may name one."""
@@ -2768,7 +2796,7 @@ def compile_object_query(query: ObjectQuery | dict, graph: Optional[OntologyGrap
     if query.limit is not None and not 1 <= query.limit <= _MAX_LIMIT:
         raise ObjectQueryRefused(f"limit must be between 1 and {_MAX_LIMIT}")
     fiscal = fiscal_start_month if fiscal_start_month is not None else _org_fiscal_start()
-    return _Compiler(graph, query, (dialect or "duckdb").lower(), fiscal, overlay, metrics).build(include_first_ties=include_first_ties)
+    return _Compiler(graph, query, (dialect or "duckdb").lower(), fiscal, overlay, metrics).build(include_first_ties=include_first_ties, capture_tree=_capture_tree)
 
 
 def compile_object_listing(listing: ObjectListing | dict, graph: Optional[OntologyGraph], *, dialect: str = "duckdb",

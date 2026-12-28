@@ -4,6 +4,7 @@
  * user saved "AUDIT UI 12-08 monthly revenue" and could not find it again by its exact name).
  */
 import { screen, waitFor } from "@testing-library/react";
+import { templates } from "@/lib/profiles";
 import { render } from "@/lib/testingProfile";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
@@ -33,4 +34,21 @@ it("finds a saved query by its name and opens it in the SQL Editor", async () =>
   expect(screen.getByText("Saved queries")).toBeInTheDocument();
   await user.click(row);
   expect(opened.openInApp).toHaveBeenCalledWith("/?tab=builder&conn=8233e4fd&query=sq_1");
+});
+
+
+it("opens an authorized analyst for a reader without Agent Ops", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const ask = vi.fn();
+  const reader = {...templates[0], hidden:["agentic-ops"]};
+  vi.stubGlobal("fetch",vi.fn(async (url:RequestInfo | URL) =>
+    new Response(JSON.stringify(String(url).includes("/record/private-channels/") ?
+      {channels:[{agent:{id:"look",name:"The Look Analyst",purpose:"Retail"}}]} : []))));
+  render(<CommandPalette open onClose={vi.fn()} workspaceId="w1" selectedConn="8233e4fd" onNavigate={vi.fn()}
+    onAskAgent={ask} onGoToChat={vi.fn()} onOpenRun={vi.fn()} />,reader);
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox"),"The Look Analyst");
+  expect(screen.queryByText("Agent Ops")).toBeNull();
+  await user.click(await screen.findByRole("button",{name:/Ask The Look Analyst/}));
+  expect(ask).toHaveBeenCalledWith("look","8233e4fd");
 });

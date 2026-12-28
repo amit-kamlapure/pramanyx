@@ -63,6 +63,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { BACKEND_LABEL } from "@/lib/llmMeta";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { SelectField } from "@/components/ui/select";
+import styles from "./agentops/Ops.module.css";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -83,7 +84,7 @@ function fmtBudget(n: number | null): string {
 }
 
 export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, onOpenRuns, focusAgent,
-  range, createSignal, onOpenConnection, onOpenAutomations, onOpenIntegrations,
+  range, createSignal, headerHasCreate, onOpenConnection, onOpenAutomations, onOpenIntegrations,
   onChatWithAgent }: {
   workspaceId?: string;
   workspaceName?: string;
@@ -104,10 +105,12 @@ export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, on
   /** Bumped by the workspace's "+ Create agent" control, from any layer. A counter, not a
    *  flag: pressing Create while already here must re-open the flow. */
   createSignal?: number;
+  headerHasCreate?: boolean;
 }) {
   const [charters, setCharters] = useState<AgentRosterEntry[]>([]);
   const [personas, setPersonas] = useState<UserAgent[]>([]);
   const [selected, setSelected] = useState<Selection>(null);
+  const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   // AO-1e — what a delete moved besides the row. Shown once, where the agent used to be,
   // because the detail that would have shown it has just closed.
@@ -178,8 +181,8 @@ export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, on
           style={{ margin: "12px 20px 0" }} />
       )}
       {selected == null ? (
-        <AgentIndex personas={personas} charters={charters} workspaceName={workspaceName} loaded={loaded} range={range}
-          onOpen={setSelected} onCreate={startCreate} />
+        <AgentIndex onAsk={onChatWithAgent} personas={personas} charters={charters} workspaceName={workspaceName} loaded={loaded} range={range}
+          onOpen={setSelected} onCreate={startCreate} headerHasCreate={headerHasCreate} search={search} setSearch={setSearch} />
       ) : persona ? (
         <AgentDetail key={persona.id} agent={persona} onBack={back} onChanged={reload} range={range}
           onDeleted={r => { setSelected(null); setNotice(describeAgentDeleteReceipt(r)); reload(); }}
@@ -195,8 +198,8 @@ export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, on
         <Loading what="the agent" style={{ padding: 24 }} />
       ) : (
         // The selection names an agent the lists no longer hold (deleted elsewhere): the index.
-        <AgentIndex personas={personas} charters={charters} workspaceName={workspaceName} loaded={loaded} range={range}
-          onOpen={setSelected} onCreate={startCreate} />
+        <AgentIndex onAsk={onChatWithAgent} personas={personas} charters={charters} workspaceName={workspaceName} loaded={loaded} range={range}
+          onOpen={setSelected} onCreate={startCreate} headerHasCreate={headerHasCreate} search={search} setSearch={setSearch} />
       )}
       <FormDialog open={creatingAgent} onOpenChange={o => { if (!o) dismissCreate(); }} title="Create an agent"
         testId="agent-create" width={900}>
@@ -211,7 +214,10 @@ export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, on
 /** One agent's figures for the range — a row of the fold the Overview reads, by the same id. */
 type Figures = Awaited<ReturnType<typeof getFleetOverview>>["rows"][number];
 
-function AgentIndex({ personas, charters, workspaceName, loaded, range, onOpen, onCreate }: {
+function AgentIndex({ onAsk, personas, charters, workspaceName, loaded, range, onOpen, onCreate, headerHasCreate, search, setSearch }: {
+  onAsk?: (id:string, conn?:string)=>void;
+  search: string; setSearch: (value: string) => void;
+  headerHasCreate?: boolean;
   personas: UserAgent[]; charters: AgentRosterEntry[]; workspaceName?: string;
   /** False until both lists have answered: the "no custom agents yet" copy is an EMPTY state,
    *  and a cold load used to show it while two agents existed (the study §2.1, fig. 7). */
@@ -239,16 +245,31 @@ function AgentIndex({ personas, charters, workspaceName, loaded, range, onOpen, 
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeKey, foldTick]);
+  const term = search.trim().toLowerCase();
+  const matches = (...values: (string | undefined | null)[]) => values.some(v => v?.toLowerCase().includes(term));
+  const [filter, setFilter] = useState("");
+  const [preview, setPreview] = useState("");
+  const custom = personas.filter(p => (!filter || (filter==="enabled" ? p.enabled : !p.enabled)) && matches(p.name, p.purpose, p.schema_scope, "custom"));
+  const builtin = charters.filter(c => (!filter || (filter==="enabled" ? c.governance.enabled : !c.governance.enabled)) && matches(c.name, c.role, "built-in"));
   const figuresFor = (id: string) => (fold === null ? undefined : (fold[id] ?? null));
   // ONE table for both sections, so the columns sit on the same lines down the page and
   // size to their content; each section is a group row inside it.
   return (
-    <div style={{ flex: 1, overflowY: "auto", padding: "8px 20px 16px" }}>
+    <div className={styles.directory}>
+      <div className={styles.tools}>
+        <h2 className={styles.heading}>Agents</h2>
+        {loaded && <span role="status">{term ? `${custom.length + builtin.length} of ` : ""}{personas.length + charters.length}</span>}
+        <SelectField value={filter} aria-label="Agent status" onChange={e => setFilter(e.target.value)}>
+          <option value="">All states</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option>
+        </SelectField>
+        <Input type="search" aria-label="Search agents" placeholder="Search by name, role or scope" value={search}
+          onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setSearch(""); }} />
+      </div>
       {foldError && (
         <ReadFailed what="the roster's run figures" error={foldError}
           onRetry={() => setFoldTick(t => t + 1)} style={{ marginBottom: 8 }} />
       )}
-      <Table style={{ maxWidth: 1280 }}>
+      <Table layout="fixed" className={styles.roster}>
         <TableHeader>
           <TableRow>
             <TableHead>Agent</TableHead>
@@ -262,10 +283,11 @@ function AgentIndex({ personas, charters, workspaceName, loaded, range, onOpen, 
           </TableRow>
         </TableHeader>
         <TableBody>
-          <GroupRow label="Custom agents" first
-            action={<Button variant="secondary" size="xs" onClick={onCreate}>+ Create agent</Button>} />
-          {!loaded && personas.length === 0 && <NoteRow><Loading what="agents" inline /></NoteRow>}
-          {loaded && personas.length === 0 && (
+          {loaded && (term || filter) && !custom.length && !builtin.length && <NoteRow>No matching agents.</NoteRow>}
+          {((!term && !filter) || custom.length > 0) && <GroupRow label="Custom agents" first
+            action={!headerHasCreate && <Button variant="secondary" size="xs" onClick={onCreate}>+ Create agent</Button>} />}
+          {!loaded && !term && !filter && personas.length === 0 && <NoteRow><Loading what="agents" inline /></NoteRow>}
+          {loaded && !term && !filter && personas.length === 0 && (
             <NoteRow>
               <p className="aug-fs-sm" style={{ color: "var(--t2)", margin: "0 0 6px" }}>
                 No custom agents yet. An agent is a scope and a stance — where it may look,
@@ -282,16 +304,20 @@ function AgentIndex({ personas, charters, workspaceName, loaded, range, onOpen, 
               </div>
             </NoteRow>
           )}
-          {personas.map(p => (
-            <RosterRow key={p.id} name={p.name} kind="persona" enabled={p.enabled}
+          {custom.map(p => (
+            <RosterRow key={p.id} actions={<div style={{display:"flex",gap:4, flexWrap:"wrap"}}>
+              <Button variant="ghost" size="xs" aria-expanded={preview===p.id} onClick={e=>{e.stopPropagation();setPreview(preview===p.id?"":p.id);}}>Preview</Button>
+              {onAsk && p.enabled && <Button size="xs" onClick={e=>{e.stopPropagation();onAsk(p.id,p.connection_id || undefined);}}>Ask</Button>}
+              {preview===p.id && <div className="aug-fs-sm" style={{whiteSpace:"normal",overflowWrap:"anywhere"}}>{p.purpose || p.name} · {p.schema_scope || "Any schema"} · {p.connection_id || "Current connection"}</div>}
+            </div>} name={p.name} kind="persona" enabled={p.enabled}
               role={p.purpose || (p.schema_scope ? `Scoped to ${p.schema_scope}` : "Any schema")}
               sub={evalChip(p.last_eval, p.eval_basis)?.label}
               figures={figuresFor(p.id)}
               onClick={() => onOpen({ kind: "persona", id: p.id })} />
           ))}
-          <GroupRow label={`Built-in agents ${workspaceName ? `· ${workspaceName}` : "· Org"}`} />
+          {((!term && !filter) || builtin.length > 0) && <GroupRow first={!!term && !custom.length} label={`Built-in agents ${workspaceName ? `· ${workspaceName}` : "· Org"}`} />}
           {!loaded && charters.length === 0 && <NoteRow><Loading what="built-in agents" inline /></NoteRow>}
-          {charters.map(c => (
+          {builtin.map(c => (
             <RosterRow key={c.id} name={c.name} kind="charter"
               enabled={c.governance.enabled} role={c.role} reserved={c.reserved}
               figures={figuresFor(c.id)}
@@ -313,8 +339,7 @@ function GroupRow({ label, action, first }: { label: string; action?: React.Reac
         style={{ background: "transparent", height: "auto", borderBottom: "none",
           padding: first ? "12px 12px 4px" : "24px 12px 4px" }}>
         <div style={{ display: "flex", alignItems: "center" }}>
-          <span className="aug-label">{label}</span>
-          <span style={{ flex: 1 }} />
+          <h3 className={styles.group}>{label}</h3>
           {action}
         </div>
       </TableCell>
@@ -366,7 +391,8 @@ function PageHeader({ onBack, title, chips, actions }: {
   );
 }
 
-function RosterRow({ name, kind, enabled, role, sub, reserved, figures, onClick }: {
+function RosterRow({ actions, name, kind, enabled, role, sub, reserved, figures, onClick }: {
+  actions?: React.ReactNode;
   name: string; kind: "charter" | "persona"; enabled: boolean;
   /** What the agent is for — a charter's role, a custom agent's purpose or scope. */
   role: string;
@@ -391,18 +417,20 @@ function RosterRow({ name, kind, enabled, role, sub, reserved, figures, onClick 
   const cell = (render: (row: Figures) => React.ReactNode) => (waiting ? dots : f ? render(f) : dash);
   return (
     <TableRow onClick={onClick} tabIndex={0} role="link" title={`Open ${name}`}
-      onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); } }}
+      onKeyDown={e => { if (e.target===e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onClick(); } }}
       style={{ cursor: "pointer", opacity: reserved ? 0.55 : 1 }}>
       <TableCell>
         <div className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500, overflow: "hidden",
-          textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</div>
+          textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={name}>{name}</div>
+        <div className={styles.shortRole} title={role}>{role}</div>
+        {actions}
         {sub && (
           <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 2,
             overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub}</div>
         )}
       </TableCell>
       <TableCell>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
           <StatusChip hue={kind === "charter" ? "info" : "accent"} strength="soft">
             {/* "built-in" on screen: `charter` is the wire's name for the kind, not the reader's. */}
             {kind === "persona" ? "custom" : <Term id="built-in">built-in</Term>}
@@ -410,7 +438,7 @@ function RosterRow({ name, kind, enabled, role, sub, reserved, figures, onClick 
           {!enabled && <StatusChip hue="caution" strength="soft">paused</StatusChip>}
         </span>
       </TableCell>
-      <TableCell><span style={{ color: "var(--t2)" }}>{role}</span></TableCell>
+      <TableCell title={role}><span style={{ color: "var(--t2)" }}>{role}</span></TableCell>
       <TableCell className="num">{cell(r => (r.runs ? formatCount(r.runs) : dash))}</TableCell>
       <TableCell className="num">{cell(r => (done ? (
         <span title={(fromCalls
@@ -526,10 +554,10 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
             {agent.enabled ? "Pause" : "Resume"}
           </Button>
         </>} />
-      <TabStrip label="Agent views" value={tab} onChange={setTab} tabs={TABS}
+      <TabStrip className={styles.innerTabs} label="Agent views" value={tab} onChange={setTab} tabs={TABS}
         style={{ padding: "0 20px", flexShrink: 0 }} />
-      <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-        <div style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 20 }}>
+      <div className={styles.agentBody}>
+        <div className={styles.agentContent}>
           {(tab === "overview" || tab === "runs" || tab === "spend") && (
             <div className="aug-fs-sm" style={{ display: "flex", alignItems: "center", flexWrap: "wrap",
               gap: 10, marginBottom: 14, color: "var(--t2)" }}>
@@ -571,7 +599,7 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
               onOpenAutomations={onOpenAutomations}
               onOpenIntegrations={onOpenIntegrations} />
           ) : (
-            <PersonaConfigure agent={agent} onChanged={onChanged}
+            <CustomAgentConfigure agent={agent} onChanged={onChanged}
               onDeleted={onDeleted} onError={onError} />
           )}
         </div>
@@ -742,7 +770,7 @@ function BuiltInMap({ charter }: { charter: AgentRosterEntry }) {
   );
   return (
     <div style={{ marginBottom: 18 }}>
-      <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Map</div>
+      <h2 className={styles.heading} style={{ marginBottom: 10 }}>Map</h2>
       <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px",
         borderRadius: "var(--r2)", background: "var(--bg-1)" }}>
         <Row label="Door">
@@ -776,23 +804,23 @@ export function AgentSpend({ agent, range }: { agent: UserAgent; range?: TimeRan
   if (loading) return <Loading what="this agent's spend" />;
   if (error || !obs) return <ReadFailed what="this agent's spend" error={error} onRetry={retry} />;
   const s = obs.spend;
-  const inWindow = `in ${windowLabel(range)}`;
   return (
     <div style={{ maxWidth: 760 }}>
+      <div className={styles.tools}><h2 className={styles.heading}>Model usage</h2>{windowLabel(range)}</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-        <Tile label="Model calls" value={compactNumber(s.calls)} sub={inWindow} />
-        <Tile label="Tokens" value={compactNumber(s.total_tokens)} sub={inWindow} />
+        <Tile label="Model calls" value={compactNumber(s.calls)} />
+        <Tile label="Tokens" value={compactNumber(s.total_tokens)} />
         <Tile label="Cost" value={formatCost(s.cost_usd, s.calls, s.unpriced_calls)}
           sub={s.calls > 0 && s.unpriced_calls >= s.calls
             ? "no price is declared for the model it ran on"
-            : s.unpriced_calls > 0 ? "a floor — some calls unpriced" : inWindow} />
+            : s.unpriced_calls > 0 ? "a floor — some calls unpriced" : undefined} />
         <Tile label="Unpriced calls" value={formatCount(s.unpriced_calls)}
           sub="each contributes nothing to the cost" />
         <Tile label="Calls without usage" value={formatCount(s.calls_without_usage)}
           sub="the backend reported no token count" />
         <Tile label="Model call failure rate" value={!s.calls || s.failure_rate == null ? "—" : pct(s.failure_rate)}
-          sub={s.calls ? inWindow : "No recorded calls"} />
-        <Tile label="Saved runs" value={formatCount(obs.run_count)} sub={inWindow} />
+          sub={s.calls ? undefined : "No recorded calls"} />
+        <Tile label="Saved runs" value={formatCount(obs.run_count)} />
       </div>
       <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
         Priced from each provider&apos;s published catalogue, or a rate the operator declared
@@ -824,34 +852,35 @@ export function CustomAgentOverview({ agent, onOpenTrace, range }: {
   const runs = obs.runs || [];
   const deep = runs.filter(r => r.kind !== "chat").length;
   const quick = runs.length - deep;
-  // AO-3 — every tile names the window it counts; the same agent read 76.7K tokens on the
-  // roster row and 3.5M here, one windowed and one all-time, and neither screen said which.
-  const inWindow = `in ${windowLabel(range)}`;
+  // Keep one visible time window for this entire set of figures.
   const costSub = !spend?.measured ? undefined
     : spend.calls > 0 && spend.unpriced_calls >= spend.calls
       ? "no price is declared for the model it ran on"
       : spend.unpriced_calls > 0
         ? `${formatCount(spend.unpriced_calls)} calls unpriced — a floor, not a total`
-        : inWindow;
+        : undefined;
 
   return (
     <>
+      <div className={styles.tools}><h2 className={styles.heading}>Activity</h2>{windowLabel(range)}</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
         <Tile label="Saved runs" value={formatCount(obs.run_count)}
-          sub={runs.length ? `${deep} deep · ${quick} quick · ${inWindow}` : inWindow} />
+          sub={runs.length ? `${deep} deep · ${quick} quick` : undefined} />
         {spend?.measured ? (
           <>
-            <Tile label="Model calls" value={compactNumber(spend.calls)} sub={inWindow} />
-            <Tile label="Tokens" value={compactNumber(spend.total_tokens)} sub={inWindow} />
+            <Tile label="Model calls" value={compactNumber(spend.calls)} />
+            <Tile label="Tokens" value={compactNumber(spend.total_tokens)} />
             <Tile label="Cost" value={formatCost(spend.cost_usd, spend.calls, spend.unpriced_calls)}
               sub={costSub} />
           </>
         ) : null}
+        {obs.mlflow_configured === false && <Tile label="MLflow tracing" value="Not configured" />}
+        {obs.mlflow_configured && !obs.trace_stats && <Tile label="MLflow tracing" value="No stats available" />}
         {obs.trace_stats?.latency_p90_ms != null && (
           <Tile label="p90 latency" value={`${(obs.trace_stats.latency_p90_ms / 1000).toFixed(1)}s`} />
         )}
       </div>
-      <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Run history</div>
+      <h2 className={styles.heading} style={{ marginBottom: 10 }}>Run history</h2>
       <div style={{ marginBottom: 16 }}>
         <RunTimeline emptyNote={`No entries in this agent’s saved history · ${windowLabel(range)}`}
           onOpen={onOpenTrace}
@@ -863,7 +892,7 @@ export function CustomAgentOverview({ agent, onOpenTrace, range }: {
       </div>
       {runs.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Recent runs</div>
+          <h2 className={styles.heading} style={{ marginBottom: 10 }}>Recent runs</h2>
           {runs.map(r => (
             <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10,
               padding: "8px 10px", background: "var(--bg-1)",
@@ -1142,7 +1171,7 @@ function AgentBenchmark({ agent, onChanged, onError }: {
   );
 }
 
-function PersonaConfigure({ agent, onChanged, onDeleted, onError }: {
+function CustomAgentConfigure({ agent, onChanged, onDeleted, onError }: {
   agent: UserAgent; onChanged: () => void;
   onDeleted: (receipt: AgentDeleteReceipt) => void;
   onError: (e: string | null) => void;
@@ -1462,7 +1491,7 @@ export function AgentGuardrailsSection({ agent, onError }: {
   const capValue = policy.max_tokens_per_run;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <span className="aug-label">Guardrails</span>
+      <h2 className={styles.heading}>Guardrails</h2>
       <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
         Applied while this agent is answering, and saved on their own — tightening a
         guardrail does not change the agent&apos;s configuration or its evaluation.
@@ -1545,7 +1574,7 @@ export function AgentConfigHistory({ agent, onChanged, onError }: {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <span className="aug-label">Configuration history</span>
+      <h2 className={styles.heading}>Configuration history</h2>
       <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
         Instructions, connection, schema scope and bindings. Restoring adds a new revision —
         nothing in between is erased.
@@ -1706,12 +1735,11 @@ function CharterDetail({ charter, workspaceId, onBack, onChanged, onError, range
         {charter.tools.map(t => <span key={t} className="aug-tag">{t}</span>)}
       </div>
 
+      <div className={styles.tools}><h2 className={styles.heading}>Activity</h2>{windowLabel(range)}</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 18 }}>
-        {/* AO-3 — "Runs (recent)" was the newest 500 jobs of any age; the roster row beside
-            it was windowed. Both now read the shared window, and the tiles say which. */}
-        <Tile label="Runs" value={String(charter.spend.runs)} sub={`in ${windowLabel(range)}`} />
-        <Tile label="Tokens" value={compactNumber(charter.spend.total_tokens)} sub={`in ${windowLabel(range)}`} />
-        <Tile label="Queries" value={String(charter.spend.query_count)} sub={`in ${windowLabel(range)}`} />
+        <Tile label="Runs" value={String(charter.spend.runs)} />
+        <Tile label="Tokens" value={compactNumber(charter.spend.total_tokens)} />
+        <Tile label="Queries" value={String(charter.spend.query_count)} />
         <Tile label="Token budget / run" value={fmtBudget(gov.token_budget)}
           sub="enforced live — an over-budget run is cancelled" />
       </div>
@@ -1719,7 +1747,7 @@ function CharterDetail({ charter, workspaceId, onBack, onChanged, onError, range
       {/* The run history a charter page never had. A charter's work is JOBS, so this reads
           the jobs of its own kinds — the same rows the Overview counts, at one-agent zoom. */}
       <div style={{ marginBottom: 18 }}>
-        <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Run history</div>
+        <h2 className={styles.heading} style={{ marginBottom: 10 }}>Run history</h2>
         {charterRunsError !== null ? (
           <ReadFailed what="this agent's runs" error={charterRunsError}
             onRetry={() => setCharterRunsReload(n => n + 1)} />
@@ -1736,11 +1764,8 @@ function CharterDetail({ charter, workspaceId, onBack, onChanged, onError, range
       <BuiltInMap charter={charter} />
 
       {!charter.reserved && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px",
-          borderRadius: "var(--r3)", background: "var(--bg-2)" }}>
-          <span className="aug-label">
-            Governance {workspaceId ? "· this workspace" : "· Org (all workspaces)"}
-          </span>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 24 }}>
+          <h2 className={styles.heading}>Governance · {workspaceId ? "This workspace" : "All workspaces"}</h2>
           <AgentModelPin pinned={gov.model ?? null} busy={busy}
             onPin={(model, allowPaid) =>
               patch(allowPaid ? { model, allow_paid: true } : { model })} />
@@ -1756,10 +1781,7 @@ function CharterDetail({ charter, workspaceId, onBack, onChanged, onError, range
               (2026-08-15). An agent runs on the operator's pin, or inherits the role
               binding — there is nothing left for this product to recommend. */}
           <div className="aug-fs-xs" style={{ color: "var(--t2)", lineHeight: 1.5 }}>
-            These are the charter&rsquo;s REAL knobs. There is no per-agent temperature,
-            topP or tool toggle here: the transport pins temperature platform-wide
-            (13% run-to-run flip measured at default temp), and capability changes are
-            governance actions, not switches.
+            Temperature and topP are set platform-wide. Tool access is managed through governance.
           </div>
         </div>
       )}
@@ -2008,11 +2030,10 @@ export function AgentModelPin({ pinned, busy, onPin }: {
 
 function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div style={{ flex: "1 1 130px", minWidth: 130, background: "var(--bg-2)",
-      borderRadius: "var(--r3)", padding: "10px 14px" }}>
-      <div className="aug-fs-h1" style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{value}</div>
-      <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 3 }}>{label}</div>
-      {sub && <div className="aug-fs-xs" style={{ color: "var(--t2)", marginTop: 2 }}>{sub}</div>}
+    <div className={styles.agentFigure}>
+      <div>{label}</div>
+      <strong>{value}</strong>
+      {sub && <div className="aug-fs-sm">{sub}</div>}
     </div>
   );
 }

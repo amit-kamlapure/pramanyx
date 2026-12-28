@@ -101,6 +101,8 @@ class SnowflakeConnection(Connector):
         if _rp is not None:
             return _rp
 
+        from pramanyx.db.query_profile import driver_id, driver_profile
+        profile = None
         _t0 = time.monotonic()
         try:
             cur = self._conn.cursor()
@@ -115,13 +117,14 @@ class SnowflakeConnection(Connector):
                 hypothesis_id=hypothesis_id, sql=sql,
                 columns=columns, rows=rows, row_count=len(rows_raw),
             )
+            profile = driver_profile("Snowflake", driver_id(cur, "sfqid"))
         except Exception as e:
             result = QueryResult(
                 hypothesis_id=hypothesis_id, sql=sql,
                 columns=[], rows=[], row_count=0, error=str(e), error_kind=classify_error(e),
             )
         elapsed_ms = (time.monotonic() - _t0) * 1000
-        return security_post(self._connection_id, hypothesis_id, sql, result, elapsed_ms)
+        return security_post(self._connection_id, hypothesis_id, sql, result, elapsed_ms, profile=profile)
 
     def dry_run(self, sql: str) -> tuple[bool, str]:
         try:

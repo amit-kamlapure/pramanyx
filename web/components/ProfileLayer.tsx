@@ -416,6 +416,17 @@ export function ProfileLayer({ connectionId, canvasId, schema, workspaceId }: {
   }, [connectionId, canvasId, schema, reads]);
 
   const openEvidence = useCallback((finding: RecordedFinding, domain: string) => setEvidence({ finding, domain }), []);
+  const refreshAccess = useCallback(() => {
+    setDomains(null);
+    setOrg([]);
+    setReads(n => n + 1);
+  }, []);
+  useEffect(() => {
+    setEvidence(null);
+    setSelected(null);
+    setDomains(null);
+    setOrg([]);
+  }, [connectionId, canvasId, schema]);
   const showTriggersHint = useCallback(() => {
     toast.info("No delivery channel yet", { description: "Add a Slack or webhook trigger in Delivery to share findings." });
   }, []);
@@ -429,7 +440,7 @@ export function ProfileLayer({ connectionId, canvasId, schema, workspaceId }: {
   return (
     <Page testId="profile">
       <EvidenceDrawer insight={evidence?.finding ?? null} domain={evidence?.domain ?? ""} connectionId={connectionId}
-        onClose={() => setEvidence(null)} />
+        onWithheld={refreshAccess} onClose={() => setEvidence(null)} />
       <div style={{ display: "grid", gridTemplateColumns: "200px minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
         <nav aria-label="Profile and domains" style={{ position: "sticky", top: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           <ColumnRow name="Overview" on={!page} onClick={() => setSelected(null)} title="What this business is, and its data" />

@@ -185,6 +185,10 @@ data/packs/
 /data/policy-history/
 /data/recovery/
 /data/.cloud-organization
+# Local vector indexes, projections and generated test overlays.
+/data/qdrant/
+/data/sheets/
+/data/ontology_overrides/fixture/
 /deploy/aws/.terraform/
 /deploy/aws/*.tfstate*
 /deploy/aws/*.tfvars

@@ -194,7 +194,12 @@ async def upload_file(request: Request,
         # A whole project: a LookML project's views and models, a Power BI project's tables, or a dbt manifest.
         from pramanyx.intake import bi_models
         try:
-            sections, not_translated = bi_models.map_project_zip(data)
+            from pramanyx.routers.ontology import served_ontology_graph
+            try:
+                graph = served_ontology_graph(connection_id, None)
+            except HTTPException:
+                graph = None
+            sections, not_translated = bi_models.map_project_zip(data, graph=graph)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
         if not sections:

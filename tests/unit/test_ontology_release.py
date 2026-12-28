@@ -308,3 +308,19 @@ def _book_on(conn: str, text: str, *, metric: str) -> str:
     key = claim_key("release-door-t", text[:12])
     book(claim, key=key, conn_id=conn)
     return key
+
+
+def test_release_and_historical_meaning_survive_more_than_500_drafts():
+    from pramanyx.kernel import lifecycle
+    from pramanyx.ontology import history
+
+    _in_force(_rule(["DE", "AT"]))
+    key = history.element_key(CONN, SCHEMA, "rule", "dach")
+    first = lifecycle.resolve(history.KIND, key)
+    assert first and first.is_published
+    for index in range(501):
+        lifecycle.save_draft(history.KIND, key, {"fields": {"draft": index}}, conn_id=CONN)
+    assert R._snapshot(CONN, SCHEMA)[key]["version"] == first.version
+    answer = history.as_of(CONN, SCHEMA, "rule", "dach", first.published_at)
+    assert answer["known"] and answer["version"] == first.version
+    assert answer["fields"]["values"] == ["DE", "AT"]

@@ -46,10 +46,11 @@ describe("Review", () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
     render(<ReviewQueue connId="c1" />);
-    expect(await screen.findByTestId("review-summary")).toHaveTextContent("3 wait: 1 gap, 1 to decide, 1 conflict · 1 in no area");
+    expect(await screen.findByTestId("review-summary")).toHaveTextContent(/All \(3\).*1 gap.*1 to decide.*1 conflict/);
+    expect(screen.getByText("1 without an area")).toBeVisible();
     const gap = screen.getByTestId("review-row-framing_miss");
     expect(gap).toHaveTextContent("Gap");
-    expect(gap).toHaveTextContent("asked 4 times · No area: for whoever curates this connection");
+    expect(gap).toHaveTextContent("asked 4 times · No area · Connection curators");
     const draft = screen.getByTestId("review-row-definition_draft");
     expect(draft).toHaveTextContent("Finance · For user:ana");
     fireEvent.click(screen.getByRole("button", { name: "Publish it, or change it" }));
@@ -71,6 +72,19 @@ describe("Review", () => {
     expect(screen.queryByTestId("review-kept")).toBeNull();
   });
 
+  it("combines kind and text filters, clears them and preserves the route to a decision", async () => {
+    render(<ReviewQueue connId="c1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "1 conflict" }));
+    expect(screen.queryByTestId("review-row-framing_miss")).toBeNull();
+    const search = screen.getByLabelText("Search review");
+    fireEvent.change(search, { target: { value: "MARKETING" } });
+    expect(screen.getByRole("button", { name: "Settle it" })).toBeVisible();
+    fireEvent.change(search, { target: { value: "city" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search and type" }));
+    expect(search).toHaveValue("");
+    expect(screen.getAllByTestId(/^review-row-/)).toHaveLength(3);
+  });
+
   it("narrows to one area", async () => {
     render(<ReviewQueue connId="c1" />);
     const pick = await screen.findByLabelText("Area");
@@ -83,7 +97,7 @@ describe("Review", () => {
                                     by_kind: { gap: 0, candidate: 0, conflict: 0 } });
     render(<ReviewQueue connId="c1" />);
     expect(await screen.findByText("Nothing waits on anyone for this connection's knowledge.")).toBeTruthy();
-    expect(screen.getByTestId("review-summary")).toHaveTextContent("Nothing waits");
+    expect(screen.getByTestId("review-summary")).toHaveTextContent("All (0)");
   });
 });
 

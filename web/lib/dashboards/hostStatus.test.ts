@@ -37,6 +37,12 @@ const above = (warning: number | null, critical: number | null = null) => ({ war
 const below = (warning: number | null, critical: number | null = null) => ({ warning, critical, direction: "below" });
 
 describe("a card's status", () => {
+  it.each([113, 0, null])("uses only a published viewer's own result (%s)", value => {
+    const cs = state({ standing: 1111, value });
+    cs.card.publication = { connection: "thelook", dashboard: "orders", owner: "owner", version: 2 };
+    expect(cardValue(cs)).toBe(value);
+  });
+
   it.each([
     [0.119, "within"], [0.12, "over"], [0.121, "over"],
   ])("a limit above: %f is %s", (value, expected) => {

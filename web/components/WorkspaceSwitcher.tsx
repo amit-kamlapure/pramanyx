@@ -1,6 +1,7 @@
 "use client";
 
 import { Loading } from "@/components/ui/states";
+import { WorkspaceReaders } from "@/components/WorkspaceReaders";
 import { useMe } from "@/lib/useMe";
 
 /**
@@ -64,7 +65,8 @@ export function WorkspaceSwitcher({
   onUpdateWorkspace: (id: string, connectionIds: string[], settings?: Record<string, unknown>) => Promise<void>;
   onDeleteWorkspace: (id: string) => Promise<void>;
 }) {
-  const canWrite = !!useMe()?.permissions.includes("admin.manage_org");
+  const me = useMe();
+  const canWrite = !!me?.permissions.includes("admin.manage_org");
   const [options, setOptions] = useState<{ id: string; rows: Pick<Connection, "id" | "name">[] } | null>(null);
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -192,6 +194,7 @@ export function WorkspaceSwitcher({
         <div style={{
           position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 100,
           minWidth: 280, background: "var(--bg-3)", border: "1px solid var(--b2)",
+          ...(managed && me?.signed_in ? { maxHeight: "75vh", overflowY: "auto" } : {}),
           borderRadius: "var(--r2)", boxShadow: "var(--shadow-sm)",
           padding: 6,
         }}>
@@ -247,6 +250,7 @@ export function WorkspaceSwitcher({
                   </Button>
                 )}
               </div>
+              {me?.signed_in && <WorkspaceReaders key={managed.id} workspaceId={managed.id} />}
             </>
           ) : (
             /* ── workspace list ── */

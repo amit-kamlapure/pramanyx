@@ -23,6 +23,7 @@ from pramanyx.record import buzz
 from pramanyx.record import claims as C
 from pramanyx.record import decisions as D
 from pramanyx.record import mission_review as MR
+from pramanyx.record import collab_hub
 from pramanyx.record import collab_agents as CA
 from pramanyx.record import private_channels as PC
 from pramanyx.record import trials as T
@@ -53,6 +54,11 @@ def _gate():
 
 def _visible(conn_id: str) -> bool:
     return _gate()(conn_id)
+
+
+def record_connection_visible(conn_id: str) -> bool:
+    """Check the Record reader's organisation and workspace together."""
+    return _visible(conn_id)
 
 
 def _claim_view(c: C.Claim, tallies: Optional[dict] = None) -> dict:
@@ -1569,6 +1575,11 @@ def _record_session(request: Request, response: Response):
     return tools
 
 
+def require_record_session(request: Request, response: Response):
+    """Require a personal Record session and return its allowed tools."""
+    return _record_session(request, response)
+
+
 def channel_session(connection_id: str, request: Request, response: Response):
     from pramanyx.db.registry import list_connections
     from pramanyx.evals.benchmark_history import access
@@ -1583,6 +1594,14 @@ def channel_session(connection_id: str, request: Request, response: Response):
     return scope, visible, MR.TeamChannels(connection_id, scope, visible)
 
 
+router.post("/record/collab/{connection_id}/find", dependencies=[
+    gate_permission(Permission.RESOURCE_READ),
+])(collab_hub.find)
+router.post("/record/collab/{connection_id}/manage", dependencies=[
+    gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE),
+])(collab_hub.manage)
+
+
 @router.get("/record/mission-channels", dependencies=[gate_permission(Permission.RESOURCE_READ)])
 def mission_channels(connection_id: str, request: Request, response: Response, with_activity: bool = False):
     scope, visible, team = channel_session(connection_id, request, response)
@@ -1590,8 +1609,8 @@ def mission_channels(connection_id: str, request: Request, response: Response, w
 
 
 @router.get("/record/team-channels/{connection_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])
-def team_channels(connection_id: str, request: Request, response: Response):
-    return channel_session(connection_id, request, response)[2].discussion()
+def team_channels(connection_id: str, request: Request, response: Response, target: str = ""):
+    return channel_session(connection_id, request, response)[2].discussion(target=target)
 
 
 def _team_reader(connection_id: str, request: Request, response: Response):
@@ -1798,6 +1817,32 @@ def post_record_mission_report(mission_id: str, deliver: bool = True, principal=
     return M.report_now(M.latest(m.key) or m, run_sql_for=run_sql_for, deliver=deliver)
 
 
+@router.get("/record/decisions/{decision_id}/outcome", dependencies=[gate_permission(Permission.RESOURCE_READ)])
+def decision_outcome_evidence(decision_id: str, request: Request, response: Response,
+                              status_only: bool = False) -> dict:
+    """Compare recorded outcomes in the signed owner's current catalog scope."""
+    from pramanyx.record.outcome_evidence import evidence
+    view = evidence(decision_id, request, response)
+    return {"review": view["review"]} if status_only else view
+
+
+@router.post("/record/decisions/{decision_id}/outcome/recheck",
+             dependencies=[gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE),
+                           gate_permission(Permission.ANALYSIS_RUN)])
+def recheck_decision_outcome(decision_id: str, request: Request, response: Response) -> dict:
+    """Remeasure the original period on explicit request by its signed owner."""
+    from pramanyx.record.outcome_evidence import remeasure
+    return remeasure(decision_id, request, response)
+
+
+@router.post("/record/decisions/{decision_id}/outcome/open",
+             dependencies=[gate_permission(Permission.RESOURCE_READ), gate_permission(Permission.RESOURCE_WRITE)])
+def open_decision_outcome_review(decision_id: str, request: Request, response: Response) -> dict:
+    """Record opening the current private item without settling the decision."""
+    from pramanyx.record.outcome_evidence import evidence
+    return evidence(decision_id, request, response, opening=True)
+
+
 @router.post("/record/decisions/{decision_id}/outcome", status_code=201)
 def book_record_outcome(decision_id: str, req: OutcomeIn, principal=Depends(get_principal)) -> dict:
     """Book what became of a decision: the actual against the expectation and against the
@@ -1825,8 +1870,8 @@ def _mission_discussion(request: Request, m=Depends(_history_mission)):
 
 
 @router.get("/record/missions/{mission_id}/discussion")
-def mission_discussion(review=Depends(_mission_discussion), compact: bool = False):
-    return review.discussion() if compact else review.view()
+def mission_discussion(review=Depends(_mission_discussion), compact: bool = False, target: str = ""):
+    return review.discussion(target=target) if compact else review.view(target=target)
 
 
 @router.get("/record/missions/{mission_id}/discussion/files/{post_id}", dependencies=[gate_permission(Permission.RESOURCE_READ)])

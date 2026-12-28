@@ -3298,6 +3298,7 @@ dependencies = [
     { name = "mcp" },
     { name = "numpy" },
     { name = "openai" },
+    { name = "openpyxl" },
     { name = "ormsgpack" },
     { name = "playwright" },
     { name = "psycopg2-binary" },
@@ -3326,6 +3327,7 @@ dev = [
     { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-anyio" },
+    { name = "xlsxwriter" },
 ]
 docs = [
     { name = "firecrawl-anydoc" },
@@ -3401,6 +3403,7 @@ requires-dist = [
     { name = "mlflow-skinny", marker = "extra == 'observability'", specifier = ">=3.13" },
     { name = "numpy", specifier = ">=1.26.0" },
     { name = "openai", specifier = ">=1.50.0" },
+    { name = "openpyxl", specifier = ">=3.1.5,<4" },
     { name = "opentelemetry-exporter-otlp", marker = "extra == 'observability'", specifier = ">=1.24.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'observability'", specifier = ">=1.24.0" },
     { name = "oracledb", marker = "extra == 'warehouse'", specifier = ">=2.0.0" },
@@ -3441,6 +3444,7 @@ requires-dist = [
     { name = "trino", marker = "extra == 'warehouse'", specifier = ">=0.335.0,<0.336" },
     { name = "uvicorn", specifier = ">=0.46.0" },
     { name = "websockets", specifier = ">=15,<17" },
+    { name = "xlsxwriter", marker = "extra == 'dev'", specifier = ">=3.2.9,<4" },
 ]
 provides-extras = ["cloud", "train", "fastread", "shared-state", "semantic", "export", "docs", "warehouse", "crm", "knowledge-sync", "dev", "observability"]
 

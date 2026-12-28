@@ -481,7 +481,7 @@ def declare_decision(*, question: str, chosen: str, options: Optional[list[str]]
 
 
 def reading_claim(connection_id: str, metric: str, start: str, end: str, *, runner=None,
-                  today: Optional[_dt.date] = None) -> tuple[Optional[str], str]:
+                  rechecking: _dec.Outcome | None = None, today: _dt.date | None = None) -> tuple[Optional[str], str]:
     """A figure a person decided on, measured for its days by the metric's own compiler and booked as a *reading*
     with its own receipt — ``(claim id, "")``, or ``(None, why not)``. The page's number is never taken on trust: the
     decision relies on what the warehouse held for those days when it was decided (the decision-framework run: a
@@ -517,9 +517,14 @@ def reading_claim(connection_id: str, metric: str, start: str, end: str, *, runn
     if got is None or not got["n"] or got["value"] is None:
         return None, f"{span} holds no rows of {label}, so there was no figure to book"
     value = float(got["value"])
+    # An owner checking a closed period must not restate a shared figure or
+    # trigger a subscription. Scope changed readings to the outcome being checked.
+    if rechecking and value == rechecking.actual:
+        return None, ""
+    suffix = f":outcome:{rechecking.id}" if rechecking else ""
     from pramanyx.routers.investigations import write_answer_receipt
     written = write_answer_receipt(
-        kind="chat_answer", natural_key=f"chat:{connection_id}:reading:{m.name}:{s.isoformat()}:{e.isoformat()}",
+        kind="chat_answer", natural_key=f"chat:{connection_id}:reading:{m.name}:{s.isoformat()}:{e.isoformat()}{suffix}",
         question=f"{label}, {span}", sqls=[sql or ""], headline="", schema="", connection_id=connection_id,
         payload_extra={"reading": {"metric": m.name, "start": s.isoformat(), "end": e.isoformat(), "value": value},
                        "body": "decide.figure"})
@@ -546,7 +551,7 @@ def reading_claim(connection_id: str, metric: str, start: str, end: str, *, runn
         author="system", author_kind="system",
         extra={"rows": int(got["n"]), "booked_for": "a decision taken on this figure"})
     key = _claims.claim_key("reading", connection_id, m.name, s.isoformat(), e.isoformat())
-    return _claims.book(claim, key=key, conn_id=connection_id), ""
+    return _claims.book(claim, key=key + suffix, conn_id=connection_id, quiet=bool(rechecking)), ""
 
 
 # ── the decision not to act (PENDING 57, D-1) ───────────────────────────────────────────────

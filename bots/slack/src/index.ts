@@ -25,7 +25,8 @@ import {
   createVerdictPoster,
 } from "./pramanyx.js";
 import { buildBot } from "./bot.js";
-import { createChartRenderer } from "./chart.js";
+import { weeklyClient } from "./weekly.js";
+import { slackCharts } from "./chart.js";
 import { createTableRenderer } from "./artifacts.js";
 import { hostname } from "node:os";
 
@@ -37,13 +38,12 @@ const RECONCILE_MS = Number(process.env.PRAMANYX_RECONCILE_MS ?? 30_000);
 
 const apiUrl = process.env.PRAMANYX_API_URL ?? "http://127.0.0.1:8000";
 
-/** Built once and shared: the renderers are stateless and hold no per-bot config. */
-const renderChart = createChartRenderer();
 const renderTable = createTableRenderer();
 
 /** One Chat instance for one record — the per-bot wiring lives here, not in the supervisor. */
 async function makeBot(record: BotRecord) {
   const bot = buildBot({
+    weekly: weeklyClient(record, apiUrl),
     // Each bot gets its OWN synthetic env: same transport, different agent and
     // warehouse. That is the entire difference between two bots.
     ask: createAskStream({
@@ -52,7 +52,11 @@ async function makeBot(record: BotRecord) {
       PRAMANYX_CONNECTION_ID: record.connection_id || process.env.PRAMANYX_CONNECTION_ID,
       PRAMANYX_AGENT_ID: record.agent_id,
     }),
-    renderChart,
+    renderChart: slackCharts({
+      PRAMANYX_API_URL: apiUrl,
+      PRAMANYX_API_KEY: process.env.PRAMANYX_API_KEY,
+      PRAMANYX_CONNECTION_ID: record.connection_id || process.env.PRAMANYX_CONNECTION_ID,
+    }, record.bot_token),
     renderTable,
     // HB-5 — the note verb's transport: "@bot note: …" files the sentence on the
     // object this thread is about, through the arrivals door's customs.

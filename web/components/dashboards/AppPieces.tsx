@@ -33,6 +33,7 @@ import { cellText, entityKey, plural, typeWord, WORDS } from "@/lib/dashboards/o
 import { formatCount } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { listObjects, type ObjectListingPage } from "@/lib/objects";
+import { usePublishedRead } from "./PublishedVisuals";
 
 /** The most objects a map or a choose-one reads at once — the object door's page. */
 const MOST = 200;
@@ -62,6 +63,7 @@ const calledBy = (page: ObjectListingPage, row: unknown[], i: number) => {
 function usePage(props: Record<string, unknown>, columns: string[], { sort = "", descending = false, limit, extra = [] }:
   { sort?: string; descending?: boolean; limit: number; extra?: Record<string, unknown>[] }) {
   const { connectionId, schema, tick, asGroup, say } = usePieces();
+  const checked = usePublishedRead();
   const query = useSetQuery(props);
   const target = "entity" in query ? query : null;
   const conditions = target ? [...target.conditions, ...extra] : [];
@@ -73,8 +75,8 @@ function usePage(props: Record<string, unknown>, columns: string[], { sort = "",
     if (!target || !connectionId) return;
     let alive = true;
     const key = `${asked}|${offset}|${limit}|${tick}|${asGroup}`;
-    listObjects({ entity: target.entity, segment: target.segment, columns, order_by: sort, descending, offset, limit, filters: conditions as typeof target.conditions },
-      connectionId, schema, ...(asGroup ? [asGroup] : []))
+    checked(() => listObjects({ entity: target.entity, segment: target.segment, columns, order_by: sort, descending, offset, limit, filters: conditions as typeof target.conditions },
+      connectionId, schema, ...(asGroup ? [asGroup] : [])))
       .then(out => {
         if (!alive) return;
         if (out.path !== "refused") say(out.caveats);
@@ -83,7 +85,7 @@ function usePage(props: Record<string, unknown>, columns: string[], { sort = "",
       .catch(e => { if (alive) setRead({ asked: key, page: null, refused: (e as Error).message }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what it asks
-  }, [asked, offset, limit, connectionId, schema, tick, asGroup]);
+  }, [asked, offset, limit, connectionId, schema, tick, asGroup, checked]);
   const now = read && read.asked === `${asked}|${offset}|${limit}|${tick}|${asGroup}` ? read : null;
   // a page read for another ask — another chosen object's links, a set switched — is never shown as this one's
   return { query, target, page: target ? now?.page ?? null : null, refused: now?.refused ?? "", offset, setOffset: (o: number) => setAt({ asked, offset: o }) };

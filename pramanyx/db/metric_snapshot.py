@@ -39,10 +39,10 @@ def permitted(connection, projection):
 
 
 @contextmanager
-def pin(plan):
+def pin(plan, *, capture_grouped=None):
     """Arm just the exact governed statement, never its guard probes or a retry."""
     sink = {"reason": "No source version was captured for this read."} if plan else {}
-    token = _ACTIVE.set((plan, sink) if plan else None)
+    token = _ACTIVE.set((plan, sink, capture_grouped) if plan else None)
     try:
         yield sink
     finally:
@@ -153,7 +153,7 @@ def sqlite_pinned(conn, connection, statement, query_id, limit):
     active = _ACTIVE.get()
     if not active or conn is None or conn.in_transaction:
         return None
-    plan, sink = active
+    plan, sink, _ = active
     from pramanyx.sql.user_errors import without_stamp
     if without_stamp(statement).strip().rstrip(";") != plan.sql or not local_only():
         return None
@@ -235,7 +235,7 @@ def execute_pinned(db, statement, query_id):
     active = _ACTIVE.get()
     if not active:
         return None
-    plan, sink = active
+    plan, sink, capture_grouped = active
     from pramanyx.sql.user_errors import without_stamp
     if without_stamp(statement).strip().rstrip(";") != getattr(plan, "sql", None):
         return None
@@ -246,6 +246,12 @@ def execute_pinned(db, statement, query_id):
             sink["reason"] = "Source capture requires a local DuckDB connection and local operator."
             return None
         try:
+            cut = plan.explain().get("cut", {})
+            if cut.get("by") or cut.get("grain"):
+                if capture_grouped is None:
+                    sink["reason"] = "Grouped capture requires a governed metric plan."
+                    return None
+                return capture_grouped(db._conn, plan, sink)
             source, _, _, required, original = parts(plan.sql, period=bool(plan.explain()["cut"].get("start")))
         except ValueError:
             sink["reason"] = "Only single-source scalar aggregates with simple predicates can be replayed."
@@ -314,7 +320,7 @@ def save(owner, plan, snapshot):
     return version
 
 
-def load(owner, version):
+def load(owner, version, *, authorize_grouped=None):
     from pramanyx.kernel.ledger import Ledger
     from pramanyx.secretvault import decrypt_secret, is_encrypted
     if not version or not local_only():
@@ -326,6 +332,8 @@ def load(owner, version):
     if (record.get("owner") == owner and record.get("version") == version
             and source_fingerprint(record["source"]) == version.partition(".")[0]):
         source = record["source"]
+        if "relations" in source:
+            return source if authorize_grouped and authorize_grouped(source) else None
         if permitted(source["connection"], source["projection"]):
             return source
     return None

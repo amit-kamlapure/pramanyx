@@ -35,6 +35,22 @@ def _workspace(key):
     return next(w.id for w in list_workspaces() if w.is_default)
 
 
+def _reader_workspace(request: Request, requested: str) -> str:
+    """A profile refresh also checks access for an already open browser tab."""
+    from pramanyx.workspace.catalog_access import reader_for
+
+    reader = reader_for(request)
+    current = current_workspace_id()
+    selected = requested or current
+    if reader and ((requested and current and requested != current)
+                   or len(request.query_params.getlist("workspace")) > 1
+                   or len(request.headers.getlist("x-pramanyx-workspace")) > 1
+                   or not reader.permits(selected)):
+        raise HTTPException(403, detail={"code": "workspace_access_required"},
+                            headers={"Cache-Control": "private, no-store"})
+    return _workspace(selected)
+
+
 def _eligible(records, user, memberships, workspace, principal, perms):
     candidates = []
     for row in records.values():
@@ -114,7 +130,8 @@ def allowed_tools(request: Request, workspace: str = "", *, navigation: bool = F
 @router.get("/me")
 def effective(request: Request, response: Response, workspace: str = ""):
     response.headers["Cache-Control"] = "private, no-store"
-    state = resolved_profile(request, workspace)
+    with closing(database()) as db:
+        state = _resolve(request, _reader_workspace(request, workspace), db)
     from pramanyx.rbac.directory import people
     # Only the signed-in person's private view uses reporting lines. Never write
     # directory identities into a shared edition, saved role or model context.
@@ -139,7 +156,7 @@ class Preference(BaseModel):
 @router.post("/preferences")
 def preferences(body: Preference, request: Request):
     org, user, _ = _identity(request)
-    workspace = _workspace(body.workspace)
+    workspace = _reader_workspace(request, body.workspace)
     with closing(database()) as db:
         state = _resolve(request, workspace, db)
         base = state["base"]

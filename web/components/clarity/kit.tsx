@@ -32,10 +32,10 @@ export const NUM: CSSProperties = { fontVariantNumeric: "tabular-nums" };
  *  2026-10-12: the pages use the full page width — no column capped at the mockups' 1180). Since 2026-11-20 a section
  *  is not a card: its heading, its content on the page, and one quiet rule between whole sections (the user's
  *  inspiration that day: "fewer containers, clearer reading order"). */
-export function Page({ children, testId }: { children: ReactNode; testId?: string }) {
+export function Page({ children, testId, className }: { children: ReactNode; testId?: string; className?: string }) {
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: "var(--bg-0)" }}>
-      <div data-testid={testId} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "20px 28px 32px",
+      <div data-testid={testId} className={className} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "20px 28px 32px",
         width: "100%" }}>
         {children}
       </div>
@@ -76,11 +76,12 @@ function SectionHead({ children, right, tone }: { children: ReactNode; right?: R
 
 /** A section with its heading — the shape nearly every part of a page takes. Since 2026-11-20 not a card: no fill, no
  *  edge, no box; the page's ground, space around it, and a quiet rule from the section before (`.aug-section`). */
-export function Card({ label, right, children, testId, style, ariaLabel }: {
+export function Card({ label, right, children, testId, style, ariaLabel, id }: {
+  id?: string;
   label: ReactNode; right?: ReactNode; children: ReactNode; testId?: string; style?: CSSProperties; ariaLabel?: string;
 }) {
   return (
-    <section className="aug-section" aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)} data-testid={testId}
+    <section id={id} tabIndex={id ? -1 : undefined} className="aug-section" aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)} data-testid={testId}
       style={{ minWidth: 0, ...style }}>
       <SectionHead right={right}>{label}</SectionHead>
       {children}
@@ -100,11 +101,12 @@ const TONE: Record<Tone, CSSProperties> = {
 };
 
 /** A fact as a chip: a caveat, a state, a count — said in a few words. */
-export function Chip({ tone = "plain", title, children, testId }: {
+export function Chip({ tone = "plain", title, children, testId, size }: {
+  size?: "xs" | "chrome";
   tone?: Tone; title?: string; children: ReactNode; testId?: string;
 }) {
   return (
-    <span className="aug-fs-xs" title={title} data-testid={testId} style={{ ...TONE[tone], display: "inline-flex",
+    <span className={size === "chrome" ? "aug-fs-chrome" : "aug-fs-xs"} title={title} data-testid={testId} style={{ ...TONE[tone], display: "inline-flex",
       alignItems: "center", gap: 5, padding: "1px 8px", borderRadius: "var(--r-pill)", whiteSpace: "nowrap", ...NUM }}>
       {children}
     </span>
@@ -127,10 +129,11 @@ export function Dot({ color, hue, title }: { color?: string; hue?: keyof typeof 
 }
 
 /** The row of three or four figures a screen opens on: numbers first, each with its few words under it, no cards. */
-export function Figures({ children, testId }: { children: ReactNode; testId?: string }) {
+export function Figures({ children, testId, className }: { children: ReactNode; testId?: string; className?: string }) {
   return (
-    <div data-testid={testId} className="aug-section" style={{ display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "16px 32px" }}>
+    <div data-testid={testId} className={`aug-section ${className ?? ""}`} style={{ display: "grid",
+      gridTemplateColumns: className ? undefined : "repeat(auto-fit, minmax(170px, 1fr))",
+      gap: className ? "12px 18px" : "16px 32px" }}>
       {children}
     </div>
   );

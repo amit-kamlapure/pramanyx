@@ -21,6 +21,7 @@ import pytest
 
 from pramanyx.connectors.file.local_upload import LocalUploadConnection
 from pramanyx.db.connection import DatabaseConnection, DuckDBConnection, PostgresConnection
+from pramanyx.sql.params import ParamRenderError, expand_list_params, render_for_engine
 
 #: Every connector class the product can OPEN, resolved from the registry rather than
 #: listed by hand.
@@ -60,18 +61,16 @@ WORKBENCH_CONNECTORS = _openable_connectors()
 #: DECISION; an omission is a bug.
 NO_BINDING = {
     "ExasolConnection":
-        "pyexasol takes query_params by formatting them into the statement text rather "
-        "than sending bind values, and the package is installed nowhere here, so the claim "
-        "cannot be checked against the driver. See warehouse/exasol.py.",
+        "PyExasol query_params formats SQL text. A separate prepared execution path "
+        "needs qualification on Exasol.",
     "TrinoConnection":
-        "the trino DBAPI binds positionally (`?`), which the editor's named placeholders "
-        "cannot be rewritten into without a name→position map nobody has run against a live "
-        "cluster; refusing visibly beats a rendering unproven on the engine. DE-3b's live "
-        "receipt on a Trino container decides it. See warehouse/trino.py.",
+        "Trino requires positional values. Named-to-positional binding needs "
+        "implementation and a live cluster check.",
     "DatabricksConnection":
-        "Preview: no server to run a bound statement on here, and refusing visibly beats a rendering unproven on the engine.",
+        "Databricks native named binding needs qualification on a SQL warehouse.",
     "AthenaConnection":
-        "Preview: every statement bills its scan, and no account to run one on here. Same reason as Databricks.",
+        "PyAthena's default formatter inlines values. Positional execution parameters "
+        "need implementation and an authorized Athena run.",
 }
 
 #: Connectors with no driver-handle abort, with the reason. Same contract as NO_BINDING:
@@ -100,7 +99,13 @@ def test_a_binding_connector_declares_both_halves(cls):
     half fails loudly on its own."""
     from pramanyx.connectors.base import Connector
 
-    if cls.__name__ in NO_BINDING or not issubclass(cls, Connector):
+    if cls.__name__ in NO_BINDING:
+        from pramanyx.connectors.declarations import declaration
+
+        assert declaration(cls.dialect).param_style is None
+        assert cls.param_style is None, f"Revisit the binding exemption for {cls.__name__}"
+        return
+    if not issubclass(cls, Connector):
         return                               # DuckDB/Postgres bind through their own `_run`
     if cls.execute_with_params is not Connector.execute_with_params:
         return                               # its own implementation, e.g. LocalUpload's `_run`
@@ -108,6 +113,102 @@ def test_a_binding_connector_declares_both_halves(cls):
     assert cls._bind_execute is not Connector._bind_execute, (
         f"{cls.__name__} declares param_style {cls.param_style!r} but never implements "
         f"_bind_execute, so every bound query raises NotImplementedError")
+
+
+_BIND_SQL = "SELECT :label, :label WHERE 2 IN :ids"
+_BIND_LABEL = "private-fixture O'Brien"
+
+
+@pytest.mark.parametrize("cls", [c for c in WORKBENCH_CONNECTORS if c.__name__ in NO_BINDING],
+                         ids=lambda c: c.__name__)
+def test_unqualified_connector_refuses_both_bound_reads(cls):
+    """These calls must finish before a driver handle or credentials are needed."""
+    conn = cls.__new__(cls)
+    params = {"label": _BIND_LABEL, "ids": [2, 5]}
+    plain = conn.execute_with_params("fixture", _BIND_SQL, params)
+    typed, payload = conn.execute_with_params_typed("fixture", _BIND_SQL, params)
+    assert payload is None
+    for receipt in (plain, typed):
+        assert receipt.hypothesis_id == "fixture" and receipt.sql == _BIND_SQL
+        assert receipt.error and f"({cls.dialect}) cannot run parameterised queries" in receipt.error
+        assert receipt.columns == receipt.rows == [] and receipt.row_count == 0
+        assert "private-fixture" not in receipt.model_dump_json()
+
+
+def test_same_bound_query_runs_on_sqlite(tmp_path):
+    """Positive control for the repeated name, quote and list used above."""
+    import sqlite3
+
+    from pramanyx.connectors.file.sqlite import SQLiteConnection
+
+    path = tmp_path / "control.sqlite"
+    sqlite3.connect(path).close()
+    conn = SQLiteConnection(dsn=str(path), connection_id="fixture")
+    try:
+        for ids, expected in (([2, 5], [[_BIND_LABEL, _BIND_LABEL]]), ([1, 5], []), ([], [])):
+            result = conn.execute_with_params("fixture", _BIND_SQL, {"label": _BIND_LABEL, "ids": ids})
+            assert result.error is None, result.error
+            assert result.sql == _BIND_SQL and result.rows == expected
+    finally:
+        conn.close()
+
+
+# Optional driver helpers only. No connection, cursor execution or claim that
+# a server accepts the prepared statement. Keep the positive skips above.
+def test_pyexasol_query_params_format_values_into_sql():
+    from types import SimpleNamespace
+
+    driver = pytest.importorskip("pyexasol")
+    formatter = driver.ExaFormatter(SimpleNamespace(options={"quote_ident": False}))
+    assert formatter.format("SELECT {label}", label="O'Brien") == "SELECT 'O''Brien'"
+
+
+def test_trino_positional_style_cannot_use_the_named_renderer():
+    driver = pytest.importorskip("trino.dbapi")
+    assert driver.paramstyle == "qmark"
+    cursor = driver.Cursor.__new__(driver.Cursor)
+    assert cursor._format_prepared_param("O'Brien") == "'O''Brien'"
+    with pytest.raises(ParamRenderError, match="qmark"):
+        render_for_engine("SELECT :label, :label", driver.paramstyle)
+
+
+def test_pyathena_default_formatter_inlines_values():
+    driver = pytest.importorskip("pyathena")
+    from pyathena.formatter import DefaultParameterFormatter
+
+    sql = render_for_engine("SELECT * FROM t WHERE k=:label", driver.paramstyle)
+    formatted = DefaultParameterFormatter().format(sql, {"label": "O'Brien"})
+    assert formatted == "SELECT * FROM t WHERE k='O''Brien'"
+
+
+def test_pyathena_qmark_preparation_keeps_execution_parameters_separate():
+    cursor_cls = pytest.importorskip("pyathena.cursor").Cursor
+    if not hasattr(cursor_cls, "_prepare_query"):
+        pytest.skip("This PyAthena version lacks the offline query preparation helper")
+    cursor = cursor_cls.__new__(cursor_cls)
+    sql = "SELECT * FROM t WHERE k=?"
+    assert cursor._prepare_query(sql, ["'O''Brien'"], paramstyle="qmark") == (sql, ["'O''Brien'"])
+    with pytest.raises(ParamRenderError, match="qmark"):
+        render_for_engine("SELECT * FROM t WHERE k=:label", "qmark")
+
+
+def test_databricks_native_parameters_preserve_names_and_separate_values():
+    driver = pytest.importorskip("databricks.sql")
+    native = pytest.importorskip("databricks.sql.parameters.native")
+    utils = pytest.importorskip("databricks.sql.utils")
+    if not hasattr(utils, "transform_paramstyle"):
+        pytest.skip("This Databricks version lacks the native marker conversion helper")
+
+    sql, values = expand_list_params(_BIND_SQL, {"label": _BIND_LABEL, "ids": [2, 5]})
+    params = [native.dbsql_parameter_from_primitive(name=k, value=v) for k, v in values.items()]
+    statement = utils.transform_paramstyle(render_for_engine(sql, driver.paramstyle), params,
+                                           native.ParameterStructure.NAMED)
+    assert statement == "SELECT :label, :label WHERE 2 IN (:ids__0, :ids__1)"
+    payload = [p.as_tspark_param(named=True) for p in params]
+    assert len(payload) == 3 and all(not p.ordinal for p in payload)
+    assert {p.name: p.value.stringValue for p in payload} == {
+        "label": _BIND_LABEL, "ids__0": "2", "ids__1": "5",
+    }
 
 
 def test_the_exemption_list_names_only_real_connectors():

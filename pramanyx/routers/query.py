@@ -3,14 +3,25 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
+import time
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+import anyio
+from anyio.lowlevel import RunVar
 
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, Query
+from pramanyx.rbac.deps import gate_permission
+from pramanyx.rbac.permissions import Permission
+from pydantic import BaseModel, ConfigDict, Field
+
+from pramanyx.agent.combine import Combine, combine
+from pramanyx.connectors.join_economics import JoinBudget
 from pramanyx.db.admission import reserve
-from pramanyx.licensing import Capability, gate
+from pramanyx.kernel import cancellation
+from pramanyx.licensing import Capability, gate, require_capability
 from pramanyx.security.authz import connection_owner_guard
+from pramanyx.metastore.sync import require_visible, visible_ids
 
 
 def _query_owner_guard(request: Request) -> None:
@@ -22,8 +33,15 @@ def _query_owner_guard(request: Request) -> None:
     from pramanyx.security.authz import check_owner, get_principal
     if (qid := request.path_params.get("query_id")):
         check_owner("saved_query", qid, get_principal(request))
+        if visible_ids() is not None:
+            from pramanyx.savedquery.store import get_saved_query
+            query = get_saved_query(qid)
+            if query is None:
+                raise HTTPException(404, "Saved query unavailable.")
+            require_visible(query.connection_id)
     if (cid := request.path_params.get("conn_id")):
         check_owner("connection", cid, get_principal(request))
+        require_visible(cid)
 
 
 def _check_conn_org(request: Request, *conn_ids: str) -> None:
@@ -37,6 +55,7 @@ def _check_conn_org(request: Request, *conn_ids: str) -> None:
     for cid in conn_ids:
         if cid:
             check_owner("connection", cid, principal)
+            require_visible(cid)
 
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
@@ -56,15 +75,78 @@ class QueryAborted(Exception):
 
 
 #: How often the watchdog looks up from the query to check the clock and the client.
-#: 250 ms bounds the overshoot past a deadline without making an idle wait busy.
+#: Wake sooner for a nearer deadline.
 _WATCH_INTERVAL_S = 0.25
+
+
+class _WatchedQuery:
+    """One worker owns checkout, execution and return under one watchdog."""
+
+    def __init__(self, conn_id, work, stages):
+        self.conn_id, self.work, self.stages = conn_id, work, stages
+        self.stop = cancellation.StopScope(cancellation.current())
+        self.lock = threading.Lock()
+        self.db = None
+        self.finished = False
+
+    def interrupt(self):
+        with self.lock:
+            if self.finished:
+                return False
+            if self.db is not None and not self.db.interrupt():
+                return False
+            # Before a handle exists, the factory can stop cooperatively.
+            # Even a non-cooperative checkout must not go on to issue SQL.
+            self.stop.stop("Query stopped")
+            return True
+
+    def run(self):
+        from pramanyx.db.connection import open_connection_for
+
+        with cancellation.scope(self.stop):
+            cancellation.checkpoint()
+            start = time.monotonic()
+            try:
+                db = open_connection_for(self.conn_id)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="Connection not found")
+            ready = time.monotonic()
+            try:
+                if self.stages is not None:
+                    self.stages["checkout"] = (ready - start) * 1000
+                with self.lock:
+                    cancellation.checkpoint()
+                    self.db = db
+                return self.work(db)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                # Only execution errors used this response. Checkout failures
+                # still reach the API's existing connection error handlers.
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            finally:
+                # Disarm before close can hand this handle to a different reader.
+                with self.lock:
+                    self.finished = True
+                    self.db = None
+                _close_quietly(db)
+                if self.stages is not None:
+                    self.stages["executor"] = (time.monotonic() - ready) * 1000
+
+
+async def _drain_stopped(fut):
+    with anyio.CancelScope(shield=True):
+        try:
+            await asyncio.shield(fut)
+        except (Exception, cancellation.RunStopped):
+            pass  # The worker has unwound and released its resources.
 
 
 async def _run_watched(db, work, *, request: Request, limit_ms: float):
     """Run blocking ``work()`` in a thread, watched by the event loop.
 
-    Two things end a run early, and they are the same mechanism: the client went
-    away, or the budget expired. Both reach the engine through ``db.interrupt()``.
+    A disconnect or deadline signals the checkout scope before a handle is
+    available, then the running engine through ``db.interrupt()``.
 
     **Why the client's disconnect is the cancel signal, rather than a job id and a
     second endpoint.** The roadmap sketched `POST /query/submit` → `{job_id}` with
@@ -80,54 +162,53 @@ async def _run_watched(db, work, *, request: Request, limit_ms: float):
     **Why a watchdog rather than `asyncio.wait_for`.** Cancelling the *await* does
     nothing to the thread: the executor keeps running the blocking call to
     completion, holding a connection and burning warehouse time invisibly. Only the
-    engine's own abort ends it, so the timeout has to interrupt, then still wait for
+    worker or engine can end it, so the timeout has to interrupt, then still wait for
     the thread to unwind and close its connection in its own ``finally`` (the
     interrupt-never-close rule from ``DatabaseConnection.interrupt``).
 
-    The abort is reported from what THIS function knows — that it asked the engine to
-    stop — not from whether the future raised, because ``execute()`` turns the
-    engine's interrupt into ``QueryResult.error`` rather than an exception. One
-    consequence, stated rather than hidden: a statement that finishes inside the same
-    watchdog tick in which the deadline expires is still reported as a timeout. At the
-    default 60 s limit that window is the last 250 ms, and "exceeded 60000ms" remains
-    true of a query that took 60.1 s.
+    Report the accepted interrupt after unwind. A connector can represent the
+    engine's interrupt as a result error, and a checkout can raise RunStopped.
     """
     loop = asyncio.get_running_loop()
-    fut = loop.run_in_executor(None, work)
+    # Keep the requesting actor, workspace, row policy and trace on the SQL worker.
+    from contextvars import copy_context
     started = loop.time()
     deadline = started + (limit_ms / 1000.0) if limit_ms > 0 else None
+    fut = loop.run_in_executor(None, copy_context().run, work)
 
-    while True:
-        done, _ = await asyncio.wait({fut}, timeout=_WATCH_INTERVAL_S)
-        if done:
-            return fut.result()
+    try:
+        while True:
+            wait = _WATCH_INTERVAL_S
+            if deadline is not None:
+                wait = min(wait, max(0, deadline - loop.time()))
+            done, _ = await asyncio.wait({fut}, timeout=wait)
+            if done:
+                return fut.result()
 
-        if deadline is not None and loop.time() >= deadline:
-            reason = "timeout"
-        elif await request.is_disconnected():
-            reason = "cancelled"
-        else:
-            continue
+            if deadline is not None and loop.time() >= deadline:
+                reason = "timeout"
+            elif await request.is_disconnected():
+                reason = "cancelled"
+            else:
+                continue
 
-        if not db.interrupt():
-            # This connector cannot abort a running statement. Waiting it out is the
-            # only honest option: returning now would strand a thread still holding
-            # the connection while telling the caller the query had stopped.
-            return await fut
-
-        # The engine raises on the worker thread; wait for it to unwind and close in
-        # its own `finally` before reporting, so no thread outlives this request.
-        try:
-            await fut
-        except Exception:
-            pass  # the interrupt IS the expected outcome here
-        raise QueryAborted(reason, (loop.time() - started) * 1000.0, limit_ms)
+            if fut.done() or not db.interrupt():
+                # Unsupported engine interrupts must wait for the actual result.
+                return await asyncio.shield(fut)
+            await _drain_stopped(fut)
+            raise QueryAborted(reason, (loop.time() - started) * 1000.0, limit_ms)
+    except asyncio.CancelledError:
+        if not fut.done():
+            db.interrupt()
+            await _drain_stopped(fut)
+        raise
 
 
 DEFAULT_QUERY_LIMIT = 500
 
 
 class _QueryRunRequest(BaseModel):
+    schema_name: str = Field(default='', max_length=512)
     conn_id: str
     sql: str
     limit: int = DEFAULT_QUERY_LIMIT
@@ -198,7 +279,8 @@ def _output_sources(rows) -> dict[str, dict]:
     return {alias: sources[0] for alias, sources in by_alias.items() if len(sources) == 1}
 
 
-def _write_builder_receipt(conn_id: str, sql: str, db=None, lineage_rows: list | None = None) -> Optional[str]:
+def _write_builder_receipt(conn_id: str, sql: str, db=None, lineage_rows: list | None = None,
+                           *, result=None) -> Optional[str]:
     """WP-10: a signed provenance receipt for a Query Builder run — the exact SQL that ran +
     its input tables, resolvable via GET /receipt/{id} (so "Why this number" opens the same
     drawer as an answer). Best-effort. Keyed by the SQL hash, so re-running the same query
@@ -211,6 +293,7 @@ def _write_builder_receipt(conn_id: str, sql: str, db=None, lineage_rows: list |
         from pramanyx.kernel.ledger import Ledger
         from pramanyx.sql.tables import extract_tables
         from pramanyx.trust.lineage_edges import payload_columns
+        from pramanyx.trust.warehouse_receipt import warehouse_payload
         tables = sorted({t.table for t in extract_tables(sql) if t.table})
         key = f"builder:{conn_id}:{hashlib.sha1(sql.encode('utf-8')).hexdigest()[:12]}"
         lineage = [("source_sql", "sql", sql)] + [("input", f"table:{t}", None) for t in tables]
@@ -220,6 +303,7 @@ def _write_builder_receipt(conn_id: str, sql: str, db=None, lineage_rows: list |
         return Ledger.default().artifact_write(
             "builder", key,
             {"question": "Query Builder run", "headline": "", "sql": sql, "tables": tables,
+             **warehouse_payload(result, conn_id),
              **({"columns": columns} if columns else {})},
             conn_id=conn_id, lineage=lineage,
         )
@@ -391,29 +475,122 @@ def _typed_response(result, payload: dict, limit: int, duration_ms: float,
 #: The typed response by its public name — the dashboard's own query cards read a run the way the SQL editor does (Arc AP-7).
 typed_response = _typed_response
 
+# Replaying history rechecks live access per statement. Avoid overwhelming
+# SQLite and starving other sync routes under simultaneous page loads.
+_history_slots = RunVar("query_history_slots")
+
+
+async def _history_page(conn_id, request, response, **filters):
+    slots = _history_slots.get(None)
+    if slots is None:
+        slots = anyio.CapacityLimiter(2)
+        _history_slots.set(slots)
+    start = time.monotonic()
+
+    def read():
+        admitted = time.monotonic()
+        result = _read_history(conn_id, request, response, **filters)
+        response.headers["Server-Timing"] = (
+            f"dispatch;dur={(admitted - start) * 1000:.1f}, "
+            f"history;dur={(time.monotonic() - admitted) * 1000:.1f}"
+        )
+        return result
+
+    return await anyio.to_thread.run_sync(read, limiter=slots)
+
+
+@router.get("/query/history/{conn_id}", dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+async def query_history(conn_id: str, request: Request, response: Response, run_id: str = "",
+                  offset: int = Query(0, ge=0, le=100000)) -> dict:
+    return await _history_page(conn_id, request, response, run_id=run_id, offset=offset)
+
+
+class HistorySearch(BaseModel):
+    search: str = Field(default="", max_length=1024)
+    source: str = Field(default="", max_length=512)
+    status: Literal["", "Failed", "Finished", "Blocked"] = ""
+    minimum: float = Field(default=0, ge=0, allow_inf_nan=False)
+    maximum: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    start: str = Field(default="", pattern=r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z)?$")
+    end: str = Field(default="", pattern=r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z)?$")
+    slow: bool = False
+    after: str = Field(default="", max_length=128)
+    recent: bool = False
+
+
+@router.post("/query/history/{conn_id}", dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+async def search_history(conn_id: str, request: Request, response: Response, body: HistorySearch) -> dict:
+    return await _history_page(conn_id, request, response, **body.model_dump())
+
+
+def visible_history_run(conn_id: str, request: Request, response: Response, run_id: str) -> list:
+    """History rows for one receipt, subject to the reader's current access."""
+    return _read_history(conn_id, request, response, run_id=run_id, offset=0)["items"]
+
+
+def _read_history(conn_id, request, response, run_id="", **filters):
+    from pramanyx.db.registry import is_registered
+    from pramanyx.org.context import current_actor
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.security.audit import AuditLogger
+    from pramanyx.security.authz import get_principal, require_identity_enabled
+    from pramanyx.security.service_principals import headers_present
+    from pramanyx.workspace.context import current_workspace_id
+    from pramanyx.workspace.store import workspace_connection_ids
+    response.headers["Cache-Control"] = "private, no-store"
+    workspace = current_workspace_id()
+    allowed = workspace_connection_ids(workspace)
+    # Receipts and history expose the same private native statement reference.
+    # This path is also called directly, outside HTTP route dependencies.
+    principal = get_principal(request)
+    if (is_agent_request(request) or headers_present(request)
+            or require_identity_enabled() and (not principal or not current_actor())
+            or not has_permission(principal, Permission.ANALYSIS_RUN)
+            or "builder" not in allowed_tools(request, workspace)
+            or allowed is not None and conn_id not in allowed or not is_registered(conn_id)):
+        raise HTTPException(403, "Query history is withheld in this session.")
+    from pramanyx.ontology.security_sql import history_snapshot
+    with history_snapshot(conn_id):
+        result = AuditLogger.query_history(conn_id, run_id=run_id, **filters)
+    if run_id and "semantic" not in allowed_tools(request, workspace):
+        for item in result["items"]:
+            item["calculation"] = None
+    if run_id and not result["items"]:
+        raise HTTPException(404, "Query unavailable under current access.")
+    return result
+
+
 @router.post("/query/run", dependencies=[Depends(reserve)])
-async def query_run(body: _QueryRunRequest, request: Request):
+async def query_run(body: _QueryRunRequest, request: Request, response: Response):
     """Execute a SQL query against a registered connection — as written. A statement that measures
     a declared metric without the metric's filter is told so in its caveats, never rewritten
     (`semantic.enforcement.declared_filter_notes`)."""
-    out = await _query_run(body, request)
+    # Only emit durations. The admission figure includes workspace and personal checks.
+    # A cache hit has no connection or connector work.
+    stages = {"admission": request.state.admission.wait_ms}
+    out = await _query_run(body, request, stages=stages)
+    response.headers["Server-Timing"] = ", ".join(
+        f"{name};dur={ms:.1f}" for name, ms in stages.items()
+    )
     if isinstance(out, dict) and not out.get("error"):
-        from pramanyx.db.connection import open_connection_for
         from pramanyx.semantic.enforcement import declared_filter_notes
-        try:
-            dialect = getattr(open_connection_for(body.conn_id), "dialect", "duckdb") or "duckdb"
-        except Exception:  # noqa: BLE001 — a note read in the default dialect is still a note
-            dialect = "duckdb"
-        notes = await asyncio.to_thread(declared_filter_notes, body.sql, body.conn_id, dialect)
+        from pramanyx.trust.lineage_edges import dialect_for_connection
+
+        def _notes():
+            dialect = dialect_for_connection(body.conn_id) or "duckdb"
+            return declared_filter_notes(body.sql, body.conn_id, dialect)
+
+        notes = await asyncio.to_thread(_notes)
         if notes:
             out["caveats"] = list(out.get("caveats") or []) + notes
     return out
 
 
-async def _query_run(body: _QueryRunRequest, request: Request):
-    import time as _t
+async def _query_run(body: _QueryRunRequest, request: Request, *, stages=None):
     from pramanyx.db.connection import (
-        open_connection_for, gate_user_sql, is_metadata_statement,
+        gate_user_sql, is_metadata_statement,
     )
 
     _check_conn_org(request, body.conn_id)
@@ -509,11 +686,6 @@ async def _query_run(body: _QueryRunRequest, request: Request):
                 "caveats": caveats,
             }
 
-    try:
-        db = open_connection_for(body.conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-
     _sql_to_run = body.sql
     _use_bulk   = body.use_bulk
     _limit      = body.limit
@@ -523,85 +695,63 @@ async def _query_run(body: _QueryRunRequest, request: Request):
     _is_metadata = _source == "query_workbench" and is_metadata_statement(_sql_to_run)
     _params     = body.params or None
 
-    def _work():
+    def _work(db):
         from pramanyx.security.audit import as_written
-        t0 = _t.monotonic()
+        sheet_snapshot = getattr(db, "sheet_snapshot_at", Ellipsis)
         typed_payload = None
-        try:
-            # the audit row keeps the statement as written, beside the capped and translated form that runs
-            with as_written(body.sql):
-                if _use_bulk:
-                    result = db.bulk_read(_sql_to_run, limit=_limit)
+        # the audit row keeps the statement as written, beside the capped and translated form that runs
+        facts = None
+        if _source == "query_workbench" and _typed and not body.params:
+            from pramanyx.semantic.query_profile import calculation
+            facts = calculation(body.sql, body.conn_id, body.schema_name, getattr(db, "dialect", "duckdb"))
+        cancellation.checkpoint()
+        with as_written(body.sql, schema_name=body.schema_name, bound=bool(body.params), facts=facts,
+                        engine=type(db).__name__):
+            if _use_bulk:
+                result = db.bulk_read(_sql_to_run, limit=_limit)
+            else:
+                sql = _sql_to_run.strip().rstrip(";")
+                # SE-3 G — EXPLAIN/DESCRIBE/SHOW are not wrappable. The wrap is what
+                # broke EXPLAIN (a parser error on `SELECT * FROM (EXPLAIN …) __q`);
+                # these statements return a handful of rows by nature, so the LIMIT it
+                # carried has nothing to bound.
+                if _limit > 0 and not _is_metadata:
+                    # Typed runs fetch one extra row as the truncation probe: the
+                    # subquery wrap hides whether the raw query had more rows, so
+                    # row n+1 arriving is the only honest "there was more" signal.
+                    sql = f"SELECT * FROM ({sql}) __q LIMIT {_limit + 1 if _typed else _limit}"
+                if _params and _typed:
+                    # They compose now. The capture site always did fire on the bound
+                    # path — `_offer_typed_rows` sits after the `if params:` branch in
+                    # every connector that has one — but the route picked
+                    # `execute_with_params` OR `execute_typed`, so the rows went into a
+                    # sink nobody had set and a parameterised query came back untyped.
+                    _want = _limit + 1 if (_limit > 0 and not _is_metadata) else None
+                    result, typed_payload = db.execute_with_params_typed(
+                        _source, sql, _params, max_rows=_want)
+                elif _params:
+                    result = db.execute_with_params(_source, sql, _params)
+                elif _typed:
+                    # DE-5d: ask the connector for the rows the LIMIT asks for, not its per-call
+                    # cap — measured before the fix, limits of 1,000, 5,000 and 50,000 all came
+                    # back as 500 rows on DuckDB, `truncated`, and the Run menu's presets above
+                    # 500 were a promise the connector never kept. The row budget still caps it.
+                    _want = _limit + 1 if (_limit > 0 and not _is_metadata) else None
+                    result, typed_payload = db.execute_typed(_source, sql, max_rows=_want)
                 else:
-                    sql = _sql_to_run.strip().rstrip(";")
-                    # SE-3 G — EXPLAIN/DESCRIBE/SHOW are not wrappable. The wrap is what
-                    # broke EXPLAIN (a parser error on `SELECT * FROM (EXPLAIN …) __q`);
-                    # these statements return a handful of rows by nature, so the LIMIT it
-                    # carried has nothing to bound.
-                    if _limit > 0 and not _is_metadata:
-                        # Typed runs fetch one extra row as the truncation probe: the
-                        # subquery wrap hides whether the raw query had more rows, so
-                        # row n+1 arriving is the only honest "there was more" signal.
-                        sql = f"SELECT * FROM ({sql}) __q LIMIT {_limit + 1 if _typed else _limit}"
-                    if _params and _typed:
-                        # They compose now. The capture site always did fire on the bound
-                        # path — `_offer_typed_rows` sits after the `if params:` branch in
-                        # every connector that has one — but the route picked
-                        # `execute_with_params` OR `execute_typed`, so the rows went into a
-                        # sink nobody had set and a parameterised query came back untyped.
-                        _want = _limit + 1 if (_limit > 0 and not _is_metadata) else None
-                        result, typed_payload = db.execute_with_params_typed(
-                            _source, sql, _params, max_rows=_want)
-                    elif _params:
-                        result = db.execute_with_params(_source, sql, _params)
-                    elif _typed:
-                        # DE-5d: ask the connector for the rows the LIMIT asks for, not its per-call
-                        # cap — measured before the fix, limits of 1,000, 5,000 and 50,000 all came
-                        # back as 500 rows on DuckDB, `truncated`, and the Run menu's presets above
-                        # 500 were a promise the connector never kept. The row budget still caps it.
-                        _want = _limit + 1 if (_limit > 0 and not _is_metadata) else None
-                        result, typed_payload = db.execute_typed(_source, sql, max_rows=_want)
-                    else:
-                        result = db.execute(_source, sql)
-        finally:
-            try:
-                db.close()
-            except Exception:
-                pass
-        return result, typed_payload, (_t.monotonic() - t0) * 1000
+                    result = db.execute(_source, sql)
+        return db, sheet_snapshot, result, typed_payload
 
-    # SE-3 F — the budget's `max_time_ms` stops being decorative here. It has always
-    # been declared per connection and, until now, only ever compared against the
-    # elapsed time AFTER the query returned: a limit that names a runaway query
-    # instead of ending it (`security/sandbox.py`, "we cannot *cancel* an
-    # already-running query without connection-level support"). The connectors now
-    # have that support, so the same number becomes a real deadline.
-    #
-    # The workbench opts in; `query_builder` keeps the old wait-forever behaviour so
-    # this cannot change what an existing surface does on the day it ships.
-    from pramanyx.security.sandbox import get_budget
-    _limit_ms = get_budget(body.conn_id).max_time_ms if _source == "query_workbench" else 0.0
-
-    try:
-        result, typed_payload, duration_ms = await _run_watched(
-            db, _work, request=request, limit_ms=_limit_ms)
-    except QueryAborted as ab:
-        # 499 is nginx's "client closed request" — not an IANA code, but the accurate
-        # one, and it keeps a user-initiated cancel out of the 5xx error budget where
-        # it would read as the server breaking. A timeout IS ours to own, so it is 504.
-        if ab.reason == "timeout":
-            raise HTTPException(
-                status_code=504,
-                detail=(f"Query exceeded this connection's {ab.limit_ms:.0f}ms time limit "
-                        f"and was stopped after {ab.elapsed_ms:.0f}ms."))
-        raise HTTPException(status_code=499, detail="Query cancelled.")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    stages = stages if stages is not None else {}
+    db, sheet_snapshot, result, typed_payload = await _watched_as_the_run(
+        _work, body, request, stages=stages)
+    duration_ms = stages["executor"]
 
     # WP-10: a successful run gets a signed receipt so the UI can open "Why this number".
     # Record the user's ORIGINAL SQL (not the internal LIMIT-wrapped form the executor ran).
     lineage_rows = _column_lineage(body.conn_id, body.sql, db) if not result.error else []
-    receipt_id = _write_builder_receipt(body.conn_id, body.sql, db, lineage_rows=lineage_rows) if not result.error else None
+    receipt_id = _write_builder_receipt(
+        body.conn_id, body.sql, db, lineage_rows=lineage_rows, result=result) if not result.error else None
     caveats = list(getattr(result, "caveats", []) or [])
 
     if _typed and typed_payload is not None:
@@ -623,6 +773,9 @@ async def _query_run(body: _QueryRunRequest, request: Request):
                        "truncated": typed["truncated"],
                        "cut_by": typed["cut_by"]},
             )
+        if (sheet_snapshot is None or isinstance(sheet_snapshot, str)) and not result.error:
+            typed["sheet_snapshot_at"] = sheet_snapshot
+        typed["run_id"] = getattr(result, "_history_id", None)
         return typed
 
     if cacheable and not result.error:
@@ -630,6 +783,7 @@ async def _query_run(body: _QueryRunRequest, request: Request):
         put_cache(body.conn_id, body.sql, result, tenancy=tenancy, variant=_variant)
 
     legacy = {
+        "run_id": getattr(result, "_history_id", None),
         "columns": result.columns,
         "rows": result.rows,
         "row_count": result.row_count,
@@ -681,31 +835,29 @@ CODE_PAGE_BILLED = "PAGE_BILLED_AS_SCAN"    # the engine bills each statement as
 
 
 def _cut_prelude(body: _QueryCountRequest, request: Request):
-    """The checks the run made before its statement ran, in the run's order: the organisation, a statement
-    at all, the safety gate on the RAW text, wrappability, the connection. Returns ``(db, None)`` with the
-    connection open, or ``(None, refusal)`` where the refusal is the `error` and `code` the route answers."""
-    from pramanyx.db.connection import gate_user_sql, is_metadata_statement, open_connection_for
+    """Refuse unsafe or unwrappable statements before any checkout."""
+    from pramanyx.db.connection import gate_user_sql, is_metadata_statement
     _check_conn_org(request, body.conn_id)
     if not body.sql.strip():
         raise HTTPException(status_code=400, detail="sql is required")
     blocked = gate_user_sql(body.conn_id, body.source, body.sql)
     if blocked is not None:
-        return None, {"error": blocked.error, "code": CODE_BLOCKED}
+        return {"error": blocked.error, "code": CODE_BLOCKED}
     if is_metadata_statement(body.sql):
-        return None, {"error": "EXPLAIN, DESCRIBE and SHOW return their few rows whole — there is nothing "
-                               "to count or to page.", "code": CODE_NOT_WRAPPABLE}
-    try:
-        return open_connection_for(body.conn_id), None
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
+        return {"error": "EXPLAIN, DESCRIBE and SHOW return their few rows whole — there is nothing "
+                         "to count or to page.", "code": CODE_NOT_WRAPPABLE}
+    return None
 
 
-async def _watched_as_the_run(db, work, body: _QueryCountRequest, request: Request):
-    """`_run_watched` with the run's deadline and the run's answers to a timeout (504) and a cancel (499)."""
+async def _watched_as_the_run(work, body, request: Request, *, stages=None):
+    """Use one workbench budget for checkout and SQL. The builder has no deadline."""
     from pramanyx.security.sandbox import get_budget
+    if await request.is_disconnected():
+        raise HTTPException(status_code=499, detail="Query cancelled.")
     limit_ms = get_budget(body.conn_id).max_time_ms if body.source == "query_workbench" else 0.0
+    task = _WatchedQuery(body.conn_id, work, stages)
     try:
-        return await _run_watched(db, work, request=request, limit_ms=limit_ms)
+        return await _run_watched(task, task.run, request=request, limit_ms=limit_ms)
     except QueryAborted as ab:
         if ab.reason == "timeout":
             raise HTTPException(
@@ -713,8 +865,6 @@ async def _watched_as_the_run(db, work, body: _QueryCountRequest, request: Reque
                 detail=(f"Query exceeded this connection's {ab.limit_ms:.0f}ms time limit "
                         f"and was stopped after {ab.elapsed_ms:.0f}ms."))
         raise HTTPException(status_code=499, detail="Query cancelled.")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 def _close_quietly(db) -> None:
@@ -742,23 +892,20 @@ async def query_count(body: _QueryCountRequest, request: Request):
     from pramanyx.sql.paging import count_sql
     from pramanyx.util.time import now_iso
 
-    db, refusal = _cut_prelude(body, request)
+    refusal = _cut_prelude(body, request)
     if refusal:
         return _count_response(body, None, now_iso(), 0.0, **refusal)
     _sql, _params, _source = count_sql(body.sql), body.params or None, body.source
 
-    def _work():
+    def _work(db):
         t0 = _t.monotonic()
-        try:
-            if _params:
-                result = db.execute_with_params(_source, _sql, _params)
-            else:
-                result = db.execute(_source, _sql)
-        finally:
-            _close_quietly(db)
+        if _params:
+            result = db.execute_with_params(_source, _sql, _params)
+        else:
+            result = db.execute(_source, _sql)
         return result, now_iso(), (_t.monotonic() - t0) * 1000
 
-    result, as_of, duration_ms = await _watched_as_the_run(db, _work, body, request)
+    result, as_of, duration_ms = await _watched_as_the_run(_work, body, request)
     if result.error:
         return _count_response(body, None, as_of, duration_ms, error=result.error, code=CODE_FAILED)
     try:
@@ -789,18 +936,20 @@ async def query_more(body: _QueryMoreRequest, request: Request):
     whole result cost and one re-run with a higher limit is cheaper, which is the study's falsifier for
     this feature; the refusal says so and names the alternative. A page of a statement with no ORDER BY on
     its outermost query says, in its caveats, that pages may repeat or skip rows."""
-    import time as _t
+    refusal = _cut_prelude(body, request)
+    if refusal:
+        return _page_refusal(body, **refusal)
+    return await _watched_as_the_run(lambda db: _more_rows(db, body), body, request)
+
+
+def _more_rows(db, body):
     from pramanyx.connectors.declarations import declaration
     from pramanyx.db.metadata import engine_type_of
     from pramanyx.sql.paging import has_top_level_order, page_sql
 
-    db, refusal = _cut_prelude(body, request)
-    if refusal:
-        return _page_refusal(body, **refusal)
     engine = engine_type_of(db)
     decl = declaration(engine) if engine else None
     if decl is not None and decl.rerun_cost == "bytes_scanned":
-        _close_quietly(db)
         return _page_refusal(
             body, code=CODE_PAGE_BILLED,
             error=(f"On {decl.label} every statement is billed as a full scan of the tables it reads, so each "
@@ -811,18 +960,13 @@ async def query_more(body: _QueryMoreRequest, request: Request):
     _sql, _params, _source = page_sql(body.sql, _limit + 1, _offset), body.params or None, body.source
     ordered = has_top_level_order(body.sql, getattr(db, "dialect", None))
 
-    def _work():
-        t0 = _t.monotonic()
-        try:
-            if _params:
-                result, payload = db.execute_with_params_typed(_source, _sql, _params, max_rows=_limit + 1)
-            else:
-                result, payload = db.execute_typed(_source, _sql, max_rows=_limit + 1)
-        finally:
-            _close_quietly(db)
-        return result, payload, (_t.monotonic() - t0) * 1000
-
-    result, payload, duration_ms = await _watched_as_the_run(db, _work, body, request)
+    t0 = time.monotonic()
+    cancellation.checkpoint()
+    if _params:
+        result, payload = db.execute_with_params_typed(_source, _sql, _params, max_rows=_limit + 1)
+    else:
+        result, payload = db.execute_typed(_source, _sql, max_rows=_limit + 1)
+    duration_ms = (time.monotonic() - t0) * 1000
     caveats = list(getattr(result, "caveats", []) or [])
     if ordered is False:
         caveats.append("This statement has no ORDER BY on its outermost query, so the engine may hand back its "
@@ -838,6 +982,10 @@ async def query_more(body: _QueryMoreRequest, request: Request):
                                          "the grid; re-run with a higher limit instead",
                              code=CODE_FAILED, duration_ms=duration_ms, caveats=caveats)
     typed = _typed_response(result, payload, _limit, duration_ms, None, caveats, requested_sql=body.sql)
+    # The grid must not append rows from a later export after refresh/expiry.
+    stamp = getattr(db, "sheet_snapshot_at", Ellipsis)
+    if stamp is None or isinstance(stamp, str):
+        typed["sheet_snapshot_at"] = stamp
     typed.update({"offset": _offset, "ordered": ordered})
     return typed
 
@@ -862,7 +1010,7 @@ async def related_joins_route(conn_id: str, table: str, column: str, schema: Opt
     from pramanyx.db.connection import open_connection_for
     loop = asyncio.get_running_loop()
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -913,17 +1061,15 @@ async def query_related(body: _RelatedRowsRequest, request: Request):
     shape with no rows and a code: `JOIN_NOT_VERIFIED` (with the join's own evidence, when there is one),
     `BLOCKED`, `FAILED`. The response carries the statement, its bound `params`, a `label` for the pager, and
     the join's evidence as a caveat, so the rows say what relates them."""
-    import time as _t
-    from pramanyx.db.connection import gate_user_sql, open_connection_for
-    from pramanyx.sql.related import find_edge, related_label, related_sql
-
     _check_conn_org(request, body.conn_id)
     if body.value is None:
         raise HTTPException(status_code=400, detail="a NULL has no related rows — there is no value to match")
-    try:
-        db = open_connection_for(body.conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
+    return await _watched_as_the_run(lambda db: _related_rows(db, body), body, request)
+
+
+def _related_rows(db, body):
+    from pramanyx.db.connection import gate_user_sql
+    from pramanyx.sql.related import find_edge, related_label, related_sql
 
     def _refusal(error: str, code: Optional[str], join=None, caveats: Optional[list] = None) -> dict:
         return {"columns": [], "columns_typed": [], "rows": [], "row_count": 0, "truncated": False, "cut_by": None,
@@ -932,27 +1078,21 @@ async def query_related(body: _RelatedRowsRequest, request: Request):
                 "label": related_label(body.other_table, body.table, body.column, body.value),
                 "join": join.as_dict() if join is not None else None}
 
-    loop = asyncio.get_running_loop()
     try:
-        joins, _notes = await loop.run_in_executor(
-            None, lambda: _related_joins_for(db, body.conn_id, body.table, body.column, body.schema_name))
+        joins, _notes = _related_joins_for(db, body.conn_id, body.table, body.column, body.schema_name)
     except Exception as exc:
-        _close_quietly(db)
         return _refusal(f"the joins could not be read: {exc}", CODE_FAILED)
     edge = find_edge(joins, body.other_table, body.other_column)
     if edge is None:
-        _close_quietly(db)
         return _refusal(f"no verified join from {body.table}.{body.column} to {body.other_table}."
                         f"{body.other_column} — the rows are not opened on a guess", CODE_JOIN_NOT_VERIFIED)
     if not edge.openable:
-        _close_quietly(db)
         return _refusal(f"{body.table}.{body.column} = {edge.other_table}.{edge.other_column}: {edge.sentence}",
                         CODE_JOIN_NOT_VERIFIED, join=edge)
 
     _sql = related_sql(db, edge.other_table, edge.other_column, body.schema_name)
     blocked = gate_user_sql(body.conn_id, body.source, _sql)
     if blocked is not None:
-        _close_quietly(db)
         return _refusal(blocked.error or "refused by the safety gate", CODE_BLOCKED, join=edge)
     _limit = max(1, min(int(body.limit), 50_000))
     _params = {"v": body.value}
@@ -961,15 +1101,10 @@ async def query_related(body: _RelatedRowsRequest, request: Request):
     evidence = (f"Related through {body.table}.{body.column} = {edge.other_table}.{edge.other_column} — "
                 f"{edge.sentence}.")
 
-    def _work():
-        t0 = _t.monotonic()
-        try:
-            result, payload = db.execute_with_params_typed(_source, _wrapped, _params, max_rows=_limit + 1)
-        finally:
-            _close_quietly(db)
-        return result, payload, (_t.monotonic() - t0) * 1000
-
-    result, payload, duration_ms = await _watched_as_the_run(db, _work, body, request)
+    t0 = time.monotonic()
+    cancellation.checkpoint()
+    result, payload = db.execute_with_params_typed(_source, _wrapped, _params, max_rows=_limit + 1)
+    duration_ms = (time.monotonic() - t0) * 1000
     caveats = [evidence, *list(getattr(result, "caveats", []) or [])]
     if result.error:
         out = _refusal(result.error, CODE_FAILED, join=edge, caveats=caveats)
@@ -1051,7 +1186,7 @@ async def query_semantic(body: _SemanticOpRequest, request: Request):
         raise HTTPException(status_code=400, detail="instruction is required for the aggregate operator")
 
     try:
-        db = open_connection_for(body.conn_id)
+        db = await asyncio.to_thread(open_connection_for, body.conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -1113,7 +1248,47 @@ async def query_semantic(body: _SemanticOpRequest, request: Request):
     }
 
 
-class _CrossSourceJoinRequest(BaseModel):
+@router.post("/query/combine", dependencies=[gate(Capability.FEDERATION), gate_permission(Permission.ANALYSIS_RUN)])
+def combine_sources(body: Combine, request: Request, response: Response,
+                    if_match: str | None = Header(None, alias="If-Match")):
+    """Pass the check's quoted checked_version as If-Match to sum the same selection."""
+    _check_conn_org(request, body.facts.connection_id, body.lookup.connection_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return combine(body, if_match=if_match)
+    except HTTPException:
+        raise
+    except (ArithmeticError, KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(409, "The sources could not be reconciled. Check your selections.") from exc
+
+
+class _TransferBudget(BaseModel):
+    """Inbound data rows, outbound keys and keyed requests across all passes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    max_rows: int = Field(ge=0)
+    max_keys: int | None = Field(default=None, ge=0)
+    max_batches: int | None = Field(default=None, ge=0)
+
+
+class _BudgetedJoin(BaseModel):
+    # Reject misspelled limits and client-supplied estimates or freshness claims.
+    model_config = ConfigDict(extra="forbid")
+    transfer_budget: _TransferBudget | None = None
+
+    def limits(self) -> JoinBudget | None:
+        return JoinBudget(**self.transfer_budget.model_dump()) if self.transfer_budget is not None else None
+
+
+def _check_federation_license(*conn_ids: str) -> None:
+    # The normal dependency takes a single query parameter. Only the authorized
+    # connections in the body determine the applicable license for these reads.
+    check = require_capability(Capability.FEDERATION)
+    for cid in dict.fromkeys(conn_ids):
+        check(connection_id=cid)
+
+
+class _CrossSourceJoinRequest(_BudgetedJoin):
     left_conn_id: str
     left_sql: str
     left_key: str
@@ -1125,21 +1300,23 @@ class _CrossSourceJoinRequest(BaseModel):
 
 
 @router.post("/query/cross-source-join")
-async def query_cross_source_join(body: _CrossSourceJoinRequest, request: Request):
+async def query_cross_source_join(body: _CrossSourceJoinRequest, request: Request, response: Response):
     """Join a result from ONE connection to a table on ANOTHER, N+1-free (batched foreach).
 
     The direct entry point for cross-source joins (the Rec 2 engine); the federated planner targets
-    the same `cross_source_join`. Always available since flag endgame Wave 2 (2026-08-06;
-    the route is the whole surface — calling it is the consent, receipt 41ec864723fb). The
-    left SQL goes through the same safety gate as the Query Builder."""
+    the same `cross_source_join`. The left SQL passes the Query Builder safety gate.
+    An optional transfer_budget covers both sources, independently of output limits."""
     _check_conn_org(request, body.left_conn_id, body.right_conn_id)
     for field in ("left_conn_id", "left_sql", "left_key", "right_conn_id", "right_table", "right_key"):
         if not (getattr(body, field) or "").strip():
             raise HTTPException(status_code=400, detail=f"{field} is required")
 
+    _check_federation_license(body.left_conn_id, body.right_conn_id)
+    response.headers["Cache-Control"] = "private, no-store"
     from pramanyx.db.connection import gate_user_sql
     if (blocked := gate_user_sql(body.left_conn_id, "cross_source_join", body.left_sql)) is not None:
-        return {"columns": [], "rows": [], "row_count": 0, "sql": body.left_sql, "error": blocked.error}
+        return {"columns": [], "rows": [], "row_count": 0, "sql": body.left_sql, "error": blocked.error,
+                "economics": None}
 
     from pramanyx.connectors.remote_join import cross_source_join
 
@@ -1150,47 +1327,54 @@ async def query_cross_source_join(body: _CrossSourceJoinRequest, request: Reques
             body.left_conn_id, body.left_sql, body.left_key,
             body.right_conn_id, body.right_key,
             right_table=body.right_table, how=body.how,
-            right_cols=body.right_cols, reconcile=reconcile,
+            right_cols=body.right_cols, reconcile=reconcile, budget=body.limits(),
         )
 
-    loop = asyncio.get_running_loop()
     try:
-        res = await loop.run_in_executor(None, _work)
+        res = await asyncio.to_thread(_work)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     return {"columns": res.columns, "rows": res.rows, "row_count": res.row_count,
-            "sql": res.sql, "error": res.error}
+            "sql": res.sql, "error": res.error, "economics": res.economics}
 
 
-class _FederatedAnswerRequest(BaseModel):
+class _FederatedAnswerRequest(_BudgetedJoin):
     question: str
     conn_ids: list[str]                        # two or more sources; the planner picks the driver + order
     reconcile: Optional[bool] = None           # None → follow the join.key_reconciliation flag
 
 
 @router.post("/query/federated-answer")
-async def query_federated_answer(body: _FederatedAnswerRequest, request: Request):
+async def query_federated_answer(body: _FederatedAnswerRequest, request: Request, response: Response):
     """Answer a natural-language question that spans TWO OR MORE connections (Rec 2, Stage 3).
 
     One LLM call grounds every schema and emits a structured plan (an ordered list of grounded
     per-source sub-queries + link keys — the planner also picks the driver and chain order); the plan
     is validated deterministically and folded through the batched-foreach engine. Returns the merged
-    result plus the plan and any validation issues (inspectable)."""
+    result plus the plan and any validation issues. A transfer budget covers one
+    step per distinct source. Unbudgeted multi-step plans have no aggregate economics."""
     if not body.question.strip():
         raise HTTPException(status_code=400, detail="question is required")
     if len(body.conn_ids) < 2:
         raise HTTPException(status_code=400, detail="at least two conn_ids are required")
+    if any(not cid.strip() for cid in body.conn_ids):
+        raise HTTPException(status_code=400, detail="each connection id is required")
     _check_conn_org(request, *body.conn_ids)
+    _check_federation_license(*body.conn_ids)
+    response.headers["Cache-Control"] = "private, no-store"
 
     from pramanyx.agent.federated_planner import answer_federated
     reconcile = body.reconcile if body.reconcile is not None else True
 
     def _work():
-        return answer_federated(body.question, body.conn_ids, reconcile=reconcile)
+        return answer_federated(body.question, body.conn_ids, reconcile=reconcile, budget=body.limits())
 
-    loop = asyncio.get_running_loop()
     try:
-        ans = await loop.run_in_executor(None, _work)
+        ans = await asyncio.to_thread(_work)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     r = ans.result
@@ -1198,6 +1382,7 @@ async def query_federated_answer(body: _FederatedAnswerRequest, request: Request
         "columns": r.columns, "rows": r.rows, "row_count": r.row_count, "sql": r.sql, "error": r.error,
         "plan": ans.plan.model_dump() if ans.plan else None,
         "issues": ans.issues,
+        "economics": ans.economics,
     }
 
 
@@ -1272,7 +1457,7 @@ async def query_semantic_text_columns(body: _QueryRunRequest, request: Request):
     if not body.sql.strip():
         raise HTTPException(status_code=400, detail="sql is required")
     try:
-        db = open_connection_for(body.conn_id)
+        db = await asyncio.to_thread(open_connection_for, body.conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -1581,6 +1766,7 @@ def after_accept(turn_id: str) -> None:
 # mirrors the Canvas store pattern. ``spec`` is opaque JSON owned by the frontend.
 
 class _SaveQueryRequest(BaseModel):
+    schema_name: str = ""
     connection_id: str
     name: str
     sql: str = ""
@@ -1591,6 +1777,7 @@ class _SaveQueryRequest(BaseModel):
 
 
 class _UpdateSavedQueryRequest(BaseModel):
+    schema_name: str | None = None
     name: str | None = None
     sql: str | None = None
     spec: dict | None = None
@@ -1602,11 +1789,13 @@ def saved_queries_list(connection_id: str | None = None):
     """List saved queries, optionally filtered to one connection (newest first)."""
     from pramanyx.savedquery.store import list_saved_queries
     from pramanyx.security.authz import org_visible_conn_ids
+    scoped = visible_ids()
     org_conns = org_visible_conn_ids()  # DATA-06: only this org's saved queries
     return [
         q.model_dump()
         for q in list_saved_queries(connection_id)
-        if org_conns is None or q.connection_id in org_conns
+        if (org_conns is None or q.connection_id in org_conns)
+        and (scoped is None or q.connection_id in scoped)
     ]
 
 
@@ -1615,11 +1804,13 @@ def saved_queries_create(body: _SaveQueryRequest, request: Request):
     """Create a saved query from the current builder state."""
     from pramanyx.security.authz import check_owner, get_principal
     check_owner("connection", body.connection_id, get_principal(request))  # DATA-06
+    require_visible(body.connection_id)
     if not body.name.strip():
         raise HTTPException(status_code=400, detail="name is required")
     from pramanyx.savedquery.store import create_saved_query
+    from pramanyx.org.context import current_actor
     q = create_saved_query(body.connection_id, body.name.strip(), body.sql, body.spec,
-                           param_defs=body.param_defs)
+                           owner=current_actor(), schema_name=body.schema_name, param_defs=body.param_defs)
     return q.model_dump()
 
 
@@ -1636,7 +1827,7 @@ def saved_queries_get(query_id: str):
 def saved_queries_update(query_id: str, body: _UpdateSavedQueryRequest):
     from pramanyx.savedquery.store import update_saved_query
     q = update_saved_query(query_id, name=body.name, sql=body.sql, spec=body.spec,
-                           param_defs=body.param_defs)
+                           schema_name=body.schema_name, param_defs=body.param_defs)
     if not q:
         raise HTTPException(status_code=404, detail="Saved query not found")
     return q.model_dump()

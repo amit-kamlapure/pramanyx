@@ -22,6 +22,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...api,
 }));
 
+import { ConfirmHost } from "./ui/confirm";
 import { OrgSettingsPanel } from "./OrgSettingsPanel";
 import { OWNERS_CHANGED } from "./OwnersPanel";
 
@@ -81,6 +82,18 @@ describe("Settings ▸ Organization", () => {
     expect(screen.getByTestId("fig-priorities")).toHaveTextContent("return rate · AOV");
     await waitFor(() => expect(value("fig-owners")).toHaveTextContent("1 of 2"));
     expect(value("fig-budget")).toHaveTextContent("Uncapped");
+  });
+
+  it("preserves unsaved organization edits when a scope change is cancelled", async () => {
+    render(<><OrgSettingsPanel workspaceId="w1" workspaceName="Default" /><ConfirmHost /></>);
+    const input = await screen.findByLabelText("Company name");
+    fireEvent.change(input, { target: { value: "Draft company" } });
+    fireEvent.click(screen.getByRole("button", { name: "Workspace · Default" }));
+    expect(await screen.findByText("Discard unsaved changes?")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(input).toHaveValue("Draft company");
+    expect(api.getWorkspace).not.toHaveBeenCalled();
+    expect(api.patchOrgSettings).not.toHaveBeenCalled();
   });
 
   it("distinguishes app scope from the Default workspace and avoids empty counts", async () => {

@@ -22,6 +22,8 @@ export type QueryTargetMode = "visual" | "sql";
 
 export interface OpenInQueryRequest {
   sql: string;
+  schemaName?: string;
+  paramDefs?: Record<string, unknown>;
   /** Defaults to the currently selected connection — the one the finding ran against. */
   connId?: string;
   /** Which workbench mode to land in. Omit to take the workbench's default. */

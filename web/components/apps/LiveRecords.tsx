@@ -10,6 +10,7 @@ import { SelectField } from "@/components/ui/select";
 import { isStale, readRows, readSheet, setCells, type Sheet, type SheetColumn, type RowsPage } from "@/lib/sheets";
 import { type AppBinding, type AppEdits } from "@/lib/apps/edits";
 import { useQueryNarrowing } from "@/components/dashboards/QueryFilters";
+import { usePublishedRead } from "@/components/dashboards/PublishedVisuals";
 import styles from "./LiveData.module.css";
 
 type Snapshot = { sheet: Sheet; page: RowsPage };
@@ -34,6 +35,7 @@ export function LiveRecords({ binding, connectionId, preview = false, onValues, 
 }) {
   const { sheet:id, fields, settings } = binding;
   const { changed } = useQueryNarrowing();
+  const checked = usePublishedRead();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [selected, setSelected] = useState<number>();
   const [{edits, past, future}, setHistory] = useState<{edits: Edit[]; past: Edit[][]; future: Edit[][]; gesture?:number}>({ edits:[], past:[], future:[] });
@@ -62,9 +64,16 @@ export function LiveRecords({ binding, connectionId, preview = false, onValues, 
       if (pending || busy) return;
       pending = true;
       try {
-        const sheet = await readSheet(id);
-        const page = await readRows(id, { search, offset, limit:PAGE });
-        if (!live) return;
+        const read = async () => {
+          if (!live) return;
+          const sheet = await readSheet(id);
+          if (!live) return;
+          const page = await readRows(id, { search, offset, limit:PAGE });
+          return { sheet, page };
+        };
+        const next = await (preview ? checked(read) : read());
+        if (!live || !next) return;
+        const { sheet, page } = next;
         if (fields.some(k => !sheet.columns.some(c => c.id === k && !c.hidden) || !page.columns.includes(k))) {
           throw new Error("A linked field is missing or hidden. Review the link in Edit.");
         }
@@ -90,7 +99,7 @@ export function LiveRecords({ binding, connectionId, preview = false, onValues, 
       live = false; clearInterval(timer); window.removeEventListener("focus", load);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [id, offset, search, busy, refresh, changed, fields]);
+  }, [id, offset, search, busy, refresh, changed, fields, checked, preview]);
   const data = snapshot?.sheet.id === id ? snapshot : undefined;
   const page = data?.page;
   const sheet = data?.sheet;

@@ -1,5 +1,8 @@
 "use client";
 
+import styles from "./settings/Settings.module.css";
+import { Stack, Status, Setup } from "./settings/parts";
+
 import { useMe } from "@/lib/useMe";
 /**
  * Integrations — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): figures (connected, not connected, Slack bots, the
@@ -52,7 +55,7 @@ import { bindingProblem, patchBodyFor, type SlackBotChanges } from "@/lib/slackB
 import { SlackKnowledgeRow } from "./SlackKnowledgeRow";
 import { SlackPermissionsRow } from "./SlackPermissionsRow";
 import {
-  Card, Chip, Dot, Empty, Figure, Figures, MUTED, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn, type Tone,
+  Card, Chip, Dot, Empty, Figure, MUTED, NeedsRow, ONE_LINE, ROW, RULE, type Tone,
 } from "@/components/clarity/kit";
 
 import { AgentSlackDoor } from "@/components/agentops/AgentSlackDoor";
@@ -132,7 +135,7 @@ function ConnectMenu({ p, label, busy, onConnect }: {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
-        <Button variant="secondary" size="xs" disabled={busy}>{label} <Icon name="chevd" size={12} /></Button>
+        <Button variant="secondary" size="xs" disabled={busy} aria-label={`${label} ${p.name}`}>{label} <Icon name="chevd" size={12} /></Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content size="1" align="end">
         {(p.products ?? []).filter(pr => !pr.connected).map(pr => (
@@ -328,6 +331,12 @@ export function IntegrationsPanel() {
 
   const revoke = async (p: IntegrationProvider) => {
     if (!p.connection) return;
+    if (!await askConfirm({
+      title: `Disconnect ${p.name}?`,
+      body: p.products?.length ? `This disconnects every ${p.name} product using this account.`
+        : `Pramanyx will lose access to this ${p.name} account.`,
+      confirm: "Disconnect", destructive: true,
+    })) return;
     setBusy(p.id);
     setError("");
     setNotice("");
@@ -405,7 +414,15 @@ export function IntegrationsPanel() {
       needs.push(
         <NeedsRow key={`client-${p.id}`} testId="needs-client-problem" title={`${p.name}'s stored client id is wrong`}
           detail={p.client_id_problem}
-          actions={<Button variant="secondary" size="xs" onClick={() => openSetup(p)}>Edit app</Button>} />,
+          actions={<Button variant="secondary" size="xs" onClick={() => {
+            setTab("providers");
+            if (setupFor !== p.id) openSetup(p);
+            requestAnimationFrame(() => {
+              const form = document.getElementById(`integration-setup-${p.id}`);
+              form?.scrollIntoView?.({ block: "start" });
+              form?.querySelector("input")?.focus({ preventScroll: true });
+            });
+          }}>Edit app</Button>} />,
       );
     } else if (p.configured && conn?.status !== "active" && !products.some(pr => pr.connected)) {
       needs.push(
@@ -490,11 +507,11 @@ export function IntegrationsPanel() {
          !products.length && scopes.length ? `${scopes.length} permission${s(scopes.length)} granted` : ""].filter(Boolean).join(" · ")
       : products.length ? "" : p.blurb;
     return (
-      <div key={p.id} data-testid={`integration-card-${p.id}`} style={{ ...(i ? RULE : {}), padding: "9px 2px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "28px minmax(0, 1fr) auto", gap: 10, alignItems: "center" }}>
+      <div key={p.id} data-testid={`integration-card-${p.id}`} style={{ ...(i ? RULE : {}), padding: "14px 0" }}>
+        <div className={styles.provider}>
           <BrandTile type={p.name} />
           <div style={{ minWidth: 0 }}>
-            <div style={{ ...ROW, flexWrap: "nowrap", minWidth: 0 }}>
+            <div style={{ ...ROW, minWidth: 0 }}>
               <span className="aug-fs-chrome" title={p.blurb} style={{ fontWeight: 600, color: "var(--t1)" }}>{p.name}</span>
               <Chip tone={st.tone}>{st.chip}</Chip>
               {/* Why this row's button differs from its neighbours' — "Add Slack app" beside Google's "Connect" is
@@ -506,7 +523,7 @@ export function IntegrationsPanel() {
                 </Chip>
               )}
             </div>
-            {meta && <div className="aug-fs-sm" title={meta} style={{ ...MUTED, ...ONE_LINE }}>{meta}</div>}
+            {meta && <div className="aug-fs-chrome" title={meta} style={MUTED}>{meta}</div>}
             {!!p.withheld_products?.length && (
               <div className="aug-fs-sm" data-testid={`integration-withheld-${p.id}`} style={{ color: "var(--amb4)" }}>
                 {`${p.name} did not grant ${p.withheld_products.join(", ")} on the last connect — connect that card again and `
@@ -519,7 +536,7 @@ export function IntegrationsPanel() {
               </div>
             )}
           </div>
-          <div style={{ ...ROW, flexWrap: "nowrap", gap: 4 }}>
+          <div style={{ ...ROW, gap: 4 }}>
             {/* A provider whose OAuth cannot complete HERE routes to the door that can. Slack refuses `http://`, a
                 laptop has nothing else, and its app + Socket Mode path needs no callback at all. OAuth comes back on
                 its own the moment the callback is https (a tunnel, or a real deployment). */}
@@ -563,8 +580,7 @@ export function IntegrationsPanel() {
         {/* Each product of a provider's one app is its own row (Google, 2026-10-07): Connect opens the provider's
             consent for that product alone, and the grant grows a product at a time. */}
         {products.length > 0 && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "4px 14px",
-            padding: "6px 0 0 38px" }}>
+          <div className={styles.products}>
             {products.map(pr => {
               const granted = (conn?.scopes || "").split(/[\s,]+/);
               const stale = conn?.status === "needs_reconnect" && pr.scopes.split(" ").every(sc => granted.includes(sc));
@@ -577,7 +593,7 @@ export function IntegrationsPanel() {
                   style={{ display: "grid", gridTemplateColumns: "20px minmax(0, 1fr) auto", gap: 8, alignItems: "center",
                     minHeight: 28 }}>
                   <BrandTile type={pr.name} size={20} />
-                  <span className="aug-fs-chrome" title={about} style={{ ...ONE_LINE, color: "var(--t1)" }}>{pr.name}</span>
+                  <span className="aug-fs-chrome" title={about} style={{ color: "var(--t1)" }}>{pr.name}</span>
                   {pr.options?.length ? (
                     // A card with a choice (Gmail, 2026-11-15): what is granted, and the rest to choose from.
                     <span style={{ ...ROW, gap: 6, flexWrap: "nowrap" }}>
@@ -586,6 +602,7 @@ export function IntegrationsPanel() {
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger>
                             <Button variant="outline" size="xs" disabled={!p.configured || !!p.client_id_problem || busy === key}
+                              aria-label={`${pr.options.some(o => o.connected) ? "Add permissions for" : "Connect"} ${pr.name}`}
                               data-testid={`integration-product-${pr.id}-connect`}>
                               {busy === key ? "…" : pr.options.some(o => o.connected) ? "Add" : "Connect"} <Icon name="chevd" size={12} />
                             </Button>
@@ -602,6 +619,7 @@ export function IntegrationsPanel() {
                     <Button variant="outline" size="xs" disabled={!p.configured || !!p.client_id_problem || busy === key}
                       title={p.client_id_problem ? p.client_id_problem
                         : p.configured ? undefined : `Set up the ${p.name} app first — one app serves every ${p.name} product`}
+                      aria-label={`${stale ? "Reconnect" : "Connect"} ${pr.name}`}
                       onClick={() => void connect(p.id, pr.id)}>
                       {busy === key ? "…" : stale ? "Reconnect" : "Connect"}
                     </Button>
@@ -689,7 +707,7 @@ export function IntegrationsPanel() {
         )}
 
         {setupFor === p.id && (
-          <div data-testid={`integration-setup-${p.id}`} style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8,
+          <div id={`integration-setup-${p.id}`} data-testid={`integration-setup-${p.id}`} style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8,
             ...RULE, paddingTop: 10, paddingLeft: 22 }}>
             <div className="aug-fs-sm" style={MUTED}>
               {p.configured && "Replace the stored client — the current secret is never shown, only overwritten. "}
@@ -766,10 +784,10 @@ export function IntegrationsPanel() {
     ].filter(Boolean).join(" · ");
     return (
       <div key={b.id} data-testid="slack-bot-row" style={{ ...(i ? RULE : {}), padding: "9px 2px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "28px minmax(0, 1fr) auto", gap: 10, alignItems: "center" }}>
+        <div className={styles.provider}>
           <BrandTile type="slack" />
           <div style={{ minWidth: 0 }}>
-            <div style={{ ...ROW, flexWrap: "nowrap", minWidth: 0 }}>
+            <div style={{ ...ROW, minWidth: 0 }}>
               <span className="aug-fs-chrome" title={`Slack member ID ${b.bot_user_id || "unknown"}`}
                 style={{ ...ONE_LINE, fontWeight: 600, color: "var(--t1)" }}>{b.name}</span>
               {/* AO-2a — "enabled" is the record; LISTENING is the socket. */}
@@ -789,9 +807,9 @@ export function IntegrationsPanel() {
                 </Chip>
               )}
             </div>
-            <div className="aug-fs-sm" title={meta} style={{ ...MUTED, ...ONE_LINE }}>{meta}</div>
+            <div className="aug-fs-chrome" title={meta} style={MUTED}>{meta}</div>
           </div>
-          <div style={{ ...ROW, flexWrap: "nowrap", gap: 4 }}>
+          <div style={{ ...ROW, gap: 4 }}>
             <Button variant="ghost" size="xs" disabled={busy === b.id} aria-expanded={editing} onClick={() => openBotEdit(b)}>
               {editing ? "Cancel" : "Edit"}
             </Button>
@@ -943,9 +961,9 @@ export function IntegrationsPanel() {
                   title="The process that keeps each bot's Slack socket open, so @mentions are answered">Supervisor</span>
                 <Chip tone={tone}>{SUPERVISOR_WORD[st].toLowerCase()}</Chip>
               </div>
-              {meta && <div className="aug-fs-sm" title={meta} style={{ ...MUTED, ...ONE_LINE }}>{meta}</div>}
+              {meta && <div className="aug-fs-chrome" title={meta} style={MUTED}>{meta}</div>}
             </div>
-            <div style={{ ...ROW, flexWrap: "nowrap", gap: 4 }}>
+            <div style={{ ...ROW, gap: 4 }}>
               {supervisor.managed && (
                 <Button variant="ghost" size="xs" disabled={busy === "supervisor"} onClick={() => void restartSupervisor()}>
                   Restart
@@ -987,10 +1005,11 @@ export function IntegrationsPanel() {
   };
 
   return (
-    <Page testId="integrations">
+    <Stack testId="integrations">
       {error && <ErrorState kind="Integration failed" what={error} />}
 
-      {(connected.length > 0 || bots.length > 0 || supervisorShown) && <Figures testId="integration-figures">
+      {(connected.length > 0 || bots.length > 0 || supervisorShown) && <Card label="Connection overview">
+        <Status testId="integration-figures">
         <Figure label="Connected" testId="fig-connected"
           value={`${formatCount(connected.length)} of ${formatCount(providers.length)}`}
           sub={connected.length ? connected.map(p => viaApp(p) ? `${p.name}, by its app` : p.name).join(" · ") : "nothing yet"} />
@@ -1013,13 +1032,14 @@ export function IntegrationsPanel() {
               : supervisor.state === "waiting" ? "its setup is missing"
               : supervisor.last_error ? supervisor.last_error.slice(0, 60) : "no reason recorded"} />
         )}
-      </Figures>}
+        </Status>
+      </Card>}
 
       {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule — all but the revoke
           note, which only this tab knows) and opens this page; here they are with their buttons (audit R9). */}
-      <ToActOn testId="integrations-to-set-right" title="To set right">{needs}</ToActOn>
+      <Setup testId="integrations-to-set-right" title="Setup issues">{needs}</Setup>
 
-      <TabStrip label="Integrations" value={tab} onChange={setTab} tabs={[
+      <TabStrip className={styles.subtabs} label="Integrations" value={tab} onChange={setTab} tabs={[
         { id: "providers", label: "Providers" },
         { id: "marketplace", label: "Marketplace" },
         ...(slack ? [{ id: "slack" as const, label: canManage ? "Slack bots" : "Slack" }] : []),
@@ -1058,6 +1078,6 @@ export function IntegrationsPanel() {
       {/* VA-9d: its own tab, because everything else here is "connect as me", an account a user grants us; this is "call
           out to them", a third party an operator writes down. */}
       {canManage && tab === "mcp" && <McpServersSection />}
-    </Page>
+    </Stack>
   );
 }

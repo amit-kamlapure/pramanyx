@@ -9,15 +9,15 @@ metastore objects, schemas/tables ride the live introspection the catalog tree d
 
 Namespace identifiers use the catalog *id* (the stable conn-id) so the three-part
 name `catalog.schema.table` is a valid identifier path; the connection's display name
-rides along as `comment`. Access control on this surface (grants) is a later step —
-today it exposes the org metastore namespace.
+rides along as `comment`. The same workspace visibility gate applies to all six namespace reads.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 
-from pramanyx.metastore import Catalog, Schema, get_catalog, list_catalogs, list_schemas
+from pramanyx.metastore import Catalog, Schema, list_schemas
+from pramanyx.metastore.authority import explain, lookup, namespace
 
 router = APIRouter(prefix="/api/2.1/unity-catalog", tags=["unity-catalog"])
 
@@ -72,48 +72,53 @@ async def _live_entries() -> list[dict]:
 
 @router.get("/catalogs")
 def uc_list_catalogs() -> dict:
-    return {"catalogs": [_catalog_obj(c) for c in list_catalogs()]}
+    return {"catalogs": [_catalog_obj(c) for c, _ in namespace().values()]}
 
 
 @router.get("/catalogs/{name}")
 def uc_get_catalog(name: str) -> dict:
-    cat = get_catalog(name)
-    if cat is None:
-        raise HTTPException(status_code=404, detail=f"catalog '{name}' not found")
+    cat, _ = lookup(name)
     return _catalog_obj(cat)
 
 
 # ── schemas ───────────────────────────────────────────────────────────────────
 
+async def _schemas_in(catalog_name: str) -> list[dict]:
+    lookup(catalog_name)
+    for entry in await _live_entries():
+        if entry.get("conn_id") == catalog_name:
+            # Recheck after introspection, which can take seconds.
+            lookup(catalog_name)
+            if entry.get("read") in {"failed", "reading", "earlier"}:
+                raise HTTPException(503, "Current catalog metadata unavailable. Retry shortly.")
+            return entry.get("schemas", [])
+    raise HTTPException(404, "Catalog unavailable in this workspace.")
+
+
 @router.get("/schemas")
 async def uc_list_schemas(catalog_name: str = Query(...)) -> dict:
-    await _live_entries()   # refresh the metastore's Schema rows from live introspection
-    return {"schemas": [_schema_obj(s) for s in list_schemas(catalog_name)]}
+    current = await _schemas_in(catalog_name)
+    saved = {s.name: s for s in list_schemas(catalog_name)}
+    return {"schemas": [_schema_obj(saved.get(s["name"]) or Schema(
+        name=s["name"], catalog_id=catalog_name)) for s in current]}
 
 
 @router.get("/schemas/{full_name}")
 async def uc_get_schema(full_name: str) -> dict:
-    catalog_name, _, schema_name = full_name.partition(".")
-    if not schema_name:
-        raise HTTPException(status_code=400, detail="schema full_name must be 'catalog.schema'")
-    await _live_entries()
-    for s in list_schemas(catalog_name):
-        if s.name == schema_name:
-            return _schema_obj(s)
-    raise HTTPException(status_code=404, detail=f"schema '{full_name}' not found")
+    catalog, _, name = full_name.partition(".")
+    if not name:
+        raise HTTPException(400, "schema full_name must be 'catalog.schema'")
+    for item in (await uc_list_schemas(catalog))["schemas"]:
+        if item["name"] == name:
+            return item
+    raise HTTPException(404, "Schema unavailable.")
 
-
-# ── tables (live-introspected; not persisted) ─────────────────────────────────
 
 async def _tables_in(catalog_name: str, schema_name: str) -> list[dict] | None:
-    for entry in await _live_entries():
-        if entry.get("conn_id") != catalog_name:
-            continue
-        for sch in entry.get("schemas", []):
-            if sch.get("name") == schema_name:
-                return sch.get("tables", [])
-        return None   # catalog found, schema absent
-    return None       # catalog absent
+    for sch in await _schemas_in(catalog_name):
+        if sch.get("name") == schema_name:
+            return sch.get("tables", [])
+    return None
 
 
 @router.get("/tables")
@@ -141,6 +146,34 @@ async def uc_get_table(full_name: str) -> dict:
 # The data-path gate is `membership ∪ explicit grants`; these endpoints manage the
 # explicit layer — independent of (and durable across) connection-membership edits.
 
+@grants_router.get("/catalogs/{catalog_id}/access")
+def catalog_access(catalog_id: str, request: Request, response: Response) -> dict:
+    from pramanyx.security.authz import get_principal
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return explain(catalog_id, get_principal(request) or getattr(request.state, "agent_principal", None))
+
+
+class RenameCatalog(BaseModel):
+    label: str = Field(min_length=1, max_length=128)
+    expected: str
+
+
+@grants_router.put("/catalogs/{catalog_id}/label")
+def change_label(catalog_id: str, body: RenameCatalog) -> dict:
+    from pramanyx.db.registry import rename_connection
+    from pramanyx.metastore import upsert_catalog
+
+    cat, row = lookup(catalog_id)
+    label = body.label.strip()
+    if row.get("builtin") or not label or not label.isprintable():
+        raise HTTPException(422, "Choose a printable label for a saved connection.")
+    if not rename_connection(cat.id, label, body.expected):
+        raise HTTPException(409, "Catalog changed. Refresh before renaming it.")
+    upsert_catalog(cat.id, name=label, conn_id=cat.id)
+    return {"id": cat.id, "label": label}
+
+
 class GrantRequest(BaseModel):
     catalog_id: str
 
@@ -156,6 +189,9 @@ def grant_workspace_catalog(workspace_id: str, req: GrantRequest) -> dict:
     from pramanyx.metastore import (
         USAGE, add_grant, catalog_securable, explicit_catalog_ids, get_catalog, workspace_principal,
     )
+    from pramanyx.workspace.store import get_workspace
+    if get_workspace(workspace_id) is None:
+        raise HTTPException(404, "Workspace unavailable.")
     if get_catalog(req.catalog_id) is None:
         raise HTTPException(status_code=404, detail=f"catalog '{req.catalog_id}' not found")
     add_grant(workspace_principal(workspace_id), catalog_securable(req.catalog_id),

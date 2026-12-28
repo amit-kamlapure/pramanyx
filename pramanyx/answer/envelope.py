@@ -453,8 +453,14 @@ class EnvelopeFolder:
         return config
 
     def finish(self) -> AnswerEnvelope:
-        head_text, lifted_h = lift_tables(self._headline)
-        body, lifted_b = lift_tables(self._narrative or self._summary)
+        from pramanyx.answer import disclosure
+        # A refusal and its unsupported estimate can arrive in separate text fields.
+        # Hold the prose before Markdown extraction, independently of measured rows.
+        lead, narrative = self._headline, self._narrative or self._summary
+        if disclosure.mixed_refusal(lead + "\n" + narrative):
+            lead, narrative = disclosure.refusal_text(), ""
+        head_text, lifted_h = lift_tables(lead)
+        body, lifted_b = lift_tables(narrative)
         if "\n" in head_text:
             # The whole answer arrived as the headline (the converse path emits its prose
             # that way). The first line is the sentence; the REST is the body — never the

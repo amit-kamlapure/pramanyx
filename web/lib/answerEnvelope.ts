@@ -47,7 +47,28 @@ export interface AnswerPath {
   why?: string;
 }
 
+export interface MetricSource {
+  sql: string;
+  tables: string[];
+  filters: string[];
+}
+
+// Only project the terms of a single successful plan for the displayed statement.
+// Other receipt fields can describe unrelated steps or contain private policy data.
+function metricSource(prov: Record<string, unknown>): MetricSource | undefined {
+  if (!Array.isArray(prov.guard_receipts)) return;
+  const receipts = prov.guard_receipts.map(obj).filter(r => r.guard === "semantic_plan");
+  if (receipts.length !== 1 || receipts[0].action !== "passed") return;
+  const plan = obj(receipts[0].semantic_plan);
+  const sql = typeof plan.sql === "string" ? plan.sql.trim() : "";
+  const names = (v: unknown) => Array.isArray(v) ? strs(v.filter(s => typeof s === "string")) : [];
+  const tables = names(plan.tables);
+  if (!sql || !tables.length || !names(prov.sql).includes(sql)) return;
+  return { sql, tables, filters: names(plan.filters) };
+}
+
 export interface EnvelopeProvenance {
+  metricSource?: MetricSource;
   receipt_id: string;
   mode: string;
   confidence: string;
@@ -142,6 +163,7 @@ export function readEnvelope(raw: unknown): AnswerEnvelope | null {
     parts: (Array.isArray(e.parts) ? e.parts : []).map(obj).filter(p => typeof p.kind === "string" && p.kind),
     error: str(e.error),
     provenance: {
+      metricSource: metricSource(prov),
       receipt_id: str(prov.receipt_id), mode: str(prov.mode),
       confidence: str(prov.confidence), sql: strs(prov.sql), tables_used: strs(prov.tables_used),
       handed_to: str(prov.handed_to), path: readPath(prov.path),

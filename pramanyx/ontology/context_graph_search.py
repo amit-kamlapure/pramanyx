@@ -126,7 +126,9 @@ def index_graph(cg: ContextGraph) -> int:
     from pramanyx.semantic.embedder import embed
     from pramanyx.semantic.vector_store import ensure_collection, upsert
 
-    nodes = list(cg.nodes.values())
+    # The shared vector collection has no reader dimension. Private briefs
+    # remain lexically searchable in the current reader's projection.
+    nodes = [node for node in cg.nodes.values() if node.kind != "brief"]
     if not nodes:
         return 0
     scope = _scope(cg)
@@ -160,7 +162,7 @@ def _vector_search(cg: ContextGraph, question: str, top_k: int,
     for h in hits:
         payload = h.get("payload") or {}
         nid = payload.get("node_id")
-        if nid and nid in cg.nodes:
+        if nid and nid in cg.nodes and cg.nodes[nid].kind != "brief":
             out.append((nid, float(h.get("score", 0.0))))
     return out
 

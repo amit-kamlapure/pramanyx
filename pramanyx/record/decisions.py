@@ -202,7 +202,7 @@ def _expectation_text(exp: Expectation) -> str:
 
 
 def book_decision(decision: Decision, *, expectation: Optional[Expectation] = None,
-                  author: str = "") -> str:
+                  author: str = "", claim: tuple[str, str] | None = None) -> str:
     """Book a decision, and its expectation as a prediction claim at the same moment. A decision
     already booked under the same source is restated (a new version; the old kept). Returns the
     decision's artifact id."""
@@ -223,8 +223,10 @@ def book_decision(decision: Decision, *, expectation: Optional[Expectation] = No
     edges = [("relied_on", cid, "as recorded at the moment of deciding") for cid in decision.relied_on]
     if decision.expectation_claim:
         edges.append(("expects", decision.expectation_claim, "the prediction booked with the decision"))
+    if decision.outcome:
+        edges.append(("outcome", decision.outcome, "outcome as recorded on this version"))
     return _ledger().artifact_write(DECISION_KIND, decision_key(decision.source), data,
-                                    conn_id=decision.connection_id or None, lineage=edges)
+                                    conn_id=decision.connection_id or None, lineage=edges, claim=claim)
 
 
 def _decision_from(art: dict) -> Decision:
@@ -278,9 +280,18 @@ def book_outcome(outcome: Outcome) -> str:
     decision = get_decision(outcome.of)
     if decision is None:
         raise ValueError(f"no decision {outcome.of!r} to book an outcome of")
+    if decision.superseded_by:
+        raise ValueError("The decision changed. Review its latest version before booking an outcome.")
+    if decision.outcome:
+        raise ValueError("This decision already has an outcome. Review the recorded result before changing it.")
     data = outcome.model_dump()
     for read_only in ("id", "key", "recorded_at"):
         data.pop(read_only, None)
+    if outcome.extra.get("review") == "decision_loop" and outcome.actual is not None:
+        from pramanyx.record.outcome_review import measurement_scope
+        scope = measurement_scope(decision)
+        if scope:
+            data["extra"]["measurement_scope"] = scope
     oid = _ledger().artifact_write(OUTCOME_KIND, outcome_key(outcome.of), data,
                                    conn_id=decision.connection_id or None,
                                    lineage=[("outcome_of", outcome.of, outcome.verdict)])
@@ -320,7 +331,13 @@ def get_outcome(decision_id: str) -> Optional[Outcome]:
     """The outcome booked against this decision id — the version that was current when the
     outcome was measured. A later version carries the outcome's id in ``outcome``; read that
     with :func:`outcome_by_id`."""
-    return _outcome_from(_ledger().artifact_latest(outcome_key(decision_id)))
+    key = outcome_key(decision_id)
+    latest = _outcome_from(_ledger().artifact_latest(key))
+    if latest is None or latest.of == decision_id:
+        return latest
+    # The original decision page must not acquire a later correction via its fallback lookup.
+    return next((_outcome_from(a) for a in _ledger().artifact_versions(key, limit=500)
+                 if a["payload"].get("of") == decision_id), None)
 
 
 def outcome_by_id(outcome_id: str) -> Optional[Outcome]:
@@ -333,6 +350,10 @@ def restate_outcome(outcome_id: str, *, extra: dict, verdict: Optional[str] = No
     prior = outcome_by_id(outcome_id)
     if prior is None:
         raise ValueError(f"no outcome {outcome_id!r} to restate")
+    decision = get_decision(prior.of)
+    latest = _current(decision) if decision else None
+    if not latest or latest.outcome != prior.id or _ledger().artifact_latest(prior.key)["id"] != prior.id:
+        raise ValueError("The outcome changed. Review its latest version before answering.")
     data = prior.model_dump()
     for read_only in ("id", "key", "recorded_at"):
         data.pop(read_only, None)
@@ -341,13 +362,10 @@ def restate_outcome(outcome_id: str, *, extra: dict, verdict: Optional[str] = No
         data["verdict"] = verdict
     if why:
         data["why"] = why
-    new_id = _ledger().artifact_write(OUTCOME_KIND, prior.key, data, lineage=[("supersedes", outcome_id, "restated")])
-    decision = get_decision(prior.of)
-    if decision is not None:
-        latest = latest_decision(decision.source) or decision
-        if latest.outcome == outcome_id:
-            latest.outcome = new_id
-            book_decision(latest)
+    new_id = _ledger().artifact_write(OUTCOME_KIND, prior.key, data, conn_id=latest.connection_id or None,
+                                      lineage=[("supersedes", outcome_id, "restated")])
+    latest.outcome = new_id
+    book_decision(latest)
     return new_id
 
 
@@ -420,7 +438,9 @@ def reopen_for_claim(claim_id: str, *, restated_as: str = "", why: str = "") -> 
     for d in list_decisions(limit=2000):
         # what it stands on: the claims it cited, and whatever replaced one of them since
         stood_on = set(d.relied_on) | {str(r.get("restated_as") or "") for r in (d.extra.get("reopened") or [])}
-        if claim_id not in stood_on or d.reopened_by == (restated_as or claim_id):
+        already_seen = any(r.get("claim") == claim_id and r.get("restated_as", "") == restated_as
+                           for r in d.extra.get("reopened") or [])
+        if claim_id not in stood_on or d.reopened_by == (restated_as or claim_id) or already_seen:
             continue
         d.reopened_by = restated_as or claim_id
         d.extra["reopened"] = list(d.extra.get("reopened") or []) + [
@@ -433,18 +453,28 @@ def reopen_for_claim(claim_id: str, *, restated_as: str = "", why: str = "") -> 
 def settle_reopening(decision_id: str, *, by: str = "", why: str = "") -> Decision:
     """A person answers a reopened decision: it stands on the restated ground, and why. The
     reopening stays in the decision's history; only the open flag is cleared."""
+    from pramanyx.kernel.ledger import ClaimExpired
+    from pramanyx.record.outcome_review import review_lease
+
     asked = get_decision(decision_id)
     if asked is None:
         raise ValueError(f"no decision {decision_id!r}")
-    d = _current(asked)
-    if not d.reopened_by:
-        raise ValueError("this decision is not reopened")
-    if not (why or "").strip():
-        raise ValueError("say why the decision still stands on what replaced the claim")
-    history = list(d.extra.get("reopened") or [])
-    if history:
-        history[-1] = {**history[-1], "settled_at": _now(), "settled_by": by or "unidentified", "settled_why": why.strip()[:1000]}
-    d.extra["reopened"] = history
-    d.reopened_by = ""
-    new_id = book_decision(d)
+    with review_lease(asked) as (_, lease):
+        d = _current(asked)
+        if not d.reopened_by:
+            raise ValueError("this decision is not reopened")
+        if not (why or "").strip():
+            raise ValueError("say why the decision still stands on what replaced the claim")
+        history = list(d.extra.get("reopened") or [])
+        if history and history[-1].get("outcome") and asked.reopened_by != d.reopened_by:
+            raise ValueError("The outcome changed. Read the current review before settling it.")
+        if history:
+            history[-1] = {**history[-1], "settled_at": _now(), "settled_by": by or "unidentified",
+                           "settled_why": why.strip()[:1000]}
+        d.extra["reopened"] = history
+        d.reopened_by = ""
+        try:
+            new_id = book_decision(d, claim=lease)
+        except ClaimExpired as exc:
+            raise ValueError("This review expired. Refresh the decision before settling it.") from exc
     return get_decision(new_id) or d

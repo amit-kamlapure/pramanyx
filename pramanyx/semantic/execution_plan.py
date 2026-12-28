@@ -21,9 +21,31 @@ class MetricPlan:
     sql: str
     _binding: str
     snapshot: dict | None = field(default=None, compare=False, repr=False)
+    counterpart: dict | None = field(default=None, compare=False, repr=False)
 
     def explain(self) -> dict:
         return json.loads(self._binding)
+
+    def resolved(self, names) -> MetricPlan:
+        """Seal the winner into the receipt without disclosing alternative names or examples."""
+        if not names.preferred:
+            return self
+        plan = self.explain()
+        if plan["metric"] not in names.preferred:
+            return self
+        prior, why = plan.pop("id"), plan.pop("why")
+        plan["resolution"] = {
+            "metric": plan["metric"], "version": plan["version"], "connection": plan["connection_id"],
+            "schema": plan["schema"], "reason": "approved_name_over_synonym",
+        }
+        plan["id"] = _digest(plan)
+        plan["why"] = why.removesuffix(f"plan {prior[:12]}") + f"approved name takes precedence over synonyms · plan {plan['id'][:12]}"
+        # A scalar read can already have captured an input under the pre-resolution
+        # id. Only carry it across this metadata-only change if it matched exactly.
+        snapshot = self.snapshot
+        if snapshot and snapshot.get("plan") == prior:
+            snapshot = {**snapshot, "plan": plan["id"]}
+        return replace(self, _binding=_json(plan), snapshot=snapshot)
 
     def matches(self, result) -> bool:
         from pramanyx.sql.user_errors import without_stamp
@@ -58,7 +80,8 @@ def _revision(m):
             "dataset": home_schema(m), "definition_digest": definition_digest(m)}
 
 
-def bind(metric, connection_id, schema, *, sql=None, graph=None, links=None, dependencies=(), dialect="duckdb", **cut):
+def bind(metric, connection_id, schema, *, sql=None, graph=None, links=None, dependencies=(), dialect="duckdb", logical=None,
+         selected_paths=None, **cut):
     """Capture immutable evidence from the selected definition and the exact statement to submit."""
     from pramanyx.db.connection import result_cache_tenancy
     from pramanyx.semantic.metric_structure import split
@@ -71,16 +94,29 @@ def bind(metric, connection_id, schema, *, sql=None, graph=None, links=None, dep
     parts, _ = split(metric, dialect)
     measure = metric.measure or (parts or {}).get("measure")
     filters = (parts or {}).get("filters", metric.filters or [])
+    axes = list(cut.get("by") or [])
+    if cut.get("grain"):
+        axes.append(str(cut["grain"]))
     binding = {
         "format_version": 1, "connection_id": connection_id, "schema": scope,
         **_revision(metric), "label": metric.label, "unit": metric.unit, "sql": statement,
+        # Approval activates this revision immediately (governance.apply_transition).
+        # Legacy approvals without a timestamp have no inferred effective date.
+        "effective_from": getattr(metric, "approved_at", None),
+        "aggregation_grain": " · ".join(axes) or "Whole selection",
         "measure": measure, "filters": list(filters), "tables": list(metric.tables or []),
         "dialect": dialect, "time_column": metric.time_column,
         "dependencies": [_revision(m) for m in sorted(dependencies, key=lambda m: m.name)],
         "links": links or [], "cut": {k: v for k, v in cut.items() if v not in (None, [], {}, "")},
         "ontology": getattr(graph, "schema_fingerprint", None), "policy": result_cache_tenancy(),
         "data": "live",
+        "reproduction": "Live read. Only the plan can be reproduced without a retained source snapshot.",
+        "model_scope": {"connection": connection_id, "schema": scope, "dataset": home_schema(metric)},
+        "selected_paths": selected_paths or [],
+        "filter_scope": {"mandatory": list(filters), "requested": cut.get("filters") or []},
     }
+    if logical:
+        binding["logical_plan"] = logical
     binding["id"] = _digest(binding)
     dataset = scope if scope != "*" else "connection default"
     details = [metric.label or metric.name, dataset, f"approved v{metric.version}", metric.unit]
@@ -139,13 +175,25 @@ def compile_plan(metric, connection_id, schema, graph, dialect, *, overlay, reso
             dependencies[name] = child
         return dependencies[name]
 
+    from pramanyx.semantic.metric_roles import selected
     compiled = engine.compile_metric(metric, graph, dialect=dialect, resolve=lookup, overlay=overlay, **cut)
+    paths = selected(metric, graph, lookup, compiled.bound_request)
     columns = [exp.alias_(exp.column(c), metric.name) if c == compiled.value else exp.column(c)
                for c in compiled.columns]
-    query = exp.select(*columns).from_(exp.Subquery(this=sqlglot.parse_one(compiled.sql, read=dialect),
-                                                   alias=exp.TableAlias(this=exp.to_identifier("governed"))))
-    plan = bind(metric, connection_id, schema, dialect=dialect, sql=query.sql(dialect=dialect), graph=graph,
-                links=compiled.links, dependencies=dependencies.values(), **cut)
+    projection = exp.select(*columns)
+    window = cut.get("window") or {}
+    simple_window = (window.get("kind") in ("offset", "trailing", "cumulative")
+                     and window.get("missing", "omit") == "omit")
+    if dialect == "duckdb" and (not window or simple_window) and compiled.logical.get("strategy") != "align":
+        # Object-query rendering already parsed the child. Simple windows add only
+        # compiler-owned framing and quoted identifiers. Render just the new projection.
+        statement = f"{projection.sql(dialect=dialect)} FROM ({compiled.sql}) AS governed"
+    else:
+        query = projection.from_(exp.Subquery(this=sqlglot.parse_one(compiled.sql, read=dialect),
+                                             alias=exp.TableAlias(this=exp.to_identifier("governed"))))
+        statement = query.sql(dialect=dialect)
+    plan = bind(metric, connection_id, schema, dialect=dialect, sql=statement, graph=graph,
+                links=compiled.links, dependencies=dependencies.values(), logical=compiled.logical, selected_paths=paths, **cut)
     compiled.sql = plan.sql
     compiled.columns = [metric.name if c == compiled.value else c for c in compiled.columns]
     compiled.value = metric.name
@@ -196,7 +244,7 @@ def read_statement(metric, connection_id, schema, **period):
           else open_connection_for(connection_id))
     try:
         plan = statement_plan(metric, connection_id, schema, db.dialect, **period)
-        from pramanyx.db.metric_snapshot import pin
+        from pramanyx.semantic.metric_snapshot import pin
         with pin(plan) as snapshot:
             rows = run_statement(plan, db)
         return replace(plan, snapshot=snapshot), rows

@@ -54,8 +54,16 @@ def _binding() -> str:
     if "PRAMANYX_DEPLOYMENT_ORG" not in os.environ:
         return ""
     from pramanyx.security import oidc
-    return _key(repr((oidc.issuer(), oidc.audience(), os.getenv("PRAMANYX_OIDC_ORG_CLAIM"),
+    from pramanyx.cloud.recovery_gate import generation
+    base = _key(repr((oidc.issuer(), oidc.audience(), os.getenv("PRAMANYX_OIDC_ORG_CLAIM"),
                       os.getenv("PRAMANYX_OIDC_REDIRECT_URI"), "PRAMANYX_SCIM_TOKEN" in os.environ)))
+    epoch = generation()
+    return _key(base + epoch) if epoch else base
+
+
+def session_identity_binding() -> str:
+    """Current identity configuration and recovery generation for saved jobs."""
+    return _binding()
 
 
 def mint(principal: Principal, *, issued_at: Optional[int] = None) -> tuple[str, int]:

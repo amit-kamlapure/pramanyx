@@ -12,8 +12,9 @@ import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { formatTableNumber, formatTimestamp } from "@/lib/format";
 import { MessageField, type Upload } from "./MessageField";
+import { PointAnalysisContext, type PointAnalysisActions } from "./PointAnalysis";
 import { getActiveWorkspace } from "@/lib/workspace";
-import { RecordError, askCollab, type CollabAgent, channelFile, privateDiscussion, teamDiscussion, channelDiscussion, type MissionChannel, missionDiscussion, postDiscussion, type MissionDetail, type OutcomeComparison } from "@/lib/record";
+import { collabHub, RecordError, askCollab, type CollabAgent, channelFile, privateDiscussion, teamDiscussion, channelDiscussion, type MissionChannel, missionDiscussion, postDiscussion, type MissionDetail, type OutcomeComparison } from "@/lib/record";
 
 const row = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" } as const;
 const number = (n?: number | null) => n == null ? "unknown" : formatTableNumber(n);
@@ -71,8 +72,18 @@ function Comparison({ item, m, save, busy }: {
   </div>;
 }
 
+function linkedMessage(channel: string | null) {
+  const params = new URLSearchParams(window.location.search);
+  const link = params.get("missionMessage");
+  if (!channel || params.get("missionChannel") !== channel || !link?.startsWith(channel + ".")) return;
+  return /^[\w-]+\.[\w-]+$/.test(link) && link.length <= 256 ? link : undefined;
+}
+
 export function MissionDiscussion({ m, refresh }: { m: MissionDetail; refresh: unknown }) {
-  const load = useLoad(() => missionDiscussion(m.id), [m.id, refresh]);
+  const load = useLoad(() => {
+    const params = new URLSearchParams(window.location.search);
+    return missionDiscussion(m.id, params.get("id") === m.id ? linkedMessage(params.get("missionChannel")) : undefined);
+  }, [m.id, refresh]);
   return <Gate load={load} what="mission discussion">{data =>
     <Thread key={m.id} mission={m.id} m={m} data={data} loading={load.loading} reload={load.reload} />
   }</Gate>;
@@ -83,8 +94,11 @@ export function ChannelReader({ channel, creating, children, agents, conn }: {
   channel: MissionChannel; creating: boolean; children: ReactNode;
 }) {
   const connection = channel.private ? channel.connections[0] : undefined;
-  const read = useMemo(() => connection ? privateDiscussion(connection)
-    : channel.team ? teamDiscussion : channelDiscussion, [connection, channel.team]);
+  const read = useMemo(() => {
+    const fetchRoom = connection ? privateDiscussion(connection) : channel.team ? teamDiscussion : channelDiscussion;
+    return (id: string, workspace: string, signal: AbortSignal) =>
+      fetchRoom(id, workspace, signal, linkedMessage(channel.id));
+  }, [connection, channel.team, channel.id]);
   const load = useChannelRead(read, channel.mission);
   if (!load.data) return <Gate load={load} what="channel">{() => null}</Gate>;
   return <Thread agents={agents} connectionId={conn} key={channel.mission} mission={channel.mission} channelInfo={channel} creating={creating}
@@ -97,7 +111,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
   channelInfo?: MissionChannel; creating?: boolean; children?: ReactNode;
   loading: boolean; reload: () => void; failure?: string;
 }) {
-  const { canWrite, allows, workspace } = useExperience();
+  const { canWrite, canAnalyze, allows, workspace } = useExperience();
   const [details, inspect] = useState(false);
   const drafts = useContext(CollabDrafts);
   const draftKey = (id: string) => JSON.stringify([data.reader, data.audience, mission, id]);
@@ -111,7 +125,16 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
     return { ...draft, reply };
   }
   const [initial] = useState(() => creating ? undefined : resume(channelInfo?.id));
-  const [reply, setReply] = useState<Post | undefined>(initial?.reply);
+  const [reply, setReply] = useState<Post | undefined>(() => {
+    if (initial || !(channelInfo?.private || channelInfo?.team) || !canWrite) return initial?.reply;
+    const params = new URLSearchParams(window.location.search);
+    const linked = linkedMessage(channelInfo.id);
+    const target = data.posts.find(p => (p.channel || "General") === channelInfo.name &&
+      linked === channelInfo.id + "." + p.id);
+    if (!target || (!target.slack_root && params.get("thread") !== "1")) return;
+    return target.reply_to ? data.posts.find(p => p.id === target.reply_to && !p.reply_to &&
+      (p.channel || "General") === channelInfo.name) : target;
+  });
   const composer = useRef<HTMLDivElement>(null);
   const mark = useReadPositions();
   // A thread refresh can resolve a newer mission than the one open in the reader.
@@ -132,11 +155,14 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
   const active = channel || draft.trim();
   const current = data.channels.find(c => c.name === active);
   const posts = data.posts.filter(p => (p.channel || "General") === active);
+  // Mission reviews keep unrelated decisions visible while drafting a reply.
+  const focused = channelInfo?.private || channelInfo?.team ? reply : undefined;
+  const threadPosts = focused ? posts.filter(p => p.id === focused.id || p.reply_to === focused.id) : posts;
   const missionLink = "/?tab=missions&id=" + encodeURIComponent(mission);
   const team = !!channelInfo?.team;
   const privateConn = channelInfo?.private ? channelInfo.connections[0] : undefined;
   const channelLink = current && (team || privateConn ? "/coworker?view=channels&conn=" + encodeURIComponent(privateConn || mission) : missionLink)
-    + "&missionChannel=" + current.id;
+    + "&missionChannel=" + current.id + (team || privateConn ? "&workspace_id=" + encodeURIComponent(workspace) : "");
   const conn = m?.scope.connections[0];
   const incoming = new Map<string, string>();
   for (const p of data.posts) {
@@ -160,7 +186,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
   }
   async function send(data: object) {
     if (validChannel && await save({ ...data, channel: active })) {
-      chooseChannel(active);
+      if (!focused) chooseChannel(active);
       return true;
     }
     return false;
@@ -168,6 +194,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
   const [error, setError] = useState("");
   const [asking, setAsking] = useState("");
   const retry = useRef<{ key: string; id: string } | null>(null);
+  const pointRetries = useRef(new Map<string,string>());
   const [humanOnly, setHumanOnly] = useState(initial?.humanOnly ?? false);
   const direct = channelInfo?.agent;
   const handles = new Set(parts(text, data.by).filter(p => p.kind === "mention").map(p => p.text.slice(1).toLowerCase()));
@@ -180,6 +207,25 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
   const busy = pending || loading;
   const stale = data.audience !== audience || data.mission !== mission ||
     (channelInfo && channelInfo.reader !== data.reader);
+  async function manage(change: {action:string; [key:string]:unknown}) {
+    if (!current || !connectionId || !canWrite || stale || failure || getActiveWorkspace() !== workspace) return false;
+    const reading = change.action === "read";
+    try {
+      if (!reading) { setPending(true); setError(""); }
+      await collabHub(connectionId,workspace,"manage",{
+        ...change,channel:active,subject:mission,audience,destination:team?"team":privateConn?"private":"mission"
+      });
+      if (!reading) reload();
+      return true;
+    } catch (err) {
+      if (!reading) setError(err instanceof RecordError ? err.message : "Couldn’t save this change. Try again.");
+      return false;
+    } finally {
+      if (!reading) setPending(false);
+    }
+  }
+  const sync = current?.saved && canWrite && connectionId && !failure && !stale ? manage : undefined;
+  const writable = canWrite && current?.writable !== false;
   const paused = !!stale || busy || !!failure || (!!m && !!(text || conversation || error || upload || reply));
   useLiveChannel(mission, team, privateConn, data.cursor, paused, reload);
   useChannelRefresh(reload, paused, m ? 30000 : 8000);
@@ -248,7 +294,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
   }
   const locked = !!text || !!conversation || !!reply || !!upload;
   const Frame = channelInfo ? ChannelFrame : Section;
-  const interrupted = channelInfo && !locked && !busy && posts.find(p =>
+  const interrupted = channelInfo && (!locked || focused && !text && !upload && !conversation) && !busy && threadPosts.find(p =>
     p.retry_id && p.by === data.by && p.ask_connection === connectionId && p.addressed);
   async function ask(target: CollabAgent, resumePost?: Post) {
     if (!connectionId || !channelInfo || busy) return;
@@ -260,11 +306,12 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
     retry.current = { key, id };
     setPending(true); setError(""); setAsking(target.name);
     if (cacheKey) drafts?.delete(cacheKey);
-    edit(""); setReply(undefined);
+    edit(""); if (!focused) setReply(undefined);
     try {
       await askCollab(connectionId, workspace, {
         destination: team ? "team" : privateConn ? "private" : "mission", subject: mission, audience,
         channel: active, target: target.id, text: message, reply_to: root || "",
+        ...(resumePost?.point && {point:resumePost.point}),
         request_id: id,
       });
       retry.current = null;
@@ -278,6 +325,46 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
         "Couldn’t reach this agent. Check the thread before retrying.");
     } finally { setAsking(""); setPending(false); reload(); }
   }
+  const runPoint: PointAnalysisActions["run"] = async (root, point, message, targets) => {
+    if (pending || !connectionId || !current || !canWrite || workspace !== getActiveWorkspace()) return false;
+    const parent = posts.find(p => p.id === root && !p.reply_to);
+    if (!parent || (!team && !direct)) return false;
+    const selected = targets.map(id => (direct ? [direct] : agents).find(a=>a.id===id));
+    if (selected.some(a=>!a) || (targets.length && !canAnalyze)) {
+      setError("Access changed. Reopen the conversation."); return false;
+    }
+    const base = {channel:active, text:message, reply_to:root, point};
+    if (!targets.length) {
+      if (!team || !await save({kind:"message", ...base})) return false;
+    } else {
+      setPending(true); setError(""); setAsking(selected.map(a=>a?.name).join(" and "));
+      try {
+        const results = await Promise.allSettled(targets.map(target=>{
+          const body = {...base, destination: team ? "team" : "private", subject:mission, audience,target};
+          const key = JSON.stringify(body);
+          const id = pointRetries.current.get(key) || crypto.randomUUID().replaceAll("-","");
+          pointRetries.current.set(key,id);
+          return askCollab(connectionId,workspace,{...body,request_id:id});
+        }));
+        if (results.some(result=>result.status==="rejected")) {
+          setError("An analyst couldn’t respond. Retry the same selection to resume without duplicating answers.");
+          return false;
+        }
+        pointRetries.current.clear();
+      } finally {
+        setAsking(""); setPending(false); reload();
+        window.dispatchEvent(new Event("coworker-channel-change"));
+      }
+    }
+    if (!focused && !locked && workspace === getActiveWorkspace() && composer.current?.isConnected) {
+      const url = new URL(location.href);
+      url.searchParams.set("missionMessage", current.id + "." + root);
+      url.searchParams.set("thread", "1");
+      window.history.replaceState(null,"",url);
+      setReply(parent);
+    }
+    return true;
+  };
   const sendMessage = async () => {
     if (busy || !validChannel || (!text.trim() && !upload) || (handoff && !conversation.trim())) return;
     if (agent && connectionId && channelInfo) {
@@ -297,9 +384,21 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
     <Frame label={privateConn ? channelInfo!.title : channelInfo ? (channel ? "# " + channel : "New channel") : "Mission thread"} action={<Button variant="ghost" size="xs" disabled={busy} aria-label="Refresh thread" title="Refresh thread" onClick={() => { setError(""); reload(); }}>{channelInfo ? <Icon name="refresh" /> : "Refresh thread"}</Button>}>
       <div className={"aug-fs-sm " + (channelInfo ? styles.stream : "")} data-testid="mission-thread" style={{ display: "grid", gap: 8, overflowWrap: "anywhere" }}>
         <div className={channelInfo ? styles.channelHeader : undefined} style={row}>
-          {privateConn && <h2 className="font-semibold"><Icon name="lock" /> {channelInfo?.title}</h2>}
+          {privateConn && <h2 className="font-semibold"><Icon name="lock" size={15} /> {channelInfo?.title}</h2>}
+          {focused && <div className={styles.threadBar}>
+            <span>Thread · {Math.max(0,threadPosts.length - 1)} {threadPosts.length === 2 ? "reply" : "replies"}</span>
+            <Button size="xs" variant="ghost" disabled={pending || !!text || !!upload || !!conversation}
+              title={text || upload || conversation ? "Finish or clear this reply first" : "Return to the conversation"}
+              onClick={() => {
+                const url = new URL(location.href);
+                url.searchParams.delete("missionMessage");
+                url.searchParams.delete("thread");
+                window.history.replaceState(null, "", url);
+                setReply(undefined); setHumanOnly(false);
+              }}><Icon name="back" size={14} />All messages</Button>
+          </div>}
           {!privateConn && <SelectField style={{ maxWidth: "100%" }} aria-label={team ? "Team channel" : "Mission channel"} disabled={busy || locked} value={channel ? "#" + channel : ""} onChange={e => chooseChannel(e.target.value.slice(1))}>
-            {data.channels.map(c => <option key={c.id} value={"#" + c.name}># {c.name}{channelInfo && unread(data.reader, c.id, incoming.get(c.name) || "") ? " · Unread" : ""}</option>)}
+            {data.channels.map(c => <option key={c.id} value={"#" + c.name}># {c.name}{channelInfo && unread(data.reader, c.id, incoming.get(c.name) || "", c.read_through) ? " · Unread" : ""}</option>)}
             {canWrite && <option value="">New channel…</option>}
           </SelectField>}
           {canWrite && !channel && <Input aria-label="Channel name" placeholder="Channel name" maxLength={48}
@@ -328,7 +427,19 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
           ? <><strong>{channelInfo.title}</strong> · Participants · {data.members.map(member => member.replace(/^user:/, "") + (member === data.by ? " (you)" : "")).join(", ")}</>
           : <>From {data.by} · Audience {data.members.join(", ")}</>} · Messages cannot approve actions.</div>}
         {data.limited && <div>Some records may be outside the scan limit.</div>}
-        {channel && current && <ChannelMessages key={current.id} posts={posts} reader={data.reader}
+        {channel && current && <PointAnalysisContext.Provider value={writable && connectionId && (team || direct && canAnalyze)
+          ? {agents:canAnalyze ? (direct ? [direct] : agents) : [],team,busy:pending,run:runPoint,
+            watch:canAnalyze && allows("catalog") ? {connection:connectionId,workspace,audience} : undefined} : null}>
+          <ChannelMessages key={current.id + (focused?.id ?? "")}
+          room={current} manage={sync} busy={pending}
+          correct={direct && writable && !pending && !text && !upload ? post => {
+            const root=posts.find(p=>p.id===(post.reply_to||post.id));
+            if (!root) return;
+            setReply(root); edit(post.text); setHumanOnly(false);
+            composer.current?.querySelector<HTMLTextAreaElement>("[data-message]")?.focus();
+          } : undefined}
+          posts={threadPosts} reader={data.reader} focused={focused?.id}
+          analyze={focused ? () => composer.current?.querySelector<HTMLTextAreaElement>("[data-message]")?.focus() : undefined}
           channel={current.id} by={data.by}
           onDownload={download}
           onPin={canWrite && !pending ? post => {
@@ -338,11 +449,22 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
             const mine = posts.find(p => p.id === id)?.reactions?.some(r => r.mine && r.emoji === emoji);
             void save({ kind: "reaction", channel: active, text: emoji, reply_to: id, active: !mine });
           } : undefined} limited={data.limited} mark={mark}
-          reply={canWrite && !locked && !pending ? root => {
+          reply={writable && !locked && !pending ? root => {
+            if (privateConn || team) {
+              const url = new URL(location.href);
+              // Keep a linked reply pinned across thread refreshes even outside the room scan.
+              const linked = linkedMessage(current.id);
+              if (!posts.some(p => p.reply_to === root.id && linked === current.id + "." + p.id)) {
+                url.searchParams.set("missionMessage", current.id + "." + root.id);
+              }
+              url.searchParams.set("thread", "1");
+              window.history.replaceState(null, "", url);
+            }
             setReply(root); setHumanOnly(false);
             composer.current?.querySelector<HTMLTextAreaElement>("[data-message]")?.focus();
-          } : undefined} />}
-        {!canWrite ? <p>You have read-only access to this discussion.</p> : (channel || m) &&
+          } : undefined} /></PointAnalysisContext.Provider>}
+        {current?.writable === false ? <p>{current.mode==="archived"?"Archived channel":"Only the channel owner can post here."}</p>
+          : !canWrite ? <p>You have read-only access to this discussion.</p> : (channel || m) &&
           <div className={styles.composer} ref={composer}>
             {interrupted && <div className={styles.context}>
               <span>Answer interrupted · {interrupted.text}</span>
@@ -352,7 +474,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
                 else setError("That agent is no longer available.");
               }}>Retry answer</Button>
             </div>}
-            {reply && <div className={styles.context}>
+            {reply && !focused && <div className={styles.context}>
               <span>Replying to {participantName(reply.sender)} · {reply.text}</span>
               <Button size="xs" variant="ghost" disabled={pending} onClick={() => setReply(undefined)}>Cancel reply</Button>
             </div>}
@@ -396,6 +518,19 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
       <h3>{privateConn ? channelInfo.title : "# " + active}</h3>
       <p>{team ? "Shared with teammates who have matching access to this connection." :
         privateConn ? "Only the people in this conversation can read it." : channelInfo.title}</p>
+      {current && sync && <Button variant="outline" disabled={pending} aria-pressed={current.muted}
+        onClick={()=>void sync({action:"mute",active:!current.muted})}>
+        {current.muted?"Include in catch-up":"Mute in catch-up"}</Button>}
+      {current?.owner && <p>Owner · {participantName(current.owner)}</p>}
+      {current?.owner===data.by && current && sync && <label>Posting
+        <SelectField value={current.mode} disabled={pending} onChange={e=>void sync({
+          action:"policy",version:current.policy_id,mode:e.target.value
+        })}>
+          <option value="open">All channel members</option>
+          <option value="announcements">Owner only</option>
+          <option value="archived">Archive · read only</option>
+        </SelectField>
+      </label>}
       <details open><summary>{team ? "Contributors" : "Participants"}</summary>
         {Array.from(new Set([...data.members, ...posts.map(p => p.sender)])).map(id => <p key={id}>{participantName(id)}{id === data.by && " (you)"}</p>)}
       </details>

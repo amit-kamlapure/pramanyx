@@ -20,6 +20,34 @@ from __future__ import annotations
 from pramanyx.security.audit import AuditLogger, GuardVerdicts
 
 
+def test_recent_reads_skip_old_history_and_seek_sparse_blocks(tmp_path, monkeypatch):
+    import sqlite3
+    from pramanyx.security import audit
+
+    path = tmp_path / "checks.db"
+    with sqlite3.connect(path) as db:
+        audit._ensure_schema(db)
+        db.executemany(
+            "INSERT INTO audit_log(id, ts, connection_id, org_id, verdict, sql_digest, sql_full) "
+            "VALUES (?, '2026-01-01', 'c', ?, ?, '', '')",
+            [(str(i), "other" if i == 4999 else "a", "blocked" if i < 2 or i == 4999 else "safe")
+             for i in range(5000)],
+        )
+    db.close()
+
+    def connect():
+        c = sqlite3.connect(path)
+        c.row_factory = sqlite3.Row
+        c.set_progress_handler(lambda: 1, 10000)
+        return c
+
+    monkeypatch.setattr(audit, "_connect", connect)
+    recent = AuditLogger.recent(2, connection_id="c", org_id="a")
+    blocked = AuditLogger.recent(50, connection_id="c", org_id="a", verdict="blocked")
+    assert [r["id"] for r in recent] == ["4998", "4997"]
+    assert [r["id"] for r in blocked] == ["1", "0"]
+
+
 def test_one_second_of_statements_comes_back_newest_first():
     """The regression. Six rows written far faster than the 1s `ts` tick, so they share a
     key and only the tiebreaker can order them."""

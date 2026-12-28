@@ -11,20 +11,18 @@
  */
 import { keepDashboard, type DashboardFromObject } from "@/lib/api";
 import { CHART_DAYS, MAX_LABEL, MAX_TITLE } from "@/lib/dashboards/catalog";
-import { placeCard, placeNote, placePiece, type DashboardSpec } from "@/lib/dashboards/edit";
+import { placeCard, placeNote, placePiece, type DashboardSpec, type Element } from "@/lib/dashboards/edit";
+import { starterSpec } from "@/lib/dashboards/starterSpec";
 import type { ProcessDetail } from "@/lib/objectTypes";
 import { dashboardIdFor } from "@/lib/processDraft";
 
-function base(title: string): unknown {
-  return { root: "cockpit", elements: {
-    cockpit: { type: "Cockpit", props: { title }, children: ["sec"] },
-    sec: { type: "Section", props: { title, columns: 3 }, children: [] },
-  } };
+function base(title: string, filters?: Element): DashboardSpec {
+  return starterSpec(title, "sec", { type: "Section", props: { title, columns: 3 }, children: [] }, filters);
 }
 
 /** A dashboard of cards already kept, in the order given, each at its size — one made from a sheet (Arc SH, SH-6). */
 export function cardsDashboardSpec(title: string, cards: { card: string; size: string }[]): DashboardSpec {
-  let spec = base(title.trim().slice(0, MAX_TITLE)) as DashboardSpec;
+  let spec = base(title.trim().slice(0, MAX_TITLE));
   for (const c of cards) {
     spec = placeCard(spec, c.card);
     const section = Object.values(spec.elements).find(e => e.type === "Section");
@@ -127,24 +125,19 @@ export function everything(p: DashboardFromObject): ObjectDashboardChoice {
 export const holdsAPiece = (c: ObjectDashboardChoice, p: DashboardFromObject): boolean =>
   c.figures.length > 0 || (c.chart && !!p.chart) || c.table;
 
-type El = { type: string; props: Record<string, unknown>; children: string[] };
-
 /** The dashboard a choice makes, laid out as the approved mockup lays it out: the filter column at the left, then one
  *  section named as the dashboard (its heading is not drawn) holding the figures across, the chart below them, and the
  *  table with the chosen object's detail — its actions on it — beside it. */
 export function objectDashboardSpec(p: DashboardFromObject, c: ObjectDashboardChoice): unknown {
   const title = p.title.slice(0, MAX_TITLE);
   const label = (s: string) => s.slice(0, MAX_LABEL);
-  const els: Record<string, El> = { cockpit: { type: "Cockpit", props: { title }, children: [] } };
   const filters = p.filters.filter(f => c.filters.includes(f.path));
-  if (filters.length) {
-    els.filters = { type: "ObjectFilters", children: [], props: { entity: p.entity, properties: filters.map(f => (
-      { path: f.path, label: label(f.label), ...(f.via ? { via: label(f.via) } : {}) })) } };
-    els.cockpit.children.push("filters");
-  }
-  const sec: El = { type: "Section", props: { title, columns: 3 }, children: [] };
-  els.sec = sec;
-  els.cockpit.children.push("sec");
+  const spec = base(title, filters.length ? {
+    type: "ObjectFilters", children: [], props: { entity: p.entity, properties: filters.map(f => (
+      { path: f.path, label: label(f.label), ...(f.via ? { via: label(f.via) } : {}) })) },
+  } : undefined);
+  const els = spec.elements;
+  const sec = els.sec;
   p.figures.forEach((f, i) => {
     if (!c.figures.includes(i)) return;
     els[`figure-${i}`] = { type: "ObjectFigure", children: [], props: {
@@ -170,7 +163,7 @@ export function objectDashboardSpec(p: DashboardFromObject, c: ObjectDashboardCh
       els.detail.children.push(key);
     }
   }
-  return { root: "cockpit", elements: els };
+  return spec;
 }
 
 export function reportDashboard(title:string) {

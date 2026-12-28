@@ -78,7 +78,8 @@ def test_direct_reuse_reader_preview_replies_and_reactions(api, monkeypatch):
     private_id = path.split("/")[-1]
     ana = api.get(path).json()
     assert ana["mission"] == private_id
-    assert ana["channels"] == [{"id": private_id, "name": "General"}]
+    assert ana["channels"] == [{"id": private_id, "name": "General", "muted": False,
+                                "saved": [], "following": [], "read_through": ""}]
     assert ana["by"] == ANA and ana["members"] == [ANA, SAM]
     message = dict(audience=ana["audience"], kind="message", text="Private forecast")
     assert api.post(path, json=message).json() == {"saved": True}
@@ -104,6 +105,7 @@ def test_direct_reuse_reader_preview_replies_and_reactions(api, monkeypatch):
     assert index.headers["cache-control"] == "private, no-store"
     row, = index.json()["channels"]
     assert row == dict(id=private_id, mission=private_id, private=True, title="Sam", name="General",
+                       muted=False, read_through="",
                        reader=ana["reader"], members=[ANA, SAM], connections=["orders"], sender=SAM,
                        at=posts[-1]["at"], incoming=posts[-1]["at"] + "/" + posts[-1]["id"], preview="Confirmed")
     assert api.get(ROOT, headers=sam).json()["channels"][0]["title"] == "Ana"
@@ -266,3 +268,99 @@ def test_default_role_cannot_replace_assignment(api, monkeypatch):
     assert api.get(ROOT, headers={"who": SAM}).status_code == 403
     assert api.post(ROOT, json={"members": [SAM]}).status_code == 422
     assert store.roles_for_user(api.org, SAM[5:]) == []
+
+HUB = "/record/collab/orders/"
+
+
+def find(api, who=SAM, **filters):
+    result = api.post(HUB + "find", headers={"who": who}, json=filters)
+    assert result.status_code == 200, result.text
+    return result.json()["items"]
+
+
+def manage(api, room, action, **fields):
+    payload = dict(subject=room["mission"], audience=room["audience"], action=action,
+                   destination="team" if room["mission"] == "orders" else "private", **fields)
+    return api.post(HUB + "manage", headers={"who": room["by"]}, json=payload)
+
+
+def test_search_correction_and_reader_state_across_sessions(api, monkeypatch):
+    path = start(api, SAM)
+    ana = api.get(path).json()
+    for text in ("Budget draft", "Moved to Friday"):
+        assert api.post(path, json=dict(audience=ana["audience"], kind="message", text=text)).is_success
+    sam = api.get(path, headers={"who": SAM}).json()
+    one, two = sam["posts"]
+    assert find(api, LEE) == []
+    assert len(find(api, show="Unread", sender="ANA", room="ana")) == 2
+    assert manage(api, sam, "edit", post=one["id"], text="Wrong").status_code == 403
+    assert manage(api, ana, "edit", post=one["id"], text="Budget final").is_success
+    assert manage(api, ana, "edit", post=one["id"], text="Stale").status_code == 409
+    updated = api.get(path).json()["posts"][0]
+    assert updated["id"] == one["id"] and updated["history"] == ["Budget draft"]
+    assert "Budget final" not in str(Ledger.default().artifact_by_id(updated["edit_id"]))
+    assert not find(api, query="draft")
+    assert find(api, query="FINAL")[0]["id"] == one["id"]
+    assert manage(api, sam, "save", post=one["id"], active=True).is_success
+    assert manage(api, sam, "mute", active=True).is_success
+    assert not find(api, show="Unread")
+    assert manage(api, sam, "follow", post=one["id"], active=True).is_success
+    assert [x["id"] for x in find(api, show="Unread")] == [one["id"]]
+    assert find(api, show="Saved")[0]["id"] == one["id"]
+    assert not find(api, ANA, show="Saved")
+    assert manage(api, sam, "read", post=two["id"]).is_success
+    assert manage(api, sam, "read", post=one["id"]).json() == {"changed": False}
+    assert api.get(ROOT, headers={"who": SAM}).json()["channels"][0]["read_through"].endswith(two["id"])
+    assert not find(api, show="Unread")
+    with monkeypatch.context() as patch:
+        patch.setitem(row_policy.ROW_POLICIES, "analyst", {"orders": "region = 'West'"})
+        assert not find(api, show="Saved")
+        assert manage(api, sam, "follow", post=one["id"], active=False).status_code == 404
+    store.assign_role(api.org, ANA[5:], "owner")
+    assert not find(api, show="Saved")
+    assert manage(api, sam, "save", post=one["id"], active=False).status_code == 404
+
+
+def test_channel_owner_and_concurrent_replies(api):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = start(api, SAM, LEE, title="Launch team")
+    ana = api.get(path).json()
+    sam = api.get(path, headers={"who": SAM}).json()
+
+    def post(room, text, reply=""):
+        return api.post(path, headers={"who": room["by"]}, json=dict(
+            audience=room["audience"], kind="message", text=text, reply_to=reply))
+
+    assert post(ana, "Launch").is_success
+    assert ana["channels"][0]["id"] == sam["channels"][0]["id"]
+    assert find(api, ANA)
+    root = find(api)[0]["id"]
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(post, room, title, root) for room, title in [(ana,"Ready"), (sam,"Review")]]
+        assert all(f.result().is_success for f in futures)
+    assert len(find(api)) == 3
+    assert manage(api, sam, "policy", mode="archived").status_code == 403
+    assert manage(api, ana, "policy", mode="announcements").is_success
+    assert post(sam, "Blocked").status_code == 403
+    assert post(ana, "News").is_success
+    state = api.get(path).json()["channels"][0]
+    assert state["owner"] == ANA
+    assert manage(api, ana, "policy", mode="archived", version=state["policy_id"]).is_success
+    assert post(ana, "Archived").status_code == 403
+    assert manage(api, ana, "policy", mode="open", version=state["policy_id"]).status_code == 409
+    assert manage(api, ana, "edit", post=root, text="Hidden edit").status_code == 403
+    assert len(find(api)) == 4
+
+
+def test_team_channel_preserves_individual_object_policy(api):
+    path = "/record/team-channels/orders"
+    ana = api.get(path).json()
+    body = dict(audience=ana["audience"], channel="Launch", kind="message", text="News")
+    assert api.post(path, json=body).is_success
+    assert find(api, ANA)[0]["text"] == "News"
+    if ana["channels"][0]["id"] != api.get(path, headers={"who": SAM}).json()["channels"][0]["id"]:
+        assert not find(api, SAM)
+    assert manage(api, ana, "policy", channel="General", mode="archived").status_code == 403
+    assert manage(api, ana, "policy", channel="Launch", mode="archived").is_success
+    assert api.post(path, json=body).status_code == 403

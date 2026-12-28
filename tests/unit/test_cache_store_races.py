@@ -90,7 +90,8 @@ def test_legacy_file_imports_once_then_rests(briefing_store, tmp_path):
     on-disk record it was."""
     legacy = {"conn_legacy": {"narrative": "from the file era"}}
     briefing_store._CACHE_PATH.write_text(json.dumps(legacy))
-    assert briefing_store.peek_briefing("conn_legacy")["narrative"] == "from the file era"
+    assert briefing_store.peek_briefing("conn_legacy") is None  # no reader evidence
+    assert briefing_store._store().get("conn_legacy")["narrative"] == "from the file era"
     briefing_store._store().put("conn_new", {"narrative": "post-migration"})
     # The file still holds ONLY the legacy content; new writes go to the store.
     assert json.loads(briefing_store._CACHE_PATH.read_text()) == legacy

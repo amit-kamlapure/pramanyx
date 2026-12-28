@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class StatResult(BaseModel):
@@ -39,6 +39,10 @@ class StatResult(BaseModel):
 
 
 class QueryResult(BaseModel):
+    # Statement-local only. Never serialize these into cached rows or agent context.
+    _history_id: str | None = PrivateAttr(default=None)
+    _telemetry: str | None = PrivateAttr(default=None)
+
     hypothesis_id: str
     sql: str
     columns: list[str]

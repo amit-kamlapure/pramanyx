@@ -204,6 +204,7 @@ interface Props {
    *  pinned card's `render`, or `viz_configs` for a card-less chart) and is expected to debounce. Absent → the chart is
    *  ephemeral, exactly as before. */
   onConfigChange?: (config: VizConfig) => void;
+  chartAction?: (draft: QueryDraft | null) => React.ReactNode;
   /** The chart as it is drawn, for whoever offers to save it as a picture. */
   onChartReady?: (chart: ChartInstance) => void;
   /** A map answer is drawn as a map a person can pan and zoom, on the organisation's base map. Left out, as a still picture. */
@@ -218,7 +219,7 @@ const OWN = new Set(["bar", "line", "area", "scatter"]);
 export function ResultChartCard({
   columns, rows, title: suppliedTitle, answerCaption, chartType, chartConfig, custom, exhibit: exhibitProp,
   columnUnits: columnUnitsGiven, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true, onEdit,
-  config, onConfigChange, onViewChange, onChartReady,
+  config, onConfigChange, chartAction, onViewChange, onChartReady,
   liveMap = false,
 }: Props) {
   // what the answer says each column is: a finding's own map, else the quick answer's (`chart_config.column_units`)
@@ -295,7 +296,7 @@ export function ResultChartCard({
   };
 
   const editing = editorOpen || !!draft;
-  const needs = editing || (!!answerCaption && (numericIdxs.length > 1 || touched));
+  const needs = !!chartAction || editing || (!!answerCaption && (numericIdxs.length > 1 || touched));
   // What the chart as answered draws — its type and its fields, read off the very spec <Chart> renders.
   const asDrawn = useMemo(() => (needs ? resolveChart({
     columns: data.columns, rows: data.rows, chartType: legacyHint, chartConfig: legacyConfig, showLabels: seedLabels,
@@ -316,9 +317,9 @@ export function ResultChartCard({
     return { type: type as ChartType | null, across: d.across,
       fields: { x: has(named.x), measures: named.measures.filter((m) => columns.includes(m)), color: has(named.color) } };
   }, [needs, asDrawn, legacyType, columns, offeredTypes, data]);
-  const opening = useMemo<QueryDraft | null>(() => (editing && drawnAs ? openingDraft({
+  const opening = useMemo<QueryDraft | null>(() => ((editing || chartAction) && drawnAs ? openingDraft({
     columns: typed, view: legacyView, type: drawnAs.type, across: drawnAs.across, fields: drawnAs.fields, seed, labels: seedLabels,
-  }) : null), [editing, typed, legacyView, drawnAs, seed, seedLabels]);
+  }) : null), [chartAction, editing, typed, legacyView, drawnAs, seed, seedLabels]);
   const current = draft ?? opening;
   // A setup that only DRESSES the chart — its labels, number format, titles, legend, tooltip, colours of its series,
   // reference lines, the value axis's range — keeps the chart's own drawing with that dress on (2026-11-30, the user:
@@ -413,6 +414,7 @@ export function ResultChartCard({
 
   return (
     <div className="group/viz relative">
+      {chartAction?.(view === "chart" && !isMap ? current : null)}
       {/* Edit visualization — the single hover affordance; every control lives in the panel. */}
       {pencil && <Button
         variant="ghost"

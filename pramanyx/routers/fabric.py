@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from pramanyx.db.admission import governed_read, reserve
 from pramanyx.db.connection import result_cache_tenancy
 from pramanyx.db.registry import get_conn_type
 from pramanyx.org.context import current_org_id
-from pramanyx.pipeline import fabric, fabric_mirrors, fabric_refresh, runner
+from pramanyx.pipeline import fabric, fabric_mirrors, fabric_refresh, runner, stock_transfer
 from pramanyx.pipeline.cdc import Held
 from pramanyx.pipeline.incremental import (
     FABRIC_ENGINES,
@@ -28,6 +29,7 @@ from pramanyx.pipeline.incremental import (
 from pramanyx.rbac.agent_gate import is_agent_request
 from pramanyx.rbac.deps import gate_permission
 from pramanyx.rbac.permissions import Permission
+from pramanyx.record import collab_watch
 from pramanyx.routers.profiles import allowed_tools
 from pramanyx.security.authz import (
     caller,
@@ -65,12 +67,18 @@ router = APIRouter(
 )
 
 
+router.post("/collab/{connection_id}/watch", dependencies=[
+    gate_permission(Permission.RESOURCE_WRITE),
+])(collab_watch.operate)
+
+
 class Change(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     op: Literal[
         "create",
         "observe",
         "report",
+        "invoice",
         "link",
         "authority",
         "rule",
@@ -83,7 +91,12 @@ class Change(BaseModel):
         "assign",
         "unassign",
         "dissent",
+        "stock_location",
+        "pin_transfer",
     ]
+    location: stock_transfer.Location | None = None
+    transfer: stock_transfer.StockMove | None = None
+    preview_token: str = Field("", max_length=64)
     revision: int = Field(ge=0, strict=True)
     name: str = Field("", max_length=90)
     object_type: str = Field("Customer", max_length=50)
@@ -92,6 +105,8 @@ class Change(BaseModel):
     key: str = Field("", max_length=80)
     column: str = Field("", max_length=80)
     external_id: str = Field("", max_length=100)
+    amount: str = Field("", max_length=22)
+    currency: str = Field("", max_length=3)
     field: str = Field("", max_length=80)
     record: str = Field("", max_length=64)
     relation: Literal["Same object", "Related payer", "Separate", "Review"] = "Review"
@@ -182,7 +197,7 @@ def columns(
         ]
 
 
-def _snapshot(request, events, body):
+def _snapshot(request, events, body, *, read_guard=None):
     conn, table, key, column = body.conn_id, body.table, body.key, body.column
     require(
         conn and body.external_id and body.field, "Select a record and business field."
@@ -224,6 +239,8 @@ def _snapshot(request, events, body):
             name = ".".join(f'"{part}"' for part in table.split("."))
             # Bind the requested key in the source and detect non-unique keys.
             sql = f'SELECT CAST("{key}" AS TEXT), "{column}" FROM {name} WHERE CAST("{key}" AS TEXT) = :record_id LIMIT 2'
+            if read_guard:
+                read_guard()
             try:
                 rows = read_source(db, conn, sql, 2, params={"record_id": body.external_id})
             except Held as exc:
@@ -262,7 +279,7 @@ def _snapshot(request, events, body):
     return event
 
 
-def _change(request, events, body):
+def _change(request, events, body, *, read_guard=None):
     state = fabric.project(events)
     effective = ""
     if body.effective:
@@ -272,6 +289,16 @@ def _change(request, events, body):
             "Effective time must include a time zone and cannot be in the future.",
         )
         effective = body.effective.astimezone(timezone.utc).isoformat()
+    if body.op == "invoice":
+        import re
+        require(body.record in state["records"] and body.external_id and effective,
+                "Select a source record and supply the invoice ID and event timestamp.")
+        require(re.fullmatch(r"-?[0-9]{1,16}(?:\.[0-9]{1,4})?", body.amount)
+                and re.fullmatch("[A-Z]{3}", body.currency), "Use a decimal amount and three-letter currency.")
+        require(not any(e["kind"] == "Invoice" and e["external_id"] == body.external_id
+                        for e in events), "That invoice ID is already recorded in this review.")
+        return dict(kind="Invoice", record=body.record, external_id=body.external_id,
+                    amount=str(Decimal(body.amount)), effective=effective, currency=body.currency)
     if body.op == "report":
         require(
             all(
@@ -330,6 +357,7 @@ def _change(request, events, body):
                     remap=False,
                 )
             ),
+            read_guard=read_guard,
         )
     if body.op == "link":
         require(
@@ -407,7 +435,9 @@ def background_read(claim, auth, mapping, mirror_minutes):
     """Rebuild the owner's live authority without storing session headers or credentials."""
     owner, object_id, token = claim[:3]
 
-    def authorize(principal):
+    def authorize(principal, events=None):
+        fabric_refresh.require_reader(principal, auth["conn_id"], claim=claim if events is not None else None,
+                                      events=events)
         request = Request({"type": "http", "headers": [], "state": {"principal": principal}})
         if review_session(request, Response()) != owner:
             raise PermissionError
@@ -419,6 +449,7 @@ def background_read(claim, auth, mapping, mirror_minutes):
         with runner._acting(auth) as current:
             request = authorize(current)
             events = _events(request, owner, object_id)
+            fabric_refresh.require_reader(current, conn_id, claim=claim, events=events)
             fact = next((e for e in reversed(events) if e.get("token") == token), None)
             if not fact or fact["kind"] == "Held" or source_digest(fact["source"]) != mapping:
                 raise PermissionError
@@ -428,25 +459,27 @@ def background_read(claim, auth, mapping, mirror_minutes):
             source = fact["source"]
             if source["conn_id"] != conn_id:
                 raise PermissionError
-            if get_conn_type(conn_id) in fabric_mirrors.PROVIDERS:
+            mirror = get_conn_type(conn_id) in fabric_mirrors.PROVIDERS
+
+            def guard():
+                with runner._acting(auth) as person:
+                    if mirror:
+                        fabric_mirrors.authorize(person, conn_id)
+                    _check(authorize(person, events), source)
+                    if not fabric_refresh.active(claim):
+                        raise PermissionError
+
+            if mirror:
                 if not source.get("provider") or mirror_minutes not in (5, 15, 60):
                     raise PermissionError
-
-                def guard():
-                    with runner._acting(auth) as person:
-                        fabric_mirrors.authorize(person, conn_id)
-                        _check(authorize(person), source)
-                        if not fabric_refresh.active(claim):
-                            raise PermissionError
-
                 with fabric_mirrors.refreshed(source, guard) as stamp:
-                    event = _change(request, events, body)
+                    event = _change(request, events, body, read_guard=guard)
                     if event.get("verified") != stamp.isoformat():
                         raise PermissionError
             else:
                 if mirror_minutes or source.get("provider"):
                     raise PermissionError
-                event = _change(request, events, body)
+                event = _change(request, events, body, read_guard=guard)
             return dict(events=events, event=event)
 
     with runner._acting(auth) as principal:
@@ -455,7 +488,7 @@ def background_read(claim, auth, mapping, mirror_minutes):
     if "event" not in result:
         return None
     with runner._acting(auth) as principal:
-        request = authorize(principal)
+        request = authorize(principal, result["events"])
         if mirror_minutes:
             fabric_mirrors.authorize(principal, auth["conn_id"])
         if source_digest(result["event"]["source"]) != mapping:
@@ -482,6 +515,8 @@ def _view(object_id, events, through=None, *, owner=None):
         object_type=events[0]["object_type"],
         revision=len(events),
         timeline=events,
+        stock=list(stock_transfer.locations(visible).values()),
+        transfers=[e for e in visible if e["kind"] == "Transfer preview"],
         **fabric.project(visible, clock),
     )
     if owner and through is None:
@@ -603,8 +638,27 @@ def change(
         if body.op == "withdraw":
             fabric.append(owner, object_id, events, {"kind": "Withdrawn"}, caller())
             return {"withdrawn": True}
-        event = _change(request, events, body)
+        if body.op == "stock_location":
+            require(body.location, "Supply the stock location.")
+            event = stock_transfer.register(events, body.location)
+        elif body.op == "pin_transfer":
+            require(body.transfer, "Supply the transfer request.")
+            result = stock_transfer.preview(events, fabric.project(events)["fields"], body.transfer)
+            if body.preview_token != stock_transfer.token(owner, object_id, events, result):
+                raise HTTPException(409, "Preview the current balances and commitments again.")
+            event = dict(kind="Transfer preview", scenario=result)
+        else:
+            event = _change(request, events, body)
     return _view(object_id, fabric.append(owner, object_id, events, event, caller()), owner=owner)
+
+
+@router.post("/reviews/{object_id}/transfer-preview")
+def transfer_preview(object_id: str, body: stock_transfer.StockMove, request: Request,
+                     owner: str = Depends(review_session)) -> dict:
+    events = _events(request, owner, object_id)
+    result = stock_transfer.preview(events, fabric.project(events)["fields"], body)
+    return dict(revision=len(events), scenario=result,
+                preview_token=stock_transfer.token(owner, object_id, events, result))
 
 
 @router.get("/reviews/{object_id}/relationships")
@@ -691,6 +745,14 @@ def waiting_reviews(request, workspace):
             )
         )
     return sorted(rows, key=lambda r: r["since"], reverse=True)
+
+
+@router.get("/reviews/{object_id}/decision")
+def decision(object_id: str, through: int, corrected: int, request: Request,
+             mode: Literal["event", "current", "period_end"] = "event",
+             owner: str = Depends(review_session)) -> dict:
+    from pramanyx.pipeline.fabric_decisions import explain
+    return explain(_events(request, owner, object_id), through, corrected, mode)
 
 
 @router.get("/reviews/{object_id}/replay")

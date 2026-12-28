@@ -45,6 +45,42 @@ def test_first_sight_of_a_broken_promise_fires_with_the_payload(monkeypatch):
     assert payload["breach_rate"] == 0.0935 and payload["owner"] == "group:supply-chain"
 
 
+def test_slack_breach_follows_the_measured_grain_and_keeps_its_receipt(monkeypatch):
+    from pramanyx.automations.engine import slack_message_text
+    from pramanyx.automations.models import EffectOutcome
+
+    monkeypatch.setattr("pramanyx.db.registry.list_connections",
+                        lambda: [{"id": "c1", "name": "Olist"}])
+    row = _promise_row(grain="order_item", breached=10423, reached=111456, objects=112650,
+                       breach_rate=0.093517, segment="late_dispatch", as_of="2018-09-11 19:48:28")
+    monkeypatch.setattr(P, "_promise_rows", lambda a, c: ([row], ""))
+    seen = []
+
+    def dispatch(effect, automation):
+        assert effect.config["channel"] == "#ops"
+        assert effect.config["bot_id"] == "sb_test"
+        assert effect.config["about"] == "promise:order_to_delivery.dispatch"
+        seen.append(slack_message_text(effect, automation))
+        return EffectOutcome(kind=effect.kind, target="#ops", status="executed")
+
+    auto = _auto({"kind": "promise_breached", "config": {"process": "order_to_delivery", "promise": "dispatch"}},
+                 effects=[Effect(kind="slack_post", config={
+                     "bot_id": "sb_test", "channel": "#ops",
+                     "about": {"$from": "trigger.about"}, "message": {"$from": "trigger.breach_message"}})],
+                 id="hb3live")
+    for _ in range(2):
+        run = run_automation(auto, now=_NOW, dispatch=dispatch, persist=False, via="schedule")
+        assert run.outcome == "fired", run.reason
+        row.update(breached=11000, reached=125000, breach_rate=0.088, as_of="2018-10-01", segment="delayed")
+    assert "10,423 of 111,456 order lines (9.35%)" in seen[0]
+    assert "2018-09-11 19:48:28" in seen[0] and "late_dispatch" in seen[0]
+    assert "11,000 of 125,000 order lines (8.80%)" in seen[1]
+    assert "2018-10-01" in seen[1] and "delayed" in seen[1]
+    for message in seen:
+        assert "Olist" in message
+        assert message.endswith("GET /links?object_ref=promise:order_to_delivery.dispatch")
+
+
 def test_a_kept_promise_stays_quiet(monkeypatch):
     monkeypatch.setattr(P, "_promise_rows",
                         lambda a, c: ([_promise_row(breached=0)], ""))

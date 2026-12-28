@@ -4,6 +4,7 @@
  * offers the connection's tables and metrics, read only once one is started; a command at the start changes how the next
  * question is answered; ↑ in an empty box brings back what was asked. The chat transport is a double: no network.
  */
+import { StrictMode } from "react";
 import { act, fireEvent, render as mount, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,14 +16,18 @@ const api = vi.hoisted(() => ({
   listCards: vi.fn(async () => [{ id: "c1", title: "Orders by day" }, { id: "c9", title: "Someone else's" }]),
 }));
 const sent: { text: string; body: Record<string, unknown> }[] = [];
+const resumeCheck = vi.hoisted(() => vi.fn());
 const prior = vi.hoisted(() => ({ messages: [] as unknown[] }));
 
 vi.mock("@/lib/usePramanyxChat", () => ({
-  usePramanyxChat: () => ({
-    messages: prior.messages,
-    sendMessage: (m: { text: string }, o: { body: Record<string, unknown> }) => { sent.push({ ...m, body: o.body }); return Promise.resolve(); },
-    setMessages: vi.fn(), regenerate: vi.fn(), stop: vi.fn(), status: "ready", error: undefined, clearError: vi.fn(),
-  }),
+  usePramanyxChat: ({ resume }: { resume: boolean }) => {
+    resumeCheck(resume);
+    return {
+      messages: prior.messages,
+      sendMessage: (m: { text: string }, o: { body: Record<string, unknown> }) => { sent.push({ ...m, body: o.body }); return Promise.resolve(); },
+      setMessages: vi.fn(), regenerate: vi.fn(), stop: vi.fn(), status: "ready", error: undefined, clearError: vi.fn(),
+    };
+  },
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -42,12 +47,12 @@ import { ExperienceContext, makeProfile } from "@/lib/profiles";
 
 function render(children: React.ReactElement, catalog = true) {
   const profile = makeProfile();
-  return mount(<ExperienceContext.Provider value={{
+  return mount(children, {wrapper: ({children}) => <ExperienceContext.Provider value={{
     profile, base:profile, actor:"ana", org:"demo", workspace:"default", scope:"demo/ana",
     canAnalyze:true, canWrite:true, canConnect:true, ready:true, managed:true,
     signedIn:true, selected:true, canManage:false, error:"", choices:[],
     allows:tool => catalog || tool !== "catalog", refresh:() => {},
-  }}>{children}</ExperienceContext.Provider>);
+  }}>{children}</ExperienceContext.Provider>});
 }
 
 beforeEach(() => {
@@ -69,6 +74,14 @@ const type = (box: HTMLTextAreaElement, value: string) => {
 };
 
 describe("the Ask composer", () => {
+  it("only reconnects an existing session", async () => {
+    await panel();
+    expect(resumeCheck).toHaveBeenLastCalledWith(false);
+    render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" restoreSessionId="existing" /></QueryClientProvider>);
+    await act(async () => {});
+    expect(resumeCheck).toHaveBeenLastCalledWith(true);
+  });
+
   it("says what it offers in its placeholder", async () => {
     const { box } = await panel();
     expect(box.placeholder).toContain("@ for objects, / for commands, ↑↓ for history");
@@ -107,6 +120,43 @@ describe("the Ask composer", () => {
     expect(screen.getByTestId("the-landing")).toBeInTheDocument();
     expect(screen.queryByTestId("chat-empty-how")).toBeNull();
     expect(screen.queryByText("Ask your data anything")).toBeNull();
+  });
+
+  it("starts one warm-up and discards late suggestions from the previous connection", async () => {
+    let finish!: (response:Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const requests = vi.fn(async (url:string, init?:RequestInit) => {
+      if (url.includes("/suggestions?connection_id=slow")) return pending;
+      return Response.json({suggestions:[{text:"New source", mode:"ask"}], starters:[]});
+    });
+    vi.stubGlobal("fetch", requests);
+    const client = new QueryClient();
+    const chat = (id:string) => <StrictMode><QueryClientProvider client={client}>
+      <ChatPanel connectionId={id} harness oneConversation />
+    </QueryClientProvider></StrictMode>;
+    const {rerender} = render(chat("slow"));
+    await act(async () => {});
+    const calls = requests.mock.calls;
+    expect(calls.filter(([url]) => url.endsWith("/slow/prewarm"))).toHaveLength(1);
+    const reads = calls.filter(([url]) => url.includes("/suggestions?connection_id=slow"));
+    expect(reads).toHaveLength(1);
+    rerender(chat("fast"));
+    expect(await screen.findByText("New source")).toBeVisible();
+    expect(reads[0][1]?.signal?.aborted).toBe(true);
+    await act(async () => { finish(Response.json({suggestions:[{text:"Old source", mode:"ask"}]})); });
+    expect(screen.queryByText("Old source")).toBeNull();
+    expect(screen.getByText("New source")).toBeVisible();
+  });
+
+  it("leaves short questions available to Coworker when long starter briefs lead the response", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      starters: [1, 2, 3].map(n => ({text: "Review orders ".repeat(10) + n, mode:"explore"})),
+      suggestions: [{text:"How many orders today?", mode:"ask"}],
+    })));
+    render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" beside
+      startPage={(_, prompts) => <div>{prompts.filter(q => q.length <= 90).slice(0, 3).join(" ")}</div>}
+    /></QueryClientProvider>);
+    expect(await screen.findByText(/How many orders today/)).toBeVisible();
   });
 
   it("lists a named starter by its short question, says it runs a deep analysis, and asks its whole brief (2026-11-20)", async () => {

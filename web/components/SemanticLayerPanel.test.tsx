@@ -4,7 +4,7 @@
  * picker only where a tab reads one — and a read that failed said as a failure, never as an empty list.
  */
 import { Theme } from "@radix-ui/themes";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,6 +62,43 @@ describe("the connection in scope", () => {
     rerender(<Theme><SemanticLayerPanel connectionId="" connections={[]} /></Theme>);
     expect(screen.queryByTestId("metrics-stub")).toBeNull();
     expect(screen.getByText(/No connections yet/)).toBeVisible();
+  });
+});
+
+describe("Semantic Layer registers", () => {
+  it("filters definitions by synonym and renders a formatted preview", async () => {
+    serve(() => Response.json([{ id: "1", title: "Buyer", kind: "note", tags: ["customer"], body: "**Two** orders" }]));
+    window.history.replaceState(null, "", "/?semtab=definitions");
+    view(<SemanticLayerPanel connectionId="c1" connections={CONNS} />);
+    const field = await screen.findByLabelText("Search definitions");
+    fireEvent.change(field, { target: { value: "supplier" } });
+    expect(screen.queryByText("Buyer")).toBeNull();
+    fireEvent.change(field, { target: { value: "CUSTOMER" } });
+    fireEvent.click(screen.getByText("Preview definition"));
+    expect(screen.getByText("Two").tagName).toBe("STRONG");
+    expect(screen.getByLabelText("Edit Buyer")).toBeVisible();
+    expect(screen.getByLabelText("Delete Buyer")).toBeVisible();
+  });
+
+  it("keeps failed checks and generated SQL available while filtering benchmark results", async () => {
+    const cases = ["Sales", "Orders"].map(question =>
+      ({ question, id: question, expected_cols: ["total"], must_contain: [], must_not_contain: [] }));
+    serve(url => Response.json(url.endsWith("/run") ? {
+      total: 2, passed: 1, failed: 1, score: 50,
+      results: cases.map((c, index) => ({ case_id: c.id, passed: !index, generated_sql: "SELECT 1",
+        failures: index ? ["Missing total"] : [] })),
+    } : cases));
+    window.history.replaceState(null, "", "/?semtab=benchmarks");
+    view(<SemanticLayerPanel connectionId="c1" connections={CONNS} />);
+    await screen.findByText("Orders");
+    fireEvent.click(screen.getByText("Run all"));
+    fireEvent.click(await screen.findByText("Show failed (1)"));
+    expect(screen.queryByText("Sales")).toBeNull();
+    expect(screen.getByText(/Missing total/)).toBeVisible();
+    fireEvent.click(screen.getByText("Generated SQL"));
+    expect(screen.getByText("SELECT 1")).toBeVisible();
+    fireEvent.click(screen.getByText("Show all questions"));
+    expect(screen.getAllByTestId("benchmark-case")).toHaveLength(2);
   });
 });
 

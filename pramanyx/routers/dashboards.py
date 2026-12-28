@@ -24,6 +24,8 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from pramanyx.ontology.security import acting_agent_from_request
+from pramanyx.rbac.deps import gate_permission
+from pramanyx.rbac.permissions import Permission
 from pramanyx.security.authz import connection_owner_guard
 
 router = APIRouter(tags=["cockpit"], dependencies=[Depends(connection_owner_guard)])
@@ -62,6 +64,8 @@ class QueryRequest(BaseModel):
     shown: dict[str, Any] = {}
     title: str = ""
     replaces: str = ""
+    query_ref: str = Field(default="", max_length=128)
+    viz: dict[str, Any] = Field(default_factory=dict, max_length=40)
     #: Arc AP-8 — the dashboard's values the query reads as ``{{name}}``, as the page holds them now: name →
     #: ``{"kind", "value"}``. Each is bound by the engine, never pasted into the statement.
     values: dict[str, dict[str, Any]] = {}
@@ -194,37 +198,85 @@ def audiences(request: Request, connection_id: str) -> dict:
 
 
 @router.get("/dashboards/shared")
-def shared_dashboards(request: Request, connection_id: str) -> dict:
+def shared_dashboards(request: Request, connection_id: str, response: Response = None) -> dict:
     """The dashboards others published to a group the asker is in or a role they hold."""
     from pramanyx.dashboards import sharing
     from pramanyx.dashboards.home import person_of
-    return {"cockpits": sharing.shared_with(connection_id, person_of(request))}
+    from pramanyx.metastore.sync import require_visible
+    require_visible(connection_id)
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
+    reader = person_of(request)
+    try:
+        access = sharing.reader_access(reader)
+        items = sharing.shared_with(connection_id, reader)
+        require_visible(connection_id)
+        if sharing.reader_access(reader) != access:
+            raise HTTPException(409, "Your access changed. Reopen the dashboard.")
+    except sharing.Refused as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"cockpits": [{**item, "reader_access": access} for item in items]}
+
+
+def _published_read(request: Request, connection_id: str, owner: str, dashboard_id: str):
+    from pramanyx.dashboards import sharing
+    from pramanyx.dashboards.home import person_of
+    from pramanyx.metastore.sync import require_visible
+
+    require_visible(connection_id)
+    reader = person_of(request)
+    try:
+        access = sharing.reader_access(reader)
+        got = sharing.read_shared(connection_id, owner, dashboard_id, reader=reader)
+        return got["home"], got["cockpit"], access
+    except sharing.Refused as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _placed_read(request: Request, connection_id: str, owner: Optional[str], dashboard_id: Optional[str],
+                 version: Optional[int], kind: str, **expected: str):
+    """An independent source read retains its own rules. In a publication also
+    require an exact visible placement, including the Question's seed answer."""
+    if owner is None and dashboard_id is None and version is None:
+        return None
+    if not connection_id or not owner or not dashboard_id or not version:
+        raise HTTPException(404, "Published piece unavailable.")
+    _, kept, access = _published_read(request, connection_id, owner, dashboard_id)
+    elements = (kept.get("spec") or {}).get("elements") or {}
+    if kept["version"] == version:
+        for el in elements.values():
+            props = el.get("props") or {}
+            if el.get("type") == kind and all((props.get(k) or "") == v for k, v in expected.items()):
+                return access
+    raise HTTPException(404, "Published piece unavailable.")
 
 
 @router.get("/dashboards/shared/{owner}/{cockpit_id}")
 def read_shared_dashboard(request: Request, owner: str, cockpit_id: str, connection_id: str,
                         preset: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
-                        workspace_id: Optional[str] = None) -> dict:
+                        workspace_id: Optional[str] = None, response: Response = None) -> dict:
     """A published dashboard as it stands, for a reader it reaches: read-only, for the reader's own
     period; a card the reader may not read stands and says so."""
-    from pramanyx.dashboards import cards, host, images, sharing
-    from pramanyx.dashboards.home import person_of
+    from pramanyx.dashboards import cards, host, images
     from pramanyx.routers.investigations import resolve_currency_symbol
-    try:
-        got = sharing.read_shared(connection_id, owner, cockpit_id, reader=person_of(request))
-    except sharing.Refused as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    home, kept = got["home"], got["cockpit"]
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
+
+    dashboard_id = cockpit_id
+    home, kept, access = _published_read(request, connection_id, owner, dashboard_id)
     from pramanyx.discover.usage import note_opened
     note_opened(request, "dashboard", ":".join(str(v) for v in home.as_params().values()), connection_id)
     block, why = host.range_state(connection_id, preset, start=_day(start, "start"), end=_day(end, "end"),
                                   workspace_id=workspace_id)
     if block is None:
         raise HTTPException(status_code=422, detail=why)
-    return {
+    result = {
         **home.as_params(),
+        "reader_access": access,
         "cockpit": kept,
-        "cards": [_as_read(c, connection_id) for c in cards.cards_of(home)],
+        "cards": [{**_as_read(c, connection_id), "publication": {
+            "connection": connection_id, "owner": owner, "dashboard": dashboard_id, "version": kept["version"],
+        }} for c in cards.published_cards(home, kept.get("spec") or {})],
         "range": block,
         "currency_symbol": resolve_currency_symbol(connection_id, None),
         "images": images.stamps_for(connection_id, kept.get("spec")),
@@ -232,6 +284,10 @@ def read_shared_dashboard(request: Request, owner: str, cockpit_id: str, connect
         "published_to": kept.get("published_to") or [],
         **_pinned(connection_id, kept),
     }
+    # Range resolution and assembling the visible pieces can outlast a grant.
+    if _published_read(request, connection_id, owner, dashboard_id) != (home, kept, access):
+        raise HTTPException(409, "The publication or your access changed. Reopen the dashboard.")
+    return result
 
 
 @router.post("/dashboards/shared/{owner}/{cockpit_id}/copy")
@@ -460,22 +516,32 @@ def preview_query(connection_id: str, req: QueryRequest) -> dict:
     return {"connection_id": connection_id, **_read_query(connection_id, req)}
 
 
-@router.post("/dashboards/queries", status_code=201)
-def keep_query(request: Request, connection_id: str, req: QueryRequest) -> dict:
-    """Arc AP-7 — keep a person's own query as a card of theirs, as it is to be shown. The query is run first and the
-    setup checked against what it returns; a refusal says why and keeps nothing. A change to a card of theirs is a new
-    card, and the one it replaces is superseded, never deleted — so a dashboard's earlier versions still read their own."""
-    from pramanyx.dashboards import cards
-    from pramanyx.dashboards.home import FIRST, Home, person_of
+def _from_saved(request: Request, connection_id: str, req: QueryRequest) -> QueryRequest:
+    """A private snapshot, with a verified reference to the statement it came from."""
+    from pramanyx.org.context import current_actor
+    from pramanyx.savedquery.store import get_saved_query
+    from pramanyx.security.authz import check_owner, get_principal
+    from pramanyx.sql.params import dashboard_sql
+
+    check_owner("saved_query", req.query_ref, get_principal(request))
+    saved = get_saved_query(req.query_ref)
+    if not saved or saved.connection_id != connection_id or not saved.owner or saved.owner != current_actor():
+        raise HTTPException(404, "Open a saved query of your own on this connection.")
+    if saved.sql != req.sql or req.filters or req.replaces:
+        raise HTTPException(409, "Reopen the saved query and run it in full before creating a dashboard.")
+    try:
+        sql = dashboard_sql(saved.sql.strip().removesuffix(";"), req.values)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"refused": [str(exc)]}) from exc
+    return req.model_copy(update={"sql": sql})
+
+
+def _query_card(request: Request, connection_id: str, req: QueryRequest, old=None):
+    """Run and validate the same query for standalone cards and new dashboards. No writes."""
     from pramanyx.cards import doors
     from pramanyx.cards.models import StoredCard
-    from pramanyx.cards.store import get_card, upsert_card
-    home = Home(connection_id, person_of(request), FIRST)
-    old = None
-    if req.replaces:
-        old = get_card(req.replaces)
-        if old is None or (old.scope, old.scope_ref) != (cards.OWN, home.owner) or old.connection_id != connection_id:
-            raise HTTPException(status_code=422, detail={"refused": ["Only a card of your own on this connection is changed here."]})
+    if req.query_ref:
+        req = _from_saved(request, connection_id, req)
     read = _read_query(connection_id, req)
     if read.get("refused"):
         raise HTTPException(status_code=422, detail={"refused": read["refused"]})
@@ -483,10 +549,59 @@ def keep_query(request: Request, connection_id: str, req: QueryRequest) -> dict:
     # a card changed keeps how its chart is dressed — its number format, reference lines, a line's shape — which the
     # chart editor sets beside the setup (2026-11-19: a dataset's statement changed re-keeps every chart built on it)
     dressed = (old.render or {}).get("viz") if old is not None and isinstance(old.render, dict) else None
+    if req.query_ref:
+        # Only chart presentation settings may accompany a saved statement.
+        allowed = {"type", "orient", "showLabels", "numberFormat", "legend", "xTitle", "yTitle", "tooltipOff",
+                   "refLines", "lineShape", "lineWidth", "dateFormat", "markers", "yMin", "yMax", "yLog", "sortBy", "top"}
+        dressed = {k: v for k, v in req.viz.items() if k in allowed}
     card = StoredCard(connection_id=connection_id, source="authored", kind="kpi" if setup["as"] == "figure" else "chart",
                          title=doors.clip_title(req.title or "", old.title if old else "Your own query"),
+                         query_ref=req.query_ref or (old.query_ref if old and old.sql == req.sql.strip() else None),
                          sql=req.sql.strip(), render={"shown": setup, "columns": read["columns"],
                                                       **({"viz": dressed} if isinstance(dressed, dict) and dressed else {})})
+    return card, read
+
+
+# The ordinary dashboard write floor applies in addition to the SQL permission.
+@router.post("/dashboards/queries/start", status_code=201, dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
+def start_query_dashboard(request: Request, connection_id: str, req: QueryRequest) -> dict:
+    """Keep a saved query's private chart and first private draft together."""
+    from pramanyx.cards.store import new_private_card
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import new_id
+
+    if not req.query_ref:
+        raise HTTPException(422, "Open a saved query before creating a dashboard.")
+    home = _home(request, connection_id, new_id(req.title))
+    chart, read = _query_card(request, connection_id, req)
+    card = new_private_card(chart, home.owner)
+    title = req.title.strip()[:120] or card.title
+    key = f"card-{card.id}"
+    spec = {"root": "cockpit", "values": req.values, "elements": {
+        "cockpit": {"type": "Cockpit", "props": {"title": title}, "children": ["sec"]},
+        "sec": {"type": "Section", "props": {"title": title, "columns": 3}, "children": [key]},
+        key: {"type": "Card", "props": {"card": card.id, "size": "full"}, "children": []},
+    }}
+    kept = versions.keep(home, spec, approved_by=_approved_by(request), source="a person's own hand",
+                         note="From a saved SQL query", written_by_model=False, new_card=card)
+    return _answer(kept, cockpit_id=home.cockpit_id, card=_as_read(card, connection_id), preview=read)
+
+
+@router.post("/dashboards/queries", status_code=201)
+def keep_query(request: Request, connection_id: str, req: QueryRequest) -> dict:
+    """Arc AP-7 — keep a person's own query as a card of theirs, as it is to be shown. The query is run first and the
+    setup checked against what it returns; a refusal says why and keeps nothing. A change to a card of theirs is a new
+    card, and the one it replaces is superseded, never deleted — so a dashboard's earlier versions still read their own."""
+    from pramanyx.dashboards import cards
+    from pramanyx.dashboards.home import FIRST, Home, person_of
+    from pramanyx.cards.store import get_card, upsert_card
+    home = Home(connection_id, person_of(request), FIRST)
+    old = None
+    if req.replaces:
+        old = get_card(req.replaces)
+        if old is None or (old.scope, old.scope_ref) != (cards.OWN, home.owner) or old.connection_id != connection_id:
+            raise HTTPException(status_code=422, detail={"refused": ["Only a card of your own on this connection is changed here."]})
+    card, read = _query_card(request, connection_id, req, old)
     try:
         saved = cards.place(home, card)
     except cards.Refused as e:
@@ -517,13 +632,26 @@ def question_cost(connection_id: str) -> dict:
 
 
 @router.get("/dashboards/questions/{automation_id}")
-def read_question(automation_id: str, first: str = "") -> dict:
+def read_question(request: Request, response: Response, automation_id: str, first: str = "",
+                  connection_id: str = "", owner: Optional[str] = None, dashboard_id: Optional[str] = None,
+                  version: Optional[int] = None) -> dict:
     """A question as a dashboard shows it — its latest answer in full and every answer in a line. No model call."""
     from pramanyx.dashboards import questions
+
+    def resolve():
+        return _placed_read(request, connection_id, owner, dashboard_id, version, "Question",
+                            automation=automation_id, first=first)
+
+    access = resolve()
     try:
-        return questions.read(automation_id, first=first)
+        answer = questions.read(automation_id, first=first)
     except questions.QuestionRefused as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if access is not None:
+        if resolve() != access:
+            raise HTTPException(409, "Your access changed. Reopen the dashboard.")
+        response.headers["Cache-Control"] = "private, no-store"
+    return answer
 
 
 @router.post("/dashboards/questions/{automation_id}/ask")
@@ -602,15 +730,23 @@ async def upload_image(request: Request, connection_id: str, file: UploadFile) -
 
 
 @router.get("/dashboards/images/{object_id}")
-def read_image(request: Request, object_id: str, connection_id: str) -> Response:
+def read_image(request: Request, object_id: str, connection_id: str, owner: Optional[str] = None,
+               dashboard_id: Optional[str] = None, version: Optional[int] = None) -> Response:
     """An image a dashboard on this connection places, as bytes, with the reader's own access."""
     from pramanyx.dashboards import images
+
+    def resolve():
+        return _placed_read(request, connection_id, owner, dashboard_id, version, "Image", object=object_id)
+
+    access = resolve()
     try:
         data, content_type = images.read_image(connection_id, object_id)
     except images.Refused as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    if access is not None and resolve() != access:
+        raise HTTPException(409, "Your access changed. Reopen the dashboard.")
     headers = {"Content-Disposition": "inline", "X-Content-Type-Options": "nosniff",
-               "Cache-Control": "private, max-age=3600"}
+               "Cache-Control": "private, no-store" if access is not None else "private, max-age=3600"}
     if content_type == "image/svg+xml":
         # Drawn in an <img>, nothing in it runs; opened on its own, this says the same.
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"

@@ -299,13 +299,13 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
   const watchNames = watched.map(id => period?.measured?.find(f => f.id === id)?.label ??
     guide?.guide?.checks?.find(c => c.id === id)?.label).filter((name): name is string => !!name);
   const hasGuide = !!guide?.available;
-  const latestGuideVersion = guide?.version?.version;
+  const latestGuideVersion = guide?.published_version ?? guide?.version?.version;
   const guideChanged = edition?.built && edition.guide?.version != null && latestGuideVersion != null
     && edition.guide.version !== latestGuideVersion;
   // What the edition did not read, each with why. A row with no reason is one of the guide's own notes for reading the
   // data (LuxExperience's ten, 2026-11-04: "Join on the full id"): the guide panel lists those, and a reader needs neither.
   // Failed proposals belong to the versioned guide. Keep gaps in actual measurements here.
-  const dropped = guideChanged ? [] : guide?.guide?.dropped ?? [];
+  const dropped = guideChanged || latestGuideVersion !== guide?.version?.version ? [] : guide?.guide?.dropped ?? [];
   const notRead = (edition?.not_read ?? []).filter(n => n.reason &&
     !dropped.some(d=>d.label===n.label && d.reason===n.reason));
   const ownCanvas = edition?.canvas?.own ? edition.canvas : null;

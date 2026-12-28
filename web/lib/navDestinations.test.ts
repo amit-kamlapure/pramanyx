@@ -16,9 +16,14 @@ describe("the rail's groups", () => {
   });
 
   it("are an unlabelled head and a group per kind of work, as a peer product's rail (2026-12-04)", () => {
-    expect(NAV_DESTINATIONS.map(d => d.label)).toEqual(["Home", "Analytics", "Semantics", "Decisions", "AI", "Admin"]);
+    expect(NAV_DESTINATIONS.map(d => d.label)).toEqual(["Home", "Data & SQL", "Analytics", "Business", "AI", "Admin"]);
     // the head holds the places everyone opens, whatever their work
-    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Ontology", "Catalog", "Pages"]);
+    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Pages"]);
+  });
+
+  it("places Query History directly after SQL Editor", () => {
+    const rows = NAV_DESTINATIONS.flatMap(d => d.sections.map(s => s.label));
+    expect(rows[rows.indexOf("SQL Editor") + 1]).toBe("Query History");
   });
 
   it("name each screen once", () => {

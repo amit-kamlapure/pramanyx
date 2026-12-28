@@ -41,7 +41,7 @@ def _href(**params: str) -> str:
 
 
 def _iso(t: Optional[datetime]) -> str:
-    return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
 
 
 def _moment(stamp: Any) -> Optional[datetime]:
@@ -97,18 +97,25 @@ def _monitors(allowed: set, triggers: dict, *, monitors=None) -> list[dict]:
 
 
 def automation_rows(allowed: set, workspace_id: Optional[str], *, automations=None) -> list[dict]:
-    from pramanyx.automations.engine import ended_reason, next_fire_utc
+    from pramanyx.automations.engine import ended_reason, last_delivery_claim, next_fire_utc
     from pramanyx.automations.recurrence import said_when
-    from pramanyx.automations.store import list_automations
+    from pramanyx.automations.store import last_checks, last_run, list_automations
     from pramanyx.metastore import scoped_to_workspace
     now = datetime.now(timezone.utc)
     out = []
     rows = list_automations(None, False) if automations is None else automations
-    for a in scoped_to_workspace(rows, key="conn_id", workspace_id=workspace_id):
-        if a.conn_id not in allowed:
-            continue
+    visible = [a for a in scoped_to_workspace(rows, key="conn_id", workspace_id=workspace_id)
+               if a.conn_id in allowed]
+    checks = last_checks([a.id for a in visible])
+    for a in visible:
         tz = a.timezone or "UTC"
-        ticked = _moment(a.last_run_at) or _moment(a.created_at) or now
+        # Use the same clock as _schedule_fired, including quiet checks and pre-send claims.
+        check = checks.get(a.id, {})
+        checked = _moment(check.get("checked_at"))
+        ran = _moment(a.last_run_at)
+        claimed = _moment(last_delivery_claim(a.id))
+        attempted = max(filter(None, (ran, claimed)), default=None)
+        ticked = max(filter(None, (checked, attempted)), default=None) or _moment(a.created_at) or now
         ended = ended_reason(a, now, since=ticked)
         until = _moment(a.paused_until)
         muted = until is not None and until > now
@@ -118,14 +125,40 @@ def automation_rows(allowed: set, workspace_id: Optional[str], *, automations=No
         said = "; ".join(said_when(c.cron, a.timezone) for c in whens) or (
             "When " + ", ".join(sorted({c.kind.replace("_", " ") for c in a.conditions})) + " — not on a clock")
         status = str(a.last_status or "")
+        history = False
+        diagnosis = ""
+        if status in _FAILED:
+            run = last_run(a.id)
+            error = (run.error or "").lower() if run else ""
+            # Return classifications only. Provider exceptions can include SQL and credentials.
+            if "no built ontology" in error:
+                diagnosis = "No ontology was available for the connection."
+            elif "timeout" in error or "timed out" in error:
+                diagnosis = ("The sign-in service timed out." if "oauth" in error
+                             else "The source check timed out.")
+            else:
+                diagnosis = "The last attempt failed. Review the run log."
+            # A waiting tick cannot prove that a send recovered. Only retire a probe
+            # error after a subsequent evaluation or a revised, still waiting rule.
+            if (error.startswith("probeunavailable:") and ran and checked and checked > ran
+                    and check.get("outcome") == "not_fired"):
+                revised = _moment(a.updated_at)
+                if not whens:
+                    history = True
+                    diagnosis += " A later condition check did not trigger delivery."
+                elif revised and ran < revised <= checked:
+                    history = True
+                    diagnosis += " Schedule updated since then. Awaiting a scheduled result."
         if ended:
             state, words = "ended", f"Ended: {ended}"
         elif not a.enabled:
             state, words = "off", "Off"
         elif muted:
             state, words = "muted", f"Paused until {a.paused_until}"
-        elif status in _FAILED:
-            state, words = "failed", "On — its last run failed"
+        elif status in _FAILED and not history:
+            state, words = "failed", "Last attempt failed"
+        elif history:
+            state, words = "on", "On · Past error"
         else:
             state, words = "on", "On"
         steps = [e.kind for e in a.effects]
@@ -137,6 +170,9 @@ def automation_rows(allowed: set, workspace_id: Optional[str], *, automations=No
                         last_status=status, goes_to=goes, origin=origin,
                         edit=_href(tab="agentic-ops", layer="automations", conn=a.conn_id, automation=a.id),
                         edit_words="Edit in Agent Ops ▸ Automations"))
+        row = out[-1]
+        row.update(last_check_at=_iso(checked), attempted_at=_iso(attempted), diagnosis=diagnosis,
+                   historical_error=history, overdue=bool(state in ("on", "failed") and times and min(times) < now))
     return out
 
 
@@ -209,6 +245,7 @@ def metric_impact(left, right):
 
 
 def _subscriptions(allowed: set, triggers: dict, workspace_id=None) -> list[dict]:
+    from pramanyx.briefing.approval import approval_status, legacy_without_creator
     from pramanyx.briefing.store import list_subscriptions
     out = []
     for s in list_subscriptions():
@@ -217,12 +254,19 @@ def _subscriptions(allowed: set, triggers: dict, workspace_id=None) -> list[dict
         cron = s.resolved_cron()
         said, nxt = _when(cron, "UTC")
         status = str(s.last_status or "")
+        review = approval_status(s)["state"] if s.enabled and s.content == "briefing" else None
         if not s.enabled:
             state, words = "paused", "Paused"
+        elif review and review not in {"approved", "legacy"}:
+            state = "approval"
+            words = {"unassigned": "Owner needed", "reapproval_required": "Reapproval needed"}.get(
+                review, "Awaiting approval")
         elif status and status != "ok":
             state, words = "failed", "On — its last send failed"
         else:
             state, words = "on", "On"
+        if review == "legacy" or (not s.enabled and legacy_without_creator(s)):
+            words += " · Owner unknown"
         if s.bot_id:
             goes = f"Slack bot to {s.channel or 'its channel'} — not a Delivery trigger"
         elif s.trigger_id:

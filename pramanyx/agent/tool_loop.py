@@ -335,6 +335,8 @@ def _run_tool_loop(
                          result_chars=len(payload),
                          prompt_chars=_history_chars(history), refused=bool(said_no)),
                 result=result, elapsed_ms=(time.monotonic() - _t0) * 1000.0)
+        if call.name == "query_metric" and said_no and result.get("clarify_relationship") is True:
+            return LoopResult(answer=said_no, steps=steps)
         # One decision record per executed choice: the menu the model picked from, what
         # it picked, and whether the pick ran clean. The context is a routing glimpse
         # (step position, the previous pick and how it went, the question) — never tool

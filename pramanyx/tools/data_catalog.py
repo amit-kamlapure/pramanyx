@@ -122,6 +122,10 @@ def build_data_catalog(
     from pramanyx.ontology.security_sql import tables_held, tenancy_words
     held_of = tables_held(conn_id)
     reader = tenancy_words()
+    # A role or declaration may change without the reader's group list changing.
+    # Include only the effective restrictions on the requested tables.
+    if held_of is not None:
+        reader = repr((reader, [(table, held_of(table)) for table in tables]))
     key = _cache_key(conn_id, tables, cfg_fp + (f"|reader:{reader}" if reader is not None else ""))
 
     _evict_stale()

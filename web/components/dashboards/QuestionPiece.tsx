@@ -20,6 +20,7 @@ import { EMPTY_ENVELOPE, type AnswerEnvelope } from "@/lib/answerEnvelope";
 import { utcDayWords } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { requestTab } from "@/lib/navigate";
+import { publishedPieceUrl, usePublication } from "./PublishedVisuals";
 
 // the hairline between repeated rows of a list, the one rule this piece keeps (2026-11-20, borders are the exception)
 const RULE = "1px solid var(--b0)";
@@ -134,7 +135,13 @@ export function QuestionPiece({ automation, first, connectionId = "" }: {
   /** The connection the dashboard reads — where a decision taken on an answer is booked (the Decide door). */
   connectionId?: string;
 }) {
-  const load = useLoad(() => readQuestion(automation, first), [automation, first]);
+  const publication = usePublication();
+  const load = useLoad(() => publication ? publication.read(async (): Promise<DashboardQuestion> => {
+    const url = publishedPieceUrl(publication, "questions", automation, first);
+    const result = await fetch(url, { cache: "no-store" });
+    if (!result.ok) throw new Error("This saved question is unavailable. Check your access and reopen the dashboard.");
+    return result.json();
+  }) : readQuestion(automation, first), [automation, first, publication]);
   const [confirming, setConfirming] = useState(false);
   const [asked, setAsked] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);

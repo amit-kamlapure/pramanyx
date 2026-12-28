@@ -83,6 +83,8 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
             compiled, columns, rows = run(m, resolve=resolve, by=list(args.get("by") or []), grain=args.get("grain") or None,
                                           start=args.get("start") or None, end=args.get("end") or None,
                                           filters=list(args.get("filters") or []), limit=ROWS_HANDED)
+    except E.AmbiguousRole as e:
+        return {"refused": str(e), "clarify_relationship": True}
     except (E.NotCompiled, ObjectQueryRefused) as e:
         return {"refused": f"The metric cannot be calculated as requested. {e}"}
     except RuntimeError as e:

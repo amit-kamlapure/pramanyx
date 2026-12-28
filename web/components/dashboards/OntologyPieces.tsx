@@ -51,9 +51,10 @@ import { CHOOSERS, MAX_TICKED_RUNS, SWITCHED, rowsTall, type PieceName } from "@
 import { choicesOf, doorConditions, isRefused, pieceSet, readSet, readsItself, type DoorCondition, type ValueNow, type WireSpec } from "@/lib/dashboards/sets";
 import { valuesFed } from "@/lib/dashboards/globalFilters";
 import { useMarkRead } from "@/components/dashboards/readSlot";
-import { queryValue, typedValue, valueFits, valueWords, valuesFor, valuesRead } from "@/lib/dashboards/values";
-import { appCall, queryMetric, runCard, type MetricQueryAsk, type MetricQueryResult } from "@/lib/api";
-import { askedArgs, heldNow } from "@/components/dashboards/QueryViewPiece";
+import { listText, queryValue, typedValue, valueFits, valueWords, valuesFor, valuesRead } from "@/lib/dashboards/values";
+import { queryMetric, runCard, type MetricQueryAsk, type MetricQueryResult } from "@/lib/api";
+import { askedArgs, canvasAnswer, heldNow } from "@/components/dashboards/QueryViewPiece";
+import { usePublication, usePublishedRead, VisualSource } from "./PublishedVisuals";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { countNoun, formatCount, formatDateTime, formatFigure, isNumericType, pct } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
@@ -147,22 +148,22 @@ export function usePieces(): PiecesValue {
 }
 
 /** Where a reader's filters for one dashboard are remembered: their browser, and only theirs. */
-const filtersKey = (cockpit: string) => `pramanyx:cockpit-filters:${cockpit}`;
+const filtersKey = (storageId: string) => `pramanyx:cockpit-filters:${storageId}`;
 /** Arc AP-8 — where the values a reader set on one dashboard are remembered: their browser, and only theirs. */
-const valuesKey = (cockpit: string) => `pramanyx:cockpit-values:${cockpit}`;
+const valuesKey = (storageId: string) => `pramanyx:cockpit-values:${storageId}`;
 
-function rememberedValues(cockpit?: string): Record<string, unknown> {
-  if (!cockpit) return {};
+function rememberedValues(storageId?: string): Record<string, unknown> {
+  if (!storageId) return {};
   try {
-    const raw = JSON.parse(localStorage.getItem(valuesKey(cockpit)) ?? "{}") as unknown;
+    const raw = JSON.parse(localStorage.getItem(valuesKey(storageId)) ?? "{}") as unknown;
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   } catch { return {}; }
 }
 
-function remembered(cockpit?: string): Filters {
-  if (!cockpit) return {};
+function remembered(storageId?: string): Filters {
+  if (!storageId) return {};
   try {
-    const raw = JSON.parse(localStorage.getItem(filtersKey(cockpit)) ?? "{}") as unknown;
+    const raw = JSON.parse(localStorage.getItem(filtersKey(storageId)) ?? "{}") as unknown;
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Filters : {};
   } catch { return {}; }
 }
@@ -187,20 +188,23 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
   cardSql?: (card: string) => string | undefined;
   children: ReactNode;
 }) {
+  const publication = usePublication();
+  const storageId = publication && dashboardId ? `${dashboardId}:${publication.scope}` : dashboardId;
+  const checked = usePublishedRead();
   const [picked, setPicked] = useState<Record<string, Picked>>({});
   const [ticked, setTicked] = useState<Record<string, Picked[]>>({});
   const [shown, setShown] = useState<Record<string, string>>({});
-  const [filters, setFilters] = useState<Filters>(() => remembered(dashboardId));
-  useEffect(() => { setFilters(remembered(dashboardId)); }, [dashboardId]);
+  const [filters, setFilters] = useState<Filters>(() => remembered(storageId));
+  useEffect(() => { setFilters(remembered(storageId)); }, [storageId]);
   const keep = useCallback((next: Filters) => {
     setFilters(next);
     // a reader's choice changes a row they chose from: the detail is chosen again from what the table now lists, and
     // nothing stays ticked that the table may no longer list
     setPicked({});
     setTicked({});
-    if (!dashboardId) return;
-    try { localStorage.setItem(filtersKey(dashboardId), JSON.stringify(next)); } catch { /* it lasts while the dashboard is open */ }
-  }, [dashboardId]);
+    if (!storageId) return;
+    try { localStorage.setItem(filtersKey(storageId), JSON.stringify(next)); } catch { /* it lasts while the dashboard is open */ }
+  }, [storageId]);
   const toggle = useCallback((entity: string, path: string, value: string) => keep(toggled(filters, entity, path, value)),
     [filters, keep]);
   const search = useCallback((entity: string, path: string, words: string) => keep(withWords(filters, entity, path, words)),
@@ -257,12 +261,12 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
   const once = useCallback(<T,>(key: string, read: () => Promise<T>): Promise<T> => {
     let hit = reads.current.get(key) as Promise<T> | undefined;
     if (!hit) {
-      hit = read();
+      hit = checked(read);
       hit.catch(() => reads.current.delete(key));
       reads.current.set(key, hit);
     }
     return hit;
-  }, []);
+  }, [checked]);
   const processes = useCallback(() => (connectionId
     ? once(`processes|${schema ?? ""}|${tick}`, () => getProcesses(connectionId, schema))
     : Promise.reject(new Error("This dashboard names no connection."))), [connectionId, schema, tick, once]);
@@ -279,31 +283,31 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
     }
   }, []);
   // Arc AP-8 — the values: the reader's own, kept in their browser; a set's count and a chosen object's property, read here
-  const [readerValues, setReaderValues] = useState<Record<string, unknown>>(() => rememberedValues(dashboardId));
-  useEffect(() => { setReaderValues(rememberedValues(dashboardId)); }, [dashboardId]);
+  const [readerValues, setReaderValues] = useState<Record<string, unknown>>(() => rememberedValues(storageId));
+  useEffect(() => { setReaderValues(rememberedValues(storageId)); }, [storageId]);
   const setValue = useCallback((name: string, v: unknown) => {
     setReaderValues(prev => {
       // undefined lets the reader's own go: the value is the author's again
       const { [name]: _gone, ...rest } = prev;
       void _gone;
       const next = v === undefined ? rest : { ...prev, [name]: v };
-      if (dashboardId) {
-        try { localStorage.setItem(valuesKey(dashboardId), JSON.stringify(next)); } catch { /* it lasts while the dashboard is open */ }
+      if (storageId) {
+        try { localStorage.setItem(valuesKey(storageId), JSON.stringify(next)); } catch { /* it lasts while the dashboard is open */ }
       }
       return next;
     });
     // like a filter: what the sets hold changes, so what was chosen and ticked from them is let go
     setPicked({});
     setTicked({});
-  }, [dashboardId]);
-  const [scenarios, setScenarios] = useState<SavedScenario[]>(() => rememberedScenarios(dashboardId));
-  useEffect(() => { setScenarios(rememberedScenarios(dashboardId)); }, [dashboardId]);
+  }, [storageId]);
+  const [scenarios, setScenarios] = useState<SavedScenario[]>(() => rememberedScenarios(storageId));
+  useEffect(() => { setScenarios(rememberedScenarios(storageId)); }, [storageId]);
   const keepScenarios = useCallback((next: SavedScenario[]) => {
-    if (dashboardId) {
-      try { localStorage.setItem(scenariosKey(dashboardId), JSON.stringify(next)); } catch { /* it lasts while the canvas is open */ }
+    if (storageId) {
+      try { localStorage.setItem(scenariosKey(storageId), JSON.stringify(next)); } catch { /* it lasts while the canvas is open */ }
     }
     return next;
-  }, [dashboardId]);
+  }, [storageId]);
   // each saved under the next free "Scenario n", as a reader saves them one after another
   const saveScenario = useCallback((values: Record<string, number>) => {
     let n = scenarios.length + 1;
@@ -374,7 +378,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
       const asked = JSON.stringify(body);
       if (counted[name]?.asked === `${asked}|${tick}`) continue;
       const at = `${asked}|${tick}`;
-      queryObjects(body, connectionId, schema, ...(asGroup ? [asGroup] : []))
+      checked(() => queryObjects(body, connectionId, schema, ...(asGroup ? [asGroup] : [])))
         .then(out => {
           if (!alive) return;
           // a count that cannot be read says why to what reads it — never a zero, never reading for ever
@@ -389,7 +393,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
     }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what each count asks
-  }, [countKey, connectionId, schema, tick, asGroup]);
+  }, [countKey, connectionId, schema, tick, asGroup, checked]);
   // a property of the object a reader chose, read off its page
   const chosenKey = JSON.stringify(Object.entries(values ?? {}).flatMap(([name, def]) =>
     def.from?.by === "chosen" && picked[def.from.choice] ? [[name, picked[def.from.choice]?.pk]] : []));
@@ -402,7 +406,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
       if (!p || readOff[name]?.pk === p.pk) continue;
       const path = def.from.path;
       const pk = p.pk;
-      getObjectPage(p.objectType, pk, connectionId, schema, ...(asGroup ? [asGroup] : []))
+      checked(() => getObjectPage(p.objectType, pk, connectionId, schema, ...(asGroup ? [asGroup] : [])))
         .then(out => {
           if (!alive) return;
           // what the chosen object holds — or why it cannot be read: refused, gone, withheld, masked, or not one of its own
@@ -415,7 +419,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
     }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the objects chosen
-  }, [chosenKey, connectionId, schema, asGroup]);
+  }, [chosenKey, connectionId, schema, asGroup, checked]);
   // Arc AP-8c — a value read from a query of the dashboard's own: the card run as written, never cut to the page's range,
   // with the values it reads as the page holds them now; again whenever one of them changes
   const queryAsks = useMemo(() => Object.fromEntries(Object.entries(values ?? {}).flatMap(([name, def]): [string, string][] => {
@@ -447,7 +451,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
       if (queried[name]?.asked === at) continue;
       const ask = JSON.parse(asked) as { card: string; column: string | null; kind: string; placed: boolean;
         sent?: Record<string, { kind: string; value: unknown }>; refused?: string; pending?: boolean;
-        canvas?: { op: string; args: unknown } };
+        canvas?: { op: string; args: Record<string, unknown> } };
       if (ask.pending) continue;
       if (!ask.placed || ask.refused) {
         const refused = ask.refused ?? "The query it reads is not a card this dashboard places.";
@@ -455,7 +459,8 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
         continue;
       }
       if (ask.canvas) {
-        appCall(connectionId ?? "", ask.canvas.op, ask.canvas.args)
+        const { op, args } = ask.canvas;
+        checked(() => canvasAnswer(connectionId ?? "", op, args))
           .then(out => {
             if (!alive) return;
             const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][] };
@@ -465,13 +470,16 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
           .catch(e => { if (alive) setQueried(prev => ({ ...prev, [name]: { asked: at, value: null, refused: (e as Error).message || "The query could not be run." } })); });
         continue;
       }
-      runCard(ask.card, null, Object.keys(ask.sent ?? {}).length ? { values: ask.sent } : {})
+      checked(() => runCard(ask.card, null, {
+        ...(publication ? { publication: publication.card } : {}),
+        ...(Object.keys(ask.sent ?? {}).length ? { values: ask.sent } : {}),
+      }))
         .then(run => { if (alive) setQueried(prev => ({ ...prev, [name]: { asked: at, ...withValue(queryValue(ask.kind, ask.column, run)) } })); })
         .catch(e => { if (alive) setQueried(prev => ({ ...prev, [name]: { asked: at, value: null, refused: (e as Error).message || "The query could not be run." } })); });
     }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what each query is asked
-  }, [queryKey, tick]);
+  }, [queryKey, tick, checked, publication]);
   const value = useMemo<PiecesValue>(() => ({
     connectionId, schema, dashboardId, picked, pick, ticked, tickOne, tickNone, shown, show, wire, followable, tick, bump, tables, onPlaceTable,
     processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue, scenarios, saveScenario, removeScenario,
@@ -776,6 +784,7 @@ export function ObjectTablePiece({ elementKey, entity, segment, set, setFrom, ch
   columnsLook?: Record<string, unknown> | null;
 }) {
   const { connectionId, schema, tick, picked, pick, ticked, tickOne, tickNone, asGroup, say } = usePieces();
+  const checked = usePublishedRead();
   const looks = looksOf({ columns_look: columnsLook });
   const query = useSetQuery({ entity, segment, set, set_from: setFrom });
   const target = "entity" in query ? query : null;
@@ -794,8 +803,8 @@ export function ObjectTablePiece({ elementKey, entity, segment, set, setFrom, ch
   useEffect(() => {
     if (!target) return;
     let alive = true;
-    listObjects({ entity: target.entity, segment: target.segment, columns: columns ?? [], order_by: sort ?? "",
-                  descending: !!descending, offset, limit, filters: target.conditions }, connectionId, schema, ...(asGroup ? [asGroup] : []))
+    checked(() => listObjects({ entity: target.entity, segment: target.segment, columns: columns ?? [], order_by: sort ?? "",
+                  descending: !!descending, offset, limit, filters: target.conditions }, connectionId, schema, ...(asGroup ? [asGroup] : [])))
       .then(out => {
         if (!alive) return;
         if (out.path === "refused") { setRefused(out.refused); setPage(null); return; }
@@ -805,7 +814,7 @@ export function ObjectTablePiece({ elementKey, entity, segment, set, setFrom, ch
       .catch(e => { if (alive) setRefused((e as Error).message); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what the table asks
-  }, [asked, offset, limit, connectionId, schema, tick, asGroup]);
+  }, [asked, offset, limit, connectionId, schema, tick, asGroup, checked]);
   const marks = useMarked(target, marked, page?.key ?? "", page ? page.rows.map(r => String(r[0])) : []);
 
   if ("refused" in query) return <Unread what="This table cannot be read">{query.refused}</Unread>;
@@ -930,13 +939,14 @@ const DetailObject = createContext<{ page: ObjectPage | null; table: string }>({
 
 export function ObjectDetailPiece({ follows, children }: { follows: string; children?: ReactNode }) {
   const { connectionId, schema, picked, tick, followable, asGroup } = usePieces();
+  const checked = usePublishedRead();
   const chosen = picked[followable.get(follows) ?? follows];
   const [page, setPage] = useState<ObjectPage | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     if (!chosen) { setPage(null); setProblem(""); return; }
     let alive = true;
-    getObjectPage(chosen.objectType, chosen.pk, connectionId, schema, ...(asGroup ? [asGroup] : []))
+    checked(() => getObjectPage(chosen.objectType, chosen.pk, connectionId, schema, ...(asGroup ? [asGroup] : [])))
       .then(out => {
         if (!alive) return;
         if (out.path === "object") { setPage(out); setProblem(""); }
@@ -944,7 +954,7 @@ export function ObjectDetailPiece({ follows, children }: { follows: string; chil
       })
       .catch(e => { if (alive) setProblem((e as Error).message); });
     return () => { alive = false; };
-  }, [chosen?.objectType, chosen?.pk, connectionId, schema, tick, asGroup]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chosen?.objectType, chosen?.pk, connectionId, schema, tick, asGroup, checked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!followable.has(follows)) {
     return <Unread what="Follows nothing here">This detail follows “{follows}”, which no piece on this dashboard chooses in.</Unread>;
@@ -1119,13 +1129,14 @@ type Read = { rows: unknown[][]; caveats: string[] } | { refused: string } | nul
 
 /** One object query, asked again when what it asks, the connection or the tick changes. Null asks nothing. */
 function useObjectQuery(body: ObjectQueryRequest | null): Read {
+  const checked = usePublishedRead();
   const { connectionId, schema, tick, asGroup, say } = usePieces();
   const [read, setRead] = useState<Read>(null);
   const asked = JSON.stringify(body);
   useEffect(() => {
     if (!body) { setRead(null); return; }
     let alive = true;
-    queryObjects(body, connectionId, schema, ...(asGroup ? [asGroup] : []))
+    checked(() => queryObjects(body, connectionId, schema, ...(asGroup ? [asGroup] : [])))
       .then(out => {
         if (!alive) return;
         if (out.path !== "refused") say(answerSays(out));   // Arc ED-6 — a read cut at the cap says so
@@ -1135,7 +1146,7 @@ function useObjectQuery(body: ObjectQueryRequest | null): Read {
       })
       .catch(e => { if (alive) setRead({ refused: (e as Error).message }); });
     return () => { alive = false; };
-  }, [asked, connectionId, schema, tick, asGroup]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on what it asks
+  }, [asked, connectionId, schema, tick, asGroup, checked]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on what it asks
   return read;
 }
 
@@ -1164,6 +1175,7 @@ export function ObjectFiltersPiece({ entity, properties, set }: { entity: string
       background: "var(--bg-2)", border: "1px solid var(--card-edge)", borderRadius: "var(--r3)", padding: "10px 12px",
       display: "flex", flexDirection: "column", gap: 14, alignSelf: "start", position: "sticky", top: 12,
     }}>
+      <VisualSource source="Live counts" />
       {withUniqueKeys(properties, p => p.path).map(([k, p]) => <Facet key={k} entity={entity} prop={p} set={set} />)}
     </aside>
   );
@@ -1276,7 +1288,7 @@ const choiceWords = (kind: string, o: string | number) => {
     ? `${name[0].toUpperCase()}${name.slice(1).replace(/_/g, " ")}` : valueText(kind === "list" ? "text" : kind, o);
 };
 /** A value as a box to type in holds it: never grouped, so it reads back as typed; a list with a comma between. */
-const boxText = (v: unknown) => (v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
+const boxText = (v: unknown) => (v === null || v === undefined ? "" : Array.isArray(v) ? listText(v) : String(v));
 
 /** The values a reader sets on the page, above its pieces: each a control of its own — the choices its author offers,
  *  or a box to type in — remembered in the reader's browser, never in the dashboard. Nothing when it offers none. */
@@ -1289,7 +1301,7 @@ export function ValuesBar({ spaced = true }: { spaced?: boolean }) {
   if (!offered.length) return null;
   return (
     <div role="group" aria-label="Values you set" data-testid="dashboard-values" className="aug-fs-sm"
-      style={{ display: "flex", alignItems: "center", gap: 18, flexWrap: "wrap", marginBottom: spaced ? 14 : 0 }}>
+      style={{ display: "flex", alignItems: "center", gap: 18, flexWrap: "wrap", minWidth: 0, maxWidth: "100%", marginBottom: spaced ? 14 : 0 }}>
       {offered.map(([name, def]) => {
         const now = valueOf(name);
         const value = "value" in now ? now.value : def.value ?? null;
@@ -1355,17 +1367,18 @@ function ReaderValue({ name, label, kind, value, options, ordered, changed, star
     <Input aria-label={label} aria-invalid={wrong || undefined} value={text} onChange={e => { setText(e.target.value); setWrong(false); }}
       type={kind === "date" ? "date" : kind === "text" || kind === "list" ? "text" : "number"} inputMode={kind === "days" || kind === "number" ? "decimal" : undefined}
       onBlur={commit} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setText(boxText(value)); setWrong(false); } }}
-      style={{ width: kind === "text" || kind === "list" ? 160 : kind === "date" ? 150 : 90 }} />
+      style={kind === "list" ? { width: `${Math.min(46, Math.max(21, boxText(value).length + 4))}ch`, maxWidth: "100%" }
+        : { width: kind === "text" ? 160 : kind === "date" ? 150 : 90 }} />
   );
   return (
-    <span data-testid="dashboard-value" data-name={name} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+    <span data-testid="dashboard-value" data-name={name} style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
       <span style={{ color: "var(--t3)" }}>{label}</span>
       {control}
       {unit && <span style={{ color: "var(--t3)" }}>{unit}</span>}
       {wrong && (
         <span className="aug-fs-xs" data-testid="dashboard-value-wrong" style={{ color: "var(--t2)" }}>
           {kind === "days" ? "A whole number of days, one or more." : kind === "number" ? "A number." : kind === "date" ? "A day."
-            : kind === "list" ? "Items with a comma between, at most 30." : "Some words, at most 120."}
+            : kind === "list" ? "Separate up to 30 items with commas. Use double quotes around text containing commas or numeric codes." : "Some words, at most 120."}
         </span>
       )}
       {changed && (
@@ -1655,6 +1668,7 @@ export const MARK_TONE: Record<Marked["tone"], string> = {
 export function useMarked(target: { entity: string; segment: string; conditions: DoorCondition[] } | null,
   marked: Marked | null | undefined, keyPath: string, keys: string[]): { on: Set<string>; count: number | null; refused: string } {
   const { connectionId, schema, asGroup } = usePieces();
+  const checked = usePublishedRead();
   const inSet = target && marked
     ? ({ path: "", op: "in_set", sets: [{ entity: target.entity, segment: marked.segment }] } as unknown as DoorCondition) : null;
   const counted = useObjectQuery(inSet && target ? { object_type: target.entity, ...(target.segment ? { segment: target.segment } : {}),
@@ -1665,9 +1679,9 @@ export function useMarked(target: { entity: string; segment: string; conditions:
   useEffect(() => {
     if (!target || !inSet || !keyPath || !keys.length) { setOn(new Set()); return; }
     let alive = true;
-    listObjects({ entity: target.entity, segment: target.segment, columns: [], offset: 0, limit: keys.length,
+    checked(() => listObjects({ entity: target.entity, segment: target.segment, columns: [], offset: 0, limit: keys.length,
                   filters: [...target.conditions, inSet, { path: keyPath, op: "in", values: keys } as unknown as DoorCondition] },
-                connectionId, schema, ...(asGroup ? [asGroup] : []))
+                connectionId, schema, ...(asGroup ? [asGroup] : [])))
       .then(out => {
         if (!alive) return;
         if (out.path === "refused") { setRefused(out.refused); setOn(new Set()); return; }
@@ -1677,7 +1691,7 @@ export function useMarked(target: { entity: string; segment: string; conditions:
       .catch(e => { if (alive) setRefused((e as Error).message); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what it asks
-  }, [asked, connectionId, schema, asGroup]);
+  }, [asked, connectionId, schema, asGroup, checked]);
   return { on, count: counted && "rows" in counted ? num(counted.rows[0]?.[0]) : null,
     refused: counted && "refused" in counted ? counted.refused : refused };
 }
@@ -1908,6 +1922,7 @@ export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, t
   picked?: (on: { table: string; column: string }) => unknown[];
 }) {
   const focusKey = JSON.stringify(focus ?? []);
+  const checked = usePublishedRead();
   const schema = useContext(PiecesContext)?.schema;
   const key = `${connectionId ?? ""}|${schema ?? ""}|${metric}|${by ?? ""}|${grain ?? ""}|${focusKey}`;
   const [read, setRead] = useState<{ key: string; result: MetricQueryResult | null; failed: string }>({ key: "", result: null, failed: "" });
@@ -1915,12 +1930,12 @@ export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, t
     if (!connectionId) return;
     let alive = true;
     const followed = JSON.parse(focusKey) as NonNullable<MetricQueryAsk["focus"]>;
-    queryMetric({ metric, connection_id: connectionId, ...(schema ? { schema_name: schema } : {}), by: by ? [by] : [], limit: 1000, ...(grain ? { grain } : {}),
-      ...(followed.length ? { focus: followed } : {}) })
+    checked(() => queryMetric({ metric, connection_id: connectionId, ...(schema ? { schema_name: schema } : {}), by: by ? [by] : [], limit: 1000, ...(grain ? { grain } : {}),
+      ...(followed.length ? { focus: followed } : {}) }))
       .then((result) => { if (alive) setRead({ key, result, failed: "" }); })
       .catch((e: unknown) => { if (alive) setRead({ key, result: null, failed: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
-  }, [connectionId, schema, metric, by, grain, key, focusKey]);
+  }, [connectionId, schema, metric, by, grain, key, focusKey, checked]);
   if (!connectionId) return <Unread what={label}>The dashboard names no connection to read the metric on.</Unread>;
   if (read.key === key && read.failed) return <Unread what={`${label} cannot be read`}>{read.failed}</Unread>;
   if (read.key !== key || !read.result) return <Reading what={label.toLowerCase()} />;

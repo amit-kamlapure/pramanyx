@@ -4,17 +4,16 @@
  * The Semantic Layer's Metrics tab: every metric that applies to one connection — its own definitions, its industry
  * package's and the explorer's suggestions — redone to `pramanyx-v2/CLARITY.md` (2026-10-12).
  *
- * The user asked, of LuxExperience, why its metrics "had not popped up": they were suggestions until its profile was
- * built, then proposed and approved — and four of them still had no date column. So the tab opens on what a reader
- * came for: four figures (approved and measured · waiting for review · can't be measured · the last decision), then
- * what needs a person (a proposal to review, an approved metric with no SQL or no date column, an industry metric not
- * bound here), then the list, grouped by where each metric stands. A row opens in place (asked for 2026-09-18: "in a
- * table format and expanded upon click so that it could be edited"), to read first — Overview · Approval · Dates ·
- * Measures — with the form behind Edit and the tools in one menu. Where each row stands: `lib/semanticMetrics.ts`.
+ * The register leads. A disclosure beside search groups review, repair and binding actions.
+ * A row opens in place to read and edit its definition. Standing rules live in lib/semanticMetrics.ts.
  */
+import { MetricComparison } from "./semantic/MetricComparison";
+import detail from "./semantic/MetricDetail.module.css";
+import { read as readReview } from "@/app/intelligence/data";
+import layout from "./clarity/WorkspaceSummary.module.css";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { Card, Chip, Empty, Facts, Figure, Figures, Label, MUTED, NUM, NotSet, ONE_LINE, Page, ROW, RULE, ToActOn } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Label, MUTED, NUM, NotSet, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
 import { FoldLine, GroupHead, Sql, ToolsMenu, rowButtonStyle } from "@/components/semantic/parts";
 import { AdoptProposals } from "@/components/semantic/AdoptProposals";
 import { MetricUsage } from "@/components/semantic/MetricUsage";
@@ -78,7 +77,7 @@ import {
 } from "@/lib/api";
 import { countNoun, formatCount, formatDateTime, formatFigure, formatMetricValue, formatTimestamp, type FigureFormat } from "@/lib/format";
 import {
-  ALL, datasetWords, datesProblem, datesSentence, dayWords, figures as figuresOf, grouped, homeOf, lastDecision, missingRoles,
+  ALL, datasetWords, datesProblem, datesSentence, dayWords, grouped, homeOf, missingRoles,
   needs as needsOf, packsOf, place, sameDataset, shortColumn, shortUnit, standingChip, storedFor,
   type Need, type Placed,
 } from "@/lib/semanticMetrics";
@@ -89,7 +88,6 @@ import { useMe } from "@/lib/useMe";
 import { byWho } from "@/lib/names";
 import { DefinitionBody, PROSE_TEXT } from "@/components/definitions/DefinitionBody";
 import { RichText } from "@/components/ui/rich-text";
-import { plainWords } from "@/lib/definitionBody";
 import { noteOpened } from "@/lib/discover";
 import { useOnPage } from "@/lib/askSubject";
 
@@ -115,8 +113,10 @@ function PlanImpact({connection}: {connection:string}) {
     }).catch(() => {});
     return () => { live = false; };
   },[connection]);
-  return <div style={MUTED}>Changing the approved metrics can stop department plans that choose their own metrics.
-    {plans?.length ? " Review your plans before continuing · " + plans.join(", ") : plans ? " Other owners may also have plans." : " Impact unknown."}</div>;
+  return <div className={detail.muted}>
+    Department plans that select metrics automatically may stop after this change.{" "}
+    {plans?.length ? "Review these plans first — " + plans.join(", ") : plans ? "Other owners may also have plans." : "Plan impact unknown."}
+  </div>;
 }
 const ACTION_WORD: Record<string, string> = { propose: "Propose", approve: "Approve", reject: "Reject", deprecate: "Deprecate" };
 const STATUS_TONE: Record<string, "up" | "amber" | "plain"> = { approved: "up", proposed: "amber" };
@@ -210,6 +210,8 @@ export function EntitySection({ metric, onChanged }: { metric: Metric; onChanged
   const conn = metric.connection ?? "*";
   const schema = homeOf(metric);
   const [keys, setKeys] = useState<OntologyKeys | null>(null);
+  const [keysFailed, setKeysFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [editing, setEditing] = useState(false);
   const [pick, setPick] = useState(metric.entity ?? "");
   const [busy, setBusy] = useState(false);
@@ -218,8 +220,12 @@ export function EntitySection({ metric, onChanged }: { metric: Metric; onChanged
 
   useEffect(() => {
     if (conn === "*") return;
-    getOntologyKeys(conn, schema).then(setKeys).catch(() => setKeys(null));
-  }, [conn, schema]);
+    let live = true;
+    getOntologyKeys(conn, schema)
+      .then(data => { if (live) { setKeys(data); setKeysFailed(false); } })
+      .catch(() => { if (live) { setKeys(null); setKeysFailed(true); } });
+    return () => { live = false; };
+  }, [conn, schema, retry]);
 
   if (conn === "*") return null;
   const proposal = keys?.metrics.find((k) => k.name === metric.name)?.proposal;
@@ -238,20 +244,17 @@ export function EntitySection({ metric, onChanged }: { metric: Metric; onChanged
   };
 
   return (
-    <div style={STACK} data-testid="metric-entity">
-      <div style={ROW}>
-        <Chip tone={confirmed ? "up" : proposal?.entity ? "violet" : "plain"}>
-          {confirmed ? `confirmed by ${metric.entity_confirmed_by ? byWho(metric.entity_confirmed_by, me?.actor) : "a person"}` : proposal?.entity ? "proposed" : "not keyed"}
-        </Chip>
+    <div className={detail.panel} data-testid="metric-entity">
+      <div className={detail.line}>
+        <strong>{metric.entity || proposal?.entity || "Business object"}</strong>
+        {confirmed ? <Chip size="chrome" tone="up">{`confirmed by ${metric.entity_confirmed_by ? byWho(metric.entity_confirmed_by, me?.actor) : "a person"}`}</Chip>
+          : keys && <span className={detail.muted}>{proposal?.entity ? "Suggested link" : "Not linked"}</span>}
       </div>
-      <p className="aug-fs-sm" style={TEXT}>
-        {confirmed
-          ? `${metric.entity} — each figure is computed over ${metric.entity} objects.`
-          : proposal?.entity
-            ? `${proposal.entity}${proposal.property ? `, on its ${proposal.property}` : ""} — ${proposal.why}.`
-            : keys ? `No entity proposed — ${proposal?.why ?? "this metric is not read on the scope's ontology"}.`
-              : "Reading the ontology…"}
-      </p>
+      {keysFailed && <ReadFailed what="the business objects" onRetry={() => { setKeysFailed(false); setRetry(n => n + 1); }} />}
+      {confirmed ? <p>Each value is calculated over {metric.entity} objects.</p>
+        : proposal?.entity ? <p>{proposal.property && <>Property: {proposal.property} · </>}{proposal.why}</p>
+        : keys ? <p>{proposal?.why || "No matching business object was found."}</p>
+        : !keysFailed && <Loading what="the business objects" />}
       {confirmed && proposal?.entity && proposal.entity !== metric.entity && (
         <p className="aug-fs-sm" style={{ ...MUTED, margin: 0 }}>Its grain proposes {proposal.entity}: {proposal.why}.</p>
       )}
@@ -262,7 +265,7 @@ export function EntitySection({ metric, onChanged }: { metric: Metric; onChanged
           )}
           {keys && keys.entities.length > 0 && (
             <Button size="sm" variant="ghost" onClick={() => { setPick(metric.entity ?? proposal?.entity ?? ""); setEditing(true); }}>
-              Correct…
+              {confirmed ? "Change link" : "Choose object"}
             </Button>
           )}
           {confirmed && <Button size="sm" variant="ghost" disabled={busy} onClick={() => save("")}>Clear</Button>}
@@ -374,23 +377,22 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
 
   const confirmed = !!metric.time_confirmed_by;
   return (
-    <div style={STACK} data-testid="metric-dates">
-      {metric.time_kind && (
-        <div style={ROW}>
-          <Chip tone={confirmed ? "up" : "plain"}>{confirmed ? `confirmed by ${byWho(metric.time_confirmed_by, me?.actor)}` : "set automatically"}</Chip>
-          <Chip>{`by ${metric.time_grain ?? "month"}`}</Chip>
-        </div>
-      )}
-      <p className="aug-fs-sm" style={metric.time_kind && metric.time_column && !datesProblem(metric) ? TEXT : { ...TEXT, color: "var(--amb4)" }}>
+    <div className={detail.panel} data-testid="metric-dates">
+      <p className="aug-fs-chrome" style={metric.time_kind && metric.time_column && !datesProblem(metric) ? TEXT : { ...TEXT, color: "var(--amb4)" }}>
         {datesSentence(metric)}
       </p>
       {datesProblem(metric) && (
-        <p className="aug-fs-xs" style={{ margin: 0, color: "var(--amb4)" }} data-testid="metric-dates-problem">
+        <p className="aug-fs-chrome" style={{ margin: 0, color: "var(--amb4)" }} data-testid="metric-dates-problem">
           {datesProblem(metric)}
         </p>
       )}
       {metric.time_kind && (
-        <p className="aug-fs-xs" style={{ ...MUTED, margin: 0 }}>{KIND_WORDS[metric.time_kind] ?? ""}{metric.time_source ? ` · ${metric.time_source}` : ""}</p>
+        <div className={detail.byline}>
+          <strong>By {metric.time_grain ?? "month"}</strong>
+          <span>{KIND_WORDS[metric.time_kind]}</span>
+          <span>{confirmed ? `Confirmed by ${byWho(metric.time_confirmed_by, me?.actor)}` : "Set automatically"}</span>
+          {metric.time_source && <span>{metric.time_source}</span>}
+        </div>
       )}
       {!editing ? (
         <div style={ROW}>
@@ -398,13 +400,13 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => save({})}>Confirm</Button>
           )}
           <Button size="sm" variant={metric.time_kind ? "ghost" : "secondary"} aria-pressed={!(metric.time_kind)} onClick={() => setEditing(true)}>
-            {metric.time_kind ? "Correct…" : "Set the date…"}
+            {metric.time_kind ? "Edit dates" : "Set date"}
           </Button>
-          {me?.actor && <span className="aug-fs-xs" style={MUTED}>as {me.actor}</span>}
+          {me?.actor && <span className="aug-fs-chrome" style={MUTED}>as {me.actor}</span>}
         </div>
       ) : (
         <div style={{ display: "grid", gap: 8, maxWidth: 720 }}>
-          <label className="aug-fs-xs" style={{ color: "var(--t2)", display: "flex", alignItems: "center", gap: 8 }}>Kind
+          <label className="aug-fs-chrome" style={{ color: "var(--t2)", display: "flex", alignItems: "center", gap: 8 }}>Kind
             <SelectField value={kind} onChange={e => setKind(e.target.value as "flow" | "stock" | "cohort")}>
               <option value="flow">Flow — adds up over a range</option>
               <option value="stock">Stock — a level at a date</option>
@@ -413,7 +415,7 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
           </label>
           <DateColumnPicker value={shownColumn} onChange={setColumn} candidates={candidates} label="Date column"
             placeholder="Date column — schema.table.column" />
-          <p className="aug-fs-xs" style={{ ...MUTED, margin: 0 }} data-testid="metric-date-proposals">
+          <p className="aug-fs-chrome" style={{ ...MUTED, margin: 0 }} data-testid="metric-date-proposals">
             {stale
               // The field carries a value that is not a date on the tables this SQL reads — a stored one the SQL
               // outgrew, or a typo (the user, 2026-10-14: `luxexperience.order.order_date` beside a SQL that joins
@@ -436,14 +438,14 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
             </div>
           )}
           {candidates.find(c => c.grain === shownColumn)?.text && (
-            <p className="aug-fs-xs" style={{ ...MUTED, margin: 0 }} data-testid="metric-date-text">
+            <p className="aug-fs-chrome" style={{ ...MUTED, margin: 0 }} data-testid="metric-date-text">
               {shownColumn.split(".").pop()} is kept as text — it is read as a date when a period is measured; a value
               that is not a date fails that measurement, and says so.
             </p>
           )}
           {reachable.length > 0 && (
             <div style={{ ...ROW, alignItems: "flex-start" }} data-testid="metric-date-reachable">
-              <span className="aug-fs-xs" style={{ ...MUTED, flex: "1 1 320px" }}>
+              <span className="aug-fs-chrome" style={{ ...MUTED, flex: "1 1 320px" }}>
                 One join away: {reachable.map(r => `${r.grain} (on ${r.via})`).join(" · ")}. The definition reads{" "}
                 {reachable[0].from} only — add the join to {reachable[0].table} in its SQL, then choose the date here.
               </span>
@@ -462,14 +464,14 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
             <DateColumnPicker value={until} onChange={setUntil} candidates={candidates} label="Counts until column"
               placeholder="Counts until, e.g. schema.table.sold_at" />
           )}
-          <label className="aug-fs-xs" style={{ color: "var(--t2)", display: "flex", alignItems: "center", gap: 8 }}>Reported by
+          <label className="aug-fs-chrome" style={{ color: "var(--t2)", display: "flex", alignItems: "center", gap: 8 }}>Reported by
             <SelectField value={grain} onChange={e => setGrain(e.target.value)} aria-label="Date grain">
               <option value="">month (the default)</option>
               {GRAINS.map(g => <option key={g} value={g}>{g}</option>)}
             </SelectField>
           </label>
           {sqlEdited && (
-            <p className="aug-fs-xs" style={{ ...MUTED, margin: 0 }} data-testid="metric-date-with-sql">
+            <p className="aug-fs-chrome" style={{ ...MUTED, margin: 0 }} data-testid="metric-date-with-sql">
               Saved together with the SQL as it stands in Edit.
             </p>
           )}
@@ -483,7 +485,7 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
                 time_grain: (grain || null) as Metric["time_grain"],
               })}>Save dates</Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
-            {me?.actor && <span className="aug-fs-xs" style={MUTED}>confirmed as {me.actor}</span>}
+            {me?.actor && <span className="aug-fs-chrome" style={MUTED}>confirmed as {me.actor}</span>}
           </div>
         </div>
       )}
@@ -502,13 +504,15 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
   const [showAudit, setShowAudit] = useState(false);
   const [report, setReport] = useState<DefinitionReport | null>(null);
   const [reportErr, setReportErr] = useState("");
+  const [reportRetry, setReportRetry] = useState(0);
+  const [auditFailed, setAuditFailed] = useState(false);
 
   const status = metric.status ?? "draft";
   const actions = me?.signed_in && !me.permissions.includes("resource.write") ? [] : NEXT_ACTIONS[status] ?? [];
 
   useEffect(() => {
     let alive = true;
-    getMetricAudit(metric.name, metric.connection, home).then(a => { if (alive) setAudit(a); }).catch(() => {});
+    getMetricAudit(metric.name, metric.connection, home).then(a => { if (alive) { setAudit(a); setAuditFailed(false); } }).catch(() => { if (alive) setAuditFailed(true); });
     return () => { alive = false; };
   }, [metric.name, metric.connection, home]);
 
@@ -528,7 +532,7 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
         if (alive) { setReport(null); setReportErr(e instanceof Error ? e.message : "unavailable"); }
       });
     return () => { alive = false; };
-  }, [metric.name, reportConn, home, metric.sql, status, wantReport]);
+  }, [metric.name, reportConn, home, metric.sql, status, wantReport, reportRetry]);
 
   // No name is asked (the user, 2026-10-07): the server records the person signed in. An approval the platform's gate
   // holds answers 428 and the app-wide approval prompt takes it (lib/approval); the refusal's words land below.
@@ -539,7 +543,8 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
       // The connection and the dataset are SENT — without them the server looked for a global metric of this name,
       // or reached another dataset's. See `transitionMetric`'s note.
       await transitionMetric(metric.name, action, metric.connection, home);
-      setAudit(await getMetricAudit(metric.name, metric.connection, home));
+      try { setAudit(await getMetricAudit(metric.name, metric.connection, home)); setAuditFailed(false); }
+      catch { setAuditFailed(true); }
       onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Transition failed");
@@ -549,17 +554,25 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
   const by = status === "approved" ? metric.approved_by : status === "proposed" ? metric.proposed_by : null;
   const at = status === "approved" ? metric.approved_at : status === "proposed" ? metric.proposed_at : null;
   return (
-    <div style={STACK} data-testid="metric-governance">
+    <div className={detail.panel} data-testid="metric-governance">
       <div style={ROW}>
-        <Chip tone={STATUS_TONE[status] ?? "plain"}>{status}{metric.version ? ` v${metric.version}` : ""}</Chip>
+        <Chip size="chrome" tone={STATUS_TONE[status] ?? "plain"}>{status}{metric.version ? ` v${metric.version}` : ""}</Chip>
         {by && <span className="aug-fs-sm" style={MUTED}>{status} by {byWho(by, me?.actor)}{at ? ` · ${dayWords(at)}` : ""}</span>}
       </div>
       {/* A3 — above the buttons on purpose. A report placed after the control that acts on it is read after the
           decision, which is the same as not being read. */}
       {(actions.includes("approve") || actions.includes("deprecate")) && <PlanImpact key={metric.connection} connection={metric.connection || ""} />}
+      {wantReport && !report && !reportErr && <Loading what="the definition report" />}
       {wantReport && report && <DefinitionReportBlock report={report} />}
       {wantReport && reportErr && (
-        <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>The definition report is unavailable: {reportErr}</p>
+        <div role="alert" className={detail.warning}>
+          <div className={detail.line}>
+            <strong>Definition report unavailable</strong>
+            <Button size="xs" variant="ghost" onClick={() => { setReportErr(""); setReportRetry(n => n + 1); }}>Retry</Button>
+          </div>
+          {reportErr.includes("cannot be decrypted") && <p>The saved connection credentials need their original encryption key.</p>}
+          <details><summary>Error details</summary>{reportErr}</details>
+        </div>
       )}
       {actions.length > 0 && (
         <div style={ROW}>
@@ -573,7 +586,8 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
         </div>
       )}
       {err && <p className="aug-fs-sm" style={ERROR}>{err}</p>}
-      {audit.length > 0 && (
+      {auditFailed && <p className={detail.warning}>Approval history unavailable.</p>}
+      {!auditFailed && audit.length > 0 && (
         <div>
           <FoldLine open={showAudit} onToggle={() => setShowAudit(s => !s)}>{`History · ${audit.length}`}</FoldLine>
           {showAudit && (
@@ -581,7 +595,7 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
               {audit.map((a, i) => (
                 <div key={i} className="aug-fs-chrome" style={{ ...MUTED, ...NUM }}>
                   {formatDateTime(a.at)} · <span style={{ color: "var(--t1)" }}>{a.actor}</span>{" "}
-                  {a.action} <span style={{ fontFamily: "var(--font-mono)" }}>{a.from}→{a.to}</span>{a.version ? ` v${a.version}` : ""}
+                  {a.action} <span className="aug-fs-chrome">{a.from}→{a.to}</span>{a.version ? ` v${a.version}` : ""}
                 </div>
               ))}
             </div>
@@ -602,6 +616,7 @@ interface FormState {
   source: string; measure: string;
   /** M3 — "" (none), cumulative, trailing, offset, first or last; `window_n` its periods */
   window: string; window_n: string;
+  savedWindow?: MetricWindow;
   tables: string; dimensions: string; filters: string;
   unit: string; caveats: string;
   target_value: string; warning_threshold: string; critical_threshold: string;
@@ -649,6 +664,7 @@ export function metricToForm(m: Metric): FormState {
     name: m.name, label: m.label, sql: m.sql,
     written: parts || !!m.measure ? "parts" : "statement", source: m.source ?? "", measure: m.measure ?? "",
     window: m.window?.kind ?? "", window_n: m.window?.n != null ? String(m.window.n) : "",
+    savedWindow: m.window ?? undefined,
     tables: joinList(m.tables),
     dimensions: joinList(m.dimensions),
     // a part's filter may hold a comma (`status IN ('a', 'b')`): one per line there
@@ -674,7 +690,7 @@ export function formToMetric(f: FormState): Metric {
   return {
     name: f.name.trim(), label: f.label.trim(), sql: parts ? "" : f.sql.trim(),
     source: parts && !builtFromMetrics(f.measure).length ? f.source.trim() || null : null, measure: parts ? f.measure.trim() || null : null,
-    window: f.window ? { kind: f.window as MetricWindow["kind"], ...(f.window === "trailing" || f.window === "offset" ? { n: Number(f.window_n) || 1 } : {}) } : null,
+    window: f.window ? { ...(f.savedWindow?.kind === f.window ? f.savedWindow : {}), kind: f.window as MetricWindow["kind"], ...(f.window === "trailing" || f.window === "offset" ? { n: Number(f.window_n) || 1 } : {}) } : null,
     tables: parts ? (f.source.trim() && !builtFromMetrics(f.measure).length ? [f.source.trim()] : []) : parseList(f.tables), dimensions: parseList(f.dimensions),
     filters: parts ? parseLines(f.filters) : parseList(f.filters),
     unit: f.unit.trim() || null, caveats: f.caveats.trim() || null,
@@ -715,7 +731,7 @@ export function composedPreview(f: FormState): string {
 }
 
 /** The views of one opened definition: read first, the form behind Edit. */
-type DetailTab = "overview" | "approval" | "dates" | "measures" | "grouped" | "words" | "usage" | "versions" | "edit";
+type DetailTab = "overview" | "approval" | "dates" | "measures" | "grouped" | "compare" | "words" | "usage" | "versions" | "edit";
 
 // ── Component ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -737,6 +753,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
   /** The dataset of the definition being edited — with `selected`, its identity. */
   const [selectedSchema, setSelectedSchema] = useState<string>(ALL);
   const [adding, setAdding] = useState(false);
+  const [showNeeds, setShowNeeds] = useState(false);
   const [lookup, setLookup] = useState("");
   const [copyFrom, setCopyFrom] = useState("");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -894,6 +911,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
   const [discovery, setDiscovery] = useState("");
   useEffect(() => {
     setLookup("");
+    setShowNeeds(false);
     setDiscovery("");
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1375,6 +1393,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
       { id: "approval", label: "Approval", badge: status === "proposed" ? 1 : 0 },
       { id: "dates", label: "Dates", badge: p.standing === "no_date" || p.standing === "date_unread" ? 1 : 0 },
       ...(keyed ? [{ id: "measures" as DetailTab, label: "Measures" }, { id: "grouped" as DetailTab, label: "Grouped" },
+        ...(status === "approved" && sm.groupable ? [{ id: "compare" as DetailTab, label: "Compare" }] : []),
         { id: "words" as DetailTab, label: "Words & format" }, { id: "usage" as DetailTab, label: "Usage" }] : []),
       { id: "versions", label: "Versions" },
     ];
@@ -1385,82 +1404,37 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
     const shownTab: DetailTab = editing ? "overview" : detailTab;
     return (
       <div data-testid="metric-detail">
-        <TabStrip size="1" label={`${sm.label || sm.name} views`} value={shownTab} onChange={setDetailTab} tabs={tabs}
-          trailing={<><Button size="xs" variant="outline" data-testid="metric-edit-open" onClick={() => setDetailTab("edit")}
-            title={p.standing === "no_sql" ? "It has no SQL yet — write it here" : "Change its name, SQL, unit, targets and checks"}>
-            <Icon name="edit" size={12} /> Edit{p.standing === "no_sql" ? " · write its SQL" : ""}
-          </Button><ToolsMenu testId="metric-tools" items={[
-            { label: "Clone plan", onSelect: () => clonePlan(sm),
-              hidden: !sm.source || !sm.measure || !!sm.window || !keyed || !!(me?.signed_in && !me.permissions.includes("resource.write")) },
-            { label: validating ? "Validating…" : "Validate now", onSelect: handleValidate, hidden: !connId,
-              title: "Runs its quality tests against the warehouse" },
-            { label: checkingFreshness ? "Checking…" : "Check freshness", onSelect: handleFreshness, hidden: !connId,
-              title: "Reads its freshness check against the warehouse" },
-            { label: promoting ? "Promoting…" : "Promote to the whole connection", onSelect: () => promote(sm),
-              hidden: datasets.length < 2 || home === ALL || !sm.connection || sm.connection === ALL,
-              title: "Every dataset of this connection reads this definition, except one that keeps its own of the same name." },
-            status === "approved"
-              ? { label: "Remove — deprecate it first", onSelect: () => {}, disabled: true, apart: true,
-                  title: "An approved definition is in use: deprecate it (Approval) to remove it." }
-              : { label: "Remove…", onSelect: () => { setDetailTab("overview"); setDeleting(`confirm:${sm.name}`); }, danger: true,
-                  apart: true, testId: "metric-remove",
-                  title: "Removes this definition from this dataset; a suggestion it came from is not proposed again." },
-          ]} /></>} />
+        <div className={detail.toolbar}>
+          <TabStrip className={detail.tabs} size="1" label={`${sm.label || sm.name} views`} value={shownTab} onChange={setDetailTab} tabs={tabs} />
+          <div className={detail.actions}>
+            <Button size="xs" variant="outline" data-testid="metric-edit-open" onClick={() => setDetailTab("edit")}
+              title={p.standing === "no_sql" ? "It has no SQL yet — write it here" : "Change its name, SQL, unit, targets and checks"}>
+              <Icon name="edit" size={12} /> Edit{p.standing === "no_sql" ? " · write its SQL" : ""}
+            </Button>
+            <ToolsMenu testId="metric-tools" items={[
+              { label: "Clone plan", onSelect: () => clonePlan(sm),
+                hidden: !sm.source || !sm.measure || !!sm.window || !keyed || !!(me?.signed_in && !me.permissions.includes("resource.write")) },
+              { label: validating ? "Validating…" : "Validate now", onSelect: handleValidate, hidden: !connId,
+                title: "Runs its quality tests against the warehouse" },
+              { label: checkingFreshness ? "Checking…" : "Check freshness", onSelect: handleFreshness, hidden: !connId,
+                title: "Reads its freshness check against the warehouse" },
+              { label: promoting ? "Promoting…" : "Promote to the whole connection", onSelect: () => promote(sm),
+                hidden: datasets.length < 2 || home === ALL || !sm.connection || sm.connection === ALL,
+                title: "Every dataset of this connection reads this definition, except one that keeps its own of the same name." },
+              status === "approved"
+                ? { label: "Remove — deprecate it first", onSelect: () => {}, disabled: true, apart: true,
+                    title: "An approved definition is in use: deprecate it (Approval) to remove it." }
+                : { label: "Remove…", onSelect: () => { setDetailTab("overview"); setDeleting(`confirm:${sm.name}`); }, danger: true,
+                    apart: true, testId: "metric-remove",
+                    title: "Removes this definition from this dataset; a suggestion it came from is not proposed again." },
+            ]} />
+          </div>
+        </div>
         <div style={{ paddingTop: 12 }}>
           {shownTab === "overview" && (
             <div style={STACK} data-testid="metric-overview">
-              {/* What it is, as the study's Model layout lists it (§16: "Definition · formula · grain · unit · tests"), in
-                  the Catalog's facts list; what is not recorded says so. The formula — its SQL — under it. */}
-              <Facts testId="metric-facts" rows={[
-                ["State", <span key="st" style={{ ...ROW, gap: 6 }}>
-                  <Chip tone={STATUS_TONE[status] ?? "plain"}>{status}{sm.version ? ` v${sm.version}` : ""}</Chip>
-                  {status === "approved" && sm.approved_by && (
-                    <span className="aug-fs-sm" style={MUTED} title={sm.approved_at ? formatTimestamp(sm.approved_at) : undefined}>
-                      approved by {byWho(sm.approved_by, me?.actor)}{sm.approved_at ? ` · ${dayWords(sm.approved_at)}` : ""}
-                    </span>
-                  )}
-                </span>],
-                // who wrote the definition when a model did, beside who approved it (2026-11-26: a model's proposal was
-                // recorded under the accepting person's name alone)
-                ...(sm.written_by ? [["Written by", <span key="wb" data-testid="metric-written-by">{sm.written_by}</span>] as [string, ReactNode]] : []),
-                // what its name promises that its formula does not do — read without a model
-                ...(sm.name_check?.length ? [["Name and formula", <span key="nc" data-testid="metric-name-check" style={{ ...ROW, gap: 6 }}>
-                  <Chip tone="amber">disagree</Chip>{`Its formula does not do what its name says: ${sm.name_check.join("; ")}.`}</span>] as [string, ReactNode]] : []),
-                ["Id", <span key="id" title="What SQL, agents and the API call it" style={{ fontFamily: "var(--font-mono)", color: "var(--t1)" }}>{sm.name}</span>],
-                ...(p.row.definition?.trim() ? [["Definition", p.row.definition] as [string, ReactNode]] : []),
-                ...(sm.filters?.length ? [["Filters", sm.filters.join(" AND ")] as [string, ReactNode]] : []),
-                // its caveats, where they say something the definition does not (a catalogue row's definition is often
-                // the stored caveats themselves)
-                ...(sm.caveats?.trim() && sm.caveats.trim() !== p.row.definition?.trim()
-                  ? [["Caveats", <DefinitionBody key="caveats" text={sm.caveats} />] as [string, ReactNode]] : []),
-                ["Grain", sm.time_column
-                  ? <span key="g">{`${sm.time_grain ?? "month"} · dated by `}<span style={{ fontFamily: "var(--font-mono)" }}>{sm.time_column}</span></span>
-                  : <NotSet key="g" word="No date column" what="It has no figure for a period until a date column is set — Dates" />],
-                ["Grouping", sm.groupable
-                  ? <span key="gr" data-testid="metric-grouping">by any dimension — written as parts: <span style={{ fontFamily: "var(--font-mono)" }}>{sm.measure}</span> over <span style={{ fontFamily: "var(--font-mono)" }}>{sm.source}</span></span>
-                  : <span key="gr" data-testid="metric-grouping" style={MUTED}>{`${(sm.groupable_why || "cannot be grouped: it is one whole query").replace(/^./, (c) => c.toUpperCase())} — Edit › Parts to group it`}</span>],
-                ...(status === "approved" ? [["Answer evidence", sm.measured
-                  ? <span key="ms" data-testid="metric-measured" title={sm.measured.question}>Formula confirmed · {dayWords(sm.measured.at)}</span>
-                  : <NotSet key="ms" word="None recorded in 45 days" what="View formula checks in Evals › Context layer." />] as [string, ReactNode]] : []),
-                // read, and no month of its data has a figure: said here, where its definition is read (2026-12-08)
-                ...(p.standing === "no_figure" ? [["Figure", <span key="nf" data-testid="metric-no-figure" style={{ color: "var(--amb4)" }}>
-                  {`None — ${sm.figure_check?.why || "no period of its data has one"}.`}</span>] as [string, ReactNode]] : []),
-                ...(sm.unit?.trim() ? [["Unit", sm.unit] as [string, ReactNode]] : []),
-                ...(sm.additivity ? [["Additivity", sm.additivity === "additive" ? "Summable" : "Non-additive"] as [string, ReactNode]] : []),
-                ["Owner", sm.owner?.trim() || "Not configured"],
-                ...(keyed ? [["Measures", sm.entity ? `${sm.entity}` : <NotSet key="e" word="Not linked" what="Not linked to a business object — Measures" />] as [string, ReactNode]] : []),
-                ...((datasets.length > 1 || home === ALL) ? [["Dataset", <span key="ds" data-testid="metric-dataset">
-                  {home === ALL ? "every dataset of this connection" : `belongs to ${home}`}</span>] as [string, ReactNode]] : []),
-                ["Reads", sm.tables.length ? <span key="r" style={{ fontFamily: "var(--font-mono)" }}>{sm.tables.join(", ")}</span>
-                  : <NotSet key="r" word="Not declared" what="No table is declared — the Catalog's lineage reads it from here" />],
-                ...(sm.dimensions.length ? [["Sliced by", sm.dimensions.join(", ")] as [string, ReactNode]] : []),
-                ["Tests", sm.quality_tests.length ? `${countNoun(sm.quality_tests.length, "quality test")} — Tools ▾ › Validate now runs them`
-                  : <NotSet key="t" what="No quality test is written — Edit" />],
-                ...(sm.freshness_sla ? [["Freshness", `expected within ${sm.freshness_sla}`] as [string, ReactNode]] : []),
-              ]} />
-              {sm.sql
-                ? <Sql testId="metric-sql">{sm.sql}</Sql>
-                : <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>No SQL yet — it can&apos;t be measured until it has one. Write it under Edit.</p>}
+              <MetricOverview metric={sm} placed={p} showDataset={datasets.length > 1 || home === ALL}
+                keyed={keyed} actor={me?.actor} />
               {validating && <Empty>Running its quality tests…</Empty>}
               {validationResult && <ValidationResultBlock result={validationResult} />}
               {checkingFreshness && <Empty>Checking its freshness…</Empty>}
@@ -1487,6 +1461,8 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
           )}
           {detailTab === "measures" && <EntitySection key={`${sm.name}:${sm.entity ?? ""}`} metric={sm} onChanged={load} />}
           {detailTab === "grouped" && <MetricGrouped key={`${sm.name}:${homeOf(sm)}`} metric={sm} />}
+          {detailTab === "compare" && status === "approved" && sm.groupable &&
+            <MetricComparison key={JSON.stringify([sm.connection, home, sm.name, sm.definition_digest])} metric={sm} metrics={metrics} />}
           {detailTab === "words" && <MetricWords key={`${sm.name}:${homeOf(sm)}`} metric={sm} onChanged={() => { load(); }} />}
           {detailTab === "usage" && <MetricUsage key={JSON.stringify([sm.connection, home, sm.name])} metric={sm} />}
           {detailTab === "versions" && <MetricVersions key={`${sm.name}:${homeOf(sm)}`} metric={sm} onChanged={() => { load(); }} />}
@@ -1501,12 +1477,12 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
   };
 
   if (!connId) {
-    return <Page testId="metrics-tab"><Empty>Select a connection to see the metrics that apply to it.</Empty></Page>;
+    return <Page testId="metrics-tab" className={layout.workspace}><Empty>Select a connection to see the metrics that apply to it.</Empty></Page>;
   }
-  if (!loaded) return <Page testId="metrics-tab"><Loading what="the metrics" /></Page>;
+  if (!loaded) return <Page testId="metrics-tab" className={layout.workspace}><Loading what="the metrics" /></Page>;
   if (catalogueError) {
     return (
-      <Page testId="metrics-tab">
+      <Page testId="metrics-tab" className={layout.workspace}>
         <ReadFailed what="the metrics that apply to this connection" error={catalogueError} onRetry={() => { load(); }} />
       </Page>
     );
@@ -1517,61 +1493,20 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
   const term = lookup.trim().toLowerCase();
   const matches = term ? placed.filter(({ row, stored }) => [row.name, row.label, ...(stored?.synonyms ?? [])]
     .some(word => word?.toLowerCase() === term)) : [];
+  const suggestions = term && !matches.length ? placed.filter(({ row, stored }) =>
+    [row.name, row.label, ...(stored?.synonyms ?? [])].some(word => word?.toLowerCase().includes(term))) : [];
   const approved = matches.filter(p => p.stored?.status === "approved");
-  const f = figuresOf(placed);
   const waiting = needsOf(placed);
   const groups = grouped(placed);
-  const last = lastDecision(placed.map(p => p.stored).filter((m): m is Metric => !!m), removed);
-  const proposedAt = placed.filter(p => p.standing === "proposed").map(p => p.stored?.proposed_at).filter((a): a is string => !!a).sort();
-  const unmeasured = f.noDate + f.dateUnread + f.noSql + f.noFigure;
+  const needsCount = new Set(waiting.flatMap(need => need.items.map(item => item.key))).size;
 
   return (
-    <Page testId="metrics-tab">
+    <Page testId="metrics-tab" className={layout.workspace}>
       {focusMissing && (
         <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: "0 0 8px" }} data-testid="metrics-focus-missing">
           The metric “{focusMissing}” is not in this list — it may be in another dataset or on another connection.
         </p>
       )}
-      {rows.length > 0 && (
-        <>
-          <Figures testId="metrics-figures">
-            <Figure label="Approved and measurable" value={formatCount(f.measured)} testId="fig-measured"
-              title="Approved, with SQL and a date column — it has a figure for any period"
-              sub={f.approved
-                ? `of ${formatCount(f.approved)} approved${f.unchecked ? ` · ${formatCount(f.unchecked)} not checked` : ""}`
-                : "none approved yet"} />
-            <Figure label="Waiting for review" value={formatCount(f.review)} tone={f.review ? "amber" : undefined} testId="fig-review"
-              title="Proposed, not yet approved or rejected"
-              sub={f.review
-                ? (proposedAt.length ? `proposed ${dayWords(proposedAt[0])}` : "proposed")
-                : f.drafts ? `${countNoun(f.drafts, "draft")} not yet proposed` : ""} />
-            <Figure label="Can't be measured" value={formatCount(unmeasured)} tone={unmeasured ? "amber" : undefined} testId="fig-unmeasured"
-              title="Approved, but with no SQL, no date column, or a formula that matches no rows — so no figure for a period"
-              sub={registryError ? "the definitions could not be read"
-                : unmeasured === 0 ? ""
-                : [f.noDate ? `${unmeasured > f.noDate ? `${formatCount(f.noDate)} ` : ""}no date column` : "",
-                   f.dateUnread ? `${unmeasured > f.dateUnread ? `${formatCount(f.dateUnread)} ` : ""}date on a table the SQL doesn't read` : "",
-                   f.noSql ? `${unmeasured > f.noSql ? `${formatCount(f.noSql)} ` : ""}no SQL` : "",
-                   f.noFigure ? `${unmeasured > f.noFigure ? `${formatCount(f.noFigure)} ` : ""}no figure in any month` : ""].filter(Boolean).join(" · ")} />
-            <Figure label="Last decision" value={last ? dayWords(last.at) : "—"} testId="fig-last"
-              title={last ? formatTimestamp(last.at) : "Approvals, proposals and removals are dated; an edit is not"}
-              sub={last
-                ? `${last.count > 1 ? `${formatCount(last.count)} ${last.action}` : `${last.label} ${last.action}`}${last.by ? ` · ${last.by}` : ""}`
-                : "none recorded"} />
-          </Figures>
-
-          {/* In the one list too (audit R9); here in the page's words, each kind with the buttons that settle it. A registry
-              that could not be read is said on the "Can't be measured" figure. */}
-          <ToActOn title="To review, fix or bind" testId="metrics-needs">
-            {withUniqueKeys(waiting, n => n.kind).map(([key, n]) => (
-              <NeedsGroup key={key} need={n}
-                onOpen={(p, tab, editDates) => open(p, tab, { editDates, scroll: true })}
-                onBind={(packId, rows) => setBinding({ packId, rows })} />
-            ))}
-          </ToActOn>
-        </>
-      )}
-
       {/* A new metric is written in a dialog over the page (the user, 2026-11-07: "a pop-up overlay where I enter the
           details — at the moment everything is adjusted on the same plane"). Editing one is a dialog too (2026-11-11). */}
       <FormDialog open={adding} onOpenChange={o => { if (!o) cancelForm(); }} title="New metric" testId="metric-new"
@@ -1590,20 +1525,42 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
         {(!me?.signed_in || me.permissions.includes("resource.write")) && <Button size="xs" variant="default" onClick={startAdd} disabled={adding}><Icon name="plus" size={12} />Add metric</Button>}
       </>}>
         <div style={{ ...ROW, marginBottom: 12 }}>
-          <Input aria-label="Look up a metric" placeholder="Exact name, label or synonym" value={lookup}
-            onChange={e => setLookup(e.target.value)} style={{ maxWidth: 300 }} />
-          {term && <section aria-label="Metric matches" style={STACK}>
+          <Input aria-label="Look up a metric" placeholder="Name, label or synonym" value={lookup}
+            leading={<Icon name="search" size={14} />}
+            onKeyDown={e => { if (e.key === "Escape") setLookup(""); }}
+            onChange={e => setLookup(e.target.value)} style={{ flex: "1 1 200px", maxWidth: 360, minWidth: 0 }} />
+          {needsCount > 0 && (
+            <Button size="sm" variant="ghost" aria-expanded={showNeeds} onClick={() => setShowNeeds(value => !value)}>
+              Needs attention · {formatCount(needsCount)}
+              <Icon name={showNeeds ? "chevu" : "chevd"} size={12} />
+            </Button>
+          )}
+          {term && <section aria-label="Metric matches" style={{ ...STACK, width: "100%", maxHeight: 200, overflowY: "auto" }}>
             <span role="status" className="aug-fs-sm" style={MUTED}>
-              {registryError ? "Definitions unavailable" : !matches.length ? "No exact match" :
+              {registryError ? "Definitions unavailable" : suggestions.length ? "Similar metrics" : !matches.length ? "No exact match" :
                 approved.length > 1 ? "Multiple approved definitions. Check the dataset." :
                 approved.length ? "Approved match" : "No approved match"}
             </span>
-            {!registryError && [...approved, ...matches.filter(p => !approved.includes(p))].map(p =>
+            {!registryError && [...approved, ...matches.filter(p => !approved.includes(p)), ...suggestions].map(p =>
               <Button key={p.key} size="xs" variant="outline" onClick={() => open(p, "overview", { scroll: true })}>
                 {p.row.label} · {p.stored?.status ?? "suggested"} · {datasetWords(p.row.schema)}
               </Button>)}
           </section>}
         </div>
+        {registryError && (
+          <p role="alert" className="aug-fs-chrome" style={{ color: "var(--amb4)" }}>
+            Metric definitions could not be read. <Button size="xs" variant="link" onClick={() => load()}>Retry</Button>
+          </p>
+        )}
+        {showNeeds && needsCount > 0 && (
+          <section aria-label="To review, fix or bind" data-testid="metrics-needs" style={{ marginBottom: 12 }}>
+            {withUniqueKeys(waiting, n => n.kind).map(([key, n]) => (
+              <NeedsGroup key={key} need={n}
+                onOpen={(p, tab, editDates) => open(p, tab, { editDates, scroll: true })}
+                onBind={(packId, rows) => setBinding({ packId, rows })} />
+            ))}
+          </section>
+        )}
         {rows.length === 0 ? (
           <Empty>
             {discovery || "No metrics yet. Add a metric to define a figure for this data."}
@@ -1614,7 +1571,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
               {/* The register, as the Evidence → Action study draws it (§11.2: "a precise table, not cards"): what each
                   metric is, where it stands, its grain and date, unit, owner, the tables it reads, its tests and when it
                   was last approved. A row still opens in place to read and edit (the user, 2026-09-18). */}
-              <div className="aug-fs-xs metric-register-grid" style={{ ...LIST_GRID, ...MUTED, padding: "0 6px 6px" }}
+              <div className="aug-fs-chrome metric-register-grid" style={{ ...LIST_GRID, color: "var(--t2)", fontWeight: 600, padding: "0 6px 6px" }}
                 data-testid="metrics-register-head">
                 <span>Metric</span><span>State</span><span>Grain · dated by</span><span>Unit</span><span>Owner</span>
                 <span>Reads</span><span style={{ textAlign: "right" }}>Tests</span><span>Verified</span><span />
@@ -1632,7 +1589,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
                 }
                 return (
                   <div key={g.id} data-testid={`metrics-group-${g.id}`}>
-                    <GroupHead name={g.label} count={g.items.length} first={gi === 0}
+                    <GroupHead size="chrome" name={g.label} count={g.items.length} first={gi === 0}
                       right={g.folded ? <Button size="xs" variant="ghost" onClick={() => setUnfolded(u => ({ ...u, [g.id]: false }))}>Fold</Button> : undefined} />
                     {g.items.map(p => (
                       <MetricRow key={p.key} p={p} every={every} open={expanded === p.key} onToggle={() => toggle(p)}>
@@ -1682,8 +1639,75 @@ const LIST_GRID: CSSProperties = {
   columnGap: 10,
 };
 
-/** One metric's row in the register: its name and what it is (its definition, and its dataset in the every-dataset
- *  view, where it tells two rows of one name apart); where it stands; its grain and the column that dates it; its
+function MetricOverview({ metric: sm, placed, showDataset, keyed, actor }: {
+  metric: Metric; placed: Placed; showDataset: boolean; keyed: boolean; actor?: string;
+}) {
+  const status = sm.status ?? "draft";
+  const definition = placed.row.definition?.trim();
+  const caveats = sm.caveats?.trim();
+  const home = homeOf(sm);
+  return (
+    <>
+      {definition && <p className={`${detail.intro} aug-fs-ui`}>{definition}</p>}
+      {caveats && caveats !== definition && <DefinitionBody text={caveats} />}
+      <div className={`${detail.byline} aug-fs-chrome`}>
+        <Chip size="chrome" tone={STATUS_TONE[status] ?? "plain"}>{status}{sm.version ? ` v${sm.version}` : ""}</Chip>
+        {status === "approved" && sm.approved_by && (
+          <span title={sm.approved_at ? formatTimestamp(sm.approved_at) : undefined}>
+            Approved by {byWho(sm.approved_by, actor)}{sm.approved_at ? ` · ${dayWords(sm.approved_at)}` : ""}
+          </span>
+        )}
+        {sm.written_by && <span data-testid="metric-written-by">Written by {sm.written_by}</span>}
+      </div>
+      {!!sm.name_check?.length && (
+        <div className="aug-fs-chrome" data-testid="metric-name-check" style={{ color: "var(--amb4)" }}>
+          Name and formula disagree. {sm.name_check.join("; ")}
+        </div>
+      )}
+      {placed.standing === "no_figure" && (
+        <div className="aug-fs-chrome" data-testid="metric-no-figure" style={{ color: "var(--amb4)" }}>
+          No figure available. {sm.figure_check?.why || "No period has a value."}
+        </div>
+      )}
+      <dl className={`${detail.facts} aug-fs-chrome`} data-testid="metric-facts">
+        <div><dt>{sm.time_column ? "Grain · dated by" : "Grain"}</dt><dd>{sm.time_column
+          ? `${sm.time_grain ?? "month"} · ${sm.time_column}`
+          : <NotSet word="No date column" what="Choose a column under Dates to measure this metric over time." />}</dd></div>
+        {sm.unit?.trim() && <div><dt>Unit</dt><dd>{sm.unit}</dd></div>}
+        <div><dt>Reads</dt><dd>{sm.tables.length ? sm.tables.join(", ")
+          : <NotSet word="Not declared" what="Catalog uses the declared tables for lineage." />}</dd></div>
+        <div><dt>Owner</dt><dd>{sm.owner?.trim() || <NotSet what="Set the owner under Edit." />}</dd></div>
+        <div><dt title="What SQL, agents and the API call it">Id</dt><dd>{sm.name}</dd></div>
+        {keyed && <div><dt>Measures</dt><dd>{sm.entity || <NotSet word="Not linked" what="Link a business object under Measures." />}</dd></div>}
+        {showDataset && <div><dt>Dataset</dt><dd data-testid="metric-dataset">{home === ALL ? "every dataset of this connection" : home}</dd></div>}
+        {sm.additivity && <div><dt>Additivity</dt><dd>{sm.additivity === "additive" ? "Summable" : "Non-additive"}</dd></div>}
+        {sm.freshness_sla && <div><dt>Freshness</dt><dd>Expected within {sm.freshness_sla}</dd></div>}
+        {status === "approved" && <div><dt>Answer evidence</dt><dd>{sm.measured
+          ? <span data-testid="metric-measured" title={sm.measured.question}>Formula confirmed · {dayWords(sm.measured.at)}</span>
+          : <NotSet word="None recorded in 45 days" what="View formula checks in Evals › Context layer." />}</dd></div>}
+        <div><dt>Tests</dt><dd>{sm.quality_tests.length
+          ? <span title="Run these under Tools › Validate now">{countNoun(sm.quality_tests.length, "quality test")}</span>
+          : <NotSet what="Add quality tests under Edit." />}</dd></div>
+        <div className={sm.groupable ? undefined : detail.full}><dt>Grouping</dt><dd data-testid="metric-grouping">
+          {sm.groupable ? "Any dimension" : `${sm.groupable_why || "Cannot group a single query"}. Use Edit › Parts to enable grouping.`}
+        </dd></div>
+        {!!sm.dimensions.length && <div><dt>Sliced by</dt><dd>{sm.dimensions.join(", ")}</dd></div>}
+        {!!sm.filters?.length && <div className={detail.full}><dt>Filters</dt><dd>{sm.filters.join(" AND ")}</dd></div>}
+      </dl>
+      {(sm.sql || sm.groupable) && (
+        <details className={`${detail.calculation} aug-fs-chrome`}>
+          <summary>{sm.sql ? "Calculation and SQL" : "Calculation"}</summary>
+          {sm.groupable && <p style={{ margin: "0 0 8px", overflowWrap: "anywhere" }}>{sm.measure} over {sm.source}</p>}
+          {sm.sql && <Sql testId="metric-sql">{sm.sql}</Sql>}
+        </details>
+      )}
+      {!sm.sql && <p className="aug-fs-chrome" style={{ color: "var(--amb4)", margin: 0 }}>No SQL yet. Add SQL under Edit to measure this metric.</p>}
+    </>
+  );
+}
+
+/** One metric's row in the register: its name (definition on hover) and its dataset in the every-dataset
+ *  view, where it tells two rows of one name apart; where it stands; its grain and the column that dates it; its
  *  unit, owner, the tables it reads, how many quality tests it carries and when it was approved — and, open, its
  *  detail below it. What a row does not have says "—"; its id is said once, in the detail. */
 function MetricRow({ p, every, open, onToggle, children }: {
@@ -1692,8 +1716,8 @@ function MetricRow({ p, every, open, onToggle, children }: {
   const r = p.row, m = p.stored;
   const chip = standingChip(p);
   const unit = shortUnit(m?.unit ?? r.unit);
-  const what = plainWords(r.definition || m?.caveats || "");
-  const meta = [what, every ? datasetWords(r.schema) : ""].filter(Boolean).join(" · ");
+  const description = r.definition?.trim() || m?.caveats?.trim();
+  const dataset = every ? datasetWords(r.schema) : "";
   const col = m?.time_column ? shortColumn(m.time_column) : "";
   const grain = m?.time_grain ?? (r.grain || "");
   const owner = m?.owner || r.owner || "";
@@ -1703,22 +1727,22 @@ function MetricRow({ p, every, open, onToggle, children }: {
   return (
     <div id={`metric-row-${p.key}`} data-testid="metric-row">
       <Button variant="plain" className="metric-register-grid" onClick={onToggle} aria-expanded={open} style={rowButtonStyle(open, LIST_GRID)}>
-        <span style={{ minWidth: 0 }} title={r.name}>
+        <span style={{ minWidth: 0 }} title={[r.label, description, r.name].filter(Boolean).join("\n")}>
           <span className="aug-fs-chrome" style={{ ...ONE_LINE, display: "block", color: "var(--t1)", fontWeight: 500 }}>{r.label}</span>
-          {meta && (
-            <span className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE, display: "block" }} title={meta}>{meta}</span>
+          {dataset && (
+            <span className="aug-fs-chrome" style={{ ...MUTED, ...ONE_LINE, display: "block" }} title={dataset}>{dataset}</span>
           )}
         </span>
         <span style={{ ...ROW, gap: 6 }}>
-          <Chip tone={chip.tone} title={chip.title}>{chip.text}</Chip>
-          {p.duplicate && <Chip tone="amber" title="Two definitions share this name in this dataset; the newer one is read.">defined twice</Chip>}
+          <Chip size="chrome" tone={chip.tone} title={chip.title}>{chip.text}</Chip>
+          {p.duplicate && <Chip size="chrome" tone="amber" title="Two definitions share this name in this dataset; the newer one is read.">defined twice</Chip>}
         </span>
         <span className="aug-fs-chrome" title={m?.time_column ?? undefined} style={{ ...ONE_LINE, color: col || grain ? "var(--t2)" : "var(--t3)" }}>
-          {col ? <>{`${grain || "month"} · `}<span style={{ fontFamily: "var(--font-mono)" }}>{col}</span></> : grain || "—"}
+          {col ? `${grain || "month"} · ${col}` : grain || "—"}
         </span>
         <span className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }} title={m?.unit ?? r.unit ?? undefined}>{unit || none}</span>
         <span className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }} title={owner || "No owner recorded"}>{owner || none}</span>
-        <span className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)", fontFamily: reads.length ? "var(--font-mono)" : undefined }}
+        <span className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }}
           title={reads.join(", ") || "No table declared"}>{reads.length ? reads.join(", ") : none}</span>
         <span className="aug-fs-chrome" style={{ ...NUM, textAlign: "right", color: tests ? "var(--t2)" : "var(--t3)" }}
           title={tests ? `${countNoun(tests, "quality test")} — Validate now runs them` : "No quality test written"}>
@@ -1762,7 +1786,7 @@ function NeedsGroup({ need, onOpen, onBind }: {
       const at = one?.stored?.proposed_at;
       title = one ? `${name(one)} is waiting for review` : `${formatCount(n)} metrics are waiting for review`;
       detail = one
-        ? `proposed${one.stored?.proposed_by ? ` by ${byWho(one.stored.proposed_by, me?.actor)}` : ""}${at ? ` · ${dayWords(at)}` : ""} — approve or reject it`
+        ? `proposed${one.stored?.proposed_by ? ` by ${byWho(one.stored.proposed_by, me?.actor)}` : ""}${at ? ` · ${dayWords(at)}` : ""}`
         : "proposed, not yet approved — approve or reject each";
       actions = one
         ? <Button size="xs" variant="secondary" onClick={() => onOpen(one, "approval")}>Review</Button>
@@ -1781,7 +1805,7 @@ function NeedsGroup({ need, onOpen, onBind }: {
       detail = one
         ? (one.standing === "date_unread"
             ? `${one.stored?.measurable_why || "its date is on a table its SQL does not read"} — join that table in the SQL, then choose the date`
-            : "it has no date column — set one")
+            : "No date column selected")
         : need.items.every(p => p.standing === "date_unread")
           ? "each has its date on a table its SQL does not read — join that table, then choose the date"
           : need.items.some(p => p.standing === "date_unread")
@@ -1824,7 +1848,7 @@ function NeedsGroup({ need, onOpen, onBind }: {
         <div className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500 }}>{title}</div>
         <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>{detail}</div>
       </div>
-      <div style={{ ...ROW, gap: 6, justifyContent: "flex-end", flex: "1 1 320px" }}>{actions}</div>
+      <div style={{ ...ROW, gap: 6, justifyContent: "flex-end", flex: one && need.kind !== "not_bound" ? "0 0 auto" : "1 1 320px" }}>{actions}</div>
     </div>
   );
 }
@@ -1912,14 +1936,14 @@ function MetricProvenance({ row, onCustomise, onRemove, onBind, busy, error }: {
   const range = row.sane_range && (row.sane_range.min != null || row.sane_range.max != null) ? row.sane_range : null;
   return (
     <div style={{ ...STACK, maxWidth: 900 }} data-testid="metric-provenance">
-      <div style={ROW}>
-        <Chip title="Its id — what SQL, agents and the API call it"><span style={{ fontFamily: "var(--font-mono)" }}>{row.name}</span></Chip>
-        {row.unit && <Chip title="Its unit">{row.unit}</Chip>}
-        {row.tables.length > 0 && <Chip title="Tables it reads">{`reads ${row.tables.join(", ")}`}</Chip>}
-      </div>
       {row.definition && <p className="aug-fs-ui" style={TEXT}>{row.definition}</p>}
       {row.why_it_matters && <p className="aug-fs-sm" style={SUPPORT}>{row.why_it_matters}</p>}
 
+      <div style={ROW}>
+        <Chip size="chrome" title="Its id — what SQL, agents and the API call it">{row.name}</Chip>
+        {row.unit && <Chip title="Its unit">{row.unit}</Chip>}
+        {row.tables.length > 0 && <Chip title="Tables it reads">{`reads ${row.tables.join(", ")}`}</Chip>}
+      </div>
       {unbound && (
         <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }} data-testid="metric-unbound">
           {`Its SQL names ${row.missing_roles.join(", ") || "roles"} — data this connection has not bound to the `
@@ -1928,10 +1952,10 @@ function MetricProvenance({ row, onCustomise, onRemove, onBind, busy, error }: {
       )}
 
       {row.sql ? (
-        <div>
-          <Label>{unbound ? "The package's SQL" : "SQL"}</Label>
+        <details className={`${detail.calculation} aug-fs-chrome`}>
+          <summary>{unbound ? "The package's SQL" : "SQL"}</summary>
           <Sql>{row.sql}</Sql>
-        </div>
+        </details>
       ) : (
         <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>
           No SQL was proposed for this one — make it this connection&apos;s and write it.
@@ -1989,18 +2013,20 @@ function MetricProvenance({ row, onCustomise, onRemove, onBind, busy, error }: {
 
 // ── M1: versions kept, and statements written as parts ───────────────────────────────────────────────────────────────
 
-/** What one version changed against the one before it, in the fields a reader checks — at most four lines. */
+/** What one version changed against the one before it, in the fields a reader checks. */
 const VERSION_FIELDS: [keyof Metric, string][] = [
   ["measure", "measure"], ["source", "source"], ["filters", "filters"], ["sql", "statement"], ["label", "label"],
   ["unit", "unit"], ["time_column", "date"], ["status", "state"],
 ];
-function versionChanges(v: MetricVersion, before?: MetricVersion): string[] {
-  if (!before) return ["first kept"];
+function versionChanges(v: MetricVersion, before?: MetricVersion) {
+  if (!before) return [];
   const show = (x: unknown) => (Array.isArray(x) ? x.join(" and ") || "none" : x == null || x === "" ? "none" : String(x));
   return VERSION_FIELDS
     .filter(([k]) => JSON.stringify(v.definition[k] ?? null) !== JSON.stringify(before.definition[k] ?? null))
-    .map(([k, word]) => (k === "sql" ? "the statement changed" : `${word}: ${show(before.definition[k])} → ${show(v.definition[k])}`))
-    .slice(0, 4);
+    .map(([k, word]) => ({
+      field: k === "sql" ? "SQL" : word,
+      text: k === "sql" ? "The SQL statement changed." : `${word}: ${show(before.definition[k])} → ${show(v.definition[k])}`,
+    }));
 }
 
 /** Every kept version of one definition, newest first, each with what it changed; an earlier one can be put back —
@@ -2038,27 +2064,34 @@ export function MetricVersions({ metric, onChanged }: { metric: Metric; onChange
   return (
     <div style={{ ...STACK, gap: 8 }} data-testid="metric-versions">
       {versions.length === 0
-        ? <Empty>No version is kept yet — the next save of this definition is the first.</Empty>
+        ? <Empty>The first version will appear after you save this metric.</Empty>
         : (
-          <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-            {versions.map((v, i) => (
-              <li key={v.version} data-testid="metric-version" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <span style={{ ...ROW, gap: 8 }}>
-                  <span className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600 }}>{`v${v.version}`}</span>
-                  {i === 0 && <Chip>current</Chip>}
-                  <span className="aug-fs-xs" style={MUTED}>{[formatDateTime(v.at), v.by || "saved by the platform"].join(" · ")}</span>
-                  {i > 0 && (
-                    <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} disabled={busy !== null}
-                      data-testid="metric-version-put-back" onClick={() => void putBack(v)}>
-                      {busy === v.version ? "Putting back…" : "Put back"}
-                    </Button>
-                  )}
-                </span>
-                {versionChanges(v, versions[i + 1]).map((line) => (
-                  <span key={`${v.version}:${line}`} className="aug-fs-xs" style={MUTED}>{line}</span>
-                ))}
-              </li>
-            ))}
+          <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {versions.map((v, i) => {
+              const changes = versionChanges(v, versions[i + 1]);
+              return (
+                <li key={v.version} data-testid="metric-version" className={detail.version}>
+                  <div className={detail.line}>
+                    <strong>v{v.version}</strong>
+                    {i === 0 && <Chip size="chrome">current</Chip>}
+                    <span className={detail.muted}>{formatDateTime(v.at)} · {v.by || "Saved by the platform"}</span>
+                    {i > 0 && (
+                      <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} disabled={busy !== null}
+                        title="Save this version as a new version. A changed approved formula will need review."
+                        data-testid="metric-version-put-back" onClick={() => void putBack(v)}>
+                        {busy === v.version ? "Restoring…" : "Restore"}
+                      </Button>
+                    )}
+                  </div>
+                  {versions[i + 1] && changes.length ? (
+                    <details>
+                      <summary>{countNoun(changes.length, "change")} · {changes.map(change => change.field).join(", ")}</summary>
+                      {changes.map(change => <div key={change.field}>{change.text}</div>)}
+                    </details>
+                  ) : <span className={detail.muted}>{versions[i + 1] ? "No changes to the listed fields" : "First saved version"}</span>}
+                </li>
+              );
+            })}
           </ol>
         )}
       {said && <p className="aug-fs-sm" style={{ color: "var(--grn4)", margin: 0 }} data-testid="metric-version-said">{said}</p>}
@@ -2144,7 +2177,7 @@ export function SplitIntoParts({ connId, onDone }: { connId: string; onDone: () 
 
 const GROUP_GRAINS = ["day", "week", "month", "quarter", "year"] as const;
 /** M3 — the windows a metric may run across periods with, in words. */
-const WINDOW_CHOICES: [string, string][] = [["", "None — each period on its own"], ["cumulative", "A running total"],
+const WINDOW_CHOICES: [string, string][] = [["", "Each period separately"], ["cumulative", "A running total"],
   ["trailing", "The last periods, summed"], ["offset", "The figure periods before"], ["first", "Its first reading in each period"],
   ["last", "Its last reading in each period"]];
 
@@ -2169,20 +2202,32 @@ export function MetricGrouped({ metric }: { metric: Metric }) {
   // the window for this read: "declared" — the metric's own; "" — none; else one asked here
   const [win, setWin] = useState("declared");
   const [winN, setWinN] = useState("1");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [zone, setZone] = useState("");
+  const [basis, setBasis] = useState<"calendar" | "observed">("calendar");
+  const [missing, setMissing] = useState<"omit" | "null" | "zero">("omit");
+  const [capture, setCapture] = useState(false);
+  const [protection, setProtection] = useState("");
+  const moves = win === "offset" || win === "trailing";
+  const fillable = win === "cumulative" || (moves && basis === "calendar");
   // Rows and SQL belong to the exact controls used for the read. A prior
   // request can finish after the reader has picked a different breakdown.
-  const selection = JSON.stringify([key, metric.sql, metric.window, by, grain, win, winN]);
+  const selection = JSON.stringify([key, metric.sql, metric.window, by, grain, win, winN, start, end, zone, basis, missing, capture]);
   const [answer, setAnswer] = useState<{ selection: string; result?: MetricQueryResult; error?: string }>();
   const result = answer?.selection === selection ? answer.result : undefined;
   const error = answer?.selection === selection ? answer.error : undefined;
   const [showSql, setShowSql] = useState(false);
   const [running, setRunning] = useState(false);
   const run = async () => {
-    setRunning(true); setAnswer(undefined);
+    setRunning(true); setAnswer(undefined); setProtection("");
     try {
       const window = !grain || win === "declared" ? undefined : win === "" ? {}
-        : { kind: win as MetricWindow["kind"], ...(win === "trailing" || win === "offset" ? { n: Number(winN) || 1 } : {}) };
+        : { kind: win as MetricWindow["kind"], ...(moves ? { n: Number(winN) || 1, basis } : {}),
+            ...(fillable ? { missing } : {}), ...(zone.trim() ? { timezone: zone.trim() } : {}) };
       const data = await queryMetric({ metric: metric.name, connection_id: conn, schema_name: schema ?? null,
+        ...(capture && (by || grain) ? { capture_for_review: true } : {}),
+        ...(grain && start ? { start } : {}), ...(grain && end ? { end } : {}),
         by: by ? [by] : [], grain: grain || null, ...(window !== undefined ? { window } : {}), limit: 200 });
       setAnswer({ selection, result: data });
     } catch (e: unknown) { setAnswer({ selection, error: e instanceof Error ? e.message : String(e) }); }
@@ -2202,28 +2247,29 @@ export function MetricGrouped({ metric }: { metric: Metric }) {
   const linked = dims.dimensions.filter((d) => d.via);
   const valueAt = result ? result.columns.length - 1 : 0;
   const most = Math.max(1e-9, ...(result?.rows ?? []).map((x) => Math.abs(Number(x[result ? result.columns.length - 1 : 0] ?? 0))));
-  const rows = result ? [...result.rows].sort((a, b) => (grain ? String(a[a.length - 2]).localeCompare(String(b[b.length - 2]))
+  const periodAt = result?.columns.indexOf("period") ?? -1;
+  const rows = result ? [...result.rows].sort((a, b) => (grain && periodAt >= 0 ? String(a[periodAt]).localeCompare(String(b[periodAt]))
     : Number(b[valueAt] ?? 0) - Number(a[valueAt] ?? 0))) : [];
   return (
-    <div style={{ ...STACK, gap: 10 }} data-testid="metric-grouped">
-      <div style={{ ...ROW, gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+    <div className={detail.panel} data-testid="metric-grouped">
+      <div className={detail.controls}>
         <Field label="Grouped by" hint={`${countNoun(dims.dimensions.length, "dimension")}, through ${countNoun(new Set(linked.map((d) => d.via)).size, "link")}`}>
           <SelectField value={by} aria-label="Grouped by" data-testid="metric-grouped-by" onChange={(e) => setBy(e.target.value)}>
-            <option value="">Nothing — its one figure</option>
+            <option value="">All values</option>
             {own.map((d) => <option key={d.path} value={d.path}>{d.label}</option>)}
             {linked.map((d) => <option key={d.path} value={d.path}>{d.label}</option>)}
           </SelectField>
         </Field>
-        <Field label="By period" hint="on its own date">
+        <Field label="By period" hint={metric.time_column || "Metric date"}>
           <SelectField value={grain} aria-label="By period" onChange={(e) => setGrain(e.target.value)}>
-            <option value="">No period</option>
+            <option value="">All periods</option>
             {GROUP_GRAINS.map((g) => <option key={g} value={g}>{g}</option>)}
           </SelectField>
         </Field>
         {grain && (
           <Field label="Window" hint={metric.window ? `its own: ${WINDOW_CHOICES.find(([v]) => v === metric.window?.kind)?.[1].toLowerCase()}` : "across the periods"}>
             <SelectField value={win} aria-label="Window" onChange={(e) => setWin(e.target.value)}>
-              <option value="declared">{metric.window ? "Its own window" : "None — each period on its own"}</option>
+              <option value="declared">{metric.window ? "Its own window" : "Each period separately"}</option>
               {WINDOW_CHOICES.filter(([v]) => v).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </SelectField>
           </Field>
@@ -2231,16 +2277,46 @@ export function MetricGrouped({ metric }: { metric: Metric }) {
         {grain && (win === "trailing" || win === "offset") && (
           <Field label="Periods"><Input value={winN} onChange={(e) => setWinN(e.target.value)} aria-label="Periods" style={{ width: 64 }} /></Field>
         )}
+        {grain && <>
+          <Field label="Start"><Input type="date" aria-label="Start date" value={start} onChange={e => setStart(e.target.value)} /></Field>
+          <Field label="End (exclusive)"><Input type="date" aria-label="Exclusive end date" value={end} onChange={e => setEnd(e.target.value)} /></Field>
+        </>}
+        {grain && moves && <Field label="Count periods">
+          <SelectField aria-label="Count periods" value={basis} onChange={e => setBasis(e.target.value as typeof basis)}>
+            <option value="calendar">Calendar periods</option><option value="observed">Periods with data</option>
+          </SelectField>
+        </Field>}
+        {grain && fillable && <Field label="Missing periods" hint="Filling gaps needs both dates">
+          <SelectField aria-label="Missing periods" value={missing} onChange={e => setMissing(e.target.value as typeof missing)}>
+            <option value="omit">Skip</option><option value="null">Include as null</option><option value="zero">Include as zero</option>
+          </SelectField>
+        </Field>}
+        {grain && win && win !== "declared" && <Field label="Time zone" hint="For DuckDB timestamps with time zone">
+          <Input aria-label="Time zone" placeholder="Source default" value={zone} onChange={e => setZone(e.target.value)} />
+        </Field>}
+        {metric.status === "approved" && (by || grain) && <label>
+          <input type="checkbox" checked={capture} onChange={e => setCapture(e.target.checked)} /> Keep an encrypted local snapshot for review
+        </label>}
         <Button size="sm" variant="secondary" disabled={running} onClick={() => void run()} data-testid="metric-grouped-run">
-          {running ? "Reading…" : "Show"}
+          {running ? "Running…" : "Show results"}
         </Button>
       </div>
       {error && <p className="aug-fs-sm" style={{ ...ERROR, margin: 0 }} data-testid="metric-grouped-error">{error}</p>}
       {result && (
         <>
-          <span className="aug-fs-xs" style={MUTED} data-testid="metric-grouped-sum">
+          <span className="aug-fs-chrome" style={MUTED} data-testid="metric-grouped-sum">
             {`${countNoun(rows.length, "row")}${result.unit_why ? ` · ${result.unit_why}` : ""}${result.caveats.length ? ` · ${result.caveats.join(", ")}` : ""}${result.links.length ? ` · joined through ${result.links.map((l) => `${l.link} (${l.cardinality}${l.treatment ? `, ${l.treatment}` : ""})`).join(", ")}` : ""}`}
           </span>
+          {capture && result.snapshot_reason && <span role="status">{result.snapshot_reason}</span>}
+          {capture && result.receipt_id && !result.snapshot_reason && <div>
+            <Button size="sm" variant="secondary" onClick={async () => {
+              try {
+                await readReview("/answer-assurance/protect?connection_id=" + encodeURIComponent(conn), undefined, {receipt: result.receipt_id});
+                setProtection("Protected. Review the result and relationship choices in Intelligence › Assurance.");
+              } catch (e) { setProtection((e as Error).message); }
+            }}>Protect answer</Button>
+            <span role="status">{protection}</span>
+          </div>}
           <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
             {rows.slice(0, 200).map((r, i) => (
               // the name, its figure beside it and a bar of its size — read together at any width, never a figure at the far edge
@@ -2267,8 +2343,8 @@ export function MetricGrouped({ metric }: { metric: Metric }) {
 
 // ── M4: the words a metric is known by, and how its figures are shown ───────────────────────────────────────────────
 
-const FORMAT_CHOICES: [string, string][] = [["", "As a number, its unit after it"], ["number", "A number, to its decimals"],
-  ["currency", "A currency"], ["percent", "A percent of a fraction (0.25 → 25%)"], ["compact", "Compact (1.2M)"]];
+const FORMAT_CHOICES: [string, string][] = [["", "Default with unit"], ["number", "Number"],
+  ["currency", "Currency"], ["percent", "Percent (0.25 → 25%)"], ["compact", "Compact (1.2M)"]];
 
 /** The words people call a metric — found by the answer path and by Discover's search as its name is — and how its
  *  figures are shown, declared once and read wherever its figures are drawn. */
@@ -2287,16 +2363,15 @@ export function MetricWords({ metric, onChanged }: { metric: Metric; onChanged: 
     finally { setBusy(false); }
   };
   const add = () => { const t = adding.trim(); if (!t) return;
-    void act(async () => { setWords(await putMetricSynonyms(metric.name, conn, [t])); setAdding(""); }, `“${t}” is kept as a word for it.`); };
-  const takeOff = (t: string) => void act(async () => { setWords(await putMetricSynonyms(metric.name, conn, [], [t])); }, `“${t}” is taken off.`);
+    void act(async () => { setWords(await putMetricSynonyms(metric.name, conn, [t])); setAdding(""); }, `“${t}” added.`); };
+  const takeOff = (t: string) => void act(async () => { setWords(await putMetricSynonyms(metric.name, conn, [], [t])); }, `“${t}” removed.`);
   const saveFormat = () => void act(async () => {
     setFmt((await putMetricFormat(metric.name, conn, fmt.format ? fmt : null)) ?? { format: "" });
-  }, fmt.format ? "Its figures are shown so from now on." : "Its figures are shown as numbers again.");
+  }, fmt.format ? "Format saved." : "Default format restored.");
   return (
-    <div style={{ ...STACK, gap: 14 }} data-testid="metric-words">
-      <Field label="Words people call it" hint="the answer path and Discover's search find it by these as by its name">
+    <div className={detail.panel} data-testid="metric-words">
+      <Field label="Synonyms" hint="Used in answers and Discover search">
         <div style={{ ...ROW, gap: 6, flexWrap: "wrap" }} data-testid="metric-synonyms">
-          {words.length === 0 && <span className="aug-fs-sm" style={MUTED}>None yet.</span>}
           {words.map((t) => (
             <Chip key={`syn:${t}`}>{t}
               <Button size="xs" variant="ghost" aria-label={`Take “${t}” off`} disabled={busy} onClick={() => takeOff(t)}
@@ -2304,28 +2379,30 @@ export function MetricWords({ metric, onChanged }: { metric: Metric; onChanged: 
             </Chip>
           ))}
         </div>
-        <div style={{ ...ROW, gap: 6 }}>
-          <Input value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Another word" placeholder="turnover"
-            onKeyDown={(e) => { if (e.key === "Enter") add(); }} style={{ maxWidth: 260 }} />
+        <div className={detail.line}>
+          <Input value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Another word" placeholder="Add a synonym"
+            onKeyDown={(e) => { if (e.key === "Enter" && !busy) add(); }} style={{ flex: "1 1 200px", maxWidth: 260 }} />
           <Button size="sm" variant="secondary" disabled={busy || !adding.trim()} onClick={add} data-testid="metric-synonym-add">Add</Button>
         </div>
       </Field>
-      <Field label="How its figures are shown" hint={`e.g. ${formatFigure(1234567.891, fmt.format ? fmt : null, metric.unit)} — wherever its figures are drawn`}>
-        <div style={{ ...ROW, gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <SelectField value={fmt.format} aria-label="Format" onChange={(e) => setFmt({ ...fmt, format: e.target.value })}>
-            {FORMAT_CHOICES.map(([v, l]) => <option key={v || "plain"} value={v}>{l}</option>)}
-          </SelectField>
-          {fmt.format === "currency" && (
-            <Input value={fmt.currency ?? ""} onChange={(e) => setFmt({ ...fmt, currency: e.target.value.toUpperCase().slice(0, 3) })}
-              aria-label="Currency" placeholder="USD" style={{ width: 72 }} />
-          )}
-          {fmt.format && (
-            <Input value={fmt.decimals == null ? "" : String(fmt.decimals)} aria-label="Decimals" placeholder="decimals" style={{ width: 88 }}
-              onChange={(e) => setFmt({ ...fmt, decimals: e.target.value === "" ? null : Math.max(0, Math.min(6, Number(e.target.value) || 0)) })} />
-          )}
-          <Button size="sm" variant="secondary" disabled={busy} onClick={saveFormat} data-testid="metric-format-save">Save the format</Button>
-        </div>
-      </Field>
+      <div className={detail.section}>
+        <Field label="Number format" hint={`Preview · ${formatFigure(fmt.format === "percent" ? 0.256 : 1234.56, fmt.format ? fmt : null, metric.unit)}`}>
+          <div style={{ ...ROW, gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <SelectField style={{ width: 260, maxWidth: "100%" }} value={fmt.format} aria-label="Format" onChange={(e) => setFmt({ ...fmt, format: e.target.value })}>
+              {FORMAT_CHOICES.map(([v, l]) => <option key={v || "plain"} value={v}>{l}</option>)}
+            </SelectField>
+            {fmt.format === "currency" && (
+              <Input value={fmt.currency ?? ""} onChange={(e) => setFmt({ ...fmt, currency: e.target.value.toUpperCase().slice(0, 3) })}
+                aria-label="Currency" placeholder="USD" style={{ width: 72 }} />
+            )}
+            {fmt.format && (
+              <Input value={fmt.decimals == null ? "" : String(fmt.decimals)} aria-label="Decimals" placeholder="decimals" style={{ width: 88 }}
+                onChange={(e) => setFmt({ ...fmt, decimals: e.target.value === "" ? null : Math.max(0, Math.min(6, Number(e.target.value) || 0)) })} />
+            )}
+            <Button size="sm" variant="secondary" disabled={busy} onClick={saveFormat} data-testid="metric-format-save">Save format</Button>
+          </div>
+        </Field>
+      </div>
       {said && <p className="aug-fs-sm" style={{ color: "var(--grn4)", margin: 0 }} data-testid="metric-words-said">{said}</p>}
       {problem && <p className="aug-fs-sm" style={{ ...ERROR, margin: 0 }}>{problem}</p>}
     </div>

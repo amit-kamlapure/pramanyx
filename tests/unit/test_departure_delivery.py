@@ -78,6 +78,7 @@ def test_a_refused_notify_is_retried_and_arrives(receiver):
     """The probe, kept: the receiver refuses the first send and takes the second."""
     from pramanyx.automations.engine import run_automation
     from pramanyx.automations.models import Automation, Condition, Effect
+    from pramanyx.automations.store import delete_automation, upsert_automation
     from pramanyx.notifications.models import ActionTrigger
     from pramanyx.notifications.store import save_trigger
     rx = receiver(500, 200)
@@ -86,7 +87,12 @@ def test_a_refused_notify_is_retried_and_arrives(receiver):
                       conditions=[Condition(kind="schedule", config={"cron": "0 8 * * *"})],
                       effects=[Effect(kind="notify", config={"trigger_id": trigger.id,
                                                              "message": "weekly signups report is ready"})])
-    run = run_automation(auto, now=datetime(2026, 11, 6, 9, 0, tzinfo=timezone.utc), sleeper=lambda s: None)
+    # Each scheduled attempt re-reads the saved definition before sending.
+    auto = upsert_automation(auto)
+    try:
+        run = run_automation(auto, now=datetime(2026, 11, 6, 9, 0, tzinfo=timezone.utc), sleeper=lambda s: None)
+    finally:
+        delete_automation(auto.id)
     assert rx.hits == 2, "the retry of a refused send must reach the receiver"
     assert [o.status for o in run.effects] == ["executed"], [o.message for o in run.effects]
     rows = store.list_departures(automation_id=auto.id)

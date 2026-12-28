@@ -47,6 +47,37 @@ function fakeAsk(chunks: string[]) {
 }
 
 describe("buildBot", () => {
+  it("answers overlapping DMs in order without losing the middle follow-up", async () => {
+    const adapter = mockPramanyxAdapter();
+    Object.assign(adapter, { isDM: () => true });
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const calls: string[] = [];
+    async function* ask(question: string) {
+      calls.push(question);
+      if (calls.length === 1) {
+        started();
+        await gate;
+      }
+      yield "Done";
+    }
+    const bot = buildBot({ ask, adapters: { slack: adapter }, state: createMockState() });
+    const dm = (id: string, question: string) => bot.handleIncomingMessage(
+      adapter, "slack:D77:", createTestMessage(id, question),
+    );
+    const first = dm("a", "Sales?");
+    await ready;
+    const second = dm("b", "By month?");
+    const third = dm("c", "And by region?");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls).toEqual(["Sales?"]);
+    release();
+    await Promise.all([first, second, third]);
+    expect(calls).toEqual(["Sales?", "By month?", "And by region?"]);
+  });
+
   it("a mention streams the governed answer into the thread", async () => {
     const adapter = mockPramanyxAdapter();
     const { ask, calls } = fakeAsk(["East is flat.", " South is down 4%."]);

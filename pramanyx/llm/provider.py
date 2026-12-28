@@ -984,7 +984,7 @@ def require_model(backend: str, role: Role) -> str:
 
 # ── Client builders ───────────────────────────────────────────────────────────
 
-def _ollama_openai_base(base_url: str) -> str:
+def ollama_openai_base(base_url: str) -> str:
     """Ollama's OpenAI-compatible base — the inverse of ``models._ollama_root``.
 
     Ollama advertises itself as ``http://localhost:11434``: that is what ``ollama serve``
@@ -1005,13 +1005,17 @@ def _ollama_openai_base(base_url: str) -> str:
     return root if root.endswith("/v1") else root + "/v1"
 
 
+# Previous spelling retained for callers using the original helper.
+_ollama_openai_base = ollama_openai_base
+
+
 def _build_ollama_client(model: str, base_url: str) -> instructor.Instructor:
     # Cloud-backed models (e.g. kimi:cloud, qwen3-coder-next:cloud) go through Ollama
     # to an external API and can hang indefinitely without a timeout.
     # connect=30s, read=300s (5 min) — enough for any realistic single inference call.
     import httpx
     _timeout = httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=10.0)
-    raw = OpenAI(base_url=_ollama_openai_base(base_url), api_key="ollama",
+    raw = OpenAI(base_url=ollama_openai_base(base_url), api_key="ollama",
                  timeout=_timeout, max_retries=_SDK_RETRIES)
     # TOOLS mode when the model declares native tool calling, so <think>…</think>
     # tokens stay isolated from structured output; JSON mode lets reasoning tokens
@@ -2208,6 +2212,20 @@ def served_by(raw: Any, model: str) -> tuple[str, Optional[dict]]:
     return model, None
 
 
+def _local_release(backend, model, endpoint):
+    if backend == "ollama" and model.startswith("pramanyx-own-"):
+        from pramanyx.training import serve
+        return serve.release(model, endpoint=endpoint, allow_legacy=True)
+    return None
+
+
+def _confirm_release(before, backend, model, endpoint):
+    if before is not None and before != _local_release(backend, model, endpoint):
+        from pramanyx.training.serve import ServingUnavailable
+        raise ServingUnavailable("The model version changed while answering.")
+    return before or None
+
+
 def _record_llm_call(*, backend: str, model: str, role: str,
                      prompt_tokens: Optional[int], completion_tokens: Optional[int],
                      ms: float, ok: bool = True, error_class: Optional[str] = None,
@@ -2215,7 +2233,8 @@ def _record_llm_call(*, backend: str, model: str, role: str,
                      fallback: bool = False, streamed: bool = False,
                      system: Optional[str] = None, user: Optional[str] = None,
                      output: Any = None, extra: Optional[dict] = None,
-                     failure: Optional[dict] = None, raw: Any = None) -> None:
+                     failure: Optional[dict] = None, raw: Any = None,
+                     release: Optional[dict] = None) -> None:
     """Mirror one model call into the session log (flag ``obs.session_log``).
 
     ``metering.record_llm`` sums the same numbers into a per-run aggregate, which
@@ -2259,13 +2278,17 @@ def _record_llm_call(*, backend: str, model: str, role: str,
     # the receipt and the answer foot name the model behind it — and the door's own fallback, when it took one.
     served, door_stood_in = served_by(raw, model) if raw is not None else (model, None)
     if served != model:
+        release = None
         extra = {**(extra or {}), "bound_model": model, **({"door_fallback_of": door_stood_in} if door_stood_in else {})}
         model = served
     if ok:
         # the model that ANSWERED, for the answer's receipt (`metering.answered_by`): this is the one place every
         # binding's reply passes, a stand-in's included
         from pramanyx.kernel import metering as _metering
-        _metering.record_model(backend, model, role, (hop or {}).get("fallback_of") or door_stood_in)
+        if release:
+            extra = {**(extra or {}), "release": release}
+        _metering.record_model(backend, model, role, (hop or {}).get("fallback_of") or door_stood_in,
+                               release=release)
     # Captured ONCE and reused below. `capture_prompt` spends the operator's
     # window budget when it stores content, so calling it again for the export
     # path would charge two captures for one model call — and the number the
@@ -2858,7 +2881,7 @@ class LLMProvider:
             try:
                 return self._tools_on(fb._client, backend, fb._model,
                                       system, user, tools, temperature,
-                                      history=history, fallback=True)
+                                      history=history, fallback=True, base_url=fb._base_url)
             except Exception as fb_exc:
                 if _is_quota_exhausted(fb_exc):
                     _mark_quota_exhausted(backend, fb._model, _error_text(fb_exc))
@@ -2875,12 +2898,14 @@ class LLMProvider:
     def _tools_on(self, client, backend: str, model: str, system: str, user: str,
                   tools: list[dict], temperature: float, *,
                   history: Optional[list[dict]] = None,
-                  fallback: bool = False) -> "ToolTurn":
+                  fallback: bool = False, base_url: str = "") -> "ToolTurn":
         """One tool turn against ONE binding. The per-backend half of the call, split out
         so the fallback walk reuses it exactly — the primary and every link run the same
         code path, which is what keeps a chain-served turn honest."""
         from pramanyx.kernel import cancellation, metering
 
+        endpoint = base_url if fallback else self._base_url
+        release = _local_release(backend, model, endpoint)
         # This request skips `_run_resilient`, so it needs the funnel's stop of its own:
         # an abandoned analyst's next tool choice is a full-context request.
         cancellation.checkpoint()
@@ -2971,6 +2996,7 @@ class LLMProvider:
                          prompt_tokens=_pt, completion_tokens=_ct, ms=_ms, retries=0,
                          temperature=temperature, fallback=fallback, system=system,
                          user=user, output=_out, raw=raw,
+                         release=_confirm_release(release, backend, model, endpoint),
                          extra=({"cached_tokens": _cached} if _cached is not None else None))
         metering.check_budget()
         turn = (_parse_anthropic_tool_turn(raw) if backend == "anthropic"
@@ -3267,6 +3293,7 @@ class LLMProvider:
                 _stats["without_reasoning_extras"] = True
                 return _call({k: v for k, v in kwargs.items() if k != "extra_body"})
 
+        release = _local_release(backend, model, base_url)
         _t0 = _t_start = time.monotonic()
         _stats: dict = {}
         _answered_by = ""      # the sub-attempt whose reply is returned, "" for the call itself
@@ -3345,6 +3372,7 @@ class LLMProvider:
                          retries=0 if _answered_by else _stats.get("retries", 0),
                          temperature=temperature, fallback=fallback,
                          system=system, user=user, output=out, raw=raw,
+                         release=_confirm_release(release, backend, model, base_url),
                          # A call that only succeeded because the normalizer repaired it
                          # must not read as clean in the log — "which binding needs
                          # salvaging how often" is the signal that retires a bad model.
@@ -3387,6 +3415,7 @@ class LLMProvider:
         from pramanyx.kernel import metering
         pinned_temp = current_run_temperature()
         temperature = _effective_temperature(temperature, backend)
+        release = _local_release(backend, model, base_url)
         if backend == "anthropic":
             # Streamed as TEXT and parsed as it grows, like the OpenAI-compatible family below. instructor's partial
             # stream reads JSON only from a forced tool call, and the current Claude models refuse a forced
@@ -3562,7 +3591,8 @@ class LLMProvider:
         _record_llm_call(backend=backend, model=model, role=role, prompt_tokens=_pt,
                          completion_tokens=_ct, ms=_ms, retries=_stats.get("retries", 0),
                          temperature=temperature, streamed=True,
-                         system=system, user=user, output=final_dict, raw=answered.get("by"))
+                         system=system, user=user, output=final_dict, raw=answered.get("by"),
+                         release=_confirm_release(release, backend, model, base_url))
         metering.check_budget()   # in-context budget — the ask stream's, or the job's own (JobKernel._run)
         # Terminal validation is the contract; a mismatch heals via complete() fallback.
         return response_model.model_validate(final_dict)
@@ -3863,7 +3893,7 @@ def door_binding(role: Role) -> tuple[str, str, str, str]:
         return backend, model.strip(), f"{chatgpt_plan.API_BASE}/chat/completions", ""
     base_url, key = endpoint_for(backend)
     if backend == "ollama":
-        base_url = _ollama_openai_base(base_url)
+        base_url = ollama_openai_base(base_url)
     if not (base_url or "").strip():
         raise NotOnTheDoorsWire(backend)
     return backend, model.strip(), base_url.rstrip("/") + "/chat/completions", key
@@ -3892,7 +3922,7 @@ def door_fallback_bindings(role: Role) -> list[tuple[str, str, str, str]]:
         except Exception:  # noqa: BLE001 — a key that cannot be read is a link that cannot serve
             continue
         if b == "ollama":
-            base_url = _ollama_openai_base(base_url)
+            base_url = ollama_openai_base(base_url)
         if (base_url or "").strip():
             out.append((b, model, base_url.rstrip("/") + "/chat/completions", key))
     return out

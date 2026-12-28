@@ -12,12 +12,12 @@ export interface SqlRun {
   readAt: string[];
   index: number;
   // A refusal can arrive without a result. Keep it separate from actual rows.
-  stopped?: { index: number; message: string; cancelled: boolean };
+  stopped?: { runId?:string; index: number; message: string; cancelled: boolean };
 }
 
 /** A batch belongs to the tab that started it, even if the user moves to
  * another tab during a request. Closing a tab also stops its remaining work. */
-export function useSqlRun(connection: string, tab: string) {
+export function useSqlRun(connection: string, tab: string, schemaName?: string) {
   const [runs, setRuns] = useState<Record<string, SqlRun>>({});
   const controllers = useRef(new Map<string, AbortController>());
   const sequence = useRef(0);
@@ -59,12 +59,13 @@ export function useSqlRun(connection: string, tab: string) {
     };
     setRuns(prev => ({ ...prev, [tab]: initial }));
     let index = 0;
+    let failedId:string|undefined;
     try {
       for (const { text } of statements) {
         const params = Object.fromEntries(findParams(text).filter(n => Object.hasOwn(values, n)).map(n => [n, values[n]]));
-        const result = await runWorkbenchQuery(connection, text, limit, params, controller.signal);
+        const result = await runWorkbenchQuery(connection, text, limit, params, controller.signal, ...(schemaName ? [schemaName] : []));
         if (controller.signal.aborted) throw new QueryCancelled();
-        if (result.error) throw new Error(result.error);
+        if (result.error) {failedId=result.run_id??undefined; throw new Error(result.error);}
         const readAt = new Date().toISOString();
         update(key, current => ({
           ...current, results: [...current.results, { ...result, params }],
@@ -79,7 +80,7 @@ export function useSqlRun(connection: string, tab: string) {
       const reason = err instanceof Error ? err.message : "Query failed";
       const message = cancelled ? `Cancelled after ${index} of ${statements.length} statements.`
         : statements.length > 1 ? `Statement ${index + 1} of ${statements.length} failed: ${reason}` : reason;
-      update(key, current => ({ ...current, index: -1, stopped: { index, message, cancelled } }));
+      update(key, current => ({ ...current, index: -1, stopped: { index, message, cancelled, runId:failedId } }));
       status(cancelled ? undefined : "error");
     } finally {
       if (pending.get(tab) === controller) {

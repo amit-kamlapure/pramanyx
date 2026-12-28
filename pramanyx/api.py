@@ -238,9 +238,6 @@ async def _lifespan(app: "FastAPI"):
     # Background loops (supervisor, ontology refresh) are cancelled by event-loop
     # teardown, and the kernel's boot_recovery fails any job orphaned by the stop
     # on the next start. The one explicit teardown is the context executor.
-    if not os.environ.get("VERCEL"):
-        from pramanyx.db.serving import release
-        release()
     # The schedulers run APScheduler DAEMON THREADS, not asyncio tasks, so the
     # event-loop teardown named above does not reach them: both modules have carried a
     # `stop()` since they were written and nothing has ever called it. In production
@@ -250,6 +247,13 @@ async def _lifespan(app: "FastAPI"):
     # app that started them is gone. Measured: ~5 store opens per 60-second tick,
     # landing inside whatever a later test had patched onto a process-global seam.
     _stop_schedulers()
+    if not os.environ.get("VERCEL"):
+        from pramanyx.db.serving import release
+        from pramanyx.kernel.jobs import drain_background_ticks
+        try:
+            await drain_background_ticks()
+        finally:
+            release()
 
     global _CTX_EXECUTOR
     if _CTX_EXECUTOR is not None:
@@ -320,8 +324,8 @@ def _require_auth(request: Request, key: str | None = Security(_api_key_header))
     and 401s when identity is required but absent. The org *contextvar* binding is
     done by ``_OrgContextMiddleware`` below — a dependency's ``set_org_id`` runs in a
     throwaway worker context and does NOT reach the handler, so ``current_org_id()``
-    would stay DEFAULT (verified). With ``PRAMANYX_REQUIRE_IDENTITY`` unset (default)
-    this is behaviourally identical to the old key-only check.
+    would stay DEFAULT (verified). Optional sign-in still validates an explicitly
+    presented delegation or service principal on the operation itself.
     """
     from pramanyx.cloud.boundary import hosted
     if hosted() and request.url.path.rstrip("/") in {
@@ -339,14 +343,31 @@ def _require_auth(request: Request, key: str | None = Security(_api_key_header))
 
     # 2. Identity (SEC-01). Off by default; exempt paths (health/docs) never require it.
     from pramanyx.security.authz import identity_unverifiable, require_identity_enabled, resolve_principal
-    if exempt or not require_identity_enabled():
+    if exempt:
+        return
+    from pramanyx.security import delegation, service_principals
+    service_headers = (service_principals.NAME_HEADER, service_principals.KEY_HEADER)
+    delegated = delegation.HEADER in request.headers
+    service = any(header in request.headers for header in service_headers)
+    principal = None
+    if delegated or service:
+        required = (delegation.HEADER,) if delegated else service_headers
+        if (delegated and service) or any(
+            len(request.headers.getlist(h)) != 1 or not request.headers[h].strip() for h in required
+        ):
+            raise HTTPException(401, "Present one delegation or service principal.")
+        principal = resolve_principal(request)
+        if principal is None:
+            raise HTTPException(401, "Invalid or expired delegation or service principal.")
+        request.state.agent_principal = principal
+    if not require_identity_enabled():
         return
     # Required but unverifiable (no issuer, no declared proxy) is refused outright, with the
     # reason: the alternative was trusting whatever organisation a client named (Track A2).
     unverifiable = identity_unverifiable()
     if unverifiable:
         raise HTTPException(status_code=503, detail=unverifiable)
-    principal = resolve_principal(request)
+    principal = principal or resolve_principal(request)
     if principal is None:
         from pramanyx.security import oidc
         detail = ("identity required (present a valid OIDC bearer token; the "
@@ -373,6 +394,13 @@ class _OrgContextMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         from starlette.requests import Request as _Req
+
+        from pramanyx.cloud.recovery_gate import check_startup
+        try:
+            check_startup()
+        except (RuntimeError, ValueError, OSError):
+            from starlette.responses import Response
+            return await Response(status_code=503)(scope, receive, send)
 
         from pramanyx.org.context import reset_actor, set_actor
         from pramanyx.security.authz import require_identity_enabled, resolve_actor, resolve_principal
@@ -561,12 +589,14 @@ class _WriteGenerationMiddleware:
 
 
 from pramanyx.rbac.agent_gate import enforce_agent_policy  # noqa: E402
+from pramanyx.workspace.catalog_access import bind_catalog_access  # noqa: E402
 from pramanyx.rbac.deps import enforce_rbac  # noqa: E402
 
 # DE-2b: the organisation's agent policy, enforced on every request the MCP client marks as
 # its own and inert for every other caller — after identity (the principal) and RBAC.
 app = FastAPI(title="Pramanyx API", lifespan=_lifespan,
-              dependencies=[Depends(_require_auth), Depends(enforce_rbac), Depends(enforce_agent_policy)])
+              dependencies=[Depends(_require_auth), Depends(enforce_rbac), Depends(enforce_agent_policy),
+                            Depends(bind_catalog_access)])
 app.add_middleware(_OrgContextMiddleware)
 app.add_middleware(_WorkspaceContextMiddleware)
 app.add_middleware(_ClockMiddleware)
@@ -624,6 +654,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
     allow_credentials=_cors_credentials,
 )
 
@@ -1352,6 +1383,8 @@ app.include_router(components.router)
 app.include_router(investigations.router)
 app.include_router(canvas.router)
 app.include_router(workspace.router)
+from pramanyx.routers import workspace_readers  # noqa: E402
+app.include_router(workspace_readers.router)
 app.include_router(connections.router)
 app.include_router(slackbots.router)
 app.include_router(integrations.router)
@@ -1426,6 +1459,8 @@ app.include_router(arrivals_router.router)  # HB-5 — arrivals: a Slack sentenc
 app.include_router(hub_router.router)  # HB-6 — the hub-wide map: every automation on one screen
 app.include_router(brain_router.router)  # PENDING item 9 — the company-brain map
 app.include_router(receipt_router.router)
+from pramanyx.routers import decision_lineage as decision_lineage_router  # noqa: E402
+app.include_router(decision_lineage_router.router)
 from pramanyx.routers import record as record_router  # noqa: E402 — phase 1 of the 2027 study, beside the receipt
 app.include_router(record_router.router)  # the Record: claims as recorded, decisions declared and listed, outcomes booked
 from pramanyx.routers import attention as attention_router  # noqa: E402 — phase 2 of the 2027 study

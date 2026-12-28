@@ -10,8 +10,8 @@ Meta fields: {
 }
 
 The sheet must be shared "Anyone with the link can view" — each worksheet is
-fetched through its public CSV (gviz) export endpoint, handled by DuckDB's
-httpfs extension. No credentials are used; private sheets require OAuth, which
+fetched once through its public CSV (gviz) export endpoint and parsed locally
+by DuckDB. No credentials are used; private sheets require OAuth, which
 this connector intentionally does not claim to support.
 
 Optional dep:
@@ -19,49 +19,149 @@ Optional dep:
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
+import logging
 import os
 import re
+import shutil
+import tempfile
+import threading
 import time
+import urllib.request
+import weakref
+from collections.abc import Callable
+from contextlib import contextmanager
+from http.client import HTTPResponse
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 import duckdb
-from pramanyx.db.duckdb_ext import prepare_extensions
 
 from pramanyx.connectors.base import Connector
 from pramanyx.db.doors import through_door
 from pramanyx.control_plane.contracts.execution import QueryResult
+from pramanyx.kernel import cancellation
 
 MAX_ROWS = 2000
 
-# ── Cross-request worksheet cache ─────────────────────────────────────────────
-# A fresh connector is built per request; without this, every single query would
-# re-download every worksheet over HTTP (slow + hammers Google's rate limits).
-# We materialise the fetched worksheets into a temp DuckDB file keyed by
-# (spreadsheet, sheets) with a short TTL; subsequent connectors READ_ONLY-attach
-# it and copy the tables in — no HTTP, full type fidelity, no pyarrow dependency.
-import tempfile as _tempfile
-
+logger = logging.getLogger(__name__)
 _SHEET_TTL_SECONDS = 300
-#: How long one fetch of a sheet may take before it is a failure, said (`_load_errors`), not a wait.
 SHEET_HTTP_TIMEOUT_S = 10
-_CACHE_DIR = Path(_tempfile.gettempdir()) / "pramanyx_gsheets_cache"
-# key -> (timestamp, duckdb_file_path, [table_names])
-_sheet_cache: dict[str, tuple[float, str, list[str]]] = {}
+_CACHE_DIR = Path(tempfile.gettempdir()) / "pramanyx_gsheets_v2"
+_locks = weakref.WeakValueDictionary()
+_registry = threading.Lock()
+
+
+def _lock_for(path: Path):
+    # Suggestions and prewarm start together. Only one of them downloads the
+    # sheet. Independent spreadsheets need not wait on each other's network.
+    with _registry:
+        return _locks.setdefault(path, threading.Lock())
+
+
+@contextmanager
+def _snapshot_lock(path: Path):
+    lock = _lock_for(path)
+    if cancellation.current() is None:
+        with lock:
+            yield
+        return
+    cancellation.checkpoint()
+    while not lock.acquire(timeout=0.05):
+        cancellation.checkpoint()
+    try:
+        cancellation.checkpoint()
+        yield
+    finally:
+        lock.release()
+
+
+@contextmanager
+def _publication_lock(path: Path):
+    """Serialize just compare-and-replace across POSIX workers sharing a cache."""
+    if os.name != "posix":
+        # _snapshot_lock still serializes threads within this service.
+        yield
+        return
+    import fcntl
+
+    # The directory is stable across atomic renames. No stale lock files
+    # survive a cancelled task or crash. Never hold this during network I/O.
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        cancellation.checkpoint()
+        yield
+    finally:
+        os.close(fd)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _private_cache() -> bool:
+    try:
+        _CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = _CACHE_DIR.lstat()
+        if _CACHE_DIR.is_symlink() or not _CACHE_DIR.is_dir():
+            return False
+        return not hasattr(os, "getuid") or (info.st_uid == os.getuid() and info.st_mode & 0o077 == 0)
+    except OSError:
+        return False
 
 
 def invalidate_sheet_cache(spreadsheet_id: str | None = None) -> None:
-    """Drop cached worksheets (call to force a re-fetch). None = clear all."""
-    keys = list(_sheet_cache) if spreadsheet_id is None else [
-        k for k in _sheet_cache if k.startswith(f"{spreadsheet_id}|")
-    ]
-    for k in keys:
-        entry = _sheet_cache.pop(k, None)
-        if entry:
-            try:
-                os.remove(entry[1])
-            except Exception:
-                pass
+    """Drop snapshots, including those from a previous API process."""
+    if not _private_cache():
+        return
+    prefix = "" if spreadsheet_id is None else _digest(spreadsheet_id) + "-"
+    # Include a cold fetch that has started but has not published a file yet.
+    with _registry:
+        paths = {p for p in _locks if p.parent == _CACHE_DIR and p.name.startswith(prefix)}
+    paths.update(_CACHE_DIR.glob(prefix + "*.duckdb"))
+    for path in paths:
+        with _lock_for(path):
+            path.unlink(missing_ok=True)
+
+
+class _CheckedReader:
+    """Check both the wire and the decoded stream, even for highly compressed data."""
+    def __init__(self, stream):
+        self.stream = stream
+
+    def read(self, size):
+        cancellation.checkpoint()
+        # A normal HTTP read may wait to fill the entire buffer while data
+        # trickles in. Keep exact short reads for the gzip magic bytes.
+        if size > 2 and isinstance(self.stream, (HTTPResponse, gzip.GzipFile)):
+            chunk = self.stream.read1(size)
+        else:
+            chunk = self.stream.read(size)
+        cancellation.checkpoint()
+        return chunk
+
+
+def _download_csv(url: str, dest: Path) -> None:
+    # gviz dynamically generates an export. A remote CSV scan may ask Google
+    # for it repeatedly (size probe, range reads, retries). Stream one GET.
+    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
+    cancellation.checkpoint()
+    with urllib.request.urlopen(request, timeout=SHEET_HTTP_TIMEOUT_S) as response:
+        cancellation.checkpoint()
+        if response.status != 200 or response.headers.get_content_type() != "text/csv":
+            raise ValueError("Google did not return a CSV export. Check worksheet sharing.")
+        with dest.open("wb") as out:
+            wire = _CheckedReader(response)
+            if response.headers.get("Content-Encoding", "").lower() == "gzip":
+                with gzip.GzipFile(fileobj=wire, mode="rb") as decoded:
+                    shutil.copyfileobj(_CheckedReader(decoded), out, length=128 * 1024)
+            else:
+                shutil.copyfileobj(wire, out, length=128 * 1024)
+        if response.length:
+            raise ValueError("Incomplete worksheet download.")
 
 
 _ID_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9-_]+)")
@@ -94,8 +194,9 @@ class GoogleSheetsConnector(Connector):
     engine_read_only = False
 
     def is_healthy(self) -> bool:
-        """For the pool (DE-3d): the in-memory DuckDB answers."""
-        return self._handle_answers(getattr(self, "_duckdb", None))
+        # Pool idle time resets on each use. Snapshot age must not.
+        return (self._snapshot is not None and self._snapshot == self._fresh_stamp()
+                and self._handle_answers(self._duckdb))
 
     def __init__(
         self,
@@ -103,6 +204,9 @@ class GoogleSheetsConnector(Connector):
         schema_name: str | None = None,
         connection_id: str = "",
         meta: dict | None = None,
+        *,
+        refresh: bool = False,
+        guard: Callable[[], None] | None = None,
     ) -> None:
         meta = meta or {}
         self._connection_id = connection_id
@@ -113,99 +217,139 @@ class GoogleSheetsConnector(Connector):
         self._sheets = [s.strip() for s in str(meta.get("sheets", "")).split(",") if s.strip()]
         self._api_key = meta.get("api_key", "")
 
-        #: Why a sheet (or the extension) failed to load, kept so `test()` can say the
-        #: TRUE reason. The old bare `except: pass` pair made every failure read as
-        #: "check the spreadsheet is shared" — measured on a Vercel deployment where
-        #: the real error was `INSTALL httpfs` failing on the read-only filesystem
-        #: while the sheet was shared perfectly (2026-09-06).
         self._load_errors: dict[str, str] = {}
-
-        self._duckdb = duckdb.connect(":memory:")
-        try:
-            # $HOME/.duckdb is unwritable on a serverless filesystem, and DuckDB
-            # resolves the HOME directory before it looks at extension_directory —
-            # see pramanyx.db.duckdb_ext for the measurement.
-            prepare_extensions(self._duckdb)
-            self._duckdb.execute("INSTALL httpfs; LOAD httpfs;")
-            # A sheet that will not answer (a withdrawn share, an expired grant) fails in seconds, not after DuckDB's
-            # default 30 s × 4 tries — 2026-12-15 a dead sheet held every Catalog read for over two minutes.
-            self._duckdb.execute(f"SET http_timeout = {SHEET_HTTP_TIMEOUT_S}; SET http_retries = 1;")
-        except Exception as exc:
-            self._load_errors["httpfs"] = str(exc)[:300]
-        self._load_sheets()
+        tabs = _digest(json.dumps(self._sheets))
+        self._cache_path = _CACHE_DIR / f"{_digest(self._spreadsheet_id)}-{tabs}.duckdb"
+        self._snapshot: int | None = None
+        self._export_started: int | None = None
+        with _snapshot_lock(self._cache_path):
+            self._duckdb = duckdb.connect(":memory:")
+            try:
+                self._load_sheets(refresh=refresh, guard=guard)
+                cancellation.checkpoint()
+            except BaseException:
+                # A failed constructor never reaches the pool's close path.
+                self.close()
+                raise
 
     def _export_url(self, sheet: str | None) -> str:
-        base = f"https://docs.google.com/spreadsheets/d/{self._spreadsheet_id}/gviz/tq"
-        params = "tqx=out:csv"
+        base = f"https://docs.google.com/spreadsheets/d/{quote(self._spreadsheet_id, safe='')}/gviz/tq"
+        params = {"tqx": "out:csv"}
         if sheet:
-            params += f"&sheet={sheet}"
-        return f"{base}?{params}"
+            params["sheet"] = sheet
+        return f"{base}?{urlencode(params, safe=':')}"
 
-    def _cache_key(self) -> str:
-        return f"{self._spreadsheet_id}|{','.join(self._sheets)}"
-
-    def _load_from_cache(self) -> bool:
-        """Copy worksheets from a fresh temp-DB cache (no HTTP). True on hit."""
-        cached = _sheet_cache.get(self._cache_key())
-        if not cached or (time.time() - cached[0]) >= _SHEET_TTL_SECONDS:
-            return False
-        _, fpath, tables = cached
-        if not os.path.exists(fpath):
-            return False
+    def _fresh_stamp(self) -> int | None:
         try:
-            self._duckdb.execute(f"ATTACH '{fpath}' AS _cache (READ_ONLY)")
+            stamp = self._cache_path.stat().st_mtime_ns
+        except OSError:
+            return None
+        age = time.time_ns() - stamp
+        return stamp if 0 <= age < _SHEET_TTL_SECONDS * 1_000_000_000 else None
+
+    def _load_from_cache(self, tables: list[str]) -> bool:
+        try:
+            path = str(self._cache_path).replace("'", "''")
+            # A different worker may replace the file between stat and ATTACH.
+            # Once attached, DuckDB holds that file through the entire copy.
+            for _ in range(2):
+                stamp = self._fresh_stamp()
+                if stamp is None or self._cache_path.is_symlink():
+                    return False
+                self._duckdb.execute(f"ATTACH '{path}' AS _cache (READ_ONLY)")
+                if self._fresh_stamp() == stamp:
+                    break
+                self._duckdb.execute("DETACH _cache")
+                cancellation.checkpoint()
+            else:
+                return False
             for table in tables:
+                cancellation.checkpoint()
                 self._duckdb.execute(f'CREATE TABLE "{table}" AS SELECT * FROM _cache."{table}"')
             self._duckdb.execute("DETACH _cache")
+            self._snapshot = stamp
             return True
-        except Exception:
-            try:
-                self._duckdb.execute("DETACH _cache")
-            except Exception:
-                pass
+        except duckdb.Error:
+            cancellation.checkpoint()
+            # Never mix tables from a damaged snapshot with live responses.
+            self._duckdb.close()
+            self._duckdb = duckdb.connect(":memory:")
             return False
 
-    def _save_to_cache(self, tables: list[str]) -> None:
-        """Persist the just-fetched worksheets to a temp DuckDB file (best-effort)."""
-        if not tables:
-            return
+    def _save_to_cache(self, tables: list[str], started: int, *, guard=None) -> None:
         try:
-            _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            fpath = str(_CACHE_DIR / (hashlib.md5(self._cache_key().encode()).hexdigest() + ".duckdb"))
-            tmp = f"{fpath}.{os.getpid()}.{int(time.time()*1000)}.tmp"
-            self._duckdb.execute(f"ATTACH '{tmp}' AS _cache")
-            for table in tables:
-                self._duckdb.execute(f'CREATE TABLE _cache."{table}" AS SELECT * FROM "{table}"')
-            self._duckdb.execute("DETACH _cache")
-            os.replace(tmp, fpath)  # atomic; existing READ_ONLY readers keep old inode
-            _sheet_cache[self._cache_key()] = (time.time(), fpath, list(tables))
-        except Exception:
-            pass
+            with tempfile.TemporaryDirectory(dir=_CACHE_DIR) as tmp:
+                path = Path(tmp) / "snapshot.duckdb"
+                quoted = str(path).replace("'", "''")
+                self._duckdb.execute(f"ATTACH '{quoted}' AS _cache")
+                try:
+                    for table in tables:
+                        cancellation.checkpoint()
+                        self._duckdb.execute(f'CREATE TABLE _cache."{table}" AS SELECT * FROM "{table}"')
+                finally:
+                    self._duckdb.execute("DETACH _cache")
+                os.utime(path, ns=(started, started))
+                cancellation.checkpoint()
+                # A slower export in another worker must not roll back a
+                # newer snapshot or label its old in-memory rows with that time.
+                with _publication_lock(self._cache_path):
+                    current = self._fresh_stamp()
+                    if current is not None and current >= started:
+                        return
+                    if guard:
+                        guard()
+                    os.replace(path, self._cache_path)
+                    self._snapshot = self._fresh_stamp()
+        except (OSError, duckdb.Error):
+            logger.warning("Could not cache the Google Sheets snapshot", exc_info=True)
 
-    def _load_sheets(self) -> None:
-        if self._load_from_cache():
+    def _load_sheets(self, *, refresh: bool, guard=None) -> None:
+        cancellation.checkpoint()
+        begin = time.monotonic()
+        targets = self._sheets or [""]  # empty string = first/default sheet
+        tables = [_safe_table_name(sheet) if sheet else "sheet1" for sheet in targets]
+        cacheable = _private_cache()
+        if cacheable and not refresh and self._load_from_cache(tables):
+            logger.info("Sheets snapshot restored (%d tabs) in %.3fs", len(tables), time.monotonic() - begin)
             return
 
-        targets = self._sheets or [""]  # empty string = first/default sheet
-        loaded: list[str] = []
-        for sheet in targets:
-            table = _safe_table_name(sheet) if sheet else "sheet1"
-            url = self._export_url(sheet or None)
+        started = time.time_ns()
+        self._export_started = started
+        for sheet, table in zip(targets, tables):
+            cancellation.checkpoint()
+            if guard:
+                guard()
             try:
-                self._duckdb.execute(f'DROP TABLE IF EXISTS "{table}"')
-                self._duckdb.execute(
-                    f'CREATE TABLE "{table}" AS '
-                    f"SELECT * FROM read_csv_auto('{url}', header=true, all_varchar=false)"
-                )
-                loaded.append(table)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "sheet.csv"
+                    _download_csv(self._export_url(sheet or None), path)
+                    cancellation.checkpoint()
+                    self._duckdb.execute(
+                        f'CREATE TABLE "{table}" AS '
+                        "SELECT * FROM read_csv_auto(?, header=true, all_varchar=false)", [str(path)]
+                    )
             except Exception as exc:
-                # Skip sheets that fail rather than break the whole connection — but
-                # KEEP the reason, or `test()` can only guess at one (and guessed wrong
-                # for a fortnight of "check the sharing" on a filesystem error).
+                cancellation.checkpoint()
                 self._load_errors[table] = str(exc)[:300]
-        self._save_to_cache(loaded)
+            if guard:
+                guard()
+        # Preserve partial-load diagnostics. A later attempt should retry the
+        # missing sheet instead of silently treating the others as complete.
+        cancellation.checkpoint()
+        if cacheable and not self._load_errors:
+            self._save_to_cache(tables, started, guard=guard)
+        logger.info("Sheets export finished (%d tabs, %d failed) in %.3fs",
+                    len(tables), len(self._load_errors), time.monotonic() - begin)
 
     param_style = "duckdb"
+
+    def _read_exception(self, exc: Exception) -> Exception:
+        # DuckDB suggests unrelated system tables when no worksheet was loaded.
+        # Preserve real SQL errors and never return a provider URL or diagnostic.
+        if (isinstance(exc, duckdb.CatalogException) and "Table with name" in str(exc)
+                and self._load_errors and len(self._load_errors) == (len(self._sheets) or 1)):
+            return ConnectionError("Google Sheets could not load any worksheets. Check access and retry.")
+        return exc
 
     def _bind_execute(self, sql: str, params: dict):
         self._duckdb.execute(sql, params)
@@ -225,9 +369,19 @@ class GoogleSheetsConnector(Connector):
             self._duckdb.execute(f"EXPLAIN {sql.rstrip(';')}")
             return True, ""
         except Exception as e:
-            return False, str(e)
+            return False, str(self._read_exception(e))
 
     def get_schema(self) -> str:
+        # The scheduler ignores job return values. Never publish a partial schema or let a
+        # failed download look like a successfully profiled empty spreadsheet. Keep raw
+        # transport exceptions (which can contain credentials) out of job diagnostics.
+        if self._load_errors:
+            failed = len(self._load_errors)
+            total = len(self._sheets) or 1
+            if failed == total:
+                raise RuntimeError("Google Sheets could not load any worksheets. Check access and retry.")
+            raise RuntimeError(f"Google Sheets loaded only {total - failed} of {total} worksheets. "
+                               "Check worksheet names and access, then retry.")
         # Canonical Pramanyx schema format: `TABLE: name  (N rows)` followed by
         # 2-space-indented `  col  TYPE` lines. This is what build_rich_schema,
         # the schema-linker and the data catalog all parse — emitting the older
@@ -262,7 +416,7 @@ class GoogleSheetsConnector(Connector):
                     lines.append(f"  {col}  {dtype}" + samples.get(col, ""))
                 lines.append("")
         except Exception as e:
-            lines.append(f"# Schema introspection failed: {e}")
+            raise RuntimeError("Google Sheets could not read the worksheet schema.") from e
         return "\n".join(lines).strip() or "(no worksheets loaded)"
 
     def raw_execute(self, sql: str) -> tuple[list[str], list, list[str]]:
@@ -275,14 +429,37 @@ class GoogleSheetsConnector(Connector):
         types = [str(d[1]) if len(d) > 1 and d[1] is not None else "" for d in desc]
         return columns, rows, types
 
+    @property
+    def sheet_cache_identity(self) -> tuple[Path, int | None]:
+        """The exact on-disk export backing this handle, shared across connection IDs."""
+        return self._cache_path, self._snapshot
+
+    @property
+    def sheet_snapshot_at(self) -> str | None:
+        """Start of the complete export used here, including after a cache reopen."""
+        from datetime import datetime, timezone
+        stamp = self._snapshot or self._export_started
+        if self._load_errors or stamp is None:
+            return None
+        return datetime.fromtimestamp(stamp / 1_000_000_000, timezone.utc).isoformat()
+
+    def readiness_check(self) -> tuple[bool, str]:
+        from datetime import datetime, timezone
+
+        if self._load_errors:
+            return False, "Incomplete spreadsheet. Check access and worksheet names, then retry."
+        if not self.get_schema().strip():
+            return False, "No worksheet schema available."
+        if self._snapshot is None:
+            return True, "Worksheet columns visible in memory. Snapshot time unavailable"
+        at = datetime.fromtimestamp(self._snapshot / 1_000_000_000, timezone.utc)
+        return True, f"Worksheet columns visible in snapshot from {at:%Y-%m-%d %H:%M UTC}"
+
     def test(self) -> tuple[bool, str]:
         try:
             self._duckdb.execute("SELECT table_name FROM INFORMATION_SCHEMA.TABLES")
             tables = [r[0] for r in self._duckdb.fetchall()]
             if not tables:
-                # The captured reason first — "check the sharing" was this message's
-                # only guess, and on a serverless deployment the true failure was the
-                # httpfs extension, with the sheet shared perfectly.
                 if self._load_errors:
                     detail = "; ".join(f"{k}: {v}" for k, v in
                                        list(self._load_errors.items())[:3])
@@ -292,7 +469,7 @@ class GoogleSheetsConnector(Connector):
                     "as 'anyone with the link can view' and the sheet names are correct."
                 )
             msg = f"Loaded {len(tables)} worksheet(s): {', '.join(tables)}"
-            failed = [k for k in self._load_errors if k != "httpfs"]
+            failed = list(self._load_errors)
             if failed:
                 msg += f" ({len(failed)} sheet(s) failed: {', '.join(failed)})"
             return True, msg

@@ -16,6 +16,8 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from fastapi import Request
+
 from pramanyx.metastore import store
 from pramanyx.metastore.models import USAGE, securable_catalog_id
 
@@ -78,13 +80,15 @@ def accessible_catalog_ids(workspace_id: Optional[str]) -> Optional[set]:
     if not workspace_id:
         from pramanyx.workspace.context import current_workspace_id
         workspace_id = current_workspace_id()
+    from pramanyx.workspace.catalog_access import restrict_catalogs
     if not workspace_id:
-        return None
+        return restrict_catalogs(None, None)
     from pramanyx.workspace.store import get_workspace
     ws = get_workspace(workspace_id)
     if not ws:
         return set()
-    return set(ws.connection_ids or []) | explicit_catalog_ids(ws.id, org_id=ws.org_id)
+    ids = set(ws.connection_ids or []) | explicit_catalog_ids(ws.id, org_id=ws.org_id)
+    return restrict_catalogs(ws.id, ids)
 
 
 def scoped_to_workspace(rows, key: str = "connection_id", workspace_id=None):
@@ -131,3 +135,27 @@ def scoped_to_workspace(rows, key: str = "connection_id", workspace_id=None):
         if not cid or cid in allowed:
             out.append(r)
     return out
+
+
+def visible_ids() -> set[str] | None:
+    """Request-local gate. Never translate a policy outage into an empty result."""
+    from fastapi import HTTPException
+
+    try:
+        return accessible_catalog_ids(None)
+    except Exception as exc:
+        raise HTTPException(503, "Workspace access could not be verified. Retry shortly.") from exc
+
+
+def require_visible(catalog_id: str) -> None:
+    from fastapi import HTTPException
+
+    allowed = visible_ids()
+    if allowed is not None and catalog_id not in allowed:
+        raise HTTPException(404, "Catalog unavailable in this workspace.")
+
+
+def workspace_connection_guard(request: Request) -> None:
+    """Apply the visible catalog set to individual connection routes as well."""
+    if cid := request.path_params.get("conn_id"):
+        require_visible(cid)

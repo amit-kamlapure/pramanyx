@@ -32,12 +32,16 @@ def shop(tmp_path):
     return add_connection("item23 shop", "duckdb", str(path))
 
 
-def _receipts(question: str, conn: str) -> list[dict]:
+def _frames(question: str, conn: str) -> list[dict]:
     async def _go():
         return [json.loads(c.split("data: ", 1)[1])
                 async for c in inv._stream_chat(question, conn, [], session_id="s23")
                 if c.startswith("data: ")]
-    return [f for f in asyncio.run(_go()) if f.get("type") == "guard_receipt"]
+    return asyncio.run(_go())
+
+
+def _receipts(frames: list[dict]) -> list[dict]:
+    return [f for f in frames if f.get("type") == "guard_receipt"]
 
 
 def _answer(sql: str) -> dict:
@@ -49,7 +53,8 @@ def test_a_preflight_rewrite_is_said(shop, faux_llm):
     """Two output columns under one name: the preflight pass renames the later one, deterministically."""
     before = "SELECT amount AS x, amount * 2 AS x FROM orders LIMIT 5"
     faux_llm.set_responses([_answer(before), _NARRATION])
-    (pre,) = [r for r in _receipts("List some order amounts", shop) if r["guard"] == "preflight_repair"]
+    frames = _frames("List some order amounts", shop)
+    (pre,) = [r for r in _receipts(frames) if r["guard"] == "preflight_repair"]
     assert pre["action"] == "repaired_sql" and "aliases_uniquified" in pre["detail"]
     assert pre["before"] == before and pre["after"] != before
 
@@ -61,11 +66,16 @@ def test_a_repair_adopted_after_the_first_run_is_said(shop, faux_llm):
     after = "SELECT order_date FROM orders ORDER BY order_date DESC LIMIT 5"
     faux_llm.set_responses([_answer(before), {"corrected_sql": after, "explanation": "the filter excluded all"},
                             _NARRATION])
-    (fix,) = [r for r in _receipts("Which order dates are after 2030?", shop) if r["guard"] == "sql_repair"]
+    frames = _frames("Which order dates are after 2030?", shop)
+    # DuckDB normalizes the date literal. The repair must name the statement that actually returned no rows.
+    executed = "SELECT order_date FROM orders WHERE CAST(order_date AS DATE) > CAST('2030-01-01' AS DATE)"
+    assert [f["sql"] for f in frames if f["type"] == "sql"] == [before, executed, after]
+    (fix,) = [r for r in _receipts(frames) if r["guard"] == "sql_repair"]
     assert fix["action"] == "repaired_sql" and fix["detail"] == "the query returned no rows"
-    assert (fix["before"], fix["after"]) == (before, after)
+    assert (fix["before"], fix["after"]) == (executed, after)
 
 
 def test_a_query_nothing_rewrote_carries_no_rewrite_receipt(shop, faux_llm):
     faux_llm.set_responses([_answer("SELECT order_date, amount FROM orders LIMIT 5"), _NARRATION])
-    assert not [r for r in _receipts("List some orders", shop) if r["action"] == "repaired_sql"]
+    frames = _frames("List some orders", shop)
+    assert not [r for r in _receipts(frames) if r["action"] == "repaired_sql"]

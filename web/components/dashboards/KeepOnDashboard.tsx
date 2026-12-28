@@ -17,7 +17,8 @@ import { getDashboard, keepDashboard, listDashboards, setAutomationEnabled, stan
 import { placeQuestion } from "@/lib/dashboards/edit";
 import { requestTab } from "@/lib/navigate";
 
-export function KeepOnDashboard({ connectionId, schema, question, runId }: {
+export function KeepOnDashboard({ connectionId, schema, question, runId, fromCollab }: {
+  fromCollab?: boolean;
   connectionId: string;
   schema?: string;
   /** The answer's question, as the person asked it. */
@@ -46,7 +47,7 @@ export function KeepOnDashboard({ connectionId, schema, question, runId }: {
     try {
       const now = await getDashboard(connectionId, chosen);
       const out = await keepDashboard(connectionId, chosen, placeQuestion(now.cockpit.spec, automation, first || undefined),
-        "a question kept from the Data Canvas");
+        fromCollab ? "a question kept from Collab" : "a question kept from the Data Canvas");
       if (out.kept) {
         setSaid(`Kept on “${title}”. ${rhythm === "ask" ? "It is asked there only when you ask." : "It is answered there on its rhythm."}`);
         setOpen(false);
@@ -64,9 +65,10 @@ export function KeepOnDashboard({ connectionId, schema, question, runId }: {
     <div style={{ display: "contents" }}>
       {!open && (
         <Button variant="ghost" size="xs" data-testid="keep-on-dashboard" onClick={() => { setOpen(true); setSaid(""); }}
-          title="Keep this question on one of your dashboards: the agent answers it again on a rhythm, as it did here"
+          title={fromCollab ? "Review the question and dashboard audience before saving" :
+            "Keep this question on one of your dashboards: the agent answers it again on a rhythm, as it did here"}
           className="h-auto px-2.5 py-1 aug-fs-xs font-normal">
-          Keep on a dashboard
+          {fromCollab ? "Save question to dashboard" : "Keep on a dashboard"}
         </Button>
       )}
       {said && <span className="aug-fs-xs" data-testid="keep-on-dashboard-said" style={{ color: "var(--t2)" }}>{said}</span>}
@@ -89,8 +91,9 @@ export function KeepOnDashboard({ connectionId, schema, question, runId }: {
                   {mine.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}
                 </SelectField>
               </div>
-              <QuestionComposer connectionId={connectionId} schema={schema} question={question} firstRun={runId}
-                from="From the Data Canvas · this answer" onClose={() => setOpen(false)}
+              <QuestionComposer connectionId={connectionId} schema={schema} question={question} firstRun={fromCollab ? undefined : runId}
+                from={fromCollab ? "Only the question will be saved. Check who can see this dashboard." : "From the Data Canvas · this answer"}
+                initialRhythm={fromCollab ? "ask" : "weekly"} onClose={() => setOpen(false)}
                 onKept={(automation, first, rhythm) => void place(automation, first, rhythm)} />
             </>
           )}

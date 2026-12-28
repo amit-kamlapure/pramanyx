@@ -15,6 +15,25 @@ from typing import Iterable, Optional
 MAX_SKIPPED_LISTED = 100
 
 
+class RefreshStopped(Exception):
+    """An authorization failure must stop the run, even in a best-effort page loop."""
+
+
+def check_refresh(guard):
+    if guard is not None:
+        try:
+            guard()
+        except Exception as exc:
+            raise RefreshStopped("Knowledge refresh no longer authorized.") from exc
+
+
+def checked_read(guard, read, *args, **kwargs):
+    check_refresh(guard)
+    response = read(*args, **kwargs)
+    check_refresh(guard)
+    return response
+
+
 def index_page(*, text: str, title: str, source: str, doc_id: str,
                source_url: str = "", access: Optional[dict] = None) -> Optional[str]:
     """Index one page, with who may read it as its source says (`knowledge/access.py`). Returns None when it landed,

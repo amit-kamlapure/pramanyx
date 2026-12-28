@@ -23,6 +23,8 @@ from typing import Iterator
 
 import requests
 
+from pramanyx.connectors.knowledge import RefreshStopped, check_refresh, checked_read
+
 logger = logging.getLogger(__name__)
 
 _PAGE_SIZE  = 100
@@ -62,7 +64,8 @@ def _blocks_to_text(blocks: list[dict]) -> str:
 class NotionSync:
     """Fetches Notion pages and indexes them into pramanyx_documents."""
 
-    def __init__(self, connection_id: str, meta: dict) -> None:
+    def __init__(self, connection_id: str, meta: dict, *, guard=None) -> None:
+        self._guard = guard
         self._conn_id   = connection_id
         self._meta      = dict(meta or {})
         self._token     = meta.get("integration_token", "")
@@ -111,7 +114,7 @@ class NotionSync:
             }
             if cursor:
                 payload["start_cursor"] = cursor
-            resp = self._session.post(
+            resp = checked_read(self._guard, self._session.post,
                 "https://api.notion.com/v1/search",
                 json=payload,
                 timeout=20,
@@ -135,7 +138,7 @@ class NotionSync:
             payload: dict = {"page_size": _PAGE_SIZE}
             if cursor:
                 payload["start_cursor"] = cursor
-            resp = self._session.post(
+            resp = checked_read(self._guard, self._session.post,
                 f"https://api.notion.com/v1/databases/{database_id}/query",
                 json=payload,
                 timeout=20,
@@ -160,7 +163,7 @@ class NotionSync:
             params: dict = {"page_size": 100}
             if cursor:
                 params["start_cursor"] = cursor
-            resp = self._session.get(
+            resp = checked_read(self._guard, self._session.get,
                 f"https://api.notion.com/v1/blocks/{page_id}/children",
                 params=params,
                 timeout=20,
@@ -209,9 +212,12 @@ class NotionSync:
             source_url = page.get("url", "")
             try:
                 text = _blocks_to_text(self._get_page_blocks(page_id))
+                check_refresh(self._guard)
                 why = index_page(text=text, title=title, source=f"notion:{source_label}",
                                  doc_id=f"notion_{self._conn_id}_{page_id}",
                                  source_url=source_url, access=self._access)
+            except RefreshStopped:
+                raise
             except Exception as exc:
                 why = f"its blocks could not be read ({exc})"
             if why is None:
@@ -237,6 +243,7 @@ class NotionSync:
         state["sources"] = sources
         state["pages_skipped"] = skipped
         state["skipped_count"] = skipped_count
+        check_refresh(self._guard)
         self._save_state(state)
         logger.info("Notion sync: %d pages indexed, %d skipped for %s",
                     count, skipped_count, self._conn_id)

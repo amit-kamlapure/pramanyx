@@ -61,6 +61,22 @@ _ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
 #: message already departed", and the same words to that place for seven days after.
 HEARD = "state = 'departed' AND delivery != 'not_delivered'"
 
+# Apply before ordering, counting or mutating. No organization supplied by a
+# request body, target, receipt ID or automation ID can change the caller's scope.
+_ORG = "(org_id = ? OR (org_id = '' AND ?))"
+
+
+def _scope(org_id: Optional[str] = None) -> tuple[Optional[str], bool]:
+    """Bindings for _ORG. Only the local operator inherits unassigned history."""
+    from pramanyx.org.context import DEFAULT_ORG_ID, current_org_id
+    from pramanyx.security.authz import require_identity_enabled
+
+    org = current_org_id() if org_id is None else org_id
+    local = not require_identity_enabled() and org in ("", DEFAULT_ORG_ID)
+    # NULL matches no row for a signed caller explicitly supplying a blank org.
+    return (DEFAULT_ORG_ID if local else org or None), local
+
+
 _DDL = """
 CREATE TABLE IF NOT EXISTS departures (
     id               TEXT PRIMARY KEY,
@@ -88,10 +104,30 @@ CREATE INDEX IF NOT EXISTS idx_dep_auto  ON departures (automation_id);
 CREATE INDEX IF NOT EXISTS idx_dep_ts    ON departures (ts DESC);
 """
 
-#: Indexes over added columns — created only after the columns exist.
+# The shared receipt readers select every departure column. Keep private identities
+# off that row, even for older readers. conn_id lets the connection purge sweep both.
 _DDL_AFTER_COLUMNS = """
 CREATE INDEX IF NOT EXISTS idx_dep_repeat    ON departures (target, fingerprint);
 CREATE INDEX IF NOT EXISTS idx_dep_addressed ON departures (addressed_to);
+CREATE TABLE IF NOT EXISTS dashboard_authorizations (
+    departure_id      TEXT PRIMARY KEY REFERENCES departures(id) ON DELETE CASCADE,
+    conn_id           TEXT NOT NULL,
+    workspace         TEXT NOT NULL,
+    publication_owner TEXT NOT NULL,
+    published_version INTEGER NOT NULL,
+    submitter         TEXT,
+    runner            TEXT,
+    calculated_at     TEXT NOT NULL,
+    checked_at        TEXT,
+    authorized_at     TEXT
+);
+CREATE TABLE IF NOT EXISTS alert_summary_deliveries (
+    departure_id  TEXT PRIMARY KEY REFERENCES departures(id) ON DELETE CASCADE,
+    conn_id       TEXT NOT NULL,
+    action_log_id TEXT NOT NULL UNIQUE,
+    workspace     TEXT NOT NULL,
+    scheduled_by  TEXT NOT NULL
+);
 """
 
 #: Ledger files already brought up to the current columns in this process.
@@ -117,6 +153,75 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+def retain_dashboard_authorization(*, subscription_id: str, conn_id: str, dashboard_id: str,
+                                   access: dict) -> None:
+    """Keep the original access check once, only while its matching departure exists.
+
+    A held calculation establishes attribution, never permission to send. The parent
+    departure already records the transport outcome. No content or decision text here.
+    """
+    from pramanyx.org.context import current_org_id
+
+    try:
+        calc = access.get("calculation") or {}
+        org = current_org_id()
+        if (not subscription_id or not access.get("departure_id") or not access.get("calculated_at")
+                or calc.get("org") != org or calc.get("source") != conn_id
+                or not calc.get("publication_owner") or not calc.get("published_version")):
+            return
+        checked = access.get("checked_at") or None
+        authorized = checked if access.get("send") == calc else None
+        with _LOCK:
+            conn = _connect()
+            try:
+                conn.execute(
+                    """INSERT OR IGNORE INTO dashboard_authorizations
+                       (departure_id, conn_id, workspace, publication_owner, published_version,
+                        submitter, runner, calculated_at, checked_at, authorized_at)
+                       SELECT id, conn_id, ?, ?, ?, ?, ?, ?, ?, CASE WHEN state = 'departed' THEN ? END
+                       FROM departures WHERE id = ? AND org_id = ? AND conn_id = ?
+                       AND kind = 'briefing' AND source_kind = 'dashboard' AND source_id = ? AND actor = ?""",
+                    (calc.get("workspace", ""), calc["publication_owner"], calc["published_version"],
+                     calc.get("submitter"), calc.get("runner"), access["calculated_at"], checked, authorized,
+                     access["departure_id"], org, conn_id, dashboard_id, f"briefing:{subscription_id}"))
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "The dashboard authorization could not be retained",
+                 counter="departures.dashboard_authorization_unrecorded")
+
+
+def retain_alert_summary_creator(*, departure_id: str, action_log_id: str, subscription_id: str,
+                                 conn_id: str, trigger_id: str, workspace: str, scheduled_by: str) -> None:
+    """Link a confirmed alert send to its creator without adding identities to shared receipts."""
+    from pramanyx.org.context import current_org_id
+
+    if not (departure_id and action_log_id and subscription_id and scheduled_by.strip()):
+        return
+    try:
+        with _LOCK:
+            conn = _connect()
+            try:
+                conn.execute(
+                    """INSERT OR IGNORE INTO alert_summary_deliveries
+                       (departure_id, conn_id, action_log_id, workspace, scheduled_by)
+                       SELECT id, conn_id, ?, ?, ? FROM departures
+                       WHERE id = ? AND org_id = ? AND conn_id = ? AND target = ?
+                       AND kind = 'briefing' AND source_kind = 'briefing' AND source_id = ? AND actor = ?
+                       AND state = 'departed' AND delivery = 'delivered'""",
+                    (action_log_id, workspace, scheduled_by, departure_id, current_org_id(), conn_id,
+                     trigger_id, subscription_id, f"briefing:{subscription_id}"))
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "The alert summary creator could not be retained",
+                 counter="departures.alert_summary_creator_unrecorded")
+
+
 def record_delivery(departure_id: str, outcome: str) -> None:
     """What became of a departed message once it was sent (`notifications/sent_once`'s words:
     delivered · uncertain · not_delivered). Best-effort: a row the send could not mark stays
@@ -127,8 +232,8 @@ def record_delivery(departure_id: str, outcome: str) -> None:
         with _LOCK:
             conn = _connect()
             try:
-                conn.execute("UPDATE departures SET delivery = ? WHERE id = ? AND state = 'departed'",
-                             (outcome, departure_id))
+                conn.execute(f"UPDATE departures SET delivery = ? WHERE id = ? AND {_ORG} AND state = 'departed'",
+                             (outcome, departure_id, *_scope()))
                 conn.commit()
             finally:
                 conn.close()
@@ -159,7 +264,7 @@ def list_departures(state: Optional[str] = None, automation_id: Optional[str] = 
                     awaiting: bool = False) -> list[dict]:
     """The ledger, newest first. ``awaiting`` narrows to rows a person still owes something:
     an unmarked probation departure or an unanswered owner question."""
-    clauses, params = [], []
+    clauses, params = [_ORG], list(_scope())
     wanted = [s for s in ([state] if state else []) + list(states or []) if s]
     if wanted:
         clauses.append(f"state IN ({', '.join('?' for _ in wanted)})")
@@ -173,7 +278,7 @@ def list_departures(state: Optional[str] = None, automation_id: Optional[str] = 
     if awaiting:
         clauses.append("((state = 'held_probation' AND verdict = '') "
                        "OR (question != '{}' AND answer = ''))")
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where = "WHERE " + " AND ".join(clauses)
     with _LOCK:
         conn = _connect()
         try:
@@ -194,9 +299,28 @@ def count_departed_to(addressee: str, *, since: str) -> int:
         conn = _connect()
         try:
             row = conn.execute(
-                f"SELECT COUNT(*) AS n FROM departures WHERE {HEARD} AND origin = 'unattended' "
-                "AND ts >= ? AND (target = ? OR addressed_to = ?)", (since, addressee, addressee)).fetchone()
+                f"SELECT COUNT(*) AS n FROM departures WHERE {_ORG} AND {HEARD} AND origin = 'unattended' "
+                "AND ts >= ? AND (target = ? OR addressed_to = ?)", (*_scope(), since, addressee, addressee)).fetchone()
             return int(row["n"] if row else 0)
+        finally:
+            conn.close()
+
+
+def unassigned_use_exhausts_limit(addressee: str, *, since: str, slots: int) -> bool:
+    """Upgrade fence only. Unattributed charges can block a newly available
+    default but never contribute to a signed reader's reported usage."""
+    from pramanyx.org.context import current_org_id
+
+    with _LOCK:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                f"""SELECT CASE WHEN COUNT(*) >= ? AND MAX(CASE WHEN org_id = '' THEN 1 ELSE 0 END) = 1
+                           THEN 1 ELSE 0 END AS blocked
+                    FROM departures WHERE org_id IN (?, '') AND {HEARD} AND origin = 'unattended'
+                    AND ts >= ? AND (target = ? OR addressed_to = ?)""",
+                (slots, current_org_id(), since, addressee, addressee)).fetchone()
+            return bool(row["blocked"])
         finally:
             conn.close()
 
@@ -212,8 +336,9 @@ def _bearing_rows(mission_id: str, *, state: str, since: str, limit: int) -> lis
         conn = _connect()
         try:
             rows = conn.execute(
-                f"SELECT * FROM departures WHERE {which} AND origin = 'unattended' AND ts >= ? AND checks LIKE ? "
-                "ORDER BY ts DESC LIMIT ?", (*args, since or "", f"%{mission_id}%", max(1, min(int(limit), 2000)))).fetchall()
+                f"SELECT * FROM departures WHERE {_ORG} AND {which} AND origin = 'unattended' "
+                "AND ts >= ? AND checks LIKE ? ORDER BY ts DESC LIMIT ?",
+                (*_scope(), *args, since or "", f"%{mission_id}%", max(1, min(int(limit), 2000)))).fetchall()
         finally:
             conn.close()
     out = []
@@ -240,7 +365,7 @@ def held_bearing(mission_id: str, *, since: str = "", limit: int = 100) -> list[
 
 def held_by_budget(*, addressee: Optional[str] = None, since: str = "", limit: int = 100) -> list[dict]:
     """The departures the attention budget held since ``since``, newest first."""
-    clauses, params = ["state = 'held_budget'"], []
+    clauses, params = [_ORG, "state = 'held_budget'"], list(_scope())
     if since:
         clauses.append("ts >= ?"); params.append(since)
     if addressee:
@@ -265,8 +390,8 @@ def departures_for(*, investigation_id: str = "", limit: int = 50) -> list[dict]
         conn = _connect()
         try:
             rows = conn.execute(
-                "SELECT * FROM departures WHERE investigation_id = ? ORDER BY ts DESC LIMIT ?",
-                (investigation_id, max(1, min(int(limit), 500)))).fetchall()
+                f"SELECT * FROM departures WHERE {_ORG} AND investigation_id = ? ORDER BY ts DESC LIMIT ?",
+                (*_scope(), investigation_id, max(1, min(int(limit), 500)))).fetchall()
             return [dict(r) for r in rows]
         finally:
             conn.close()
@@ -276,8 +401,8 @@ def get_departure(departure_id: str) -> Optional[dict]:
     with _LOCK:
         conn = _connect()
         try:
-            row = conn.execute("SELECT * FROM departures WHERE id = ?",
-                               (departure_id,)).fetchone()
+            row = conn.execute(f"SELECT * FROM departures WHERE id = ? AND {_ORG}",
+                               (departure_id, *_scope())).fetchone()
             return dict(row) if row else None
         finally:
             conn.close()
@@ -305,34 +430,27 @@ def decode_row(row: dict) -> dict:
     return out
 
 
-def summary_counts(since: str = "", *, org_id: str = "") -> dict:
-    """How many departures took each state (optionally since an ISO time), and how many a
-    person still owes — the number the departures screen's badge shows. ``org_id`` narrows it
-    to one organisation's departures (the company-brain map's box); "" counts every one, as the
-    badge always has."""
+def summary_counts(since: str = "", *, org_id: Optional[str] = None) -> dict:
+    """One organization's state totals since an ISO time and all its outstanding work."""
+    scope = _scope(org_id)
     with _LOCK:
         conn = _connect()
         try:
-            clauses, params = [], []
-            if since:
-                clauses.append("ts >= ?"); params.append(since)
-            if org_id:
-                clauses.append("org_id = ?"); params.append(org_id)
-            where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+            period = " AND ts >= ?" if since else ""
             by_state = {r["state"]: r["n"] for r in conn.execute(
-                f"SELECT state, COUNT(*) AS n FROM departures {where} GROUP BY state",
-                params).fetchall()}
+                f"SELECT state, COUNT(*) AS n FROM departures WHERE {_ORG}{period} GROUP BY state",
+                (*scope, since) if since else scope).fetchall()}
             owed = ("(state = 'held_probation' AND verdict = '') OR (question != '{}' AND answer = '')")
             awaiting = conn.execute(
-                f"SELECT COUNT(*) AS n FROM departures WHERE ({owed})" + (" AND org_id = ?" if org_id else ""),
-                [org_id] if org_id else []).fetchone()["n"]
+                f"SELECT COUNT(*) AS n FROM departures WHERE {_ORG} AND ({owed})", scope).fetchone()["n"]
         finally:
             conn.close()
     return {"by_state": by_state, "total": sum(by_state.values()), "awaiting": awaiting}
 
 
-def last_departed(*, source: str, target: str, fingerprint: str, since: str) -> Optional[dict]:
-    """Law 7's lookup: the latest row that actually DEPARTED from this source to this
+def last_departed(*, source: str, target: str, fingerprint: str, since: str,
+                  org_id: Optional[str] = None) -> Optional[dict]:
+    """Law 7's lookup: the organization's latest row that actually DEPARTED from this source to this
     target saying the same thing (same fingerprint) since ``since``. A held row never
     counts, nor one whose send did not arrive (`HEARD`) — a message nobody received cannot
     have been heard before."""
@@ -340,10 +458,10 @@ def last_departed(*, source: str, target: str, fingerprint: str, since: str) -> 
         conn = _connect()
         try:
             row = conn.execute(
-                f"SELECT * FROM departures WHERE {HEARD} AND target = ? "
-                "AND fingerprint = ? AND ts >= ? AND (automation_id = ? OR source_id = ?) "
+                f"SELECT * FROM departures WHERE {HEARD} AND {_ORG} "
+                "AND target = ? AND fingerprint = ? AND ts >= ? AND (automation_id = ? OR source_id = ?) "
                 "ORDER BY ts DESC LIMIT 1",
-                (target, fingerprint, since, source, source)).fetchone()
+                (*_scope(org_id), target, fingerprint, since, source, source)).fetchone()
             return dict(row) if row else None
         finally:
             conn.close()
@@ -358,7 +476,7 @@ def mark_departure(departure_id: str, verdict: str, note: str = "") -> Optional[
         try:
             cur = conn.execute(
                 "UPDATE departures SET verdict = ?, verdict_note = ?, verdict_at = ? "
-                "WHERE id = ?", (verdict, note, now_iso_z(), departure_id))
+                f"WHERE id = ? AND {_ORG}", (verdict, note, now_iso_z(), departure_id, *_scope()))
             conn.commit()
             if cur.rowcount == 0:
                 return None
@@ -374,7 +492,7 @@ def record_answer(departure_id: str, answer: str, answered_by: str = "") -> Opti
         try:
             cur = conn.execute(
                 "UPDATE departures SET answer = ?, answered_by = ?, answered_at = ? "
-                "WHERE id = ?", (answer, answered_by, now_iso_z(), departure_id))
+                f"WHERE id = ? AND {_ORG}", (answer, answered_by, now_iso_z(), departure_id, *_scope()))
             conn.commit()
             if cur.rowcount == 0:
                 return None
@@ -397,17 +515,18 @@ def precision_for(automation_id: str) -> dict:
     from pramanyx.govern.departure import PROBATION_WINDOW_DAYS
     cutoff = (datetime.now(timezone.utc) - timedelta(days=PROBATION_WINDOW_DAYS)
               ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    scope = _scope()
     with _LOCK:
         conn = _connect()
         try:
             rows = conn.execute(
                 "SELECT verdict, COUNT(*) AS n FROM departures "
-                "WHERE automation_id = ? AND verdict != '' GROUP BY verdict",
-                (automation_id,)).fetchall()
+                f"WHERE {_ORG} AND automation_id = ? AND verdict != '' GROUP BY verdict",
+                (*scope, automation_id)).fetchall()
             unlanded = conn.execute(
-                "SELECT COUNT(*) AS n FROM departures WHERE automation_id = ? "
+                f"SELECT COUNT(*) AS n FROM departures WHERE {_ORG} AND automation_id = ? "
                 "AND state = 'held_probation' AND verdict = '' AND ts < ?",
-                (automation_id, cutoff)).fetchone()["n"]
+                (*scope, automation_id, cutoff)).fetchone()["n"]
         finally:
             conn.close()
     counts = {r["verdict"]: r["n"] for r in rows}
@@ -417,3 +536,30 @@ def precision_for(automation_id: str) -> dict:
     return {"automation_id": automation_id, "marked": marked, "counts": counts,
             "unlanded": unlanded,
             "precision": (useful / denominator) if denominator else None}
+
+
+def hold_before_transport(departure_id: str, reason: str) -> None:
+    """Amend the original receipt if authorization is withdrawn after judging the content."""
+    import json
+
+    with _LOCK:
+        conn = _connect()
+        try:
+            scope = _scope()
+            row = conn.execute(f"SELECT * FROM departures WHERE {_ORG} AND id = ? AND state = 'departed' AND delivery = ''",
+                               (*scope, departure_id)).fetchone()
+            if not row:
+                return
+            data = decode_row(dict(row))
+            data["guards"]["authority"] = "held"
+            data["checks"]["authority"] = reason
+            data["receipt"]["guards"] = data["guards"]
+            data["receipt"]["line"] = reason
+            conn.execute(f"""UPDATE departures SET state='held', delivery='not_delivered',
+                          reasons=?, checks=?, guards=?, receipt=?, text_preview='', numerals='[]'
+                          WHERE id=? AND {_ORG} AND state='departed' AND delivery=''""",
+                         (json.dumps([reason]), json.dumps(data["checks"]), json.dumps(data["guards"]),
+                          json.dumps(data["receipt"]), departure_id, *scope))
+            conn.commit()
+        finally:
+            conn.close()

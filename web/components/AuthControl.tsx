@@ -85,7 +85,10 @@ function StaticAvatar() {
   );
 }
 
-export function AuthControl() {
+/** A sidebar can host the identity and sign-out action in its own account menu. */
+export function AuthControl({ renderAccount }: {
+  renderAccount?: (email: string | null, logout?: React.ReactNode) => React.ReactNode;
+}) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [who, setWho] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -159,25 +162,38 @@ export function AuthControl() {
     return () => { cancelled = true; };
   }, [config, who, onCredential]);
 
-  if (!config?.oidc_configured) return <StaticAvatar />;
+  if (!config?.oidc_configured) return renderAccount ? renderAccount(null) : <StaticAvatar />;
 
   if (!who) {
     return (
-      <div style={{ display: "flex", alignItems: "center" }}>
-        <div ref={buttonHost} data-testid="gsi-button-host" />
-        {config.provider === "oidc" && <>
-          {loginFailed && <span role="alert" className="aug-fs-xs mr-2">Sign-in failed. Check your organization account.</span>}
-          <Button size="sm" variant="secondary" onClick={() => startHostedLogin(getApiBase())}>
-            Sign in with SSO
-          </Button>
-        </>}
-        {config.provider === "generic" && <IdentitySignIn issuer={config.issuer} />}
-      </div>
+      <>
+        {renderAccount?.(null)}
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <div ref={buttonHost} data-testid="gsi-button-host" />
+          {config.provider === "oidc" && <>
+            {loginFailed && <span role="alert" className="aug-fs-xs mr-2">Sign-in failed. Check your organization account.</span>}
+            <Button size="sm" variant="secondary" onClick={() => startHostedLogin(getApiBase())}>
+              Sign in with SSO
+            </Button>
+          </>}
+          {config.provider === "generic" && <IdentitySignIn issuer={config.issuer} />}
+        </div>
+      </>
     );
   }
 
   const email = who;
   const initials = email.slice(0, 2).toUpperCase();
+  const logout = config.provider === "oidc" ? (
+    <form method="post" action={`${getApiBase()}/auth/oidc/logout`}>
+      <Button type="submit" variant="secondary" size="xs">Sign out</Button>
+    </form>
+  ) : <Button variant="plain" size="xs" className="h-auto px-2 py-1 aug-fs-xs font-normal"
+    style={{ background: "var(--gray-a3)", alignSelf: "flex-start" }}
+    onClick={() => { setMenuOpen(false); signOut(getApiBase()).then(() => { setWho(null); window.location.reload(); }); }}>
+    Sign out
+  </Button>;
+  if (renderAccount) return renderAccount(email, logout);
   return (
     <div style={{ position: "relative" }}>
       <Button variant="plain" onClick={() => setMenuOpen(o => !o)} title={email}
@@ -198,15 +214,7 @@ export function AuthControl() {
         }}>
           <span className="aug-fs-sm" style={{ color: "var(--t1)", overflowWrap: "anywhere" }}>{email}</span>
           <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>verified by the server on every call</span>
-          {config.provider === "oidc" ? (
-            <form method="post" action={`${getApiBase()}/auth/oidc/logout`}>
-              <Button type="submit" variant="secondary" size="xs">Sign out</Button>
-            </form>
-          ) : <Button variant="plain" size="xs" className="h-auto px-2 py-1 aug-fs-xs font-normal"
-            style={{ background: "var(--gray-a3)", alignSelf: "flex-start" }}
-            onClick={() => { setMenuOpen(false); signOut(getApiBase()).then(() => { setWho(null); window.location.reload(); }); }}>
-            Sign out
-          </Button>}
+          {logout}
         </div>
       )}
     </div>

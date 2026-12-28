@@ -20,7 +20,7 @@
  * button") finds a run by what it said and a saved query by its name or its SQL — what the "+ → Open existing" dialog
  * searched, here where the past already is.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRef, useCallback, useEffect, useMemo, useState } from "react";
 import { getQueryHistory, type AuditRecord, type SavedQuery } from "@/lib/api";
 import { formatCount, relTime } from "@/lib/format";
 import { runMark, runMeta, writtenSql } from "@/lib/query/workbench";
@@ -38,13 +38,14 @@ function preview(sql: string): string {
 export function HistoryRail({
   connId,
   refreshKey,
-  onRestore,
+  onHistory, onRestore,
   saved,
   onOpenSaved,
 }: {
   connId: string;
   /** Bump to re-read after a run — the rail is a read of a log this surface writes. */
   refreshKey: number;
+  onHistory?: () => void;
   onRestore: (sql: string) => void;
   /** The connection's saved queries, found by the search too, and how one opens. */
   saved?: SavedQuery[];
@@ -56,12 +57,16 @@ export function HistoryRail({
   // A failed read used to empty the rail under "Queries you run here appear in this list".
   const [failed, setFailed] = useState<string | null>(null);
 
+  const seq=useRef(0);
   const load = useCallback(() => {
+    const id=++seq.current;
+    setRows([]);
+    setLoaded(false);
     if (!connId) { setRows([]); setFailed(null); setLoaded(true); return; }
     getQueryHistory(connId)
-      .then(r => { setRows(r); setFailed(null); })
-      .catch(e => { setRows([]); setFailed(e instanceof Error ? e.message : String(e)); })
-      .finally(() => setLoaded(true));
+      .then(r => { if(id!==seq.current)return; setRows(r); setFailed(null); })
+      .catch(e => { if(id!==seq.current)return; setRows([]); setFailed(e instanceof Error ? e.message : String(e)); })
+      .finally(() => {if(id===seq.current)setLoaded(true);});
   }, [connId]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
@@ -95,6 +100,7 @@ export function HistoryRail({
             <Icon name="refresh" size={12} />
           </Button>
         </>}>Recent runs</Label>
+        {onHistory && <Button variant="link" size="xs" onClick={onHistory}>Open full history</Button>}
         <Input bespoke value={search} onChange={e => setSearch(e.target.value)} aria-label="Search runs and saved queries"
           placeholder="Search runs and saved queries…" data-testid="history-search" style={{ width: "100%", marginBottom: 8 }}
           onKeyDown={e => { if (e.key === "Escape" && search) { e.preventDefault(); setSearch(""); } }}
@@ -134,7 +140,7 @@ export function HistoryRail({
             <Button
               key={r.id}
               variant="plain"
-              onClick={() => onRestore(sql)}
+              disabled={!sql} onClick={() => onRestore(sql)}
               title="Open this query in a new tab"
               className="mb-0.5 block h-auto w-full whitespace-normal px-2 py-1.5 text-left font-normal"
             >

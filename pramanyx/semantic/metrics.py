@@ -818,8 +818,36 @@ def metrics_named_in(question: str, connection_id: str,
 
     The most specific first (`most_specific`): a qualified name names the approved metric labelled so, not the metric
     whose name is its last word."""
-    said = f" {_normal(question).replace('_', ' ')} "
-    named = []
+    return resolve_metric_names(question, connection_id, schema_name).named
+
+
+@dataclass
+class MetricNames:
+    named: list[MetricDefinition]
+    ambiguous: list[tuple[int, int, set[str]]] = field(default_factory=list)
+    preferred: set[str] = field(default_factory=set)
+
+    def clarify(self, question: str, detail: str) -> str | None:
+        """Replace only the unresolved phrase. Retain dates, groupings and restrictions."""
+        if len(self.ambiguous) != 1:
+            return None
+        start, end, candidates = self.ambiguous[0]
+        choices = [m for m in self.named if m.status == "approved" and m.name in candidates
+                   and detail.strip().casefold() in (m.name.casefold(), (m.label or "").casefold())]
+        if len(choices) != 1:
+            return None
+        tokens = list(re.finditer("[a-zA-Z0-9]+", question))
+        if len(tokens) != len(_normal(question).split("_")):
+            return None
+        return question[:tokens[start].start()] + choices[0].name + question[tokens[end - 1].end():]
+
+
+def resolve_metric_names(question: str, connection_id: str, schema_name: str | None = None) -> MetricNames:
+    """Resolve each occurrence separately. No synonym content belongs in an answer receipt."""
+    every = list_metrics(connection_id=connection_id, schema_name=schema_name)
+    tokens = _normal(question).split("_")
+    if not every or not tokens[0]:
+        return MetricNames([])
     try:
         from pramanyx.ontology.vocabulary import metric_words
         known_as = metric_words(connection_id)
@@ -827,19 +855,38 @@ def metrics_named_in(question: str, connection_id: str,
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "metrics named in a question: the synonyms could not be read", counter="metrics.named_in")
         known_as = {}
-    every = list_metrics(connection_id=connection_id, schema_name=schema_name)
-    for m in every:
-        # a label's parenthesised acronym is optional, and a name of its own: a label "Xyz Abc Def (XAD)" is named by
-        # "xyz abc def" and by "XAD" alike (2026-11-30: a question that said the label without its acronym named no
-        # metric, and the answer re-derived it)
+    # Prefer a registered name (including its acronym) to any alias for the same
+    # words. Never discard a separate, explicit mention elsewhere in a comparison.
+    occurrences: dict[tuple[int, int], dict[int, bool]] = {}
+    for i, m in enumerate(every):
         label = str(m.label or "")
         short = [s for s in re.findall(r"\(([^)]+)\)", label) if _is_acronym(s)]
-        for spelling in (m.name, label, re.sub(r"\s*\([^)]*\)", "", label), *short, *known_as.get(m.name, [])):
-            words = _normal(spelling).replace("_", " ")
-            if words and f" {words} " in said:
-                named.append(m)
-                break
-    return most_specific(question, named, every)
+        direct = (m.name, label, re.sub(r"\s*\([^)]*\)", "", label), *short)
+        for canonical, spellings in ((True, direct), (False, known_as.get(m.name, []))):
+            for spelling in spellings:
+                word = _normal(spelling)
+                if not word or word.split("_", 1)[0] not in tokens:
+                    continue
+                for span in _spans(tokens, word.split("_")):
+                    occurrences.setdefault(span, {}).setdefault(i, canonical)
+
+    keep, preferred = set(), set()
+    ambiguous = []
+    approved = {span: {i for i, own in hits.items() if own and every[i].status == "approved"}
+                for span, hits in occurrences.items()}
+    for (a, b), hits in occurrences.items():
+        direct = approved[a, b]
+        if any(ids and x <= a and b <= y and (a, b) != (x, y) for (x, y), ids in approved.items()):
+            continue
+        if direct and any(not own for own in hits.values()):
+            preferred.update(every[i].name for i in direct)
+        winners = direct or {i for i in hits if every[i].status == "approved"}
+        candidates = {every[i].name for i in winners}
+        if len(candidates) > 1:
+            ambiguous.append((a, b, candidates))
+        keep.update(i for i, own in hits.items() if own or not direct)
+    named = most_specific(question, [every[i] for i in sorted(keep)], every)
+    return MetricNames(named, ambiguous, preferred)
 
 
 def ambiguous_dataset(metrics) -> str | None:
@@ -1610,11 +1657,22 @@ def metric_additivity(metric) -> bool:
     SQL-authoritative gate the answer-summary concentration check uses (an AVG/ratio is
     non-additive even behind an alias). Defaults to non-additive for unknowns — never claim a
     share-of-total we can't justify. Lets a curated metric override a wrong inference."""
-    declared = (getattr(metric, "additivity", None) or "").strip().lower().replace("-", "_")
+    declared = metric.get("additivity") if isinstance(metric, dict) else getattr(metric, "additivity", None)
+    declared = (declared or "").strip().lower().replace("-", "_")
     if declared == "additive":
         return True
     if declared == "non_additive":
         return False
+    # Structured metrics have an explicit expression, including before the saved SQL exists.
+    measure = metric.get("measure") if isinstance(metric, dict) else getattr(metric, "measure", None)
+    if measure:
+        from sqlglot import exp, parse_one
+        from sqlglot.errors import ParseError
+        try:
+            expr = parse_one(measure)
+            return isinstance(expr, (exp.Sum, exp.Count)) and not isinstance(expr.this, exp.Distinct)
+        except (ValueError, ParseError):
+            return False
     from pramanyx.tools.postproc import is_additive_measure
     return is_additive_measure(getattr(metric, "name", "") or "", getattr(metric, "sql", "") or "")
 

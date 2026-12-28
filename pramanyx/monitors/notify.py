@@ -124,7 +124,8 @@ def _open_inquiry_for_alert(alert: "MonitorAlert", monitor: "Monitor") -> None:
                  conn_id=alert.conn_id or None)
 
 
-def dispatch_alert(alert: "MonitorAlert", monitor: Optional["Monitor"] = None) -> Optional["ActionLog"]:
+def dispatch_alert(alert: "MonitorAlert", monitor: Optional["Monitor"] = None, *,
+                   scheduled: bool = False) -> Optional["ActionLog"]:
     """Deliver a fired alert through its monitor's configured channel.
 
     Returns the ``ActionLog`` when a send was attempted, else None (in-app monitors,
@@ -132,6 +133,8 @@ def dispatch_alert(alert: "MonitorAlert", monitor: Optional["Monitor"] = None) -
     after the alert is committed, and a delivery problem must not look like a monitor
     that failed to fire.
     """
+    from pramanyx.notifications import delivery_access
+
     try:
         from pramanyx.monitors.recovery import RECOVERED
         if alert.alert_on == RECOVERED:
@@ -139,8 +142,11 @@ def dispatch_alert(alert: "MonitorAlert", monitor: Optional["Monitor"] = None) -
             # a send by monitor, not by alert, so neither can say where the alert being closed went; and nothing moved
             # that needs an inquiry.
             return None
+        from pramanyx.monitors.store import get_monitor
+        # A manually requested drill supplies its monitor and can start paused.
+        # Every committed alert needs an enabled monitor, including on retry.
+        expected_enabled = scheduled or getattr(monitor, "enabled", True)
         if monitor is None:
-            from pramanyx.monitors.store import get_monitor
             monitor = get_monitor(alert.monitor_id)
         if monitor is None:
             return None
@@ -171,6 +177,16 @@ def dispatch_alert(alert: "MonitorAlert", monitor: Optional["Monitor"] = None) -
         from pramanyx.notifications.executor import fire_action
         from pramanyx.notifications.models import ActionPayload
         from pramanyx.org.context import current_org_id
+
+        def current_monitor():
+            from pramanyx.automations.versions import monitor_definition
+            live = get_monitor(alert.monitor_id)
+            return (live is not None and live.enabled == expected_enabled and live.id == monitor.id
+                    and (not alert.conn_id or live.conn_id == alert.conn_id)
+                    and monitor_definition(live) == monitor_definition(monitor))
+
+        authorize = delivery_access.before_attempt(conn_id=alert.conn_id or monitor.conn_id,
+                                                    eligible=current_monitor, trigger=trigger)
 
         recommendation = (f"{alert.monitor_name or 'Monitor'} "
                           f"[{alert.severity}]: {_threshold_phrase(alert)}")
@@ -210,11 +226,15 @@ def dispatch_alert(alert: "MonitorAlert", monitor: Optional["Monitor"] = None) -
             delivery_key=f"monitor-alert:{alert.id}",
             context={**alert_context(alert), "receipt": verdict.receipt,
                      "receipt_line": verdict.receipt_line()},
-        ))
+        ), before_send=authorize)
+        delivery_access.record_trigger_replay(verdict.record_id, log)
         if getattr(log, "status", "") != "ok":
             logger.warning("monitor alert %s delivery to %r ended %s: %s",
                            alert.id, trigger.name, log.status, log.error or "")
         return log
+    except delivery_access.Held as exc:
+        delivery_access.record_hold(verdict.record_id, exc)
+        return None
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "monitor alert delivery is fail-open; the alert row is already "

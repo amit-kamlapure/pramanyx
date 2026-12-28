@@ -1,0 +1,117 @@
+/* Keep the same disclosure geometry in both columns, even when they stack. */
+.row[data-slot="button"] {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  margin: 0;
+  padding: 8px 0;
+  gap: 8px;
+  white-space: normal;
+  text-align: left;
+  font-size: var(--aug-fs-chrome);
+  line-height: 1.45;
+  color: var(--t1);
+  font-weight: 500;
+}
+.row > svg { color: var(--t2); flex: none; margin-inline-end: 4px; }
+.row[aria-expanded="true"] > svg { color: var(--blue4); }
+@container settings (min-width: 764px) {
+  .row[data-slot="button"] { min-height: 58px; }
+}
+.name { display: block; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.secondary, .count {
+  font-weight: 400;
+  color: var(--t2);
+  font-size: var(--aug-fs-sm);
+}
+.secondary { display: block; margin-top: 2px; }
+.count { text-align: right; font-variant-numeric: tabular-nums; }
+.item + .item { border-top: 1px solid var(--divide); }
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0 14px;
+  font-size: var(--aug-fs-chrome);
+}
+.emptyGroups { padding: 10px 0 0; }
+.shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.shortcuts [data-slot="button"] { white-space: normal; height: auto; padding-block: 5px; }
+.defaults {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+.defaults dd { margin: 0; color: var(--t2); text-align: right; }
+
+.field { font-weight: 500; min-width: 64px; }
+.groupMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--t2);
+  font-size: var(--aug-fs-sm);
+}
+.groupMeta [data-slot="button"] { color: var(--red4); }
+.detail > div > span { max-width: 100%; }
+.detail > div > span[title], .detail > div > span > span { white-space: normal; overflow-wrap: anywhere; }
+
+/* The summary stays useful even with the instructions closed. */
+.attention {
+  background: var(--gray-a2);
+  border-radius: var(--r2);
+  padding-inline: 14px;
+}
+.attention summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-block: 11px;
+  list-style: none;
+}
+.attention summary::-webkit-details-marker { display: none; }
+.attention summary strong, .review {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+}
+.attention summary strong svg { color: var(--amb4); }
+.attention summary strong { font-weight: 600; }
+.attention summary > span:first-of-type { color: var(--t2); flex: 1 1 210px; }
+.review { margin-inline-start: auto; color: var(--blue4); }
+.attention[open] .review svg { transform: rotate(180deg); }
+.attention[open] { padding-bottom: 14px; }
+.attention[open] summary { border-bottom: 1px solid var(--divide); margin-bottom: 10px; }
+.attention p { margin: 2px 0; color: var(--t2); }
+.attention summary:hover .review { text-decoration: underline; }
+.attention summary:focus-visible { outline: 2px solid var(--blue4); outline-offset: 2px; }
+.item[data-expanded="true"] > .row { color: var(--blue4); }
+.item[data-expanded="true"] .detail { padding-top: 2px; }
+.name { font-weight: 600; }
+.holders { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.holders > span { flex: 1 1 150px; overflow-wrap: anywhere; color: var(--t2); }
+.permissions { padding: 0; margin: 0; list-style: none; font-size: var(--aug-fs-sm); }
+.permissions li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.permissions li + li { border-top: 1px solid var(--divide); }
+.permissions code { font-family: var(--font-mono); color: var(--t2); font-size: var(--aug-fs-xs); }
+.form { display: grid; gap: 14px; font-size: var(--aug-fs-chrome); }
+.form p { margin: 0; color: var(--t2); }
+.form details summary { cursor: pointer; padding-block: 6px; color: var(--t1); }
+.form [data-slot="button"] { min-height: 30px; }
+.actions { display: flex; gap: 8px; justify-content: flex-end; }

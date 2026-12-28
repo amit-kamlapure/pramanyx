@@ -82,10 +82,23 @@ def test_receipt_route_404_on_unknown_id(client):
     assert client.get("/receipt/does-not-exist-000").status_code == 404
 
 
+def _local_answer_policy():
+    # Match the API's actor binding when creating an answer outside a request.
+    from pramanyx.db.connection import result_cache_tenancy
+    from pramanyx.org.context import reset_actor, set_actor
+    from pramanyx.security.authz import local_operator
+
+    actor = set_actor(local_operator())
+    try:
+        return result_cache_tenancy()
+    finally:
+        reset_actor(actor)
+
+
 def test_receipt_route_404_on_foreign_org(client, monkeypatch):
     """A receipt whose connection is not org-visible returns 404 (fail-closed, no leak)."""
     led = Ledger.default()
-    rid = _write(led, "chat:secretconn:x", conn_id="secretconn")
+    rid = _write(led, "chat:secretconn:x", conn_id="secretconn", answer_policy=_local_answer_policy())
     # Simulate identity-on with a visible set that excludes this receipt's connection.
     monkeypatch.setattr("pramanyx.security.authz.org_visible_conn_ids", lambda: {"other_conn"})
     assert client.get(f"/receipt/{rid}").status_code == 404
@@ -129,7 +142,7 @@ def test_trace_route_inherits_the_receipts_fail_closed_rbac(client, monkeypatch)
     """The trace reads the same connection's graph, so it must not become a side door
     around the receipt's org gate."""
     led = Ledger.default()
-    rid = _write(led, "chat:secretconn:trace", conn_id="secretconn")
+    rid = _write(led, "chat:secretconn:trace", conn_id="secretconn", answer_policy=_local_answer_policy())
     monkeypatch.setattr("pramanyx.security.authz.org_visible_conn_ids", lambda: {"other_conn"})
     assert client.get(f"/receipt/{rid}/trace").status_code == 404
     monkeypatch.setattr("pramanyx.security.authz.org_visible_conn_ids", lambda: {"secretconn"})
@@ -160,3 +173,35 @@ def test_graph_citations_ride_the_signed_receipt(client):
     rec = client.get(f"/receipt/{rid}").json()
     assert rec["grounded_in_graph"] == ["table:Customer", "finding:abc"]
     assert verify(rec)
+
+
+def test_restored_chat_turn_resolves_its_own_receipt(monkeypatch, tmp_path):
+    from pramanyx.db import history
+    from pramanyx.routers.investigations import get_chat_receipt
+
+    monkeypatch.setattr(history, "_DB_PATH", str(tmp_path / "sessions.db"))
+    for i in range(2):
+        turn = history.save_chat_turn(f"Count {i}", "c1", "Count", "select 1", session_id="replay")
+        _write(Ledger.default(), f"chat:c1:{turn}", headline=f"Count {i}")
+    turns = history.get_session_turns("replay")
+    assert len(turns) == 2
+    for saved in turns:
+        receipt = get_chat_receipt("c1", saved["id"])
+        assert receipt["artifact"]["payload"]["headline"] == saved["question"]
+
+
+def test_streamed_checks_fill_missing_lineage_without_copying_raw_details():
+    from pramanyx.routers.investigations import _include_streamed_guards
+
+    edges = [("validated_by", "guard:correction", "original detail")]
+    _include_streamed_guards(edges, [
+        {"guard": "correction", "action": "applied"},
+        {"guard": "sql_repair", "action": "repaired_sql", "detail": "private SQL"},
+        {"guard": "answer_caveats", "action": "caveated"},
+        {"guard": "answer_caveats", "action": "caveated"},
+        {"guard": "private SQL", "action": "bad"},
+    ])
+    assert edges[0][2] == "original detail"
+    assert [(r, ref) for r, ref, _ in edges[1:]] == [
+        ("intervened", "guard:sql_repair"), ("flagged", "guard:answer_caveats")]
+    assert "private SQL" not in repr(edges)

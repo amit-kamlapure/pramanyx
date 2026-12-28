@@ -39,6 +39,27 @@ def graph_path(org_id: str, connection_id: str, schema_name: str = "") -> Path:
     return _ROOT / _slug(org_id) / _slug(connection_id) / f"{_slug(schema_name)}.json"
 
 
+def without_briefs(graph: ContextGraph) -> ContextGraph:
+    """Old files can carry standing text in a live node, its history or a retired node."""
+    hidden = {k for k, v in graph.nodes.items() if v.kind == "brief"}
+    hidden.update(k for k, r in graph.retired.items() if r.node.kind == "brief")
+    return graph.model_copy(update={
+        "nodes": {k: v for k, v in graph.nodes.items() if k not in hidden},
+        "edges": {k: e for k, e in graph.edges.items() if e.from_id not in hidden and e.to_id not in hidden},
+        "retired": {k: r for k, r in graph.retired.items() if r.node.kind != "brief"},
+    })
+
+
+def _read(path: Path, org_id: str, connection_id: str, *, project: bool = True) -> ContextGraph:
+    graph = without_briefs(ContextGraph.model_validate_json(path.read_text()))
+    if graph.org_id != org_id or graph.connection_id != connection_id:
+        raise ValueError("Unexpected graph scope")
+    if project:
+        from pramanyx.ontology.context_graph_build import project_reader_brief
+        project_reader_brief(graph)
+    return graph
+
+
 def load_graph(
     org_id: str, connection_id: str, schema_name: str = ""
 ) -> Optional[ContextGraph]:
@@ -49,7 +70,7 @@ def load_graph(
     if not path.exists():
         return None
     try:
-        return ContextGraph.model_validate_json(path.read_text())
+        return _read(path, org_id, connection_id)
     except Exception:
         return None
 
@@ -64,7 +85,7 @@ def load_graphs_for_connection(org_id: str, connection_id: str) -> list[ContextG
     out: list[ContextGraph] = []
     for f in sorted(conn_dir.glob("*.json")):
         try:
-            out.append(ContextGraph.model_validate_json(f.read_text()))
+            out.append(_read(f, org_id, connection_id))
         except Exception:
             continue
     return out
@@ -108,17 +129,22 @@ def save_graph(graph: ContextGraph) -> Path:
     error — the build orchestration tolerates it, so a live rebuild never breaks an
     answer, but a test/proof sees the failure."""
     path = graph_path(graph.org_id, graph.connection_id, graph.schema_name)
-    prior = load_graph(graph.org_id, graph.connection_id, graph.schema_name)
+    try:
+        prior = _read(path, graph.org_id, graph.connection_id, project=False)
+    except (OSError, ValueError):
+        prior = None
     if prior is not None:
         graph.version = int(prior.version) + 1
     # CB-1 — the history rides across the rebuild: what each node said before, when it was
     # first seen, and the nodes that went. Before this a rebuild overwrote all of it.
     from pramanyx.ontology.context_graph import carry_history
-    carry_history(graph, prior, now=graph.generated_at)
+    shared = without_briefs(graph)
+    carry_history(shared, prior, now=graph.generated_at)
+    graph.retired = shared.retired
     path.parent.mkdir(parents=True, exist_ok=True)
     # Pretty-printed and key-sorted so a rebuild produces a MINIMAL git diff — only
     # the nodes/edges that actually changed move.
     path.write_text(
-        json.dumps(graph.model_dump(), indent=2, sort_keys=True, default=str)
+        json.dumps(shared.model_dump(), indent=2, sort_keys=True, default=str)
     )
     return path

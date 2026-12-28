@@ -7,6 +7,7 @@ read_config() { jq -er "$1" install.json; }
 AWS_DEFAULT_REGION=$(read_config .region)
 export AWS_DEFAULT_REGION AWS_PAGER=""
 volume=$(read_config .volume)
+[[ $volume =~ ^vol-[0-9a-f]{8}([0-9a-f]{9})?$ ]] || exit 1
 device="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume//-/}"
 root=/srv/pramanyx
 org=$(read_config .env.PRAMANYX_DEPLOYMENT_ORG)
@@ -52,6 +53,8 @@ refresh_archive() {
 }
 refresh_archive
 read_config '.env | to_entries[] | "\(.key)=\(.value)"' >"$runtime/api.env"
+# Supply the ID verified against the mount above, never an ID read from the disk.
+printf 'PRAMANYX_STATE_VOLUME_ID=%s\n' "$volume" >>"$runtime/api.env"
 repository=$(read_config .repository)
 registry=${repository%%/*}
 aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"

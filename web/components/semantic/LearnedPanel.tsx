@@ -10,15 +10,17 @@
  * what it means, and a line saying where it came from — a draft until its owner publishes it, or a suggested edit when
  * someone already defines the word. The form opens under its own row, never over the page.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { Chip, Empty, MUTED, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Empty, MUTED, ROW } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
-import { countNoun } from "@/lib/format";
+import { ListSearch } from "./ListSearch";
+import styles from "./Workspace.module.css";
+import { countNoun, formatCount } from "@/lib/format";
 import {
   KIND_WORDS, NO_AREA, promoteLearned, readLearned, whereFrom, wordOf, type Learned, type LearnedItem, type Promoted,
 } from "@/lib/learned";
@@ -39,24 +41,21 @@ export function PromoteForm({ connId, item, areas, onDone, onCancel }: {
       .catch((e: Error) => setError(e.message)).finally(() => setBusy(false));
   };
   return (
-    <div data-testid="learned-promote" style={{ display: "grid", gridTemplateColumns: "140px 1fr", gap: 8, alignItems: "center",
-      padding: "10px 12px", margin: "6px 0 2px", borderRadius: "var(--r3)", background: "var(--bg-2)" }}>
-      <label className="aug-fs-sm" htmlFor={`promote-term-${item.ref}`} style={MUTED}>The word</label>
+    <div data-testid="learned-promote" className={styles.promote}>
+      <label className="aug-fs-chrome" htmlFor={`promote-term-${item.ref}`} style={MUTED}>The word</label>
       <Input id={`promote-term-${item.ref}`} value={term} onChange={(e) => setTerm(e.target.value)} maxLength={120} />
-      <label className="aug-fs-sm" htmlFor={`promote-area-${item.ref}`} style={MUTED}>Its Area</label>
+      <label className="aug-fs-chrome" htmlFor={`promote-area-${item.ref}`} style={MUTED}>Its Area</label>
       <SelectField id={`promote-area-${item.ref}`} value={area} onChange={(e) => setArea(e.target.value)}>
         <option value="">Every Area</option>
         {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
       </SelectField>
-      <label className="aug-fs-sm" htmlFor={`promote-text-${item.ref}`} style={{ ...MUTED, alignSelf: "start", paddingTop: 6 }}>What it means</label>
+      <label className="aug-fs-chrome" htmlFor={`promote-text-${item.ref}`} style={{ ...MUTED, alignSelf: "start", paddingTop: 6 }}>What it means</label>
       <Textarea id={`promote-text-${item.ref}`} value={text} rows={4} onChange={(e) => setText(e.target.value)} />
-      <span />
-      <span className="aug-fs-xs" style={MUTED}>{whereFrom(item)} A draft until its owner publishes it.</span>
-      <span />
+      <span className="aug-fs-chrome" style={MUTED}>{whereFrom(item)} A draft until its owner publishes it.</span>
       <span style={{ ...ROW, gap: 6 }}>
         <Button size="sm" disabled={busy || !term.trim() || !text.trim()} onClick={save}>Save the draft</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
-        {error && <span role="alert" className="aug-fs-xs" style={{ color: "var(--red4)" }}>{error}</span>}
+        {error && <span role="alert" className="aug-fs-chrome" style={{ color: "var(--red4)" }}>{error}</span>}
       </span>
     </div>
   );
@@ -67,18 +66,17 @@ function Row({ connId, item, areaName, areas }: {
 }) {
   const [promoting, setPromoting] = useState(false);
   const [promoted, setPromoted] = useState<Promoted | null>(null);
-  const meta = [item.tables.length ? `read ${item.tables.join(", ")}` : "names no table",
-    item.area ? areaName(item.area) : "in no Area", item.times > 1 ? `booked ${item.times} times` : ""].filter(Boolean);
+  const meta = [KIND_WORDS[item.kind] ?? item.kind, item.tables.length ? item.tables.join(", ") : "No table",
+    item.area ? areaName(item.area) : "No area", item.times > 1 ? `Recorded ${formatCount(item.times)} times` : ""];
   return (
-    <div data-testid="learned-row" style={{ ...RULE, padding: "10px 0" }}>
-      <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-        <div style={{ width: 128, flexShrink: 0, paddingTop: 1 }}><Chip tone="plain">{KIND_WORDS[item.kind] ?? item.kind}</Chip></div>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
-          <span className="aug-fs-chrome" style={{ color: "var(--t1)", wordBreak: "break-word" }}>{item.text}</span>
-          <span className="aug-fs-sm" data-testid="learned-why" style={MUTED}>{item.why}</span>
-          <span className="aug-fs-xs" style={MUTED}>{meta.join(" · ")}</span>
+    <div data-testid="learned-row" className={styles.entry}>
+      <div className={styles.row}>
+        <div className={styles.content}>
+          <div className={styles.title}>{item.text}</div>
+          <div className={styles.detail} data-testid="learned-why">{item.why}</div>
+          <div className={styles.meta}>{meta.filter(Boolean).join(" · ")}</div>
           {promoted && (
-            <span className="aug-fs-xs" data-testid="learned-promoted" style={{ color: "var(--t2)" }}>
+            <span className="aug-fs-chrome" data-testid="learned-promoted" style={{ color: "var(--t2)" }}>
               {promoted.suggested ? `“${promoted.term}” is already defined — filed as a suggested edit for its owner. `
                 : `Drafted as “${promoted.term}”. `}
               <a href={promoted.href}>Open it</a>
@@ -91,10 +89,8 @@ function Row({ connId, item, areaName, areas }: {
         )}
       </div>
       {promoting && (
-        <div style={{ paddingLeft: 140 }}>
-          <PromoteForm connId={connId} item={item} areas={areas}
+        <PromoteForm connId={connId} item={item} areas={areas}
             onDone={(p) => { setPromoted(p); setPromoting(false); }} onCancel={() => setPromoting(false)} />
-        </div>
       )}
     </div>
   );
@@ -107,57 +103,67 @@ export function LearnedPanel({ connId }: { connId: string }) {
   const [learned, setLearned] = useState<Learned | null>(null);
   const [failed, setFailed] = useState("");
 
+  const [refresh, setRefresh] = useState(0);
+  const [pending, setPending] = useState(true);
+  function beginSearch() {
+    setPending(true);
+    setFailed("");
+  }
+
   useEffect(() => {
-    const t = window.setTimeout(() => setAbout(typed), 250);
+    if (typed === about) return;
+    const t = window.setTimeout(() => { beginSearch(); setAbout(typed); }, 250);
     return () => window.clearTimeout(t);
-  }, [typed]);
-  const load = useCallback(() => {
-    readLearned(connId, { area, about }).then((l) => { setLearned(l); setFailed(""); })
-      .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
-  }, [connId, area, about]);
-  useEffect(() => { load(); }, [load]);
+  }, [typed, about]);
 
-  if (failed) return <ReadFailed what="what was learned" error={failed} onRetry={() => { setFailed(""); load(); }} />;
-  if (!learned) return <Loading what="what was learned" />;
+  useEffect(() => {
+    let current = true;
+    readLearned(connId, { area, about }).then(data => { if (current) setLearned(data); })
+      .catch(e => { if (current) setFailed(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (current) setPending(false); });
+    return () => { current = false; };
+  }, [connId, area, about, refresh]);
 
-  const names = new Map(learned.areas.map((a) => [a.id, a.name]));
+  const failure = failed && <ReadFailed what="learned items" error={failed} onRetry={() => { beginSearch(); setRefresh(n => n + 1); }} />;
+  if (!learned) return failure || <Loading what="learned items" />;
+
+  const names = new Map(learned.areas.map(a => [a.id, a.name]));
   const areaName = (id: string) => names.get(id) ?? id;
-  const placed = learned.total - learned.unplaced;
+  const searching = pending || typed !== about;
+  const limited = learned.matched > learned.items.length;
   return (
-    <div data-testid="learned-panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ ...ROW, justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-        <span className="aug-fs-sm" data-testid="learned-summary" style={{ color: "var(--t2)" }}>
-          {learned.total === 0 ? "Nothing learned yet" : `${countNoun(learned.total, "thing learned", "things learned")}`}
-          {learned.total > 0 && ` · ${placed} in an Area, ${learned.unplaced} in none`}
-          {learned.folded > 0 && ` · ${countNoun(learned.folded, "repeat", "repeats")} folded in`}
-        </span>
-        <span style={{ ...ROW, gap: 8, flexWrap: "wrap" }}>
-          <Input aria-label="Search what was learned" placeholder="Words it says or tables it read" value={typed}
-            onChange={(e) => setTyped(e.target.value)} style={{ minWidth: 240 }} />
-          <SelectField value={area} aria-label="Area" style={{ minWidth: 220 }} onChange={(e) => setArea(e.target.value)}>
-            <option value="">Every Area</option>
-            <option value={NO_AREA}>{`In no Area — ${learned.unplaced}`}</option>
-            {learned.areas.filter((a) => a.count > 0).map((a) => <option key={a.id} value={a.id}>{`${a.name} — ${a.count}`}</option>)}
-          </SelectField>
+    <Card testId="learned-panel" label="Learned" right={
+      <span className={styles.meta} data-testid="learned-summary">
+        {countNoun(learned.total, "item")} · {formatCount(learned.total - learned.unplaced)} assigned · {formatCount(learned.unplaced)} without an area
+        {learned.folded > 0 && ` · ${countNoun(learned.folded, "repeat")} combined`}
+      </span>
+    }>
+      <div className={styles.toolbar}>
+        <ListSearch label="Search what was learned" placeholder="Search by text or table" value={typed} onChange={setTyped} />
+        <SelectField value={area} aria-label="Area" className={styles.area} onChange={e => { beginSearch(); setArea(e.target.value); }}>
+          <option value="">All areas</option>
+          <option value={NO_AREA}>{`No area (${formatCount(learned.unplaced)})`}</option>
+          {learned.areas.filter(a => a.count > 0 || a.id === area).map(a =>
+            <option key={a.id} value={a.id}>{`${a.name} (${formatCount(a.count)})`}</option>)}
+        </SelectField>
+        <span role="status" className={styles.meta}>
+          {searching ? "Searching…" : failed ? "" : limited ? `First ${learned.items.length} of ${formatCount(learned.matched)}` :
+            (about || area) && countNoun(learned.matched, "match", "matches")}
         </span>
       </div>
+      {failure}
       {learned.withheld && (
-        <div className="aug-fs-xs" data-testid="learned-withheld" style={{ color: "var(--amb4)" }}>{learned.withheld.notice}</div>
+        <div className="aug-fs-chrome" data-testid="learned-withheld" style={{ color: "var(--amb4)" }}>{learned.withheld.notice}</div>
       )}
-      {learned.items.length === 0 ? (
-        <Empty>{about || area ? "Nothing learned matches." : "The platform has learned nothing about this connection yet."}</Empty>
-      ) : (
-        <div>
-          {learned.items.map((i) => (
-            <Row key={i.ref} connId={connId} item={i} areaName={areaName} areas={learned.areas} />
-          ))}
-          {learned.matched > learned.items.length && (
-            <div className="aug-fs-xs" style={{ ...MUTED, padding: "8px 0" }}>
-              The first {learned.items.length} of {learned.matched}, in the order they stand — search or pick an Area to see the rest.
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      {/* Keep matching rows mounted through a refresh so a draft in progress survives. */}
+      <div hidden={!!failed || searching}>
+        {learned.items.length === 0 ? (
+          <Empty>{about || area ? "No matching items." : "No learned items for this connection yet."}</Empty>
+        ) : learned.items.map(i => (
+          <Row key={i.ref} connId={connId} item={i} areaName={areaName} areas={learned.areas} />
+        ))}
+        {limited && <p className={styles.note}>Search or select an area to find items beyond the first {learned.items.length}.</p>}
+      </div>
+    </Card>
   );
 }

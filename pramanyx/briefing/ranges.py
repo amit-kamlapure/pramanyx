@@ -1598,7 +1598,7 @@ def _usual_of(conn_id: str, schema: Optional[str], spec: RangeSpec, values: list
 def build_range_briefing(conn_id: str, spec: RangeSpec, *, scope_key: str, domain_data: dict,
                          profile: Any, workspace_id: Optional[str] = None,
                          col_types: Optional[dict] = None, force_refresh: bool = False,
-                         runner: Optional[Callable[[], Any]] = None) -> dict:
+                         runner: Optional[Callable[[], Any]] = None, persist: bool = True) -> dict:
     """The Briefing for one range. Cached per scope and range key; rebuilt when the window or
     the lag moves. ``runner`` opens ``(run_sql, dialect)``; it defaults to the connection's own."""
     from pramanyx.knowledge import period_brief
@@ -1646,7 +1646,7 @@ def build_range_briefing(conn_id: str, spec: RangeSpec, *, scope_key: str, domai
         connection_id=conn_id, domain_data=candidates, patterns=[],
         force_refresh=force_refresh, scope_key=scope_key, profile=profile,
         workspace_id=workspace_id, col_types=col_types, period=block, period_measure=measure,
-        period_note_today=spec.as_of)
+        period_note_today=spec.as_of, persist=persist)
 
 
 def resolve_for(conn_id: str, preset: Optional[str] = None, *, start: Optional[date] = None,

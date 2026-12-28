@@ -427,7 +427,7 @@ def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
         # It is never passed to the compiler as a physical property or a filter.
         if dimensions and metric.time_column and "calendar_month" not in dimensions:
             try:
-                date_key = engine._time_property(metric, entities[0])
+                date_key = engine.metric_time_property(metric, entities[0])
             except engine.NotCompiled:
                 date_key = None
             if (

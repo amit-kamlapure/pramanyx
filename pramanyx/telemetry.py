@@ -283,6 +283,11 @@ _MLF_RETRY_COOLDOWN_S = 60.0
 _MLF_ATTR_MAX_CHARS = 2000  # cap string span attributes (e.g. SQL text)
 
 
+def mlflow_configured() -> bool:
+    """Report operator intent without connecting to or disclosing the tracking server."""
+    return bool(os.getenv("PRAMANYX_MLFLOW_TRACKING_URI") or os.getenv("MLFLOW_TRACKING_URI"))
+
+
 def _mlflow() -> Any | None:
     """The mlflow module — only when a tracking URI is configured and init succeeded.
 
@@ -297,8 +302,7 @@ def _mlflow() -> Any | None:
     """
     global _mlf
     try:
-        enabled = bool(os.getenv("PRAMANYX_MLFLOW_TRACKING_URI")
-                       or os.getenv("MLFLOW_TRACKING_URI"))
+        enabled = mlflow_configured()
     except Exception:
         return None
     if not enabled:

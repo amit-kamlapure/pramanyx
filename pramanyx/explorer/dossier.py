@@ -153,6 +153,33 @@ def record_measured(connection_id: str, finding: dict, dossier: dict, *, state: 
                                            conn_id=connection_id, lineage=lineage)
 
 
+def row_digest(rows: Any) -> str | None:
+    """Compare ordered, typed result rows without storing more source values.
+
+    The human-readable numeric summary drops labels, order and duplicate values.
+    Keep an exact comparison for supported cells. Fall back for opaque objects.
+    """
+    import hashlib
+    import json
+    from datetime import date, datetime, time
+    from decimal import Decimal
+
+    if not isinstance(rows, (tuple, list)):
+        return None
+    row_hash = hashlib.sha256()
+    for row in rows:
+        if not isinstance(row, (tuple, list)):
+            return None
+        fields = []
+        for cell in row:
+            if cell is not None and type(cell) not in (str, bool, int, float, bytes, Decimal, date, datetime, time):
+                return None
+            fields.append((type(cell).__name__, str(cell)))
+        row_hash.update(json.dumps(fields, separators=(",", ":")).encode())
+        row_hash.update(b"\n")
+    return "rows1:" + row_hash.hexdigest()
+
+
 def build_dossier(
     *,
     question: str,
@@ -176,6 +203,7 @@ def build_dossier(
     ``self._state``; only the slice relevant to this finding's tables is kept.
     """
     from pramanyx.explorer.grounding import numeric_cells_block
+    from pramanyx.db.connection import result_cache_tenancy
 
     g_grounded = bool(getattr(grounding, "grounded", True))
     g_checked = int(getattr(grounding, "checked", 0) or 0)
@@ -183,12 +211,14 @@ def build_dossier(
 
     return {
         "dossier_version": DOSSIER_VERSION,
+        "policy_scope": result_cache_tenancy(),
         "question": question or "",
         "sql": sql or "",
         "finding": finding or "",
         "rationale": rationale or "",
         # The actual numeric evidence behind the claim (bounded top-N, de-duped).
         "result_cells": numeric_cells_block(rows or []),
+        "row_digest": row_digest(rows),
         "grounding": {
             "grounded": g_grounded,
             "checked": g_checked,

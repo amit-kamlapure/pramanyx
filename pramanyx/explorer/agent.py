@@ -23,7 +23,7 @@ import re
 import time
 
 from datetime import datetime, timezone
-from typing import Optional, TYPE_CHECKING
+from typing import NamedTuple, Optional, TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
 if TYPE_CHECKING:
@@ -39,6 +39,7 @@ from pramanyx.explorer.models import (
     NullMeaningResult,
 )
 from pramanyx.explorer import store as _store
+from pramanyx.explorer.dossier import receipt_key
 from pramanyx.ontology.lifecycle_states import (
     ACTIVE, ACTIVE_SUBS, TERMINAL, TERMINAL_SUBS, is_lifecycle_state, plausible_lifecycle_states,
     reads_as_status_column,
@@ -347,6 +348,15 @@ def _lineage_schema_for(connection_id: str, conn) -> dict | None:
     return mapping or None
 
 
+class FindingStamp(NamedTuple):
+    version: Optional[str]
+    reader: Optional[str]
+
+    def still_current(self) -> bool:
+        from pramanyx.db.connection import result_cache_tenancy
+        return self.reader == result_cache_tenancy()
+
+
 class SchemaExplorer:
     """
     Background schema exploration agent.
@@ -566,24 +576,21 @@ class SchemaExplorer:
         })
         logger.info("[explorer:%s] ⏱ time-to-first-insight: %ss", self.connection_id, elapsed)
 
-    def _emit_insight(self, insight: dict, sql: str, *, dossier: dict | None = None,
+    def _emit_insight(self, finding: dict, sql: str, *, dossier: dict | None = None,
                       journal_extra: dict | None = None) -> None:
-        """Common emission tail for a discovered insight, shared by the cross-table pass
-        (cross-table) and the questions pass. Bumps counters, writes the K3
-        ledger artifact (Trust-Receipt provenance), fires the live
-        `exploration.insight` event so subscribed panels surface it immediately,
-        and stamps the TTFI milestone. The caller has already appended the
-        insight to `self._state["insights"]`.
+        """Record a finding after the caller adds it to the run's state.
 
-        Before this helper, the cross-table pass insights bumped only the counters — they had
-        no artifact and emitted no event, so the *earliest* findings never
-        surfaced live (the panels saw them only on the slow 60s fallback poll or
-        at completion). Routing both phases here closes that built-not-wired gap.
+        All passes share the counters, first-finding timestamp, Trust Receipt
+        and live `exploration.insight` event. This lets subscribed panels show
+        even the earliest cross-table findings without waiting for a poll.
         """
         self._status.insights_found += 1
         self._status.facts_discovered += 1
         self._record_first_insight()
-        insight_id = insight.get("id", "")
+        finding_id = finding.get("id", "")
+        from pramanyx.db.connection import result_cache_tenancy
+        finding["policy_scope"] = (dossier["policy_scope"] if dossier and "policy_scope" in dossier
+                                   else finding["policy_scope"] if "policy_scope" in finding else result_cache_tenancy())
         # K3: the finding becomes a versioned ledger artifact with provenance
         # edges — the Trust Receipt ("why believe this number") is a SELECT over
         # these, not a reconstruction. Supersede-not-delete; re-explore → version+1.
@@ -606,19 +613,16 @@ class SchemaExplorer:
                 logger.debug("column lineage skipped", exc_info=True)
             _lineage.append(("validated_by", "guard:numeric_grounding",
                              "all magnitudes matched result cells"))
-            # The Finding Dossier rides INSIDE the finding artifact's payload (not
-            # state["insights"], which the panel reads and must stay lean). The
-            # read-only receipt endpoint returns the whole payload, so the Evidence
-            # drawer gets the full derivation for free — no new endpoint, no recompute.
-            # Re-explore writes version+1, naturally re-snapshotting the dossier.
+            # Keep the panel's state lean. The Evidence drawer reads the full
+            # dossier from the receipt for this version of the finding.
             if dossier is not None:
                 _lineage.append(("derivation", "dossier", "captured at emit time"))
-            _payload = insight if dossier is None else {**insight, "dossier": dossier}
+            _payload = finding if dossier is None else {**finding, "dossier": dossier}
             if _columns:
                 _payload = {**_payload, "columns": _columns}
             _aid = Ledger.default().artifact_write(
                 "finding",
-                f"insight:{self.connection_id}:{insight_id}",
+                receipt_key(self.connection_id, finding_id),
                 _payload,
                 conn_id=self.connection_id,
                 canvas_id=self.canvas_id,
@@ -638,7 +642,7 @@ class SchemaExplorer:
                          counter="record.explorer_finding", conn_id=self.connection_id)
         except Exception:
             logger.debug("finding artifact write failed", exc_info=True)
-        payload = {"insight_id": insight_id, "finding": str(insight.get("finding", ""))[:120]}
+        payload = {"insight_id": finding_id, "finding": str(finding.get("finding", ""))[:120]}
         if journal_extra:
             payload.update(journal_extra)
         self._journal("exploration.insight", payload)
@@ -676,9 +680,18 @@ class SchemaExplorer:
         every run' symptom while keeping the briefing reproducible."""
         try:
             from pramanyx.kernel.ledger import Ledger
-            rec = Ledger.default().receipt(f"insight:{self.connection_id}:{self._finding_id(f'pinned__{qi}')}")
+            key = receipt_key(self.connection_id, self._finding_id(f"pinned__{qi}"))
+            rec = Ledger.default().receipt(key)
             payload = ((rec or {}).get("artifact", {}) or {}).get("payload", {}) or {}
             if isinstance(payload, dict) and payload.get("finding") and payload.get("sql"):
+                from pramanyx.explorer.access import can_read
+                if not can_read(self.connection_id, payload):
+                    return None
+                version = (payload.get("dossier") or {}).get("data_version")
+                if version:
+                    from pramanyx.db.snapshot import data_version
+                    if version.startswith("mixed:") or version != data_version(self._conn, tables_in_sql(payload["sql"])):
+                        return None
                 return payload
         except Exception:
             logger.debug("[explorer:%s] prior pinned read failed (q%d)",
@@ -717,6 +730,65 @@ class SchemaExplorer:
             if wait > 0:
                 await asyncio.sleep(wait)
 
+    async def _run_finding(self, sql: str, think: str, *, schema: str) -> tuple[Optional[list], str, FindingStamp]:
+        """Keep the executed statement, result and version together across interpretation.
+
+        A commit during the read makes a native pin ambiguous. A commit *after* this
+        method returns must never silently replace the version that produced the rows.
+        Avoid probing remote warehouses for candidate questions that may be discarded.
+        """
+        from pramanyx.db.snapshot import data_version, native_snapshot_token, snapshot_receipts_enabled
+        from pramanyx.db.connection import result_cache_tenancy
+        reader = result_cache_tenancy()
+        local = getattr(self._conn, "dialect", "") == "duckdb" and snapshot_receipts_enabled()
+        before = None
+        if local:
+            try:
+                before = await asyncio.to_thread(native_snapshot_token, self._conn)
+            except Exception:
+                logger.debug("No starting snapshot", exc_info=True)
+        rows = await self._run(sql, think=think, schema=schema)
+        ran = self._last_executed_sql or sql
+        version = None
+        if before and rows:
+            try:
+                after = await asyncio.to_thread(data_version, self._conn, tables_in_sql(ran))
+                if after == before or (after or "").startswith("mixed:"):
+                    version = after
+            except Exception:
+                logger.debug("No ending snapshot", exc_info=True)
+        stamp = FindingStamp(version, reader)
+        # Discard a read whose audience changed before the rows could be interpreted.
+        return rows if stamp.still_current() else [], ran, stamp
+
+    def _finding_dossier(self, *, insight, rows, stamp: FindingStamp, question, rationale="", grounding=None, portable=False):
+        from pramanyx.db.snapshot import data_version, snapshot_receipts_enabled
+        from pramanyx.explorer.dossier import build_dossier
+        try:
+            sql = insight["sql"]
+            tables = tables_in_sql(sql)
+            version = stamp.version
+            if version is None and portable and snapshot_receipts_enabled():
+                # Only an approximate, portable observation is allowed at emit time.
+                # A late native snapshot could have been committed during interpretation.
+                try:
+                    observed = data_version(self._conn, tables)
+                    if (observed or "").startswith(("fp:", "mixed:")):
+                        version = observed
+                except Exception:
+                    logger.debug("No portable fingerprint", exc_info=True)
+            dossier = build_dossier(
+                question=question, sql=sql, finding=insight["finding"], rationale=rationale,
+                rows=rows, grounding=grounding, tables=tables, state=self._state,
+                generated_at=insight["generated_at"], data_fingerprint=self._state.get("schema_fingerprint"),
+                data_version=version,
+            )
+            dossier["policy_scope"] = stamp.reader
+            return dossier
+        except Exception:
+            logger.debug("dossier build failed (non-fatal)", exc_info=True)
+            return None
+
     async def _run(self, sql: str, think: str = "", *, schema: Optional[str] = None) -> Optional[list]:
         """Execute one read-only SQL query off the event loop and record an episode turn.
 
@@ -740,7 +812,6 @@ class SchemaExplorer:
         alongside its rows must resync from :attr:`_last_executed_sql`, or the stored finding
         would cite SQL that never produced its numbers.
         """
-        loop = asyncio.get_running_loop()
         self._last_query_at = time.monotonic()
         self._status.queries_executed += 1
         sql_dialect = None
@@ -780,14 +851,14 @@ class SchemaExplorer:
                 # the explorer, which writes the Briefing, was the one that did not.
                 rules = rules_for_statement(getattr(self, "connection_id", "") or "", think or None,
                                             dialect=getattr(self._conn, "dialect", "") or "duckdb")
-                result = await loop.run_in_executor(
-                    None, lambda: execute_guarded(
+                result = await asyncio.to_thread(
+                    lambda: execute_guarded(
                         self._conn, sql, query_id="__explorer__", schema=schema, sql_dialect=sql_dialect,
                         metric_rules=rules),
                 )
             else:
-                result = await loop.run_in_executor(
-                    None, lambda: self._conn.execute("__explorer__", sql, sql_dialect=sql_dialect)
+                result = await asyncio.to_thread(
+                    lambda: self._conn.execute("__explorer__", sql, sql_dialect=sql_dialect)
                 )
             ran = (getattr(result, "sql", None) or sql).strip() or sql
             self._last_executed_sql = ran
@@ -2246,8 +2317,7 @@ class SchemaExplorer:
 
                 # Model-written SQL → the shared guard battery; resync `sql` because a
                 # preflight rewrite must be what the stored finding cites.
-                rows = await self._run(sql, think=f"[pinned] {q[:60]}", schema=sql_writer.schema)
-                sql = self._last_executed_sql or sql
+                rows, sql, stamp = await self._run_finding(sql, think=f"[pinned] {q[:60]}", schema=sql_writer.schema)
                 if not rows:
                     continue
                 if self._leaks_schema(sql):
@@ -2311,8 +2381,11 @@ class SchemaExplorer:
                 except Exception:
                     _pvec = None
 
+                if not stamp.still_current():
+                    continue
                 _psigf = signature_fields(sql, getattr(self._conn, "dialect", "duckdb"))
                 insight = {
+                    "policy_scope": stamp.reader,
                     "id": self._finding_id(f"pinned__{qi}"),
                     "domain": "Key Questions",
                     "angle": "pinned-question",
@@ -2334,7 +2407,8 @@ class SchemaExplorer:
                 _store.keep_slot(self._state, insight)
                 if hasattr(self, "_insight_vecs"):
                     self._insight_vecs.append(_pvec)
-                self._emit_insight(insight, sql, journal_extra={"pinned": True})
+                _dossier = self._finding_dossier(insight=insight, rows=rows, stamp=stamp, question=q)
+                self._emit_insight(insight, sql, dossier=_dossier, journal_extra={"pinned": True})
                 stored += 1
             except Exception as _exc:
                 from pramanyx.kernel.errors import tolerate
@@ -3843,8 +3917,7 @@ class SchemaExplorer:
 
                 for attempt in range(MAX_ATTEMPTS):
                     label = think_str if attempt == 0 else f"[retry {attempt}] {think_str}"
-                    rows = await self._run(sql, think=label, schema=sql_writer.schema)
-                    sql = self._last_executed_sql or sql
+                    rows, sql, stamp = await self._run_finding(sql, think=label, schema=sql_writer.schema)
                     if rows is not None:
                         break
                     error_msg = _last_episode_error()
@@ -3893,13 +3966,14 @@ class SchemaExplorer:
                     if _ff:
                         _rw = defan(sql, _ff, dialect=_dialect)
                         if _rw and _rw.strip() != sql.strip() and self._conn.dry_run(_rw)[0]:
-                            _rerows = await self._run(_rw, think=f"[de-fan] {think_str}")
+                            _rerows, _ran, _stamp = await self._run_finding(
+                                _rw, think=f"[de-fan] {think_str}", schema=sql_writer.schema)
                             if _rerows:
                                 logger.info(
                                     "[explorer:%s] questions: %s/%s — de-fanned over-counting SUM (%s ⋈ %s)",
                                     self.connection_id, domain, nq.angle, _ff.satellites, _ff.children,
                                 )
-                                sql, rows = _rw, _rerows
+                                sql, rows, stamp = _ran, _rerows, _stamp
                 except Exception:
                     pass
 
@@ -4304,6 +4378,8 @@ class SchemaExplorer:
                              "(no worse than before the gate existed)",
                              counter="explorer.dedup_failed")
 
+                if not stamp.still_current():
+                    continue
                 # Step 4: Store the insight
                 insight_id = _store.fresh_finding_id(self._state, self._finding_id(f"{domain}__{nq.angle}__{used}"))
                 # Structured cut coordinates (measure×dimension×tables) parsed from the
@@ -4312,6 +4388,7 @@ class SchemaExplorer:
                 # findings-graph read. Best-effort: unparseable SQL → empty lists.
                 _sigf = signature_fields(sql, getattr(self._conn, "dialect", "duckdb"))
                 insight = {
+                    "policy_scope": stamp.reader,
                     "id": insight_id,
                     "domain": domain,
                     "angle": interp.angle_covered or nq.angle,
@@ -4347,36 +4424,10 @@ class SchemaExplorer:
                 # is the dossier the Evidence drawer renders, so a later "explain
                 # this" drill is a read, not a second deep analysis. Fail-soft:
                 # provenance must never block emitting a real finding.
-                _dossier = None
-                try:
-                    from pramanyx.explorer.dossier import build_dossier
-                    _ftables = tables_in_sql(sql)
-                    # Snapshot-pin the finding to the data version it ran against (opt-in),
-                    # so a later drill / re-validate can reproduce it and tell a moved
-                    # dataset apart from a mis-derived finding. Fail-open — never blocks emit.
-                    _data_version = None
-                    try:
-                        from pramanyx.db.snapshot import snapshot_receipts_enabled, data_version
-                        if snapshot_receipts_enabled():
-                            _data_version = data_version(self._conn, _ftables)
-                    except Exception:
-                        logger.debug("data-version pin failed (non-fatal)", exc_info=True)
-                    _dossier = build_dossier(
-                        question=nq.question,
-                        sql=sql,
-                        finding=interp.finding,
-                        rationale=getattr(interp, "rationale", "") or "",
-                        rows=rows,
-                        grounding=_g,
-                        tables=_ftables,
-                        state=self._state,
-                        generated_at=insight["generated_at"],
-                        data_fingerprint=self._state.get("schema_fingerprint"),
-                        data_version=_data_version,
-                    )
-                except Exception:
-                    logger.debug("dossier build failed (non-fatal)", exc_info=True)
-
+                _dossier = self._finding_dossier(
+                    insight=insight, rows=rows, stamp=stamp, grounding=_g,
+                    question=nq.question, rationale=getattr(interp, "rationale", "") or "", portable=True,
+                )
                 self._emit_insight(insight, sql, dossier=_dossier,
                                    journal_extra={"domain": domain})
 
@@ -4566,9 +4617,8 @@ class SchemaExplorer:
                 tolerate(_exc, "synth join value-domain probe is best-effort; on failure keep the candidate",
                          counter="explorer.synth_join_guard_failed")
 
-            rows = await self._run(sql, think=f"[synth:{ctype}] {plan.confirm_question[:50]}",
+            rows, sql, stamp = await self._run_finding(sql, think=f"[synth:{ctype}] {plan.confirm_question[:50]}",
                                    schema=sql_writer.schema)
-            sql = self._last_executed_sql or sql
             if not rows or self._leaks_schema(sql):
                 continue
 
@@ -4654,10 +4704,13 @@ class SchemaExplorer:
                 "canvas_id": self.canvas_id,
                 "promoted_to_org": False,
                 "promotion_confidence": 0.0,
+                "policy_scope": stamp.reader,
                 "synthesized": True,
                 "composition_type": ctype,
                 "parents": [c.a.id, c.b.id],
             }
+            if not stamp.still_current():
+                continue
             self._state.setdefault("insights", []).append(insight)
             if hasattr(self, "_insight_vecs"):
                 try:
@@ -4666,19 +4719,10 @@ class SchemaExplorer:
                 except Exception:
                     self._insight_vecs.append(None)
 
-            _dossier = None
-            try:
-                from pramanyx.explorer.dossier import build_dossier
-                _dossier = build_dossier(
-                    question=plan.confirm_question, sql=sql, finding=interp.finding,
-                    rationale=plan.hypothesis, rows=rows, grounding=_g,
-                    tables=tables_in_sql(sql), state=self._state,
-                    generated_at=insight["generated_at"],
-                    data_fingerprint=self._state.get("schema_fingerprint"),
-                )
-            except Exception:
-                logger.debug("synth dossier build failed (non-fatal)", exc_info=True)
-
+            _dossier = self._finding_dossier(
+                insight=insight, rows=rows, stamp=stamp, grounding=_g,
+                question=plan.confirm_question, rationale=plan.hypothesis,
+            )
             self._emit_insight(insight, sql, dossier=_dossier,
                                journal_extra={"synthesized": True, "composition_type": ctype,
                                               "parents": [c.a.id, c.b.id]})

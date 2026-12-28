@@ -14,10 +14,10 @@ from pramanyx.util.time import now_iso
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 SECTIONS = {
-    "": "home intelligence now inbox discover ontology catalog documents",
-    "Analytics": "conversations canvases dashboards builder spreadsheets schedules",
-    "Semantics": "semantic intel-hub declared-actions memory",
-    "Decisions": "record",
+    "": "home intelligence now inbox discover documents",
+    "Data & SQL": "catalog builder",
+    "Analytics": "conversations canvases dashboards spreadsheets schedules",
+    "Business": "semantic ontology record intel-hub declared-actions memory",
     "AI": "agentic-ops ai-factory evals",
     "Admin": "spend security",
 }

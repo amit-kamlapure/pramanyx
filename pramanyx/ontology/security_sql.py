@@ -72,6 +72,33 @@ def applies() -> bool:
     return bool(current_actor()) and not statement_is_internal()
 
 
+# One synchronous history read can authorize 101 statements. Reuse only the
+# released declarations, never a reader, authorization result or rewritten SQL.
+_history_graphs: contextvars.ContextVar[tuple[str, list | None] | None] = contextvars.ContextVar(
+    "history_graphs", default=None)
+
+
+@contextlib.contextmanager
+def history_snapshot(connection_id: str) -> Iterator[None]:
+    """Use a consistent set of declarations for this page. Reload on every request."""
+    token = _history_graphs.set((connection_id, None))
+    try:
+        yield
+    finally:
+        _history_graphs.reset(token)
+
+
+def _graphs_for_statement(connection_id: str) -> list:
+    snapshot = _history_graphs.get()
+    if snapshot is None or snapshot[0] != connection_id:
+        return _graphs(connection_id)
+    _, graphs = snapshot
+    if graphs is None:
+        graphs = _graphs(connection_id)
+        _history_graphs.set((connection_id, graphs))
+    return graphs
+
+
 def _graphs(connection_id: str) -> list:
     """The released ontology of every schema built on the connection — a read, never a build."""
     from pramanyx.ontology.store import built_schemas, load_latest_ontology
@@ -140,7 +167,7 @@ def apply(connection_id: str, sql: str, dialect: str = "duckdb") -> str:
     from pramanyx.ontology import security
     from pramanyx.sql.rls import apply_entity_rules
     who = security.reader()
-    graphs = _graphs(connection_id)
+    graphs = _graphs_for_statement(connection_id)
     out, applied = apply_entity_rules(sql, rules_for(connection_id, who, graphs), dialect)
     if applied:
         passed("object-policy:" + ",".join(sorted({r.entity for r in applied})))
@@ -176,8 +203,8 @@ def policy_said(result: Any) -> tuple[str, list[str]]:
 
 _HEADER = TABLE_HEADER
 _ROW_COUNT = re.compile(r"\(\s*[\d,?]+\s+rows?\s*\)")
-_COLUMN = re.compile(r"^\s{2}(\S+)\s{2,}\S+")
-_VALUE_LIST = re.compile(r"^\s{2}--\s+(\S+)\s{2}\[")
+_COLUMN = re.compile(r"^\s{2}(.+?)\s{2,}\S+")
+_VALUE_LIST = re.compile(r"^\s{2}--\s+(.+?)\s{2}\[")
 
 
 @dataclass(frozen=True)
@@ -199,14 +226,17 @@ def tables_held(connection_id: str) -> Optional[Callable[[str], Optional[TableHe
     itself when nothing applies, so a caller describes every table as it did. One reading of the same rules the
     connection's door applies (`rules_for`), for every text that describes tables to a model: the schema text
     (`schema_as_read`) and the data catalog (`tools/data_catalog.build_data_catalog`)."""
-    if not applies():
-        return None
+    from pramanyx.db.connection import rbac_filtered_tables
     from pramanyx.ontology import security
     from pramanyx.sql.rls import bare_name
+    scoped = rbac_filtered_tables()
+    check_objects = applies()
+    if not scoped and not check_objects:
+        return None
     who = security.reader()
-    graphs = _graphs(connection_id)
+    graphs = _graphs(connection_id) if check_objects else []
     rules = rules_for(connection_id, who, graphs)
-    if not rules:
+    if not rules and not scoped:
         return None
     entities = {e.id: e for g in graphs for e in (g.entities or {}).values()}
     words = who.words()
@@ -217,9 +247,13 @@ def tables_held(connection_id: str) -> Optional[Callable[[str], Optional[TableHe
             return None
         name, owner = parts[-1], (parts[-2] if len(parts) > 1 else "")
         mine = [r for r in rules if r.table == name and (not r.schema or not owner or r.schema == owner)]
-        if not mine:
+        # Match the SQL guard, including a bare table with an uncertain schema.
+        narrowed = any(key[-1] == name and (len(key) == 1 or not owner or key[0] == owner) for key in scoped)
+        if not mine and not narrowed:
             return None
-        rows, masked, said = False, {}, []
+        rows, masked, said = narrowed, {}, []
+        if narrowed:
+            said.append(f"{fqn}: whole-table counts and samples withheld by row access policy")
         for r in mine:
             if r.refused:
                 rows = True
@@ -264,7 +298,11 @@ def schema_as_read(connection_id: str, schema: str) -> tuple[str, dict[str, list
     held: Optional[TableHeld] = None
     for line in schema.splitlines(keepends=True):
         text, end = line.rstrip("\n"), line[len(line.rstrip("\n")):]
-        head = _HEADER.match(text)
+        # Federated connectors indent their headers and omit column types.
+        # DuckDB also appends one whole-source date range after the table blocks.
+        if text.startswith("Date range in kpi_daily:") and held_for("kpi_daily"):
+            continue
+        head = _HEADER.match(text.lstrip())
         if head:
             held = held_for(head.group(1))
             if held is not None:
@@ -286,9 +324,10 @@ def schema_as_read(connection_id: str, schema: str) -> tuple[str, dict[str, list
             if not (rows or bare_name(values.group(1)) in masked):
                 out.append(line)
             continue
-        column = _COLUMN.match(text)
-        if column and not text.strip().startswith("--"):
-            col = bare_name(column.group(1))
+        label = text.partition(SAMPLE_MARK)[0]
+        column = _COLUMN.match(label)
+        if (column or SAMPLE_MARK in text) and not text.strip().startswith("--"):
+            col = bare_name(column.group(1) if column else label.strip())
             if rows or col in masked:
                 text = samples.sub("", text, count=1)
             if col in masked:

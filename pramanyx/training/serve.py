@@ -57,35 +57,88 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def import_model(folder: Path, name: str, *, timeout: float = 600.0) -> dict:
-    """Give Ollama the model in ``folder`` under ``name``: each file as a blob, then one create. Returns Ollama's
-    final status."""
-    import httpx
-    root = ollama_root()
-    files: dict[str, str] = {}
+def manifest(folder: Path) -> dict:
+    """Snapshot exactly what Create consumes, including template and generation settings."""
     paths = sorted({p for pat in _FILES for p in folder.glob(pat)
                     if p.is_file() and p.name != "ollama_template.json"})
     if not any(p.suffix == ".safetensors" for p in paths):
-        raise ServingUnavailable(f"{folder} holds no safetensors weights to serve")
+        raise ServingUnavailable("The measured checkpoint has no safetensors weights.")
+    body: dict = {"files": {p.name: f"sha256:{_sha256(p)}" for p in paths}}
+    tpl_path = folder / "ollama_template.json"
+    if tpl_path.exists():
+        tpl = json.loads(tpl_path.read_text(encoding="utf-8"))
+        body["template"] = tpl["template"]
+        body["parameters"] = {"stop": tpl.get("stop") or [], "temperature": 0, "num_predict": 360}
+    return body
+
+
+def fingerprint(snapshot: dict) -> str:
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def runtime_digest(name: str, root: str) -> str:
+    """Observe a single exact Ollama tag. Only a successful, unambiguous list may prove absence."""
+    import httpx
+
+    try:
+        r = httpx.get(f"{root}/api/tags", timeout=4)
+        r.raise_for_status()
+        rows = r.json()["models"]
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or not row.get("name") for row in rows):
+            raise ValueError("Missing model list")
+        hits = [row for row in rows if name in (row["name"], row.get("model"))]
+        if not hits:
+            return ""
+        hit, = hits
+        model_sha256 = hit["digest"].removeprefix("sha256:")
+        if re.fullmatch("[0-9a-f]{64}", model_sha256):
+            return model_sha256
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise ServingUnavailable("Cannot verify the local model version.") from exc
+    raise ServingUnavailable("Missing or invalid SHA-256 hash for the local model.")
+
+
+def import_model(folder: Path, name: str, *, snapshot: dict, timeout: float = 600.0) -> str:
+    """Import the measured blobs without overwriting an existing runtime tag."""
+    import httpx
+
+    root = ollama_root()
+    if runtime_digest(name, root):
+        raise ServingUnavailable("That runtime tag already exists. Check the previous release before publishing.")
     with httpx.Client(timeout=timeout) as client:
-        for p in paths:
-            blob = f"sha256:{_sha256(p)}"
+        for filename, blob in snapshot["files"].items():
             if client.head(f"{root}/api/blobs/{blob}").status_code != 200:
-                with open(p, "rb") as f:
+                with open(folder / filename, "rb") as f:
                     r = client.post(f"{root}/api/blobs/{blob}", content=f)
                 if r.status_code not in (200, 201):
-                    raise ServingUnavailable(f"Ollama refused {p.name}: {r.status_code} {r.text[:200]}")
-            files[p.name] = blob
-        body: dict = {"model": name, "files": files, "stream": False}
-        tpl_path = folder / "ollama_template.json"
-        if tpl_path.exists():
-            tpl = json.loads(tpl_path.read_text(encoding="utf-8"))
-            body["template"] = tpl["template"]
-            body["parameters"] = {"stop": tpl.get("stop") or [], "temperature": 0, "num_predict": 360}
-        r = client.post(f"{root}/api/create", json=body)
-    if r.status_code != 200:
-        raise ServingUnavailable(f"Ollama could not create {name}: {r.status_code} {r.text[:300]}")
-    return r.json() if r.text.strip().startswith("{") else {"status": r.text[-200:]}
+                    raise ServingUnavailable(f"Ollama refused {filename}: {r.status_code}")
+        r = client.post(f"{root}/api/create", json={"model": name, **snapshot, "stream": False})
+    if r.status_code != 200 or r.json().get("status") != "success":
+        raise ServingUnavailable(f"Ollama could not create {name}: {r.status_code}")
+    model_sha256 = runtime_digest(name, root)
+    if not model_sha256:
+        raise ServingUnavailable("The imported model could not be confirmed.")
+    return model_sha256
+
+
+def release(name: str, *, endpoint: Optional[str] = None, verify: bool = True, allow_legacy: bool = False) -> dict:
+    """Use the recorded release for history. Compare with the runtime at actual use only."""
+    from pramanyx.llm.models import ollama_native_root
+    from pramanyx.training import runs
+
+    m = next((row for row in runs.models() if row.get("served_as") == name), None)
+    if not m or m["state"] != "published":
+        raise ServingUnavailable("This local model has no active publication.")
+    if not m.get("runtime_digest") or not m.get("checkpoint_digest"):
+        if allow_legacy and not m.get("checkpoint_digest") and not m.get("runtime_digest"):
+            return {}
+        raise ServingUnavailable("This version predates model verification. Evaluate a fresh build before release.")
+    if verify:
+        root = ollama_native_root(endpoint) if endpoint else ollama_root()
+        if runtime_digest(name, root) != m["runtime_digest"]:
+            raise ServingUnavailable("The running model differs from the published version or is missing.")
+    return {"checkpoint": m["checkpoint_digest"], "runtime": m["runtime_digest"],
+            "publication": m["artifact_id"]}
 
 
 def remove(name: str) -> bool:

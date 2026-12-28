@@ -110,8 +110,10 @@ def test_cascade_purges_everything_and_reports_counts(isolated):
 
     from pramanyx.db import metadata                                  # DE-3c: read once, kept per connection
     read = metadata.MetadataRead(engine="duckdb", strategy="catalog", facts={}, detail={})
-    metadata._CACHE[conn] = (time.monotonic(), read)
-    metadata._CACHE["other_conn"] = (time.monotonic(), read)
+    from pramanyx.org.context import current_org_id
+    org = current_org_id()
+    metadata._CACHE[org, conn] = (time.monotonic(), read)
+    metadata._CACHE[org, "other_conn"] = (time.monotonic(), read)
     inv9 = history.create_investigation("q", conn)
     # what the connection's deep analysis found is a claim in the Record (2026-11-30), on the connection
     assert book_deep_findings(investigation_id=inv9, connection_id=conn, receipt_id="rcpt-9",
@@ -149,7 +151,7 @@ def test_cascade_purges_everything_and_reports_counts(isolated):
     assert leftovers == [], f"orphaned artifacts: {leftovers}"
     assert not root.exists()
     assert type_overrides.get_override(conn, "t", "c") is None
-    assert conn not in metadata._CACHE and metadata._CACHE.pop("other_conn", None) is not None
+    assert (org, conn) not in metadata._CACHE and metadata._CACHE.pop((org, "other_conn"), None) is not None
     assert history.list_investigation_ids(conn, limit=1000) == []
 
     # ── the cascade is OBSERVABLE (it actually ran) ──────────────────────────────

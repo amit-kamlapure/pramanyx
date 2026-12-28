@@ -159,9 +159,9 @@ def test_roster_is_org_scoped(client):
 
 # ── The broad write-floor (P4): the whole mutating surface, not just curated routes ──
 
-def test_write_floor_blocks_a_viewer_on_any_unlisted_mutation(client, monkeypatch):
+def test_write_floor_blocks_a_viewer_on_any_unlisted_mutation(client, monkeypatch, workspace_headers):
     monkeypatch.setenv("PRAMANYX_RBAC_AUTO_BOOTSTRAP", "0")  # 'vic' stays a default viewer
-    h = _h("rbacp4-floor", "vic")
+    h = workspace_headers("rbacp4-floor", "vic")
     # A mutation with NO explicit policy entry still 403s a viewer via the write floor…
     assert client.delete("/connections/nope/files/x.csv", headers=h).status_code == 403
     # …while reads stay open to the viewer (no write permission needed).

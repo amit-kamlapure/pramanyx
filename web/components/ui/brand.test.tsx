@@ -4,10 +4,16 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { PramanyxLogo, PramanyxMark, PramanyxName, brandEdge } from "@/components/ui/brand";
+import { CoworkerName, PramanyxLogo, PramanyxMark, PramanyxName, brandEdge } from "@/components/ui/brand";
 import { MARK_BOX, MARK_RING_COLORS, NAME_BASELINE, NAME_BOX } from "@/components/ui/brandArt";
 
 describe("the logo", () => {
+  it("keeps Coworker's capitals at the platform wordmark's height above the baseline", () => {
+    render(<><CoworkerName /><PramanyxLogo /></>);
+    const height = (name: string) => Number(screen.getByRole("img", { name }).getAttribute("height"));
+    expect(height("Coworker")).toBeCloseTo(height("Pramanyx") * NAME_BASELINE / NAME_BOX.h);
+  });
+
   it("draws the mark at the artwork's proportions, with its whole ring", () => {
     const { container } = render(<PramanyxMark size={40} label="Pramanyx" />);
     const svg = screen.getByRole("img", { name: "Pramanyx" });

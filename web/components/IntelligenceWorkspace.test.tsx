@@ -18,7 +18,7 @@ import { act, screen, waitFor } from "@/lib/testing";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntelligenceWorkspace, type IntelLayer } from "@/components/IntelligenceWorkspace";
-import { buildRangeBriefing, getCatalogTree, getDatasets, readBriefingEdition, readBriefingGuide, readRangeBriefing, writeBriefingEdition } from "@/lib/api";
+import { buildRangeBriefing, getCatalogTree, getDatasets, getDomainInsights, readBriefingEdition, readBriefingGuide, readRangeBriefing, writeBriefingEdition } from "@/lib/api";
 
 // Every async call in the API module stays pending unless a test answers it, so the real
 // BriefingPanel renders its loading state and nothing reaches the no-network guard. Synchronous
@@ -116,6 +116,24 @@ beforeEach(() => {
 const DAY = { preset: "yesterday" };
 
 describe("IntelligenceWorkspace — the Briefing asks for its brief only when it is opened", () => {
+  it("waits for the schema before offering findings on a cold Profile load", async () => {
+    let finish!: (v: Awaited<ReturnType<typeof getCatalogTree>>) => void;
+    vi.mocked(getCatalogTree).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(getDomainInsights).mockClear();
+    render(shell("hub"));
+    await screen.findByText("Finding your data…");
+    expect(getDomainInsights).not.toHaveBeenCalled();
+    await act(async () => finish({ sections: [{
+      id: "connections", label: "Connections", entries: [{
+        conn_id: CONN, name: "Warehouse", conn_type: "bigquery", builtin: false,
+        schemas: [{ name: "sales", tables: [] }],
+      }],
+    }] }));
+    await screen.findByText("Profile layer");
+    expect(getDomainInsights).toHaveBeenCalledTimes(1);
+    expect(getDomainInsights).toHaveBeenCalledWith(CONN, "sales");
+  });
+
   it("never mounts the Briefing when the workspace opens on Profile, however often the shell re-renders", async () => {
     const { rerender } = render(shell("hub"));
     await screen.findByText("Profile layer");

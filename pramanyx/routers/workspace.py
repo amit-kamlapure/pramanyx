@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 router = APIRouter(tags=["workspace"])
@@ -76,11 +76,27 @@ def _validate_members(ids: list[str] | None) -> None:
         raise HTTPException(422, "A connection is unavailable. Reopen the workspace and try again.")
 
 
+def _discovery(request, response):
+    from pramanyx.workspace.catalog_access import reader_for
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
+    return reader_for(request) if request is not None else None
+
+
+def _workspace_view(ws, reader):
+    row = _with_access(ws)
+    if reader and reader.agent:
+        for key in ("connection_ids", "accessible_connection_ids"):
+            row[key] = sorted(reader.restrict(set(row[key])) or ())
+    return row
+
+
 @router.get("/workspaces")
-def get_workspaces():
+def get_workspaces(request: Request = None, response: Response = None):
     from pramanyx.workspace.store import ensure_default_workspace, list_workspaces
     ensure_default_workspace()
-    return [_with_access(w) for w in list_workspaces()]
+    reader = _discovery(request, response)
+    return [_workspace_view(w, reader) for w in list_workspaces() if not reader or reader.permits(w.id)]
 
 
 @router.post("/workspaces", status_code=201)
@@ -98,12 +114,13 @@ def create_workspace_endpoint(req: CreateWorkspaceRequest):
 
 
 @router.get("/workspaces/{workspace_id}")
-def get_workspace_endpoint(workspace_id: str):
+def get_workspace_endpoint(workspace_id: str, request: Request = None, response: Response = None):
     from pramanyx.workspace.store import get_workspace
     ws = get_workspace(workspace_id)
-    if not ws:
+    reader = _discovery(request, response)
+    if not ws or (reader and not reader.permits(ws.id)):
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return _with_access(ws)
+    return _workspace_view(ws, reader)
 
 
 @router.put("/workspaces/{workspace_id}")

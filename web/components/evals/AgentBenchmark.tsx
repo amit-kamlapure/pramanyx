@@ -8,8 +8,7 @@ import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { fastApiError, type Connection } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
-import { getActiveWorkspace, WORKSPACE_EVENT } from "@/lib/workspace";
-import { AUTH_EXPIRED_EVENT } from "@/lib/auth";
+import { useReaderWorkspace } from "@/lib/useReaderWorkspace";
 import { countNoun, formatCount, formatDateTime, pct } from "@/lib/format";
 import { ProductionEvals } from "./ProductionEvals";
 
@@ -65,25 +64,8 @@ type BenchmarkProps = { connections: Connection[]; connId?: string; workspaceId:
 
 export function AgentBenchmark(props: BenchmarkProps) {
   // Never render the previous workspace's data while the transport changes scope.
-  const [workspace, setWorkspace] = useState(getActiveWorkspace);
-  const [expired, setExpired] = useState(false);
-  useEffect(() => {
-    const sync = () => setWorkspace(getActiveWorkspace());
-    const expire = () => setExpired(true);
-    const accountChanged = (event: StorageEvent) => {
-      if (!event.key || event.key === "pramanyx_signed_in") expire();
-    };
-    sync();
-    window.addEventListener(WORKSPACE_EVENT, sync);
-    window.addEventListener(AUTH_EXPIRED_EVENT, expire);
-    window.addEventListener("storage", accountChanged);
-    return () => {
-      window.removeEventListener(WORKSPACE_EVENT, sync);
-      window.removeEventListener(AUTH_EXPIRED_EVENT, expire);
-      window.removeEventListener("storage", accountChanged);
-    };
-  }, []);
-  if (expired || workspace !== props.workspaceId) return null;
+  const workspace = useReaderWorkspace();
+  if (workspace === null || workspace !== props.workspaceId) return null;
   return <>
     <ProductionEvals connections={props.connections} connId={props.connId} />
     <BenchmarkPanel {...props} />

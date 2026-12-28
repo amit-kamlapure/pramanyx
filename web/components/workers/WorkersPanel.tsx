@@ -1,5 +1,9 @@
 "use client";
 
+import ops from "../agentops/Ops.module.css";
+import { Figure } from "../clarity/kit";
+import { SectionJump, Status } from "../settings/parts";
+import styles from "../settings/Settings.module.css";
 import { Loading } from "@/components/ui/states";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -265,12 +269,17 @@ function Queue({ connection, connectionName, busy, setBusy, onExpired, view = "c
   if (admin && board && !board.can_drain) return <p role="alert">Deployment administrator access required.</p>;
 
   return <>
+    {admin && board && <Status testId="worker-status">
+      <Figure label="Workers online" value={formatCount(board.online)}
+        tone={board.online ? undefined : "amber"} sub={board.shared ? "Shared PostgreSQL queue" : "Local SQLite queue"} />
+      <Figure label="Reads reserved" value={`${formatCount(board.used)} of ${formatCount(board.hourly)}`}
+        sub="Across the organization in the last hour" />
+      <Figure label="Recent jobs" value={formatCount(board.jobs.length)} sub={connectionName} />
+    </Status>}
     <div className="flex flex-wrap items-center gap-3">
       {studio && <p style={muted} className="flex-1">Choose a completed check to test a rule, review changes or create a private app.</p>}
       {(studio || admin) && allows("schedules") && <Button variant="secondary" onClick={() => open("schedules", "checks", current?.id)}>View metric checks</Button>}
-      {board && !studio && <p className="flex-1">
-        {admin && <><strong>{formatCount(board.online)} {board.online === 1 ? "worker" : "workers"} online</strong>
-          {" · "}{board.shared ? "Shared PostgreSQL queue" : "Local SQLite queue"} · </>}
+      {board && view === "checks" && <p className="flex-1">
         {board.used} / {board.hourly} organisation reads reserved in the last hour
       </p>}
       {view === "checks" && board?.can_drain && <Button size="xs" variant="outline"
@@ -281,13 +290,13 @@ function Queue({ connection, connectionName, busy, setBusy, onExpired, view = "c
     {failure && <p role="alert" id="worker-command-error" tabIndex={-1}>{failure}</p>}
     {!board && !problem && <Loading what="metric checks" />}
     {board && <>
-      {admin && board.local_workers != null && <div className="flex flex-wrap items-center gap-3">
+      {admin && board.local_workers != null && <div className={styles.localWorkers}>
         {board.local_workers < 2 && <Button disabled={busy} onClick={() => void mutate(async () => {
           await request(url + "/local/start", {});
         })}>Start local workers</Button>}
         <span role="status" style={muted}>{board.local_workers === 2
           ? "Two local worker threads started · Schedulers off"
-          : "Development only · Start two workers in this API until it shuts down. Other schedulers stay off."}</span>
+          : "For development only. Two workers run until the API shuts down. Other schedulers stay off."}</span>
       </div>}
       {!studio && !board.online && <p role="alert">Background processing is offline. Jobs can wait up to 15 minutes.</p>}
       {studio && jobs.length > 0 && <label className="grid gap-1">Completed check
@@ -304,7 +313,7 @@ function Queue({ connection, connectionName, busy, setBusy, onExpired, view = "c
         await request(url + "/workers/" + worker + "/drain", {});
       })} />}
       {(view === "checks" || (admin && localApi(url))) && <section className="grid gap-3 min-w-0" aria-label="New job">
-        <h2 className="text-lg font-semibold">{admin ? "Validation settings" : "Run an approved metric"}</h2>
+        <h2 className={admin ? "aug-section-title" : "text-lg font-semibold"}>{admin ? "Validation settings" : "Run an approved metric"}</h2>
         {!admin && <p style={muted}>Each sample reads the metric again, even if you leave this page.
           Choose a completed check below to test a rule or build an app.</p>}
         {!board.plans.length ? <p style={muted}>No eligible metrics here. Approve a single-table numeric aggregate in Metrics or choose another connection.</p> : <>
@@ -416,20 +425,38 @@ export default function WorkersPanel({ connections, connectionId, onChange, view
   const onExpired = useCallback(() => setExpired(true), []);
   const choices = connections.filter(c => ["duckdb", "postgres", "sqlite"].includes(c.conn_type));
   const selected = choices.find(c => c.id === connectionId);
-  return <section aria-label={view === "workflows" ? "Saved checks" : titles[view] + " panel"} className="aug-fs-sm flex-1 min-h-0 overflow-auto">
-    <div className="mx-auto grid gap-5" style={{ maxWidth: 1100, padding: "20px 4%", gridTemplateColumns: "minmax(0, 1fr)" }}>
-      <div className="flex flex-wrap items-center gap-4">
-        {view !== "processing" && <h2 className="text-lg font-semibold">{titles[view]}</h2>}
-        {choices.length > 0 && <SelectField aria-label="Connection" value={selected?.id ?? ""} disabled={busy}
-          onChange={event => onChange(event.target.value)}>
-          {!selected && <option value="" disabled>Choose a connection</option>}
-          {choices.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </SelectField>}
+  const processing = view === "processing";
+  const studio = view === "workflows";
+  const unsupported = (processing || studio) && !selected && connections.find(c => c.id === connectionId);
+  const picker = choices.length > 0 && (
+    <SelectField id={processing ? "processing-connection" : studio ? "studio-connection" : undefined} aria-label="Connection" value={selected?.id ?? ""} disabled={busy}
+      onChange={event => onChange(event.target.value)}>
+      {!selected && <option value="" disabled>Choose a connection</option>}
+      {choices.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </SelectField>
+  );
+  return <section aria-label={view === "workflows" ? "Saved checks" : titles[view] + " panel"} className={processing ? styles.processing : studio ? ops.studio : "aug-fs-sm flex-1 min-h-0 overflow-auto"}>
+    <div className="mx-auto grid gap-5" style={{ maxWidth: processing ? undefined : 1100, padding: processing ? 0 : "20px 4%", gridTemplateColumns: "minmax(0, 1fr)" }}>
+      <div className={processing ? styles.processingHead : "flex flex-wrap items-center gap-4"}>
+        <h2 className={processing ? "aug-section-title" : studio ? ops.heading : "text-lg font-semibold"}>{titles[view]}</h2>
+        {processing && selected && !expired && <SectionJump />}
+        {studio && picker && <label htmlFor="studio-connection" style={muted}>Connection</label>}
+        {!processing && picker}
       </div>
+      {processing && picker && <div className={styles.connection}>
+        <label htmlFor="processing-connection">Connection</label>
+        {picker}
+      </div>}
       {expired ? <div role="alert">Sign in to view metric checks. <AuthControl /></div>
         : selected ? <Queue key={selected.id} view={view} jobId={jobId} onJobChange={onJobChange} onExpired={onExpired} connection={selected.id}
           connectionName={selected.name} busy={busy} setBusy={setBusy} />
-        : <p role="status">{choices.length ? "Choose a supported connection to see its jobs." : "No supported connections in this workspace."}</p>}
+        : <div role="status">
+            <p>{!choices.length ? "No supported connections in this workspace."
+              : unsupported ? `${unsupported.name} does not support ${studio ? "workflow checks" : "background processing"}.`
+              : "Choose a supported connection to see its jobs."}</p>
+            {studio && choices.length > 0 && <p style={muted}>Choose a DuckDB, PostgreSQL or SQLite connection to open a completed check.</p>}
+            {processing && <p style={muted}>Worker status and job history are available for DuckDB, PostgreSQL and SQLite connections.</p>}
+          </div>}
     </div>
   </section>;
 }

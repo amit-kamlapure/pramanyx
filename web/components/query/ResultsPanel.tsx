@@ -1,4 +1,6 @@
 "use client";
+import { SavedChartAction } from "./SavedChartAction";
+import { ResultProfile } from "./QueryHistory";
 
 /**
  * SE-1 — the results panel: the grid plus the facts about the run.
@@ -55,7 +57,9 @@ import { describeRunError, resultFigures, resultTools, unwrapRunSql } from "@/li
 
 // Arc SH — loaded only when a person keeps a result's rows as a sheet, so the editor carries none of it otherwise.
 const NewSheetDialog = lazy(() => import("@/components/sheets/NewSheetDialog").then(m => ({ default: m.NewSheetDialog })));
-import { type RelatedJoin, type TypedQueryPage, type TypedQueryResult } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { richSchemaKey } from "@/lib/schema-context";
+import { refreshSheetSnapshot, type RelatedJoin, type TypedQueryPage, type TypedQueryResult } from "@/lib/api";
 import type { Cell } from "@/lib/query/resultFilter";
 import { Input } from "@/components/ui/input";
 import { withUniqueKeys } from "@/lib/listKeys";
@@ -99,6 +103,29 @@ function newVizId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `viz-${Math.random().toString(36).slice(2)}`;
 }
 
+function SheetRefresh({ connId, disabled }: { connId: string; disabled: boolean }) {
+  const client = useQueryClient();
+  const [state, setState] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  async function refresh() {
+    setState("busy");
+    try {
+      await refreshSheetSnapshot(connId);
+      void client.invalidateQueries({ queryKey: richSchemaKey(connId) });
+      setState("done");
+    } catch {
+      setState("failed");
+    }
+  }
+  return <>
+    <Button variant="soft" size="xs" disabled={disabled || state === "busy"} onClick={refresh}
+      title="Download all configured tabs. Run the query again to update these results.">
+      {state === "busy" ? "Refreshing…" : "Refresh sheet"}
+    </Button>
+    {state === "done" && <span role="status" className="aug-fs-xs">Sheet refreshed. Run again to update these rows.</span>}
+    {state === "failed" && <span role="alert" style={RED} className="aug-fs-xs">Refresh failed. Check sheet access and retry.</span>}
+  </>;
+}
+
 export function ResultsPanel({
   results,
   hidePager,
@@ -108,8 +135,8 @@ export function ResultsPanel({
   running,
   connId,
   onSchedule,
-  queryTitle,
-  failedSql,
+  queryTitle, savedSource,
+  failedSql, failedId,
   onApplyFix,
   maximized,
   onToggleMaximize,
@@ -131,10 +158,11 @@ export function ResultsPanel({
   connId?: string;
   /** Opens a custom-SQL monitor prefilled from this result's SQL. */
   queryTitle?: string;
+  savedSource?: import("@/lib/api").SavedQuery;
   onSchedule?: (sql: string) => void;
   /** SE-5a — the statement that produced `error`. Passed separately because a failed run
    *  leaves no usable result, so the SQL is not otherwise reachable from here. */
-  failedSql?: string;
+  failedSql?: string; failedId?:string;
   /** SE-5a — put an accepted proposal into the editor. Never called without a click. */
   onApplyFix?: (sql: string) => void;
   /** SE-8B — the ⤢ button: the editor collapses and the results take the column. */
@@ -248,7 +276,9 @@ export function ResultsPanel({
       // The offset is every row shown so far, filtered or not: the page continues the RESULT.
       const page = await loadMoreRows(connId, result.sql, rawRows.length, nextPage, effectiveParams);
       if (page.error) setMoreError(page.error);
-      else onAppendRows(resultIdx, page);
+      else if (page.sheet_snapshot_at !== result.sheet_snapshot_at || page.sheet_snapshot_at === null) {
+        setMoreError("The sheet snapshot changed or is unavailable. Run again before loading more rows.");
+      } else onAppendRows(resultIdx, page);
     } catch (e) {
       setMoreError(e instanceof Error ? e.message : "could not load more rows");
     } finally {
@@ -419,6 +449,7 @@ export function ResultsPanel({
           </div>
           {/* SE-5a — offered only when there is a statement AND a connection to repair it against. It proposes;
               it never applies on its own. */}
+          {connId && failedId && <ResultProfile key={failedId} conn={connId} id={failedId}/>}
           {connId && failedSql && onApplyFix && (
             <QuickFixPanel connId={connId} sql={failedSql} error={error} onApply={onApplyFix} />
           )}
@@ -495,6 +526,11 @@ export function ResultsPanel({
 
   const pin = async () => {
     if (!connId || pinning.current) return;
+    if (filters.length || Object.keys(effectiveParams ?? {}).length) {
+      toast.error(filters.length ? "Move the grid filters into SQL before pinning." :
+        "Save the query and use Create dashboard on its Chart tab to keep these parameters.");
+      return;
+    }
     pinning.current = true;
     try {
       const { pinQueryToDashboard } = await import("@/lib/api");
@@ -522,8 +558,14 @@ export function ResultsPanel({
     </Button>
   );
   const caveats = result.caveats ?? [];
+  // Keep definition comparisons in Logs without duplicating them over every view.
+  const inlineCaveats = caveats.filter(note => !/^declared filter:/i.test(note.trimStart()));
 
   // The result's figures and the ways its rows leave — at the grid's FOOT, one strip, as the SQL Editor mockup draws it
+  const snapshot = result.sheet_snapshot_at === undefined ? null
+    : result.sheet_snapshot_at ? `Sheets snapshot · ${utcDayWords(result.sheet_snapshot_at, true)}`
+      : "Sheets snapshot · time unknown";
+
   // (2026-11-10): rows · time · cached · the cut, with what a cut result can ask for next, then Find, Transpose and
   // Columns, then filter · Copy · CSV · Tools ▾ · ⤢. The count and the outcome are said first, in the views row above.
   const figuresLead = (
@@ -537,7 +579,7 @@ export function ResultsPanel({
       {figs.cached && <Chip title="Served from the result cache, not run again">cached</Chip>}
       {figs.cut && (
         <>
-          <span data-testid="cut-note" className="aug-fs-xs" style={CAVEAT}>{figs.cut}</span>
+          {result.cut_by !== "limit" && <span data-testid="cut-note" className="aug-fs-xs" style={CAVEAT}>{figs.cut}</span>}
           {/* DE-5d — the two things a cut result can ask for next, each a statement the server runs
               through the same door as the query. The count's as-of rides with the number. */}
           {connId && (
@@ -573,7 +615,14 @@ export function ResultsPanel({
       {moreError && <span data-testid="more-result" className="aug-fs-sm" style={RED}>{moreError}</span>}
       {relatedError && <span data-testid="related-result" className="aug-fs-sm" style={RED}>{relatedError}</span>}
       {readAt && !result.cached && (
-        <span className="aug-fs-xs" style={{ ...MUTED, ...NUM }}>Live · read {utcDayWords(readAt, true)}</span>
+        <span className="aug-fs-xs" style={{ ...MUTED, ...NUM }}
+          title={snapshot ? "Start of the worksheet export. The sheet may have changed since then." : "Query read time. Source update time is unknown."}>
+          {snapshot ?? `Live · read ${utcDayWords(readAt, true)}`}
+        </span>
+      )}
+      {snapshot && connId && !result.cached && (
+        <SheetRefresh key={`${connId}:${runKey}:${resultIdx}:${result.sheet_snapshot_at}`}
+          connId={connId} disabled={running || moreBusy} />
       )}
     </span>
   );
@@ -737,7 +786,7 @@ export function ResultsPanel({
           {(["profile", "execution", "logs"] as const).map(v => (
             <Button key={v} variant="ghost" size="xs" className="aug-fs-ui aug-rtab" aria-pressed={activeView === v}
               data-testid={`results-view-${v}`} onClick={() => setActiveView(v)}>
-              {v === "profile" ? "Profile" : v === "execution" ? "Execution" : "Logs"}
+              {v === "profile" ? "Column profile" : v === "execution" ? "Execution" : "Logs"}
             </Button>
           ))}
           <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -747,6 +796,7 @@ export function ResultsPanel({
               {result.error && <Icon name="warning" size={12} />}
               {result.error ? "Failed" : "Succeeded"} · {formatSeconds(result.duration_ms)}
             </span>
+            {connId && !result.cached && result.run_id && activeView!=="execution" && <ResultProfile key={result.run_id} conn={connId} id={result.run_id}/>}
             {result.receipt_id && (
               <a href={`/receipt/${encodeURIComponent(result.receipt_id)}`} target="_blank" rel="noreferrer"
                 className="aug-fs-xs aug-mono" style={{ color: "var(--t3)" }} title="The signed provenance record for this run">
@@ -757,12 +807,11 @@ export function ResultsPanel({
       </div>
 
 
-      {/* Caveats are said, never hidden — each once, in amber, under the figures they qualify. */}
-      {caveats.length > 0 && (
+      {inlineCaveats.length > 0 && (
         <div data-testid="results-caveats" className="aug-fs-sm" style={{
           display: "flex", flexDirection: "column", gap: 2, padding: "5px 14px", color: "var(--amb4)", flexShrink: 0,
         }}>
-          {caveats.map((c, i) => <div key={`caveat-${i}`}>{c}</div>)}
+          {inlineCaveats.map((c, i) => <div key={`caveat-${i}`}>{c}</div>)}
         </div>
       )}
 
@@ -813,6 +862,10 @@ export function ResultsPanel({
                 <ResultChartCard
                   columns={columns} rows={rows}
                   config={v.config}
+                  chartAction={savedSource && activeView === v.id ? draft => (
+                    <SavedChartAction key={runKey} source={savedSource} draft={draft}
+                      params={result.params ?? {}} filtered={!!filters.length} truncated={!!result.truncated} />
+                  ) : undefined}
                   onConfigChange={cfg => patchViz(v.id, { config: cfg })}
                 />
               </div>
@@ -853,6 +906,8 @@ export function ResultsPanel({
         )}
         {activeView === "execution" && (
           <div className="aug-rview aug-fs-chrome" data-testid="results-execution">
+            {result.cached ? "Cached result · No new execution." : connId && result.run_id ?
+              <ResultProfile key={result.run_id} conn={connId} id={result.run_id}/> : "No run was retained for this result."}
             <table>
               <tbody>
                 <tr><th className="aug-fs-xs">Outcome</th><td>{result.error ? `Failed — ${result.error}` : "Succeeded"}</td></tr>
@@ -862,7 +917,7 @@ export function ResultsPanel({
                   : " — the whole result"}</td></tr>
                 <tr><th className="aug-fs-xs">Served</th><td>{result.cached
                   ? "From the result cache — not run again; when it was measured is not kept"
-                  : `Run on the warehouse${readAt ? `, read ${utcDayWords(readAt, true)}` : ""}`}</td></tr>
+                  : snapshot ?? `Run on the warehouse${readAt ? `, read ${utcDayWords(readAt, true)}` : ""}`}</td></tr>
                 <tr><th className="aug-fs-xs">Guards</th><td>{verdict ? <span title={verdict.title}>{verdict.text}</span> : "Not checked for this run"}</td></tr>
                 <tr><th className="aug-fs-xs">Receipt</th><td>{result.receipt_id
                   ? <a href={`/receipt/${encodeURIComponent(result.receipt_id)}`} target="_blank" rel="noreferrer" className="aug-mono">{result.receipt_id}</a>

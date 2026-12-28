@@ -21,7 +21,7 @@ def _named(spec: Any, key: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def unheld(spec: Any, card_ids: Any) -> list[str]:
+def unheld(spec: Any, card_ids: Any, *, new_card=None) -> list[str]:
     """A sentence for each query of a person's own the spec places that reads a value the dashboard does not hold — a value
     taken away while a query still reads it, or a card placed on a dashboard that never held its value."""
     from pramanyx.dashboards.queries import params_of
@@ -29,7 +29,7 @@ def unheld(spec: Any, card_ids: Any) -> list[str]:
     held = set(_named(spec, "values"))
     said: list[str] = []
     for cid in card_ids or ():
-        card = get_card(str(cid))
+        card = new_card if new_card is not None and new_card.id == str(cid) else get_card(str(cid))
         missing = [n for n in params_of(getattr(card, "sql", "") or "") if n not in held] if card is not None else []
         if missing:
             said.append(f'The card "{card.title}" reads {", ".join("{{" + n + "}}" for n in missing)}, and this dashboard '

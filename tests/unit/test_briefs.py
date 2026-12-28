@@ -112,11 +112,13 @@ def test_deliver_subscription_fires_and_records(monkeypatch, tmp_path):
     import pramanyx.notifications.executor as execu
     monkeypatch.setattr(astore, "get_trigger",
                         lambda tid: SimpleNamespace(id=tid, enabled=True))
+    monkeypatch.setattr("pramanyx.notifications.delivery_access.review_trigger", astore.get_trigger)
     monkeypatch.setattr("pramanyx.monitors.alert_summary.build_alert_summary",
                         lambda conn_id, period: _fake_digest())
     captured = {}
 
-    def _fire(trigger, payload):
+    def _fire(trigger, payload, *, before_send):
+        before_send()
         captured["payload"] = payload
         return SimpleNamespace(status="ok", http_status=200, error=None)
 

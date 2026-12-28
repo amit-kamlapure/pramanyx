@@ -23,6 +23,8 @@ import {
   createBriefSubscription, deleteBriefSubscription, getActionTriggers, getBriefSubscriptions, getSlackBots, previewBriefSubscription,
   type ActionTrigger, type BriefSubscription, type SlackBotSummary,
 } from "@/lib/api";
+import { signedInEmail } from "@/lib/auth";
+import { formatDateTime } from "@/lib/format";
 import { WEEKDAYS, myClock, nextRunWords, rhythmCron } from "@/lib/schedules";
 
 const RHYTHMS = [{ value: "day", label: "Every day" }, { value: "week", label: "Every week" }, { value: "month", label: "Every month" }];
@@ -39,6 +41,7 @@ export function destinationWords(s: BriefSubscription, bots: SlackBotSummary[], 
 export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, title, owner }: {
   open: boolean; onClose: () => void; connectionId: string; dashboardId: string; title: string; owner?: string;
 }) {
+  const signed = !!signedInEmail();
   const [held, setHeld] = useState<BriefSubscription[]>([]);
   const [bots, setBots] = useState<SlackBotSummary[]>([]);
   const [triggers, setTriggers] = useState<ActionTrigger[]>([]);
@@ -55,6 +58,7 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
   const [trigger, setTrigger] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [receipt, setReceipt] = useState("");
   const [preview, setPreview] = useState<{ id: string; words: string } | null>(null);
 
   const read = useCallback(() => getBriefSubscriptions(connectionId)
@@ -63,9 +67,10 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
   useEffect(() => {
     if (!open) return;
     void read();
+    if (signed) { setWay("email"); return; }
     getSlackBots().then(b => { const on = b.filter(x => x.enabled); setBots(on); setBot(v => v || on[0]?.id || ""); }).catch(() => setBots([]));
     getActionTriggers().then(t => { const on = t.filter(x => x.enabled); setTriggers(on); setTrigger(v => v || on[0]?.id || ""); }).catch(() => setTriggers([]));
-  }, [open, read]);
+  }, [open, read, signed]);
 
   const clock = myClock();
   const rhythm = rhythmCron({ period: period === "year" ? "month" : period as "day" | "week" | "month", weekday, day, time }, clock);
@@ -96,6 +101,7 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
   };
   const look = async (id: string) => {
     setBusy(true);
+    setPreview(null);
     try {
       const out = await previewBriefSubscription(id);
       setPreview({ id, words: out.error || out.markdown || "Nothing would be sent." });
@@ -105,7 +111,9 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
   const ways = [{ value: "email", label: "Email" }, { value: "slack", label: "Slack" }, ...(triggers.length ? [{ value: "trigger", label: "Action Hub" }] : [])];
   return (
     <FormDialog open={open} onOpenChange={o => { if (!o) onClose(); }} busy={busy} title={`Subscribe to ${title}`} width={560} testId="dashboard-subscribe"
-      description="Sends the version its readers read, for the period just ended. Each figure is said with its period, and a send the departure gate holds does not leave.">
+      description={signed
+        ? "Preview uses your access. Email refreshes the latest publication with the recipient’s access. Revocation stops future emails. Recipients keep earlier files."
+        : "Each delivery refreshes the latest publication. Preview sends nothing."}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <Segmented label="How often" value={period} options={RHYTHMS} onChange={v => setPeriod(v as BriefSubscription["period"])} />
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -131,7 +139,7 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
           <Checkbox aria-label="Also send a first copy now" checked={nowToo} onChange={e => setNowToo(e.target.checked)} />
           Also send a first copy now
         </label>
-        <Segmented label="Send by" value={way} options={ways} onChange={v => setWay(v as Way)} />
+        {!signed && <Segmented label="Send by" value={way} options={ways} onChange={v => setWay(v as Way)} />}
         {way === "email" && <Input aria-label="Email address" type="email" placeholder="name@company.com" value={email} onChange={e => setEmail(e.target.value)} />}
         {way === "slack" && (bots.length ? (
           <div style={{ display: "flex", gap: 8 }}>
@@ -158,9 +166,23 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
               <div key={s.id} data-testid="dashboard-subscription" className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 {/* its rhythm as it was said ("Every Monday at 09:00 Asia/Kolkata", kept in its name), else its period's */}
                 <span style={{ flex: 1, minWidth: 0, color: "var(--t1)" }}>{s.name.split(" · ").slice(1).join(" · ") || RHYTHM_WORDS[s.period]} · {destinationWords(s, bots, triggers)}</span>
-                {s.last_status && <span style={{ color: "var(--t3)" }}>Last send: {s.last_status}</span>}
+                {s.last_status && <span style={{ color: "var(--t3)" }}>{s.last_status === "ok" ? "Delivered" : s.last_status === "timeout" ? "Unconfirmed" : s.last_status === "held" ? "Held" : "Failed"}</span>}
+                {s.last_delivery?.calculation && <Button size="xs" variant="ghost" aria-expanded={receipt === s.id}
+                  onClick={() => setReceipt(receipt === s.id ? "" : s.id)}>Receipt</Button>}
                 <Button size="xs" variant="ghost" disabled={busy} onClick={() => void look(s.id)}>Preview</Button>
                 <Button size="xs" variant="ghost" disabled={busy} onClick={() => void remove(s.id)}>Remove</Button>
+                {s.last_error && <span style={{ flexBasis: "100%", color: "var(--t2)" }}>{s.last_error}</span>}
+                {receipt === s.id && s.last_delivery?.calculation && (
+                  <div style={{ flexBasis: "100%", color: "var(--t2)", overflowWrap: "anywhere" }}>
+                    <div>Published v{s.last_delivery.calculation.published_version} · Source {s.last_delivery.calculation.source}</div>
+                    <div>Publication owner {s.last_delivery.calculation.publication_owner || "not recorded"}</div>
+                    <div>Scheduled by {s.last_delivery.calculation.submitter} · Calculated as {s.last_delivery.calculation.runner}</div>
+                    <div>Destination {s.last_delivery.calculation.audience}</div>
+                    {s.last_delivery.checked_at && <div>Access checked {formatDateTime(s.last_delivery.checked_at)}</div>}
+                    {s.last_delivery.decision && !s.last_error && <div>{s.last_delivery.decision}</div>}
+                    {s.last_delivery.departure_id && <div>Receipt {s.last_delivery.departure_id}</div>}
+                  </div>
+                )}
               </div>
             ))}
             {preview && <pre className="aug-fs-sm" data-testid="dashboard-subscribe-preview" style={{ margin: 0, whiteSpace: "pre-wrap", color: "var(--t2)" }}>{preview.words}</pre>}

@@ -32,6 +32,8 @@ import type { GuardReceipt } from "@/lib/chatTurn";
 const GUARD_LABEL: Record<string, string> = {
   canvas_scope: "Canvas scope",
   agent_scope: "Measure excluded by the agent's instructions",
+  metric_scope: "Metric breakdown or period could not be verified",
+  unverified_answer: "Answer could not be verified",
   approved_measures: "Answer unavailable from approved metrics",
   semantic_plan: "Metric execution plan",
   fanout_defan: "Join over-count prevented",
@@ -40,6 +42,7 @@ const GUARD_LABEL: Record<string, string> = {
   sql_lint: "Query quality issues fixed",
   headline_grounding: "Headline re-grounded in the returned rows",
   narration_inversion: "Universal claim qualified",
+  metric_relationship: "Which relationship to use is unclear",
   measure_grain: "Wrong-grain total flagged",
   id_arithmetic: "Untrustworthy magnitude flagged",
   e1_trust_checks: "Trust checks added a caution",
@@ -75,6 +78,8 @@ const GUARD_LABEL: Record<string, string> = {
 
 /** The mechanism's short name, for its chip. */
 const GUARD_SHORT: Record<string, string> = {
+  metric_scope: "metric scope",
+  unverified_answer: "verification",
   fanout_defan: "fan-out",
   preflight_repair: "preflight",
   sql_repair: "repair",
@@ -137,7 +142,7 @@ const ACTION_VERB: Record<string, string> = {
   said_not_as_asked: "said the result does not answer the question as asked",
   referred: "gave it to the repair as a pointer, not as ground",
   narrowed: "narrowed it to the rows you may see",
-  refused: "refused it — it reads what you may not see",
+  refused: "stopped the query",
   answered_at_the_limit: "answered at the time limit, and said what it left undone",
   as_it_stands: "gave the platform's statement as it stands",
   corrected_by_a_person: "changed the platform's statement as a person's correction says",

@@ -137,3 +137,80 @@ def test_an_undecryptable_value_is_never_handed_back_and_is_counted(monkeypatch)
     monkeypatch.setattr(provider, "_active_key", lambda _b: foreign)
     listed, error = models.fetch_live_models("gemini")
     assert listed == [] and "PRAMANYX_SECRET_KEY" in error and "nothing was sent" in error
+
+
+def test_local_inference_reads_both_keys_and_refreshes_with_primary(tmp_path, monkeypatch):
+    import json
+
+    from cryptography.fernet import Fernet
+
+    from pramanyx import secretvault as vault
+    from pramanyx.llm import chatgpt_plan, provider
+
+    primary, old, workspace = (Fernet.generate_key() for _ in range(3))
+    models = tmp_path / "models.json"
+    previous = tmp_path / "previous.key"
+    previous.write_bytes(old + b"\n")
+    monkeypatch.delenv("PRAMANYX_HOSTED", raising=False)
+    monkeypatch.setenv("PRAMANYX_SECRET_KEY", workspace.decode())
+    monkeypatch.setenv("PRAMANYX_LLM_CONFIG_PATH", str(models))
+    monkeypatch.setenv("PRAMANYX_INFERENCE_SECRET_KEY", primary.decode())
+    monkeypatch.setenv("PRAMANYX_INFERENCE_PREVIOUS_KEY_FILE", str(previous))
+    monkeypatch.setattr(provider, "_CONFIG_PATH", models)
+    monkeypatch.setattr(provider, "_runtime", None)
+    monkeypatch.setattr(provider, "_org_overlay", lambda: {})
+
+    def sealed(key, text):
+        return "enc:v1:" + Fernet(key).encrypt(text.encode()).decode()
+
+    keys = {name: sealed(old, name) for name in ("gemini", "openrouter", "anthropic", "nvidia-nim")}
+    session = {name: sealed(primary, name) for name in ("access_token", "refresh_token", "id_token")}
+    models.write_text(json.dumps({"keys": keys, "chatgpt_plan": session}))
+    original = models.read_bytes()
+    for _ in range(2):
+        provider.load_config()
+        for name in keys:
+            assert provider._key_state(name) == "set"
+            assert provider.active_key(name) == name
+        assert chatgpt_plan.status()["signed_in"]
+        for field in session:
+            assert chatgpt_plan._secret(chatgpt_plan._read(), field) == field
+    assert models.read_bytes() == original
+    assert not vault.readable(keys["gemini"])
+    assert not vault.readable(session["access_token"])
+    assert not vault.readable(sealed(workspace, "workspace"), inference_file=True)
+    monkeypatch.setattr(provider, "_org_overlay", lambda: {"keys": keys})
+    assert provider._key_state("gemini") == "unreadable"
+    chatgpt_plan._store_tokens(session, {"refresh_token": "new"})
+    assert Fernet(primary).decrypt(session["refresh_token"].removeprefix("enc:v1:").encode()) == b"new"
+
+    for invalid in (b"bad", None):
+        if invalid:
+            previous.write_bytes(invalid)
+        else:
+            previous.unlink()
+        assert not vault.readable(keys["gemini"], inference_file=True)
+        assert chatgpt_plan._secret(session, "refresh_token") == "new"
+    assert not previous.exists()
+
+
+def test_previous_model_key_requires_explicit_local_inference_vault(monkeypatch, tmp_path):
+    import pytest
+    from cryptography.fernet import Fernet
+
+    from pramanyx.secretvault import vault_cipher
+
+    monkeypatch.setenv("PRAMANYX_INFERENCE_PREVIOUS_KEY_FILE", str(tmp_path / "old"))
+    monkeypatch.delenv("PRAMANYX_INFERENCE_SECRET_KEY", raising=False)
+    monkeypatch.setenv("PRAMANYX_LLM_CONFIG_PATH", str(tmp_path / "models.json"))
+    monkeypatch.delenv("PRAMANYX_HOSTED", raising=False)
+    with pytest.raises(RuntimeError, match="primary"):
+        vault_cipher(inference_file=True)
+    monkeypatch.setenv("PRAMANYX_INFERENCE_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("PRAMANYX_HOSTED", "1")
+    with pytest.raises(RuntimeError, match="explicit local"):
+        vault_cipher(inference_file=True)
+    monkeypatch.delenv("PRAMANYX_HOSTED")
+    monkeypatch.delenv("PRAMANYX_LLM_CONFIG_PATH")
+    with pytest.raises(RuntimeError, match="explicit local"):
+        vault_cipher(inference_file=True)

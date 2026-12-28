@@ -10,6 +10,7 @@ export const routeOwners = new Map<string, NavTab | "coworker">([
   ["documents", "documents"], ["discover", "discover"], ["intelligence", "intelligence"],
   ["chat", "conversations"], ["coworker", "coworker"], ["coworker-chat", "conversations"],
   ["chart", "conversations"], ["report", "conversations"], ["receipt", "conversations"],
+  ["weekly", "conversations"],
   ["pipelines", "schedules"], ["cloud", "settings"],
 ]);
 

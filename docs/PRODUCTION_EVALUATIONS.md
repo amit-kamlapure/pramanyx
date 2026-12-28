@@ -37,6 +37,21 @@ The scheduler starts each claim in an isolated context. It restores the actor an
 
 On managed installations SCIM must show an active, subject-bound account. Suspension, deletion or reactivation invalidates the old authorization. A pinned installation also checks retained SCIM records after provisioning is switched off. Without SCIM, account changes at the identity provider alone are invisible to an unattended job. Revoke the person's Pramanyx role or disable their directory entry when offboarding.
 
+## Trained Responder releases in a private workspace
+
+This pilot applies to a dedicated workspace with an existing trained Responder and an alternative trained build. It uses a private local MLflow registry and the native Ollama runtime. Leave existing installations unchanged until a separately authorized pilot has a reviewer and a recovery plan.
+
+1. Use an absolute, service-only directory for `PRAMANYX_ML_REGISTRY_DIR` on one host. The offline test uses MLflow's local file store with `MLFLOW_ALLOW_FILE_STORE=true`, `MLFLOW_DISABLE_TELEMETRY=true` and `DO_NOT_TRACK=1`. Keep both the registry and the application ledger in the recovery plan. Give only the service write access.
+2. Set `PRAMANYX_ML_REVIEWERS` to the reviewer IDs by organization and workspace. A synthetic example is `{"default":{"study39":["reviewer39"]}}`. The reviewer needs an existing explicit organization administrator assignment and a personal sign-in. Designation alone grants no permissions. Neither the requester nor the trainers or publishers of either build can approve.
+3. Run the live baseline and the candidate on the same reviewed workload. After a passing comparison, choose **Promote version** and **Request ML review**. The live alias stays in place.
+4. The designated reviewer opens the same workspace and connection, refreshes history, checks the versions and fingerprints and approves or declines. Private replay answers stay with the requester.
+5. The requester refreshes history and confirms the reviewed change before the one-hour expiry. The switch affects new Responder jobs across the workspace. Use **Cancel release request** for an obsolete proposal. A different build or changed scope needs a new review.
+6. To restore a prior release, choose **Roll back** and request a separate review. Verify the destination and check a fresh answer receipt. A missing active runtime tag can still be rolled back when the previous registered build is healthy.
+
+Approvals depend on the original role grants and directory membership. Suspending and reinstating the reviewer invalidates the earlier approval. Refresh history and ask the designated reviewer to sign in and review again. If requester authority changed, cancel and submit a new request.
+
+If a change is interrupted, the next locked verification checks the recorded move against MLflow and deployment history. An unexplained alias mismatch blocks use. Preserve both records for reconciliation. Avoid manual alias edits. See [the private verification record](../../Roadmap-evidence/phase-4/39.md) for what still needs live testing.
+
 ## UI checks for administrators
 
 Use a test workspace and a provisioned account with the required roles. Schedule a reviewed replay for the next tick, sign out and confirm the result after signing back in. Repeat with a future check and revoke access before it is due. Verify that no new result appears. Restore access and review the paused schedule in its original scope. Repeat with SCIM suspension and reactivation before the next tick. The old schedule must require a fresh review. Check that a different user or workspace cannot see or stop it.

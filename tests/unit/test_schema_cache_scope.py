@@ -65,3 +65,33 @@ def test_invalidate_clears_every_scope_variant():
     assert sum(1 for k in _shared._schema_cache if k.startswith(f"{conn}\x00")) == 2
     invalidate_schema_cache(conn)
     assert not any(k.startswith(f"{conn}\x00") for k in _shared._schema_cache)
+
+
+def test_workspace_metadata_does_not_cross_organizations(monkeypatch):
+    from types import SimpleNamespace
+    from pramanyx.org.context import using_org
+    from pramanyx.db import metadata, registry
+
+    monkeypatch.setattr(metadata, "_CACHE", {})
+    monkeypatch.setattr(registry, "get_dsn", lambda _: ("local_upload", "local://"))
+    monkeypatch.setattr(registry, "get_meta", lambda _: {})
+    conn = registry.WORKSPACE_ID
+    with using_org("west"):
+        west = SimpleNamespace(get_schema=lambda: "TABLE: west_only")
+        assert get_schema_cached(conn, west) == "TABLE: west_only"
+        key = _shared.schemas_key(conn)
+        declared = metadata.read_declared_metadata(west, cache_key=conn)
+        assert metadata.read_declared_metadata(west, cache_key=conn) is declared
+    with using_org("east"):
+        east = SimpleNamespace(get_schema=lambda: "TABLE: east_only")
+        assert _shared.peek_schema_cached(conn) is None
+        assert get_schema_cached(conn, east) == "TABLE: east_only"
+        assert _shared.schemas_key(conn) != key
+        assert metadata.read_declared_metadata(east, cache_key=conn) is not declared
+        metadata.read_declared_metadata(east, cache_key=conn+"|regional")
+        invalidate_schema_cache(conn)
+        assert _shared.peek_schema_cached(conn) is None
+        assert not metadata.invalidate(conn)
+    with using_org("west"):
+        assert _shared.peek_schema_cached(conn) == "TABLE: west_only"
+        assert metadata.read_declared_metadata(west, cache_key=conn) is declared

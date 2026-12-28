@@ -5,7 +5,7 @@
  * source — and under the source's SQL, why the number and how it was answered.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const api = vi.hoisted(() => ({ downloadAnswerPdf: vi.fn(), getPublicReceipt: vi.fn(() => new Promise(() => {})) }));
 vi.mock("@/lib/api", async (real) => ({ ...(await real<typeof import("@/lib/api")>()), ...api }));
@@ -29,7 +29,7 @@ const TURN = {
 } as unknown as ChatTurn;
 
 describe("an answer's foot", () => {
-  it("is copy, the PDF and the source — nothing else", () => {
+  it("is copy, the PDF and the source — nothing else", async () => {
     const onSource = vi.fn();
     render(<AnswerFoot turn={TURN} onSource={onSource} />);
     const foot = screen.getByTestId("answer-foot");
@@ -38,8 +38,23 @@ describe("an answer's foot", () => {
     expect(foot).not.toHaveTextContent(/Why this number|How it was answered|More/);
     fireEvent.click(screen.getByTestId("answer-pdf"));
     expect(api.downloadAnswerPdf).toHaveBeenCalledWith("r1");
+    await waitFor(() => expect(screen.getByTestId("answer-pdf")).toBeEnabled());
     fireEvent.click(screen.getByTestId("answer-foot-source"));
     expect(onSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows retrying a saved refusal without showing a SQL source", async () => {
+    api.downloadAnswerPdf.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce(undefined);
+    render(<AnswerFoot turn={{ ...EMPTY_TURN, id: "35", question: "Totals?", mode: "ask", storedReportId: "saved35" }} onSource={vi.fn()} />);
+    const button = screen.getByTestId("answer-pdf");
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check your access");
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(api.downloadAnswerPdf).toHaveBeenLastCalledWith("saved35");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("answer-foot-source")).not.toBeInTheDocument();
   });
 
   it("says when an answer was never stored, so there is no PDF of it", () => {

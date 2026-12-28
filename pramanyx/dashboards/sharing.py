@@ -64,6 +64,25 @@ def audience_of(user_id: str) -> dict:
     return {"groups": groups, "roles": roles}
 
 
+def reader_access(user_id: str) -> dict:
+    """Identify a read across requests without publishing role lists or row filters."""
+    import hashlib
+    import json
+
+    from pramanyx.db.connection import result_cache_tenancy
+    from pramanyx.security.authz import local_operator, require_identity_enabled
+    from pramanyx.workspace.context import current_workspace_id
+
+    signed = require_identity_enabled()
+    if signed and (not user_id or user_id == NOBODY_IN_PARTICULAR):
+        raise Refused("Sign in to read this dashboard.")
+    reader = user_id if signed else local_operator()
+    parties = audience_of(user_id)
+    scope = [_org(), current_workspace_id(), signed, reader, result_cache_tenancy(),
+             sorted((p["kind"], p["id"]) for ps in parties.values() for p in ps)]
+    return {"reader": reader, "scope": hashlib.sha256(json.dumps(scope).encode()).hexdigest()}
+
+
 def _said(items: list[dict]) -> str:
     return ", ".join(f'"{i["name"]}"' for i in items) or "nothing"
 
@@ -112,6 +131,18 @@ def _owner_and_id(key: str, connection_id: str) -> tuple[str, str]:
     return owner, cockpit_id
 
 
+def _link_available(read: dict, reader: str) -> bool:
+    """Check the actual published page for this reader, including on open-app refreshes."""
+    app = read.get("app")
+    if not app:
+        return True
+    from pramanyx.apps.release import sheet_check
+
+    # In a local installation the dashboard's "default" reader is the acting operator.
+    actor = "" if reader == NOBODY_IN_PARTICULAR else f"user:{reader}"
+    return not sheet_check(app["html"], actor=actor)["finding"]
+
+
 def shared_with(connection_id: str, user_id: str) -> list[dict]:
     """The dashboards others on this connection have published to a group this person is in or a
     role they hold, as they stand now. The person's own are not listed: they are theirs."""
@@ -130,14 +161,17 @@ def shared_with(connection_id: str, user_id: str) -> list[dict]:
         if owner == user_id or not reaches(payload["published_to"], audience):
             continue
         read = versions.published(key)                  # Arc ED-4 — named by the version its readers read
-        if read is None or not _has_body(read):
+        if read is None or not _has_body(read) or not _link_available(read, user_id):
             continue
         spec, number, at = read.get("spec"), read["version"], read["kept_at"]
+        if spec:
+            spec = without_hidden_pages(spec)
         title = ((read.get("app") or {}).get("title") or "") if read.get("kind") == versions.CUSTOM_APP \
             else versions.title_of(spec)
         out.append({"owner": owner, "cockpit_id": dashboard_id, "dashboard_id": dashboard_id, "title": title,
                     "kind": read.get("kind") or versions.DASHBOARD,
                     "version": number, "kept_at": at, "outline": versions.outline_of(spec),
+                    "publication_owner": read["publication_owner"],
                     "published_by": payload.get("published_by") or "", "published_to": list(payload["published_to"])})
     return sorted(out, key=lambda c: (c["title"].lower(), c["owner"]))
 
@@ -169,6 +203,20 @@ def without_hidden_pages(spec: dict) -> dict:
     for key in hidden:
         drop(key)
     out["elements"] = {k: v for k, v in out["elements"].items() if k not in gone}
+
+    # A page's query definitions are stored outside its element tree. Keep
+    # shared dependencies, including queries supplying a canvas value.
+    def queries_in(items):
+        return {el["props"]["query"] for el in items if el.get("type") == "QueryView"}
+
+    hidden_queries = queries_in(elements[k] for k in gone if k in elements)
+    visible = queries_in(out["elements"].values())
+    for value in (out.get("values") or {}).values():
+        source = value.get("from") or {}
+        if source.get("by") == "query":
+            visible.add(source.get("card"))
+    for name in hidden_queries - visible:
+        (out.get("queries") or {}).pop(name, None)
     for el in out["elements"].values():
         if isinstance(el, dict) and el.get("type") == "Tabs":
             el["children"] = [k for k in el.get("children") or [] if k not in gone]
@@ -192,12 +240,20 @@ def read_shared(connection_id: str, owner: str, dashboard_id: str, *, reader: st
         raise Refused("This app is not shared with you, or it was retired.")
     if owner != reader and not reaches(kept.get("published_to"), audience_of(reader)):
         raise Refused("This app is not shared with you.")
-    read = versions.published(home.key)
+    # Owners can review history in the editor. A withdrawn release cannot feed a subscription.
+    read = versions.published(home.key) if kept.get("published_to") else None
     if read is None or not _has_body(read):
         raise Refused("This App has no published version to read.")
+    if not _link_available(read, reader):
+        raise Refused("A linked sheet is unavailable. Ask the app owner to check the published link.")
     # Arc CA — a custom app is read as its page was published, tested; a dashboard without the pages kept from readers
     custom = read.get("kind") == versions.CUSTOM_APP
-    return {"home": home, "cockpit": read if custom else {**read, "spec": without_hidden_pages(read["spec"])}}
+    if not custom:
+        spec = without_hidden_pages(read["spec"])
+        if spec is not read["spec"]:
+            visible = {el["props"]["card"] for el in spec["elements"].values() if el.get("type") == "Card"}
+            read = {**read, "spec": spec, "cards": [key for key in read["cards"] if key in visible]}
+    return {"home": home, "cockpit": read}
 
 
 def copy_for(connection_id: str, owner: str, dashboard_id: str, *, reader: str, approved_by: str) -> dict:
@@ -236,7 +292,7 @@ def copy_for(connection_id: str, owner: str, dashboard_id: str, *, reader: str, 
             card = held.get(old)
             if card is None or card.scope != _cards.OWN or old in ids:
                 continue                          # a shared card is placed by its id; one not held is refused below
-            copied = upsert_card(card.model_copy(update={
+            copied = upsert_card(_cards.for_reader(card).model_copy(update={
                 "id": uuid.uuid4().hex[:8], "scope": _cards.OWN, "scope_ref": reader,
                 "links": [*list(card.links or []), f"copied:{old}"],
             }))

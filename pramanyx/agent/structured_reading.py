@@ -108,21 +108,22 @@ def read(question: str, connection_id: str, *, schema_scope: Optional[str] = Non
          clock: str = "") -> Optional[Reading]:
     """The question read into a governed metric or an object query — or None: nothing it names is one, a governed
     metric it names cannot be compiled, or the compiler refused what was read (a refusal is never guessed past)."""
-    from pramanyx.semantic.metrics import ambiguous_dataset, metrics_named_in
-    named = [m for m in metrics_named_in(question, connection_id, schema_scope)
-             if getattr(m, "status", "") == "approved"]
-    if ambiguous_dataset(named):
+    from pramanyx.semantic.metrics import ambiguous_dataset, resolve_metric_names
+    names = resolve_metric_names(question, connection_id, schema_scope)
+    named = [m for m in names.named if getattr(m, "status", "") == "approved"]
+    if names.ambiguous or ambiguous_dataset(named):
         return None
     if named:
         return _metric_reading(question, connection_id, named[0], schema_scope=schema_scope, dialect=dialect,
-                               clock=clock)
+                               clock=clock, names=names)
     return _object_reading(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock)
 
 
 # ── a governed metric ─────────────────────────────────────────────────────────
 
-def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock) -> Optional[Reading]:
+def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock, names) -> Optional[Reading]:
     from pramanyx.agent import governed_metric as G
+    from pramanyx.semantic.metric_engine import AmbiguousRole
     # Treat an explicit request for the approved definition as a catalog lookup
     # only when it consumes the entire label. Never discard a filter or a period.
     label = (m.label or m.name or "").strip()
@@ -133,7 +134,9 @@ def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock)
         question = label
     ref = None
     try:
-        ref = G.reference(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock, selected=m)
+        ref = G.reference(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock, selected=m, names=names)
+    except AmbiguousRole:
+        raise
     except Exception as exc:  # noqa: BLE001 — the object compiler may still compile it
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "structured reading: the metric engine's reference", counter="structured_reading.metric")

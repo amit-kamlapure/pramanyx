@@ -93,7 +93,8 @@ def test_a_fabricated_table_never_reaches_the_headline(
     receipts = [f for f in frames if f.get("type") == "guard_receipt"]
     assert any(r.get("guard") == "numeric grounding" for r in receipts), receipts
     fired = next(r for r in receipts if r.get("guard") == "numeric grounding")
-    assert "108" in fired["detail"]
+    assert fired["action"] == "withheld the answer"
+    assert "108" not in fired["detail"] and "before" not in fired
 
     # And the REAL result still reached the user — the rows are what the guard defends.
     rows = next(f for f in frames if f.get("type") == "rows")["rows"]

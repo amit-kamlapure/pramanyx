@@ -591,7 +591,10 @@ def test_observability_endpoint_history_and_degradation(client, monkeypatch, tmp
     aid = client.post("/agents/custom",
                       json={"name": "Churn Analyst", "instructions": "churn"}).json()["id"]
 
+    monkeypatch.delenv("PRAMANYX_MLFLOW_TRACKING_URI", raising=False)
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     empty = client.get(f"/agents/custom/{aid}/observability")
+    assert empty.json()["mlflow_configured"] is False
     assert empty.status_code == 200
     # Wave H3 added `spend`. Recording is permanent, so a fresh agent reports a
     # confident zero rather than an unmeasured verdict.

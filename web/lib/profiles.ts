@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "./config";
 import { NAV_DESTINATIONS } from "./navDestinations";
 
@@ -24,7 +24,7 @@ export const legacyAgentOpsId = "control-room";
 const aliases = new Map(Object.entries({
   recents: "conversations", chat: "conversations", coworker: "conversations", "canvas-workspace": "canvases",
   health: "intelligence", briefing: "intelligence", evidence: "record", monitors: "schedules", actions: "schedules",
-  query: "builder", connections: "catalog", metrics: "semantic", graph: "ontology", intel: "intel-hub",
+  query: "builder", "query-history": "builder", "saved-queries": "builder", connections: "catalog", metrics: "semantic", graph: "ontology", intel: "intel-hub",
   hub: "intel-hub", integrations: "settings", playbook: "settings", activity: "security",
   inquiries: "record", decisions: "record", missions: "record", claims: "record", corrections: "record",
   fleet: "agentic-ops", agents: "agentic-ops", [legacyAgentOpsId]: "agentic-ops", "action-centre": "agentic-ops",
@@ -79,13 +79,18 @@ export const ExperienceContext = createContext<Experience>(empty);
 export const useExperience = () => useContext(ExperienceContext);
 
 export class ProfileConflict extends Error {}
+export const WORKSPACE_UNAVAILABLE = "You no longer have access to this workspace.";
 
-async function call<T>(path:string, body?:unknown):Promise<T>{
-  const response = await fetch(getApiBase()+"/profiles/"+path, {cache:"no-store", ...(body ? {
+
+async function call<T>(path:string, body?:unknown, signal?:AbortSignal):Promise<T>{
+  const response = await fetch(getApiBase()+"/profiles/"+path, {cache:"no-store", signal, ...(body ? {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)
   } : {})});
   if(!response.ok){
     const detail = (await response.json().catch(()=>null))?.detail;
+    if (response.status === 403 && detail?.code === "workspace_access_required") {
+      throw new Error(WORKSPACE_UNAVAILABLE);
+    }
     const Failure = response.status === 409 ? ProfileConflict : Error;
     throw new Failure(typeof detail==="string"? detail : detail?.[0]?.msg || "Profiles unavailable. Try again.");
   }
@@ -102,19 +107,61 @@ const broadcast = "pramanyx.profiles.refresh";
 export function useResolvedExperience(workspace:string, enabled=true):Experience {
   const [snapshot,setSnapshot]=useState<{key:string;data?:Access;error?:string}>();
   const seq=useRef(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const transientRetry = useRef<number | undefined>(undefined);
+  // Cover signed pages before the browser freezes them. Keep the mounted
+  // editor and its drafts while we check access on return, including portals.
+  const hiddenEpoch = useRef(0);
+  const [checkedEpoch, setCheckedEpoch] = useState(0);
+  const signed = enabled && snapshot?.key === workspace && snapshot.data?.signedIn;
+  useLayoutEffect(() => {
+    if (!signed) return;
+    const cover = () => {
+      document.documentElement.setAttribute("data-checking-workspace", "");
+      ++hiddenEpoch.current;
+      ++seq.current;
+      activeRequest.current?.abort();
+    };
+    const hide = () => { if (document.hidden) cover(); };
+    hide();
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", cover);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", cover);
+      document.documentElement.removeAttribute("data-checking-workspace");
+    };
+  }, [signed]);
+  useLayoutEffect(() => {
+    if (signed && !document.hidden && checkedEpoch === hiddenEpoch.current) {
+      document.documentElement.removeAttribute("data-checking-workspace");
+    }
+  }, [checkedEpoch, signed]);
   const load=useCallback(async()=>{
     if(!enabled) return;
+    const epoch = hiddenEpoch.current;
+    window.clearTimeout(transientRetry.current);
     const token=++seq.current;
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     try{
-      const response = await call<Access>("me?workspace="+encodeURIComponent(workspace));
+      const response = await call<Access>("me?workspace="+encodeURIComponent(workspace), undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
       if(token!==seq.current)return;
       if(workspace && response.workspace!==workspace) throw new Error("Profile workspace changed. Reload to continue.");
       const base = fixedNavigation(response.base);
       const data = { ...response, base, profile: { ...base, pins: response.profile.pins } };
       if(token===seq.current)setSnapshot(old=>old?.key===workspace && JSON.stringify(old.data)===JSON.stringify(data)
         ?old:{key:workspace,data});
+      if (!document.hidden) setCheckedEpoch(epoch);
     }catch(e){
-      if(token===seq.current)setSnapshot({key:workspace,error:e instanceof Error?e.message:"Profiles unavailable"});
+      if(token!==seq.current)return;
+      setSnapshot({key:workspace,error:e instanceof Error?e.message:"Profiles unavailable"});
+      // Fail closed while the local service restarts. A transport failure
+      // can recover before the next 30s profile poll, without a manual reload.
+      if(e instanceof TypeError || (e instanceof DOMException && e.name==="TimeoutError")) transientRetry.current=window.setTimeout(()=>{
+        if(token===seq.current && !document.hidden)void load();
+      },3000);
     }
   },[workspace,enabled]);
   useEffect(()=>{
@@ -130,6 +177,8 @@ export function useResolvedExperience(workspace:string, enabled=true):Experience
     window.addEventListener("storage",sync);
     return ()=>{
       ++seq.current;
+      activeRequest.current?.abort();
+      window.clearTimeout(transientRetry.current);
       clearInterval(timer);
       document.removeEventListener("visibilitychange",refreshVisible);
       window.removeEventListener("pageshow",restore);

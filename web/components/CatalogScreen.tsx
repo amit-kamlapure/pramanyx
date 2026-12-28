@@ -176,7 +176,8 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   // when a link names one while it is open (`lib/addressOnce.ts`), then opened in the tree this screen holds, or on the
   // tree's next answer when it holds none yet. Its connection: the link's, else the page's chosen one — the page writes
   // its address before its connections load, so `?conn=` is briefly gone on a cold load (seen live, 2026-11-23).
-  const linkedTable = useRef<{ conn: string; schema: string; table: string } | null>(null);
+  const [fieldLink,setFieldLink]=useState<{name:string}>();
+  const linkedTable = useRef<{ conn: string; schema: string; table: string; field?:string } | null>(null);
   const chosenConn = useRef(selectedConn);
   useEffect(() => { chosenConn.current = selectedConn; }, [selectedConn]);
   const treeNow = useRef<CatalogTree | null>(null);
@@ -188,16 +189,19 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
     // its catalog: the one the link names, else the page's chosen one, else the only one that holds such a table
     const holders = (uc?.entries ?? []).filter(e => e.schemas.some(inSchema));
     const named = want.conn || chosenConn.current || "";
-    const holding = holders.find(e => e.conn_id === named) ?? (holders.length === 1 ? holders[0] : undefined);
-    const sc = holding?.schemas.find(inSchema);
+    const holding = holders.find(e => e.conn_id === named) ?? (!want.conn && holders.length === 1 ? holders[0] : undefined);
+    const matches = holding?.schemas.filter(inSchema);
+    const sc = matches?.length===1 ? matches[0] : undefined;
     const tb = sc?.tables.find(x => x.name === want.table);
     if (!holding || !sc || !tb) return;   // not in the tree yet: kept for its next answer
     linkedTable.current = null;
     onSelect(holding.conn_id);
     openTable(holding.conn_id, sc.name, tb);
+    if(want.field) setFieldLink({name:want.field});
   };
-  useFromAddress(["table", "schema"], ({ table, schema }) => {
-    linkedTable.current = { conn: new URLSearchParams(window.location.search).get("conn") ?? "", schema: schema ?? "", table };
+  useFromAddress(["table", "schema","field"], ({ table, schema, field }) => {
+    if(!table)return;
+    linkedTable.current = { conn: new URLSearchParams(window.location.search).get("conn") ?? "", schema: schema ?? "", table, field };
     openLinked(treeNow.current);
   });
   const [showAddData, setShowAddData] = useState(false);
@@ -205,7 +209,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   const [testing, setTesting]   = useState<string | null>(null);
   // What a Test said, whole: the server's sentence — why it failed, whether query history is readable — not a bare yes/no
   // (audit 2026-12-08, R7a: theLook's "query history not readable (403)" was dropped).
-  const [testRes, setTestRes]   = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [testRes, setTestRes]   = useState<Record<string, { ok: boolean; message: string; checked_at?: string }>>({});
   const q = search.toLowerCase();
   const selConn = connections.find(c => c.id === selectedConn);
   // Each catalog's datasets — layer, off, maturity, budget. Read for every catalog once the tree is in (the overview
@@ -239,6 +243,8 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
         treeNow.current = t;
         setTreeError(null);
         const uc = t.sections.find(s => s.id === "connections");
+        // A fresh tree after revocation must also retire the open detail pane.
+        setSel(current => current && uc?.entries.some(entry => entry.conn_id === current.connId) ? current : null);
         if (uc && uc.entries.length > 0) {
           const first = uc.entries[0];
           setExpanded(prev => {
@@ -309,7 +315,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
 
   const handleTest = async (id: string) => {
     setTesting(id);
-    try { const r = await testConnection(id); setTestRes(p => ({ ...p, [id]: { ok: r.ok, message: r.message ?? "" } })); }
+    try { const r = await testConnection(id); setTestRes(p => ({ ...p, [id]: { ok: r.ok, message: r.message ?? "", checked_at: r.checked_at } })); }
     catch (e) {
       setTestRes(p => ({ ...p, [id]: { ok: false, message: `The test did not reach the server: ${(e as Error).message || "no answer"}.` } }));
     }
@@ -409,7 +415,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
                 badge={<TableMark view={datasets[entry.conn_id]} schema={schema.name} table={table.name} />}
                 isSelected={isSel}
                 hasChildren={false}
-                onClick={() => { recents.push(itemKey.table(entry.conn_id, schema.name, table.name)); setSel({ level: "table", connId: entry.conn_id, schemaName: schema.name, table }); }}
+                onClick={() => openTable(entry.conn_id, schema.name, table)}
               />
             );
           });
@@ -437,6 +443,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   const openTable = (connId: string, schemaName: string, table: CatalogTableInfo) => {
     // The tree's own table, so the row it highlights is the one opened.
     const tb = entryOf(connId)?.schemas.find(s => s.name === schemaName)?.tables.find(t => t.name === table.name) ?? table;
+    setFieldLink(undefined);
     recents.push(itemKey.table(connId, schemaName, tb.name));
     setSel({ level: "table", connId, schemaName, table: tb });
     expand(`catalog:${connId}`, `schema:${connId}:${schemaName}`);
@@ -477,7 +484,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
         label={connectorLabel} onOpenCatalog={openCatalog} onRetryViews={loadDatasets} onPick={pick} />
     );
     if (sel.level === "table") return (
-      <CatalogTable key={`${sel.connId}:${sel.schemaName}:${sel.table.name}`} connId={sel.connId}
+      <CatalogTable fieldLink={fieldLink} key={`${sel.connId}:${sel.schemaName}:${sel.table.name}`} connId={sel.connId}
         catalogName={entryOf(sel.connId)?.name ?? sel.connId} schemaName={sel.schemaName} table={sel.table}
         view={datasets[sel.connId]} onAsk={onChatWithTable} onRemoved={removed}
         onProgramChanged={() => loadDatasets(sel.connId)} />
@@ -493,7 +500,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
         onOpenCatalog={openCatalog} onProgramChanged={() => loadDatasets(sel.connId)}
         onAsk={onAsk ? question => onAsk(question, sel.connId) : undefined}
         onTest={() => handleTest(sel.connId)} testing={testing === sel.connId} testResult={testRes[sel.connId]}
-        onDelete={() => handleDelete(sel.connId)} onRemoved={removed} onOpenDocuments={onOpenDocuments} />
+        onDelete={() => handleDelete(sel.connId)} onRemoved={() => { removed(); void refreshConnections?.(); }} onOpenDocuments={onOpenDocuments} />
     );
   };
 

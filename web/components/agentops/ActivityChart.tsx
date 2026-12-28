@@ -21,6 +21,7 @@
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 
+import { useMeasured } from "@/components/dashboards/cellBox";
 import type { TimeSeries, TimeWindow } from "@/lib/api";
 import { compactNumber, formatCount } from "@/lib/format";
 
@@ -36,7 +37,7 @@ export function colorFor(key: string, order: string[]): string {
 }
 
 const PAD = { l: 36, r: 8, t: 10, b: 20 };
-const VB = { w: 1000, h: 190 };
+const HEIGHT = 190;
 
 function niceMax(v: number): number {
   if (v <= 5) return 5;
@@ -56,8 +57,9 @@ function edgeLabel(iso: string, bucketSeconds: number): string {
 
 export function ActivityChart({
   window: win, edges, series, runners, showRunners, hidden, onBrush, onPickBucket,
-  selection, order,
+  selection, order, measure,
 }: {
+  measure: "runs" | "tokens";
   window: TimeWindow;
   edges: string[];
   series: TimeSeries[];
@@ -70,6 +72,8 @@ export function ActivityChart({
   selection: [number, number] | null;
   order: string[];
 }) {
+  const [measureBox, box] = useMeasured<HTMLDivElement>();
+  const width = box.width || 1000;
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
@@ -87,8 +91,8 @@ export function ActivityChart({
   }, [drawn, n]);
 
   const max = niceMax(Math.max(1, ...totals));
-  const iw = VB.w - PAD.l - PAD.r;
-  const ih = VB.h - PAD.t - PAD.b;
+  const iw = Math.max(1, width - PAD.l - PAD.r);
+  const ih = HEIGHT - PAD.t - PAD.b;
   const bw = iw / n;
   const gap = Math.max(1, Math.min(4, bw * 0.18));
 
@@ -96,9 +100,9 @@ export function ActivityChart({
     const el = svgRef.current;
     if (!el) return 0;
     const r = el.getBoundingClientRect();
-    const x = ((clientX - r.left) / r.width) * VB.w;
+    const x = ((clientX - r.left) / r.width) * width;
     return Math.max(0, Math.min(n - 1, Math.floor((x - PAD.l) / bw)));
-  }, [bw, n]);
+  }, [bw, n, width]);
 
   const endOf = useCallback((i: number): string =>
     new Date(new Date(edges[i]).getTime() + win.bucket_seconds * 1000).toISOString(),
@@ -136,10 +140,10 @@ export function ActivityChart({
     .reverse();
 
   return (
-    <div style={{ position: "relative", userSelect: "none" }}>
-      <svg ref={svgRef} viewBox={`0 0 ${VB.w} ${VB.h}`} preserveAspectRatio="none"
-        role="img" aria-label={`Runs per bucket, stacked by agent, over ${win.range || "the range"}`}
-        style={{ width: "100%", height: 190, display: "block", cursor: "crosshair", touchAction: "none" }}
+    <div ref={measureBox} style={{ position: "relative", userSelect: "none" }}>
+      <svg ref={svgRef} viewBox={`0 0 ${width} ${HEIGHT}`} preserveAspectRatio="none"
+        role="img" aria-label={`${measure === "tokens" ? "Tokens per bucket, stacked by model" : "Runs per bucket, stacked by agent"}, over ${win.range || "the range"}`}
+        style={{ width: "100%", height: HEIGHT, display: "block", cursor: "crosshair", touchAction: "none" }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
         onPointerLeave={() => { setHover(null); setDrag(null); }}>
         <defs>
@@ -153,14 +157,15 @@ export function ActivityChart({
         </defs>
 
         {[0, 0.5, 1].map(f => {
-          const y = PAD.t + ih - f * ih;
+          const tick = Math.round(max * f);
+          const y = PAD.t + ih - tick / max * ih;
           return (
             <g key={f}>
-              <line x1={PAD.l} x2={VB.w - PAD.r} y1={y} y2={y}
+              <line x1={PAD.l} x2={width - PAD.r} y1={y} y2={y}
                 stroke="var(--chart-grid)" strokeWidth="1" />
               <text x={PAD.l - 6} y={y + 3.5} textAnchor="end"
-                fill="var(--chart-tick)" fontSize="10" fontFamily="var(--font-mono)">
-                {compactNumber(Math.round(max * f))}
+                fill="var(--chart-tick)" fontSize="11" fontFamily="var(--font-mono)">
+                {compactNumber(tick)}
               </text>
             </g>
           );
@@ -202,11 +207,11 @@ export function ActivityChart({
         )}
 
         {edges.map((e, i) => {
-          const step = n <= 12 ? 1 : n <= 24 ? 3 : n <= 28 ? 4 : 5;
-          if (i % step) return null;
+          const step = Math.max(1, Math.ceil(64 / bw));
+          if (i % step || PAD.l + (i + 0.5) * bw > width - 24) return null;
           return (
-            <text key={e} x={PAD.l + i * bw + bw / 2} y={VB.h - 6} textAnchor="middle"
-              fill="var(--t2)" fontSize="10" fontFamily="var(--font-mono)">
+            <text key={e} x={PAD.l + i * bw + bw / 2} y={HEIGHT - 6} textAnchor="middle"
+              fill="var(--t2)" fontSize="11" fontFamily="var(--font-mono)">
               {edgeLabel(e, win.bucket_seconds)}
             </text>
           );
@@ -216,16 +221,16 @@ export function ActivityChart({
       {hover !== null && (
         <div role="tooltip"
           style={{
-            position: "absolute", top: 4, right: 4, pointerEvents: "none",
+            position: "absolute", top: 4, ...(hover >= n / 2 ? { left: PAD.l } : { right: 4 }), pointerEvents: "none",
             background: "var(--bg-4)", border: "1px solid var(--b3)",
             borderRadius: "var(--r3)", padding: "8px 10px", minWidth: 172,
             boxShadow: "0 10px 30px -10px rgba(0,0,0,.6)",
           }}>
           <div className="aug-fs-xs" style={{ color: "var(--t2)", fontFamily: "var(--font-mono)", marginBottom: 5 }}>
-            {edgeLabel(edges[hover], win.bucket_seconds)} · {formatCount(totals[hover])} runs
+            {edgeLabel(edges[hover], win.bucket_seconds)} · {formatCount(totals[hover])} {totals[hover] === 1 ? measure.slice(0, -1) : measure}
           </div>
           {hoverRows.length === 0
-            ? <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>nothing ran in this bucket</div>
+            ? <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>{measure === "tokens" ? "No tokens recorded" : "No runs recorded"}</div>
             : hoverRows.map(r => (
               <div key={r.key} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                 <span className="aug-fs-xs" style={{ color: "var(--t1)" }}>
@@ -241,7 +246,7 @@ export function ActivityChart({
               </div>
             ))}
           <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4 }}>
-            click to filter · drag to brush
+            Click to filter · Drag to select a range
           </div>
         </div>
       )}

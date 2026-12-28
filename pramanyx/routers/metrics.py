@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from pramanyx.db.admission import reserve
+from pramanyx.routers import metric_comparison
 from pramanyx.licensing import Capability, gate
 from pramanyx.orgsettings.models import AreaDeclaration
 
@@ -38,6 +39,7 @@ from pramanyx.security.authz import caller, connection_owner_guard
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
 router = APIRouter(tags=["metrics"], dependencies=[Depends(connection_owner_guard)])
+router.include_router(metric_comparison.router)
 
 #: G1 — transition verbs that map onto a DECLARED governed action, and the action each one
 #: is. Module-level rather than a local dict so the enforcement ratchet can see it: an action
@@ -243,6 +245,7 @@ def get_metric_catalogue(conn_id: str, schema: Optional[str] = None):
     a connection is not in the registry yet. A pack's recipe is role-bound until this
     connection binds those roles, and the explorer's judgement lives on the business
     profile. Both are computed here and materialised only when someone edits one."""
+    _require_catalog(conn_id)
     from pramanyx.semantic.metric_catalogue import catalogue_for, removed_for
 
     # ``schema=*`` — every dataset of the connection at once (the Semantic Layer's "All schemas").
@@ -279,6 +282,7 @@ def get_metric_coverage(conn_id: str, schema: Optional[str] = None, figures: boo
     map's order, the data placed in it, its metrics, the knowledge base's patterns, the proposals waiting — every
     placement with its reason. ``figures`` reads the approved metrics' figures that were not read within the hour, so no
     area is said covered by one that never moves; without it, an unread metric is said as not checked."""
+    _require_catalog(conn_id)
     from pramanyx.business_profile import store as profile_store
     from pramanyx.semantic import coverage_proposals as CP
     from pramanyx.semantic.metric_coverage import coverage
@@ -933,14 +937,13 @@ async def generate_metric_sql(req: GenerateSqlRequest):
     if not req.name.strip():
         raise HTTPException(status_code=422, detail="Name the metric first — the name becomes the statement's column.")
     try:
-        db = open_connection_for(req.connection)
+        db = await asyncio.to_thread(open_connection_for, req.connection)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
     brief = MetricBrief(name=req.name.strip(), label=req.label, definition=req.definition, unit=req.unit,
                         tables=list(req.tables), filters=list(req.filters), dimensions=list(req.dimensions),
                         wrong_usage=list(req.wrong_usage_examples))
     trace_id = uuid4().hex
-    loop = asyncio.get_running_loop()
 
     def _work():
         try:
@@ -954,7 +957,7 @@ async def generate_metric_sql(req: GenerateSqlRequest):
                 tolerate(exc, "metrics.generate_sql.close", counter="metrics.generate_sql")
 
     try:
-        out = await loop.run_in_executor(None, _work)
+        out = await asyncio.to_thread(_work)
     except Exception as e:  # noqa: BLE001 — the model or the warehouse failing is said with its text
         raise HTTPException(status_code=502, detail=f"The statement could not be written: {e}")
     if not out["sql"]:
@@ -1193,6 +1196,7 @@ def _a_briefing_reads_the_change(before: MetricDefinition, after: MetricDefiniti
 @router.get("/metrics/{name}/versions")
 def get_metric_versions(name: str, connection_id: str = GLOBAL_CONNECTION, schema: Optional[str] = None):
     """Every kept version of one definition, newest first (M1: every save is a version, superseded, never deleted)."""
+    _require_catalog(connection_id)
     from pramanyx.semantic.metrics import versions_of
     existing = _addressed(name, connection_id, _dataset(schema))
     if existing is None:
@@ -1259,7 +1263,24 @@ class AnswerProtection(BaseModel):
     removal_reason: Optional[str] = None
 
 
+@router.post("/answer-assurance/role")
+def remember_role(connection_id: str, req: AnswerProtection):
+    from pramanyx.semantic.metric_roles import remember
+    _require_catalog(connection_id)
+    return remember(connection_id, req.receipt)
+
+
+@router.post("/answer-assurance/role/shared", dependencies=[gate(Capability.METRICS_DEFINE)])
+def approve_role(connection_id: str, req: AnswerProtection):
+    from pramanyx import govern
+    from pramanyx.semantic.metric_roles import remember
+    _require_catalog(connection_id)
+    govern.guard("metric.approve", f"{connection_id}/role/{req.receipt}")
+    return remember(connection_id, req.receipt, shared=True)
+
+
 class AnswerRevision(BaseModel):
+    predicates: Optional[list[str]] = None
     receipt: str
     definition_digest: str
     label: str
@@ -1302,17 +1323,23 @@ def check_answer_revision(connection_id: str, req: AnswerRevision):
         metric = definition_at(item["metric"], connection_id, item["dataset"])
         if not metric or metric.status != "approved" or req.definition_digest != definition_digest(metric):
             raise HTTPException(409, "The definition changed. Refresh before reviewing it again.")
-        if not metric.source or not metric.measure or not req.label.strip() or not req.measure.strip():
+        if not metric.measure or not req.label.strip() or not req.measure.strip():
             raise HTTPException(422, "Select a structured measure and provide its label and aggregate.")
         if len(req.measure) > 500 or len(req.label) > 200:
             raise HTTPException(422, "Shorten the measure or label.")
         from pramanyx.semantic.metric_time import TIME_FIELDS
-        edit = MetricRequest(**{**metric.model_dump(exclude=set(TIME_FIELDS)),
+        predicates = metric.filters if req.predicates is None else req.predicates
+        if len(predicates) > 32 or any(not x.strip() or len(x) > 1000 for x in predicates):
+            raise HTTPException(422, "Provide up to 32 nonempty filter expressions.")
+        edit = MetricRequest(**{**metric.model_dump(exclude=set(TIME_FIELDS)), "filters": predicates,
                                 "measure": req.measure.strip(), "label": req.label.strip()})
-        _compose_structured(edit)
+        if edit.measure == metric.measure and predicates == metric.filters:
+            edit.sql = metric.sql
+        else:
+            _compose_structured(edit)
         status = "proposed" if edit.sql.strip() != metric.sql.strip() else metric.status
         candidate = metric.model_copy(update={"measure": edit.measure, "sql": edit.sql, "label": edit.label,
-                                              "status": status})
+                                              "filters": predicates, "status": status})
         if req.save:
             update_metric(metric.name, edit, schema=item["dataset"])
             return {"saved": True}
@@ -1380,6 +1407,7 @@ def structure_metrics(conn_id: str, req: _StructureRequest):
 # ── M2: one metric engine — a metric grouped by any dimension its source reaches through the ontology's links ────────
 
 class _MetricQuery(BaseModel):
+    capture_for_review: bool = False
     coworker_digest: Optional[str] = None
     metric: str
     connection_id: str
@@ -1431,15 +1459,16 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     from pramanyx.semantic import metric_engine as E
     m, graph = _engine_inputs(name, connection_id, schema)
     resolve = lambda ref: get_metric(ref, connection_id=connection_id, schema_name=schema)  # noqa: E731
-    why = E.why_not_grouped(m, graph, resolve)
-    # the entity it is read over: what its conditions may reach through many (a centre, through an order's lines)
+    from pramanyx.semantic.query_planner import Planner
+    planner = Planner(graph, resolve)
+    why = E.why_not_grouped(m, graph, planner.resolve)
     try:
-        entity = str(getattr(E.entity_of(m, graph), "id", "") or "")
-    except Exception:  # noqa: BLE001 — a metric whose source stands on no entity names none
+        entity = planner.anchor(m).id if not why else ""
+    except E.NotCompiled:
         entity = ""
     if why:
         return {"metric": name, "entity": entity, "groupable": False, "why": why, "dimensions": []}
-    return {"metric": name, "entity": entity, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
+    return {"metric": name, "entity": entity, "groupable": True, "why": "", "dimensions": planner.dimensions(m)}
 
 
 def metric_of(name: str, connection_id: str, schema_name: Optional[str] = None):
@@ -1527,6 +1556,16 @@ def query_metric(req: _MetricQuery, request: Request = None):
         from pramanyx.semantic.answer_comparison import record_metric
         result, snapshot = _verified_read(req)
         return record_metric(result, "coworker", snapshot)
+    if req.capture_for_review:
+        from pramanyx.semantic.answer_comparison import record_metric
+        snapshot = {}
+        result = _query_metric(req, snapshot)
+        if not result.get("semantic_plan"):
+            raise HTTPException(422, "Choose an approved metric for answer protection.")
+        recorded = record_metric(result, "metrics", snapshot)
+        if not snapshot.get("source"):
+            recorded["snapshot_reason"] = snapshot.get("reason") or "Only the plan can be reproduced."
+        return recorded
     snapshot = {} if request is not None and is_agent_request(request) else None
     return _record_coworker(request, _query_metric(req, snapshot), snapshot)
 
@@ -1602,15 +1641,21 @@ def _query_metric(req, snapshot=None):
     filters, unfollowed, by_column = list(req.filters), [], None
     if req.focus or req.by:
         from pramanyx.dashboards import focus_paths as FP
-        paths = FP.Paths(req.connection_id, req.schema_name)
-        start = FP.entity_of_metric(paths, m)
-        if start and req.focus:
+        from pramanyx.semantic.query_planner import Planner
+        planner = Planner(graph, resolve)
+        resolve = planner.resolve
+        try:
+            start = planner.anchor(m).id
+            paths = FP.Paths.for_metric(planner, m)
+        except E.NotCompiled as exc:
+            raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": str(exc)}) from exc
+        if req.focus:
             followed, unfollowed = FP.filters_for(paths, start, req.focus)
+            for missing in unfollowed:
+                if missing.get("requires_role"):
+                    raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": missing["why"]})
             filters += followed
-        elif req.focus:
-            unfollowed = [{"table": f.get("table"), "column": f.get("column"),
-                           "why": "the metric's entity could not be read off its definition"} for f in req.focus]
-        if start and len(req.by) == 1:
+        if len(req.by) == 1:
             by_column = paths.column_of(start, req.by[0])      # what a click on one of its groups filters the dashboard by
     try:
         with E.runner(req.connection_id, req.schema_name, graph, snapshot=snapshot) as run:
@@ -1628,6 +1673,7 @@ def _query_metric(req, snapshot=None):
             "by": req.by, "grain": req.grain,
             "columns": [m.name if c == compiled.value else c for c in columns], "rows": rows,
             "caveats": compiled.caveats, "sql": compiled.sql, "links": compiled.links,
+            **({"run_id": compiled.history_id} if getattr(compiled, "history_id", None) else {}),
             **({"semantic_plan": compiled.semantic_plan.explain()} if compiled.semantic_plan else {}),
             **({"unfollowed": unfollowed} if unfollowed else {}), **({"by_column": by_column} if by_column else {})}
 
@@ -1692,6 +1738,7 @@ def put_metric_format(name: str, req: _MetricFormat):
 def export_metric_view(conn_id: str):
     """This connection's structured metrics as metric view YAML (version 1.1), one document per source
     (the metric-views plan's M6, §4.7), and what is not written, by name — a statement is not a metric view."""
+    _require_catalog(conn_id)
     from pramanyx.intake.metric_view import export_metric_views
     text, said = export_metric_views(conn_id, dialect=_dialect_of(conn_id))
     return {"connection": conn_id, "yaml": text, "said": said}
@@ -1977,7 +2024,15 @@ def _trail(name: str, connection: Optional[str] = None, schema: Optional[str] = 
 def metric_audit(name: str, limit: int = 50, connection_id: Optional[str] = None,
                  schema: Optional[str] = None):
     """The governance audit trail for a metric — every transition, newest first."""
-    return {"metric": name, "audit": _trail(name, connection_id, schema)[:limit]}
+    from pramanyx.metastore.sync import visible_ids
+    allowed = visible_ids()
+    if connection_id:
+        _require_catalog(connection_id)
+    events = _trail(name, connection_id, schema)
+    if allowed is not None:
+        # A scoped reader cannot verify an event that predates catalog IDs.
+        events = [e for e in events if e.get("connection") in allowed]
+    return {"metric": name, "audit": events[:limit]}
 
 
 @router.get("/metrics/{name}/definition-report")
@@ -2004,6 +2059,7 @@ async def metric_definition_report(name: str, conn_id: str, schema: Optional[str
     somebody else entirely. Reporting on the wrong definition is worse here than anywhere: this
     screen exists to be trusted at the moment a person commits to one.
     """
+    _require_catalog(conn_id)
     from pramanyx.db.connection import open_connection_for
     from pramanyx.kernel.errors import tolerate
     from pramanyx.semantic.definition_report import build_report
@@ -2017,7 +2073,7 @@ async def metric_definition_report(name: str, conn_id: str, schema: Optional[str
     trail = _trail(name, conn_id, schema)
 
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -2035,8 +2091,7 @@ async def metric_definition_report(name: str, conn_id: str, schema: Optional[str
                 tolerate(exc, "definition-report connection close is best-effort",
                          counter="metrics.definition_report.close")
 
-    loop = asyncio.get_running_loop()
-    report = await loop.run_in_executor(None, _work)
+    report = await asyncio.to_thread(_work)
     return _report_payload(report)
 
 
@@ -2144,28 +2199,22 @@ async def run_metric_validation(name: str, conn_id: str):
     """
     from pramanyx.db.connection import open_connection_for
 
-    metric = get_metric(name, connection_id=conn_id)
+    metric = metric_for_read(name, conn_id, None)
     if not metric:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found.")
-    try:
-        db = open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-
-    loop = asyncio.get_running_loop()
     def _work():
         try:
+            db = open_connection_for(conn_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Connection not found")
+        try:
             return validate_metric(metric, db)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            db.close()
 
-    try:
-        result = await loop.run_in_executor(None, _work)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    result = await asyncio.to_thread(_work)
     return result.model_dump()
 
 
@@ -2179,15 +2228,14 @@ async def get_metric_freshness(name: str, conn_id: str):
     """
     from pramanyx.db.connection import open_connection_for
 
-    metric = get_metric(name, connection_id=conn_id)
+    metric = metric_for_read(name, conn_id, None)
     if not metric:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found.")
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
-    loop = asyncio.get_running_loop()
     def _work():
         try:
             return check_freshness(metric, db)
@@ -2198,7 +2246,7 @@ async def get_metric_freshness(name: str, conn_id: str):
                 pass
 
     try:
-        result = await loop.run_in_executor(None, _work)
+        result = await asyncio.to_thread(_work)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     return result.model_dump()
@@ -2228,12 +2276,21 @@ async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None
     metric = metric_for_read(name, conn_id, schema)
     if not metric:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found.")
-    from pramanyx.semantic.execution_plan import read_statement
+    from pramanyx.semantic.execution_plan import MetricOntologyUnavailable, read_scalar, read_statement
     from pramanyx.semantic.metrics import MetricValue
 
     def _work():
         if metric.status == "approved":
-            plan, rows = read_statement(metric, conn_id, schema)
+            # Use the same governed compiler as grouped reads, including
+            # policy-aware column selection for a structured measure.
+            try:
+                plan, rows = read_scalar(metric, conn_id, schema)
+            except MetricOntologyUnavailable:
+                # Pre-ontology metrics retain their original governed statement.
+                # Never retry a refused, changed or failed execution.
+                plan, rows = read_statement(metric, conn_id, schema)
+            if len(rows) > 1 or (rows and len(rows[0]) != 1):
+                raise ValueError("This metric requires a breakdown.")
             return MetricValue(value=rows[0][0] if rows else None, sql=plan.sql), plan
         db = (open_connection_for_with_schema(conn_id, schema) if schema and schema != ALL_DATASETS
               else open_connection_for(conn_id))
@@ -2279,6 +2336,7 @@ async def get_health_scorecard(conn_id: str):
     """Execute each targeted metric's SQL and return health status — the metrics that apply to THIS connection
     (its own and the house-wide ones it does not shadow). It read every connection's until 2026-11-10, so a target set
     on LuxExperience's AOV would have been run on theLook's warehouse and said there as "not computed"."""
+    _require_catalog(conn_id)
     from pramanyx.db.connection import open_connection_for
     from pramanyx.semantic.metrics import target_status
 
@@ -2287,7 +2345,7 @@ async def get_health_scorecard(conn_id: str):
         return []
 
     try:
-        db = open_connection_for(conn_id)
+        db = await asyncio.to_thread(open_connection_for, conn_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -2325,9 +2383,8 @@ async def get_health_scorecard(conn_id: str):
             pass
         return results
 
-    loop = asyncio.get_running_loop()
     try:
-        results = await loop.run_in_executor(None, _work)
+        results = await asyncio.to_thread(_work)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     # The one "Needs you" list reads the scorecard a person last asked for here — it never runs the warehouse on its own

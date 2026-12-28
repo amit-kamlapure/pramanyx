@@ -9,6 +9,9 @@ import s from "./workspace.module.css";
 
 type Item = Receipt & {
   agent_id?: string;
+  paired?: boolean;
+  predicates?: string[] | null;
+  impact?: { dashboards: string[]; schedules: string[]; questions: string[]; incomplete: boolean };
   agent_question?: string;
   expected: string;
   versionId: string;
@@ -24,6 +27,10 @@ type Row = {
   reason: string;
   expression?: string;
   predicate?: string;
+  examples?: { key: unknown[]; before: string | null; after: string | null }[];
+  contrast?: { key: unknown[]; chosen: string | null; other: string | null }[];
+  role?: string;
+  alternative?: string;
 };
 type Run = { event: string; at: string; blocked: number; rows: Row[]; revision: string };
 type Board = { items: Item[]; history: Run[] };
@@ -104,6 +111,8 @@ function Results({ run, items }: { run: Run; items: Item[] }) {
                 {(item && appliedScope(item).join(" · ")) || "All rows"} · {item?.surface}
               </small>
               {row.reason && <div className={s.warn}>{row.reason}</div>}
+              {row.examples?.map(e => <div key={JSON.stringify(e.key)}>{JSON.stringify(e.key)} · {e.before ?? "null"} → {e.after ?? "null"}</div>)}
+              {row.contrast?.map(e => <div key={JSON.stringify(e.key)}>{JSON.stringify(e.key)} · {row.role} {e.chosen ?? "null"} · {row.alternative} {e.other ?? "null"}</div>)}
               {row.expression && (
                 <details>
                   <summary>Calculation</summary>
@@ -216,6 +225,25 @@ function AgentCheck({ item, refresh }: { item: Item; refresh: () => void }) {
   );
 }
 
+function RoleChoice({item}: {item: Item}) {
+  const [status, setStatus] = useState("");
+  async function save(shared: boolean) {
+    try {
+      await read(url(item.connection, shared ? "/role/shared" : "/role"), undefined, {receipt: item.id});
+      setStatus(shared ? "Owner approval recorded for this metric and dataset." : "Saved for your questions about this metric and dataset.");
+    } catch (e) { setStatus((e as Error).message); }
+  }
+  return <section className={s.box}>
+    <strong>Use {String(item.cut?.by)} when the relationship is unspecified</strong>
+    <p>Review the two results above. Explicit choices always take precedence.</p>
+    <div className={s.tools}>
+      <Button variant="outline" onClick={() => void save(false)}>Remember for me</Button>
+      <Button variant="outline" onClick={() => void save(true)}>Approve as metric owner</Button>
+    </div>
+    {status && <p role="status">{status}</p>}
+  </section>;
+}
+
 function Revision({
   item,
   items,
@@ -229,6 +257,7 @@ function Revision({
 }) {
   const [measure, type] = useState(item.measure || "");
   const [label, rename] = useState(item.label);
+  const [predicates, setPredicates] = useState(item.predicates?.join("\n") || "");
   const [run, show] = useState<Run>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
@@ -252,6 +281,8 @@ function Revision({
       const result = await read<Run>(url(item.connection, "/revision"), undefined, {
         receipt: item.id,
         definition_digest: item.definition_digest,
+        ...(item.predicates && predicates !== item.predicates.join("\n")
+          ? {predicates: predicates.split("\n").map(p => p.trim()).filter(Boolean)} : {}),
         measure,
         label,
         save: action === "save",
@@ -310,6 +341,10 @@ function Revision({
               </label>
             </div>
             <div className={s.tools}>
+              {item.predicates && <label>Population filters · one per line
+                <textarea aria-label="Population filters" disabled={busy} value={predicates}
+                  onChange={e => { setPredicates(e.target.value); reset(); }} />
+              </label>}
               <Button disabled={busy || !measure.trim() || !label.trim()} onClick={() => act("preview")}>
                 Preview impact
               </Button>
@@ -319,7 +354,7 @@ function Revision({
                   busy ||
                   !measure.trim() ||
                   !label.trim() ||
-                  (measure === item.measure && label === item.label)
+                  (measure === item.measure && label === item.label && predicates === (item.predicates?.join("\n") || ""))
                 }
                 onClick={() => act("save")}
               >
@@ -346,7 +381,15 @@ function Revision({
           <Results run={recent} items={items} />
         </div>
       )}
-      <AgentCheck item={item} refresh={refresh} />
+      {item.impact && <section className={s.box}>
+        <strong>Visible uses of this metric</strong>
+        <p>Dashboards · {item.impact.dashboards.join(", ") || "None found"}</p>
+        <p>Schedules · {item.impact.schedules.join(", ") || "None found"}</p>
+        <p>Agent questions · {item.impact.questions.join(", ") || "None found"}</p>
+        {item.impact.incomplete && <p className={s.warn}>Some references could not be checked.</p>}
+      </section>}
+      {item.paired && <RoleChoice key={item.id} item={item} />}
+      {!item.grouped && <AgentCheck item={item} refresh={refresh} />}
       <details>
         <summary>Protection settings</summary>
         <p>Remove this question only for an intentional change. The reason is recorded.</p>

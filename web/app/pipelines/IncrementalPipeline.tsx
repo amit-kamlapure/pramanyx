@@ -23,24 +23,37 @@ export function suggestedFormat(catalog?: string | null) {
 type Source = { catalog?: string | null; table: string; keys: string[]; measures: string[]; operations: string[]; capture?: string };
 type Automation = {
   enabled: boolean; available: boolean; generation: number; minutes: number; size?: number;
+  last_output?: Pick<Attempt, "revision" | "cursor" | "updated" | "attempt" | "automatic" | "generation"> | null;
   ceiling?: string | null; checked?: string; due?: number; error?: string; tries?: number;
   poll_seconds?: number | null; retries: number;
 };
-type Attempt = {
+type Handover = {
+  handover?: "waiting" | "replaying" | "complete" | "gap" | null;
+  snapshot_owner?: string | null;
+  reconciliation_required?: boolean;
+  replayed?: number | null;
+};
+type Attempt = Handover & {
   automatic?: boolean;
+  generation?: number | null;
   attempt: number; retry_in?: number | null;
   revision: number; updated: string; error: string; count: number; first: string | null;
   cursor: string | null; ceiling: string | null; size: number;
 };
-type Pipeline = {
+type Pipeline = Handover & {
+  snapshot_lsn?: string | null;
   mode: Mode; entity?: string; operation?: string; capture?: string; format?: string;
   live: number; inserted: number; updated_rows: number; deleted: number;
   id: string; name: string; table: string; key: string; measure: string; status: string;
   cursor: string | null; upper: string | null; target: number | null; processed: number;
-  total: string; batches: number; revision: number; error: string; size: number; ceiling: string | null;
+  reconciled_total?: string | null; total: string; batches: number; revision: number; error: string; size: number; ceiling: string | null;
 };
 type Detail = Pipeline & { history: Attempt[]; automation: Automation };
 type Result = Pipeline & { receipt: Attempt; automation: Automation };
+
+function runLabel(receipt: Pick<Attempt, "automatic" | "generation">) {
+  return receipt.automatic ? `Generation ${receipt.generation ?? "unknown"}` : "Manual";
+}
 
 class AccessDenied extends Error {}
 
@@ -87,7 +100,8 @@ function Setup({ sources, save, busy, engine, conn }: {
   const [key, setKey] = useState("");
   const [measure, setMeasure] = useState("");
   const files = engine === "local_upload";
-  const [mode, setMode] = useState<Mode>(native ? "sqlserver" : files ? "snapshot" : "append");
+  const [mode, setMode] = useState<Mode>(native ? "sqlserver" : "snapshot");
+  const [immutable, confirmImmutable] = useState(false);
   const [format, setFormat] = useState(() => suggestedFormat(sources[0]?.catalog));
   const [entity, setEntity] = useState("");
   const [operation, setOperation] = useState("");
@@ -106,12 +120,17 @@ function Setup({ sources, save, busy, engine, conn }: {
   return <section className="grid gap-4">
     <h2 className="text-lg font-semibold">New pipeline</h2>
     <div className="grid gap-2">
-      <span>Ingestion mode</span>
-      <SelectField aria-label="Ingestion mode" disabled={busy || files} value={mode} onChange={e => setMode(e.target.value as Mode)}>
-        {Object.entries(modes).filter(([id]) => files ? id === "snapshot" : native === (id === "sqlserver")).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+      <span>{native || files ? "Ingestion mode" : "Can existing rows change or disappear?"}</span>
+      <SelectField aria-label="Ingestion mode" disabled={busy || files} value={mode} onChange={e => { setMode(e.target.value as Mode); confirmImmutable(false); }}>
+        {Object.entries(modes).filter(([id]) => files ? id === "snapshot" : native === (id === "sqlserver")).map(([id, title]) => <option key={id} value={id}>{native || files ? title :
+          id === "append" ? "No · Append only" : id === "snapshot" ? "Yes · Snapshot CDC" : "I have a change log · Change log CDC"}</option>)}
       </SelectField>
+      {mode === "append" && <label className="flex gap-2">
+        <input type="checkbox" disabled={busy} checked={immutable} onChange={e => confirmImmutable(e.target.checked)} />
+        Existing rows are never edited or removed
+      </label>}
       <p style={muted}>{native
-        ? "Read retained changes from " + source.capture + " in commit order. Keys unchanged since the retention window began are absent. Checkpoints advance only across complete transactions."
+        ? "Preview · Start with up to 10,000 current rows. Replay changes from " + source.capture + " before saving the first total. Later batches keep transactions together."
         : log
         ? "Use an immutable event log with increasing, unique integer offsets. Insert and update replace the entity value. Delete removes it, even with a null value. Use I, U, D, insert, update, delete or a boolean delete flag."
         : mode === "snapshot"
@@ -123,7 +142,7 @@ function Setup({ sources, save, busy, engine, conn }: {
         <Input disabled={busy} maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Name this total" />
       </label>
       <Pick label="Table" disabled={busy} value={source.table} choices={sources.map(s => s.table)}
-        change={v => { setTable(v); setKey(""); setMeasure(""); setEntity(""); setOperation(""); }} />
+        change={v => { setTable(v); confirmImmutable(false); setKey(""); setMeasure(""); setEntity(""); setOperation(""); }} />
       {engine === "trino" && <label className="grid gap-2">Table format
         <SelectField aria-label="Table format" disabled={busy} value={format} onChange={e => setFormat(e.target.value)}>
           {!format && <option value="" disabled>Choose format</option>}
@@ -138,7 +157,7 @@ function Setup({ sources, save, busy, engine, conn }: {
     </div>
     {files && <SchemaImpact key={source.table} conn={conn} table={source.table} />}
     {!eligible && <p role="alert">Choose a log with two integer keys, a separate numeric value and a text or boolean operation.</p>}
-    <div><Button disabled={busy || !name.trim() || !eligible || (engine === "trino" && !format)} onClick={() => save({
+    <div><Button disabled={busy || !name.trim() || (mode === "append" && !immutable) || !eligible || (engine === "trino" && !format)} onClick={() => save({
       name: name.trim(), table: source.table, key: cursor, measure: amount, mode,
       ...(native && { capture: source.capture }),
       ...(engine === "trino" && { format }),
@@ -261,6 +280,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
   }, [url]);
 
   const auto = current?.automation;
+  const output = auto?.last_output;
   const active = auto?.enabled;
   const id = current?.id;
   useEffect(() => {
@@ -297,7 +317,8 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
     })));
   }
 
-  async function run(max: number) {
+  const [acknowledged, setAcknowledged] = useState("");
+  async function run(max: number, reconcile = false) {
     if (!current) return;
     let p = current;
     stop.current = false;
@@ -306,12 +327,13 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
     setPreview(undefined);
     try {
       for (let i = 0; i < max && !stop.current; i++) {
-        const { receipt, ...next } = await request<Result>(url + "/" + p.id + "/step", {
+        const { receipt, ...next } = await request<Result>(url + "/" + p.id + (reconcile ? "/reconcile" : "/step"), {
           revision: p.revision, size: Number(size), ceiling: limit || null,
+          ...(reconcile ? { acknowledge_gap: true } : {}),
         });
         p = { ...next, history: [receipt, ...p.history].slice(0, 10) };
         setCurrent(p);
-        if (p.status !== "In progress") break;
+        if (p.status !== "In progress" || p.handover === "waiting" || reconcile) break;
       }
     } finally { setRunning(false); }
   }
@@ -342,6 +364,9 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
   const log = current?.mode === "log";
   const native = current?.mode === "sqlserver";
   const changes = native || log || snapshot;
+  const gap = native && current?.reconciliation_required;
+  const reviewKey = current ? [conn, current.id, current.revision].join("/") : "";
+  const staging = native && (current?.handover === "waiting" || current?.handover === "replaying");
   function loadValues(after = "") {
     if (!current) return;
     const revision = current.revision;
@@ -389,11 +414,15 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
             <h2 className="text-lg font-semibold">{current.table} · {current.measure} by {current.entity ?? current.key}</h2>
             <p style={muted}>{modes[current.mode]}{log && ` · Offset ${current.key} · Operation ${current.operation}`}
               {current.format && (current.format === "delta" ? " · Trino · Delta Lake" : " · Trino · Apache Iceberg")}
-              {native && " · " + current.capture + " · Totals cover keys observed in the retained feed only."}</p>
+              {native && " · " + current.capture + " · Preview"}
+              {native && current.snapshot_lsn && " · Snapshot through " + current.snapshot_lsn}</p>
           </div>
           <a href={"/?" + new URLSearchParams({tab:"schedules",from:"pipelines",conn,id:current.id})}>Review refresh schedule</a>
           <strong role="status">{retrying ? "Retry scheduled" : current.status}</strong>
         </div>
+        {staging && <p role="status">{current.handover === "waiting"
+          ? "Snapshot saved privately. Waiting for SQL Server capture to pass the snapshot time."
+          : "Replaying changes made during the snapshot."} {!active && "Run the next batch to check progress."}</p>}
         <Progress aria-label="Rows committed" value={current.target === null ? null : current.processed} max={current.target || 1} />
         <dl className="grid gap-4" style={grid}>
           {[
@@ -401,7 +430,10 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
             [native ? "Committed LSN" : "Checkpoint", snapshot ? "Batch " + formatCount(current.batches) : current.cursor ?? "Before first row"],
             ...(snapshot ? [] : [[native ? "Capture high LSN" : "Upper key", current.upper ?? "—"]]),
             ["Batches saved", formatCount(current.batches)],
-            ["Running total", current.total],
+            [current.error ? "Last checkpoint · refresh blocked" : staging ? "Last saved total" : current.status === "In progress" ? "Partial total" : "Running total",
+              native && !current.cursor ? "—" : current.total],
+            ...(current.status !== "Caught up" && current.reconciled_total != null && current.reconciled_total !== current.total
+              ? [["Last complete total", current.reconciled_total]] : []),
             ...(changes ? [
               ["Live keys", formatCount(current.live)], ["Inserts", formatCount(current.inserted)],
               ["Updates", formatCount(current.updated_rows)], ["Deletes", formatCount(current.deleted)],
@@ -413,6 +445,17 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
         {!active && current.error && <div role="alert" style={{ borderLeft: "3px solid var(--red-9)", paddingLeft: 12 }}>
           <strong>Batch held · Checkpoint unchanged</strong><p>{current.error}</p>
         </div>}
+        {gap && !active && <section className="grid gap-2" aria-label="Reconcile SQL Server">
+          <strong>Reconcile current values{current.snapshot_owner && " · " + current.snapshot_owner}</strong>
+          <p>The previous output stays available until the new snapshot is verified. Changes missing from the log cannot be recovered.</p>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={acknowledged === reviewKey} disabled={busy}
+              onChange={event => setAcknowledged(event.target.checked ? reviewKey : "")} />
+            I accept the gap in history
+          </label>
+          <div><Button disabled={busy || !valid || acknowledged !== reviewKey}
+            onClick={() => void work(() => run(1, true))}>Reconcile from snapshot</Button></div>
+        </section>}
         <div className="flex flex-wrap items-center gap-3" aria-live="polite">
           <strong>{active ? (stream ? "Streaming" : "Automation on") : auto.generation ? "Automation paused" : "Manual"}</strong>
           {!auto.available && <span>Scheduler offline. Automatic processing needs a running server clock.</span>}
@@ -428,6 +471,23 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
             {idleCheck && (changes ? " · No changes" : " · No new rows")}
           </span>}
           {active && <Button variant="secondary" disabled={busy} onClick={() => automate("pause")}>Pause automation</Button>}
+        </div>
+        <div role="group" aria-label="Last output" className="grid gap-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <strong>Last output</strong>
+            {output ? <>
+              <time dateTime={output.updated}>{pipelineTime(output.updated)}</time>
+              <span>{runLabel(output)}</span>
+              <span>Revision {formatCount(output.revision)}</span>
+              <span>Attempt {formatCount(output.attempt)}</span>
+              <span className="break-all">{snapshot ? "Last key" : native ? "Committed LSN" : "Cursor"} {output.cursor ?? "unknown"}</span>
+            </> : <span>{current.batches ? "Receipt unavailable" : "No rows saved yet"}</span>}
+          </div>
+          {output && <p style={muted}>
+            {current.error || auto.error ? "Refresh blocked. The previous output is still saved. "
+              : current.status === "In progress" ? "Partial output. " : ""}
+            Downstream freshness outside this pipeline is unverified.
+          </p>}
         </div>
         {auto.error && auto.error !== current.error && <p role="alert">{auto.error}</p>}
         {draft?.id === current.id && <div className="flex flex-wrap items-center gap-2">
@@ -469,7 +529,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
             <Input type="number" min="0" max="5" disabled={busy || active} value={retries}
               onChange={e => setRetries(e.target.value)} />
           </label>
-          {!active && !running && <Button disabled={busy || !auto.available || !valid || !intervalValid || !retriesValid}
+          {!gap && !active && !running && <Button disabled={busy || !auto.available || !valid || !intervalValid || !retriesValid}
             onClick={() => automate("start")}>
             {stream ? (auto.generation ? "Resume stream" : "Start stream") : auto.generation ? "Resume automation" : "Start automation"}
           </Button>}
@@ -478,7 +538,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
           {" "}{Number(retries) > 0
             ? "Connection failures, timeouts and interruptions retry from the checkpoint after 5 seconds, doubling the wait each time."
             : "Automatic retries are off."} Data and permission errors pause processing.</p>
-        {!active && <div className="flex flex-wrap items-end gap-3">
+        {!active && !gap && <div className="flex flex-wrap items-end gap-3">
           {running ? <Button variant="secondary" onClick={() => { stop.current = true; }}>Stop after batch</Button> : <>
             <Button variant="secondary" disabled={busy || !valid} onClick={() => void work(() => run(1))}>
               {current.error ? "Retry batch" : current.status === "Caught up" ? (changes ? "Check for changes" : "Check for new rows") : "Run next batch"}
@@ -509,6 +569,8 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
         </>}
       </div>
       {values?.revision === current.revision && <div style={{ maxHeight: 280, overflow: "auto" }}>
+        <p style={muted}>Materialized values at revision {formatCount(values.revision)}
+          {output && output.revision !== values.revision && ` · Last changed at revision ${formatCount(output.revision)}`}</p>
         {!values.rows.length ? <p>No live keys at this checkpoint.</p> : <Table>
           <TableHeader><TableRow><TableHead>{current.entity ?? current.key}</TableHead><TableHead>{current.measure}</TableHead></TableRow></TableHeader>
           <TableBody>{values.rows.slice(0, 100).map(([key, value]) => <TableRow key={key}><TableCell>{key}</TableCell><TableCell>{value}</TableCell></TableRow>)}</TableBody>
@@ -517,7 +579,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
     </section>}
     {preview && <section className="grid gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="font-semibold">Saved output · Attempt {preview.revision}</h2>
+          <h2 className="font-semibold">Saved output · Revision {formatCount(preview.revision)}</h2>
           <Button variant="ghost" onClick={() => setPreview(undefined)}>Close output</Button>
         </div>
         <div style={{ maxHeight: 240, overflow: "auto" }}>
@@ -548,13 +610,15 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
         </div>
         {!current.history.length ? <p style={muted}>{snapshot ? "Run the first batch to start comparing rows." : "Run the first batch to capture the upper key."}</p> :
           <Table><TableHeader><TableRow>
-            {["Attempt", "Time", "Saved", snapshot ? "First / last key" : "Key range", "Value limit", "Result"].map(v => <TableHead key={v}>{v}</TableHead>)}
+            {["Revision", "Time", "Saved", snapshot ? "First / last key" : "Key range", "Value limit", "Result"].map(v => <TableHead key={v}>{v}</TableHead>)}
           </TableRow></TableHeader>
             <TableBody>{history.map(a => <TableRow key={a.revision}>
-              <TableCell>{a.revision} · {a.automatic ? "Auto" : "Manual"}{a.attempt > 1 && ` · Retry ${a.attempt - 1}`}</TableCell><TableCell>{pipelineTime(a.updated)}</TableCell>
-              <TableCell>{a.count} / {a.size}</TableCell><TableCell>{a.first === null ? "—" : a.first + " – " + a.cursor}</TableCell>
+              <TableCell>{formatCount(a.revision)} · {runLabel(a)} · Attempt {formatCount(a.attempt)}</TableCell><TableCell>{pipelineTime(a.updated)}</TableCell>
+              <TableCell>{a.handover === "complete" ? formatCount(a.count) + " · Snapshot" : a.count + " / " + a.size}</TableCell><TableCell>{a.first === null ? "—" : a.first + " – " + a.cursor}</TableCell>
               <TableCell>{a.ceiling ?? "None"}</TableCell>
-              <TableCell>{a.error ? a.error + (a.retry_in ? ` Retry scheduled in ${a.retry_in}s.` : "") : (a.count === 0 ? (snapshot ? "No changes" : "No new rows") :
+              <TableCell>{a.handover === "complete" && <span>Owner · {a.snapshot_owner} · {formatCount(a.replayed ?? 0)} changes replayed </span>}
+              {a.error ? a.error + (a.retry_in ? ` Retry scheduled in ${a.retry_in}s.` : "") : a.handover === "waiting" ? "Waiting for capture" : a.handover === "replaying" ? "Replaying changes"
+              : (a.count === 0 ? (changes ? "No changes" : "No new rows") :
                 <Button variant="ghost" disabled={busy} onClick={() => void work(async () => setPreview({
                   revision: a.revision, rows: await request<string[][]>(url + "/" + current.id + "/output/" + a.revision),
                 }))}>View rows</Button>)}</TableCell>

@@ -376,7 +376,15 @@ def record_trained(run_dir: Path, meta: dict, result: dict) -> dict:
     from pramanyx.kernel import lifecycle
     from pramanyx.kernel.ledger import Ledger
     org = meta["org_id"]
-    number = len(Ledger.default().artifacts_of_kind(KIND, org_id=org, limit=1000)) + 1
+    from pramanyx.training import serve
+
+    ledger = Ledger.default()
+    number = max((int(m["number"]) for m in models(org)), default=0) + 1
+    # A concurrent trainer (or another org with the same normalized slug) must
+    # never obtain the same Ollama tag. A failed training record may leave a gap.
+    while not ledger.kv_put_if_absent("own_model_tags", serve.model_name(org, number),
+                                      {"org": org, "run": meta["run_id"]}):
+        number += 1
     (run_dir / "answers.json").write_text(json.dumps({"before": result["before"]["answers"],
                                                       "after": result["after"]["answers"]}), encoding="utf-8")
     cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
@@ -390,6 +398,7 @@ def record_trained(run_dir: Path, meta: dict, result: dict) -> dict:
             "params": result.get("params"), "steps": result.get("steps"), "tokens": result.get("tokens"),
             "seconds": result.get("seconds"), "bytes": result.get("bytes"),
             "measure": {"before": _measure_summary(result["before"]), "after": _measure_summary(result["after"])},
+            "checkpoint_digest": serve.fingerprint(serve.manifest(Path(cfg["out_dir"]))),
             "served_as": ""}
     rev = lifecycle.record(KIND, natural_key(org, meta["run_id"]), body, "draft", by=meta["by"], org_id=org,
                            note="trained and measured; it answers nobody until an admin puts it in service")
@@ -403,14 +412,18 @@ def _view(art: dict) -> dict:
     body, life = dict(payload.get("_body") or {}), dict(payload.get("_lifecycle") or {})
     return {**body, "state": life.get("state", "draft"), "recorded_at": life.get("created_at", ""),
             "published_at": life.get("published_at", ""), "note": life.get("note", ""),
-            "revision": art.get("version")}
+            "artifact_id": art["id"], "revision": art.get("version")}
 
 
 def models(org_id: Optional[str] = None) -> list[dict]:
     """The organisation's trained models, newest first, each as it stands now."""
     from pramanyx.kernel.ledger import Ledger
-    rows = Ledger.default().artifacts_of_kind(KIND, org_id=org_id or _org(), limit=500)
-    return sorted((_view(a) for a in rows), key=lambda m: -int(m.get("number") or 0))
+    rows = []
+    while True:
+        batch = Ledger.default().artifacts_of_kind(KIND, org_id=org_id or _org(), limit=500, offset=len(rows))
+        rows.extend(batch)
+        if len(batch) < 500:
+            return sorted((_view(a) for a in rows), key=lambda m: -int(m.get("number") or 0))
 
 
 def get_model(number: int, org_id: Optional[str] = None) -> Optional[dict]:
@@ -437,9 +450,17 @@ def publish(number: int, *, by: str = "") -> dict:
     if m["state"] == "archived":
         raise TrainingRefused(f"model {number} was withdrawn; train again, or bring it back from its history")
     name = serve.model_name(org, number)
-    serve.import_model(Path(m["dir"]), name)
-    body = {k: v for k, v in m.items() if k not in ("state", "recorded_at", "published_at", "note", "revision")}
-    body["served_as"] = name
+    if m["state"] != "draft":
+        raise TrainingRefused("This version is already in service. Train a new version to change it.")
+    try:
+        snapshot = serve.manifest(Path(m["dir"]))
+    except (OSError, ValueError, KeyError, serve.ServingUnavailable) as exc:
+        raise TrainingRefused("Cannot read the measured checkpoint. Train a new version.") from exc
+    if serve.fingerprint(snapshot) != m.get("checkpoint_digest"):
+        raise TrainingRefused("The model files changed or lack an evaluation fingerprint. Train a new version.")
+    runtime_sha256 = serve.import_model(Path(m["dir"]), name, snapshot=snapshot)
+    body = {k: v for k, v in m.items() if k not in ("state", "recorded_at", "published_at", "note", "revision", "artifact_id")}
+    body.update(served_as=name, runtime_digest=runtime_sha256, draft_id=m["artifact_id"], published_by=by)
     lifecycle.record(KIND, natural_key(org, m["run_id"]), body, "published", by=by, org_id=org,
                      note=f"put in service as the Ollama model {name}")
     return get_model(number, org) or {}
@@ -449,16 +470,26 @@ def withdraw(number: int, *, by: str = "", why: str = "") -> dict:
     """Withdraw a model: out of Ollama, archived on the record with its measure kept."""
     from pramanyx.kernel import lifecycle
     from pramanyx.training import serve
+    from pramanyx.training.withdrawal import unreferenced
+
     org = _org()
-    m = get_model(number, org)
-    if m is None:
-        raise TrainingRefused(f"there is no model {number}")
-    if m.get("served_as"):
-        serve.remove(m["served_as"])
-    body = {k: v for k, v in m.items() if k not in ("state", "recorded_at", "published_at", "note", "revision")}
-    lifecycle.record(KIND, natural_key(org, m["run_id"]), body, "archived", by=by, org_id=org,
-                     note=f"withdrawn{': ' + why if why else ''}")
-    return get_model(number, org) or {}
+    with unreferenced(org, number) as m:
+        removed = None
+        if m.get("served_as"):
+            try:
+                release = serve.release(m["served_as"])
+                if not release or release.get("publication") != m["artifact_id"]:
+                    raise TrainingRefused("The runtime tag belongs to another publication.")
+                removed = serve.remove(m["served_as"])
+            except serve.ServingUnavailable:
+                # Never delete a different build occupying a reused tag.
+                removed = False
+        body = {k: v for k, v in m.items()
+                if k not in ("state", "recorded_at", "published_at", "note", "revision", "artifact_id")}
+        body["runtime_removed"] = removed
+        lifecycle.record(KIND, natural_key(org, m["run_id"]), body, "archived", by=by, org_id=org,
+                         note=f"withdrawn{': ' + why if why else ''}")
+        return get_model(number, org) or {}
 
 
 # ── asking ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -489,7 +520,11 @@ def ask(number: int, question: str) -> dict:
     question = " ".join(str(question or "").split())
     if not question:
         raise TrainingRefused("ask a question")
+    identity = serve.release(m["served_as"], allow_legacy=True)
     said = serve.ask(m["served_as"], question)
+    if identity != serve.release(m["served_as"], allow_legacy=True):
+        raise TrainingRefused("The model version changed while answering.")
+    said["release"] = identity or None
     checked = check_answer(said["answer"], _sources_of(m["run_id"]))
     if checked["verdict"] == "withheld":
         said = {**said, "answer": ""}         # withheld means not served: the words do not leave this door

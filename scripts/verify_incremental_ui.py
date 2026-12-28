@@ -21,16 +21,24 @@ ORIGIN = "http://localhost:3001"
 
 
 @contextmanager
-def service(root, port, *, issuer=None):
+def service(root, port, *, issuer=None, scim_token=None, app='pramanyx.api:app', disable_pool=False):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), PRAMANYX_SKIP_DOTENV="1",
+               PRAMANYX_DISABLE_SCHEDULERS="1", PRAMANYX_EMBED_BACKEND="disabled",
+               OLLAMA_BASE_URL="http://127.0.0.1:1/v1",
                PRAMANYX_CORS_ORIGINS=ORIGIN, PRAMANYX_PORT=str(port),
                PRAMANYX_STATE_DIR=str(root / "data"), PYTHONUNBUFFERED="1")
+    if disable_pool:
+        env["PRAMANYX_POOL_DISABLED"] = "1"
     if issuer:
         env.update(PRAMANYX_REQUIRE_IDENTITY="1", PRAMANYX_OIDC_ISSUER=issuer,
-                   PRAMANYX_OIDC_AUDIENCE="pipeline-ui")
+                   PRAMANYX_OIDC_AUDIENCE="pipeline-ui", PRAMANYX_OIDC_ORG_CLAIM="tenant",
+                   SSL_CERT_FILE=str(root / "issuer.pem"), REQUESTS_CA_BUNDLE=str(root / "issuer.pem"))
+    if scim_token:
+        assert issuer and issuer.startswith("https://127.0.0.1:")
+        env.update(PRAMANYX_DEPLOYMENT_ORG="default", PRAMANYX_SCIM_TOKEN=scim_token)
     log = root / f"startup-{port}.log"
     with log.open("w") as stream:
-        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "pramanyx.api:app",
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", app,
                                  "--host", "127.0.0.1", "--port", str(port),
                                  "--timeout-graceful-shutdown", "4"],
                                 cwd=root, env=env, stdout=stream, stderr=stream)
@@ -88,6 +96,8 @@ def verify(page, root, port, capture):
         expect(label("Pipeline name")).to_be_visible()
         expect(label("Saved pipeline")).to_have_count(0)
         select("Table", "thelook.order_items")
+        select("Ingestion mode", "No · Append only")
+        label("Existing rows are never edited or removed").check()
         select("Incremental key", "id")
         select("Value to sum", "sale_price")
         label("Pipeline name").fill("Item sales · restart check")
@@ -99,7 +109,7 @@ def verify(page, root, port, capture):
         visible("Automation paused")
         visible("Batch held · Checkpoint unchanged")
         visible("Before first row")
-        visible("0 / 600")
+        expect(page.get_by_role("region", name="Progress").locator("dd").first).to_have_text("0")
         capture("auto-held")
         page.reload()
         visible("Automation paused")
@@ -161,6 +171,8 @@ def verify(page, root, port, capture):
         capture("auto-final")
         button("New pipeline").click()
         select("Table", "thelook.order_items")
+        select("Ingestion mode", "No · Append only")
+        label("Existing rows are never edited or removed").check()
         select("Incremental key", "user_id")
         select("Value to sum", "sale_price")
         label("Pipeline name").fill("Reject duplicate users")
@@ -178,7 +190,6 @@ def verify(page, root, port, capture):
 def local_signing_keys(root):
     """Publish only this installation's temporary public key and issuer metadata."""
     import json
-    import threading
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -193,23 +204,22 @@ def local_signing_keys(root):
     (public / "keys.json").write_text(json.dumps({"keys": [jwk]}))
     handler = partial(SimpleHTTPRequestHandler, directory=str(public))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        issuer = f"http://127.0.0.1:{server.server_port}"
+        issuer = f"https://127.0.0.1:{server.server_port}"
         (public / ".well-known" / "openid-configuration").write_text(json.dumps({
             "issuer": issuer, "jwks_uri": issuer + "/keys.json",
         }))
 
         def credential(person):
             now = int(time.time())
-            return jwt.encode(dict(sub=person, email=person, iss=issuer, aud="pipeline-ui",
+            return jwt.encode(dict(sub=person, email=person, email_verified=True, tenant="default", iss=issuer, aud="pipeline-ui",
                                    iat=now, exp=now + 240), key, algorithm="RS256", headers={"kid": "pipeline"})
 
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        from verify_identity_ui import secure_provider
+        secure_provider(server, root)
         try:
             yield issuer, credential
         finally:
             server.shutdown()
-            thread.join()
 
 
 def verify_roles(page, root, port, capture):
@@ -224,8 +234,10 @@ def verify_roles(page, root, port, capture):
             p.get_by_role("button", name="Save", exact=True).first.click()
             p.wait_for_timeout(900)
             p.reload()
-            expect(p.get_by_label("Backend URL")).to_have_value(address)
             p.get_by_role("button", name="Sign in", exact=True).first.click()
+            # With required identity, settings are hidden until sign-in.
+            expect(p.get_by_role("dialog")).to_contain_text(address)
+            expect(p.get_by_role("dialog")).to_contain_text(issuer)
             p.get_by_label("ID token").fill(credential(person))
             p.get_by_role("button", name="Continue", exact=True).click()
             expect(p.get_by_title(person, exact=True)).to_be_visible(timeout=16000)
@@ -253,10 +265,12 @@ def verify_roles(page, root, port, capture):
 
         grant()
         page.reload()
-        for field, value in [("Table", "thelook.order_items"), ("Incremental key", "id"),
+        for field, value in [("Table", "thelook.order_items"), ("Ingestion mode", "No · Append only"),
+                             ("Incremental key", "id"),
                              ("Value to sum", "sale_price")]:
             page.get_by_label(field, exact=True).click()
             page.get_by_role("option", name=value, exact=True).click()
+        page.get_by_label("Existing rows are never edited or removed").check()
         page.get_by_label("Pipeline name").fill("Role check")
         page.get_by_role("button", name="Create pipeline").click()
         page.get_by_label("Rows per batch").fill("10")
@@ -270,6 +284,7 @@ def verify_roles(page, root, port, capture):
         page.get_by_role("button", name="Start automation").click()
         expect(page.get_by_text("20 / 600", exact=True)).to_be_visible(timeout=15000)
         assignment.click()
+        owner.get_by_role("button", name="Revoke role", exact=True).click()
         expect(assignment).to_have_count(0)
         manual.click()
         expect(stale.get_by_role("alert").first).to_contain_text(denial)
@@ -287,10 +302,78 @@ def verify_roles(page, root, port, capture):
         print("Editor access verified. Revocation denied a stale write and paused work at 20 rows.", flush=True)
 
 
+def verify_corrections(page, root, port, capture):
+    """Only the disposable source changes outside the UI, while its API is stopped."""
+    import duckdb
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    def select(label, option):
+        page.get_by_label(label, exact=True).click()
+        page.get_by_role("option", name=option, exact=True).click()
+
+    def total(value):
+        expect(page.get_by_role("region", name="Progress").locator("dd")
+               .filter(has_text=value).first).to_have_text(value)
+
+    fixture = root / "data" / "pramanyx.duckdb"
+    with duckdb.connect(str(fixture)) as db:
+        db.execute("CREATE SCHEMA IF NOT EXISTS thelook")
+        db.execute("CREATE TABLE thelook.editable AS SELECT * FROM (VALUES (1,10),(2,20)) t(id,amount)")
+    # Workspace discovery runs before Settings can mount. Bind this disposable
+    # context to its isolated service before the first navigation.
+    page.context.add_init_script(
+        f"localStorage.setItem('pramanyx.apiBase', 'http://localhost:{port}')"
+    )
+    with service(root, port):
+        page.goto(ORIGIN + "/pipelines?conn=fixture")
+        for mode in ("Mutable", "Immutable"):
+            if mode == "Immutable":
+                button("New pipeline").click()
+            select("Table", "thelook.editable")
+            page.get_by_label("Pipeline name").fill(mode)
+            if mode == "Immutable":
+                select("Ingestion mode", "No · Append only")
+                expect(button("Create pipeline")).to_be_disabled()
+                page.get_by_label("Existing rows are never edited or removed").check()
+            select("Row key" if mode == "Mutable" else "Incremental key", "id")
+            select("Value to sum", "amount")
+            button("Create pipeline").click()
+            button("Run next batch").click()
+            total("30")
+            capture("before-" + mode)
+        page.goto("about:blank")
+    with duckdb.connect(str(fixture)) as db:
+        db.execute("UPDATE thelook.editable SET amount=25 WHERE id=2")
+        db.execute("INSERT INTO thelook.editable VALUES (3,5)")
+    with service(root, port):
+        page.goto(ORIGIN + "/pipelines?conn=fixture")
+        select("Saved pipeline", "Immutable")
+        button("Check for new rows").click()
+        expect(page.get_by_text("Previously read rows changed", exact=False).first).to_be_visible()
+        total("30")
+        capture("held")
+        select("Saved pipeline", "Mutable")
+        button("Check for changes").click()
+        total("40")
+        capture("corrected")
+        page.goto("about:blank")
+    with service(root, port):
+        page.goto(ORIGIN + "/pipelines?conn=fixture")
+        select("Saved pipeline", "Mutable")
+        button("Check for changes").click()
+        expect(page.get_by_text("Caught up", exact=True).first).to_be_visible()
+        total("40")
+        capture("recovered")
+        print("Mutable total 30 → 40 after correction, 40 after restart. Append held at 30.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--chromium")
+    parser.add_argument("--corrections", action="store_true")
     parser.add_argument("--roles", action="store_true", help="Check signed Viewer and Editor access and revocation")
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
@@ -313,7 +396,7 @@ def main():
                 page.screenshot(path=args.screenshots / f"pr74-pipeline-{name}.png")
 
         try:
-            (verify_roles if args.roles else verify)(page, root, port, capture)
+            (verify_corrections if args.corrections else verify_roles if args.roles else verify)(page, root, port, capture)
         except Exception:
             print(page.locator("body").inner_text()[:1300], flush=True)
             capture("auto-error")

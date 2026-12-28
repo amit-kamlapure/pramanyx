@@ -44,7 +44,7 @@ def test_list_connections_unfiltered_in_localhost_mode(monkeypatch):
         registry.delete_connection(cx)
 
 
-def test_connections_endpoint_is_org_scoped(client, monkeypatch):
+def test_connections_endpoint_is_org_scoped(client, monkeypatch, workspace_headers):
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     from pramanyx.db import registry
     from pramanyx.org.context import using_org
@@ -53,16 +53,17 @@ def test_connections_endpoint_is_org_scoped(client, monkeypatch):
         cid = registry.add_connection("orgA-conn", "duckdb", "data/pramanyx.duckdb")
     try:
         # orgA sees its connection in the list; orgB does not.
-        seen_a = {c["id"] for c in client.get("/connections", headers={"X-Pramanyx-Org": "orgA", "X-Pramanyx-User": "amit"}).json()}
-        seen_b = {c["id"] for c in client.get("/connections", headers={"X-Pramanyx-Org": "orgB", "X-Pramanyx-User": "amit"}).json()}
+        a, b = workspace_headers("orgA"), workspace_headers("orgB")
+        seen_a = {c["id"] for c in client.get("/connections", headers=a).json()}
+        seen_b = {c["id"] for c in client.get("/connections", headers=b).json()}
         assert cid in seen_a
         assert cid not in seen_b
         assert "fixture" in seen_b  # shared builtin still visible
 
         # A by-id route is blocked for the wrong org, allowed for the owner.
-        r_forbidden = client.delete(f"/connections/{cid}", headers={"X-Pramanyx-Org": "orgB", "X-Pramanyx-User": "amit"})
+        r_forbidden = client.delete(f"/connections/{cid}", headers=b)
         assert r_forbidden.status_code == 403
-        r_ok = client.delete(f"/connections/{cid}", headers={"X-Pramanyx-Org": "orgA", "X-Pramanyx-User": "amit"})
+        r_ok = client.delete(f"/connections/{cid}", headers=a)
         assert r_ok.status_code == 204
     finally:
         registry.delete_connection(cid)  # idempotent cleanup

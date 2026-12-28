@@ -176,3 +176,21 @@ it("observes the newest incoming message only in context and preserves manual re
   fireEvent.click(button("Mark channel read"));
   expect(props.mark).toHaveBeenCalledTimes(2);
 });
+
+it("saves, follows and edits by id, preserving previous versions and reader position", async () => {
+  const manage=vi.fn(async (_change:object)=>true);
+  const post={...root,editable:true,edit_id:"v1",history:["Initial"],by:props.by,sender:props.by};
+  render(<ChannelMessages {...props} posts={[post,response]} manage={manage}
+    room={{id:"ops",name:"Ops",saved:[post.id],following:[post.id],read_through:position(response)}}/>);
+  expect(screen.queryByText("Unread")).toBeNull();
+  expect(screen.getByText("Initial")).toBeInTheDocument();
+  fireEvent.click(button("Unfollow thread"));
+  fireEvent.click(button("Remove from saved"));
+  fireEvent.click(button("Edit message"));
+  fireEvent.change(screen.getByLabelText("Correct message"),{target:{value:"Correction"}});
+  await act(async()=>{ fireEvent.click(button("Save correction")); });
+  expect(manage.mock.calls.map(([x])=>x)).toEqual([
+    {action:"follow",post:"one",active:false},{action:"save",post:"one",active:false},
+    {action:"edit",post:"one",version:"v1",text:"Correction"},
+  ]);
+});

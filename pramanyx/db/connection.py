@@ -275,6 +275,7 @@ def _security_post(
     result: QueryResult,
     duration_ms: float,
     also_read: "list[str] | tuple[str, ...]" = (),
+    *, profile: str | None = None,
 ) -> QueryResult:
     """PII redaction + audit logging + budget enforcement. Returns (possibly modified) result.
 
@@ -384,7 +385,7 @@ def _security_post(
         protected = True
         from pramanyx.security.audit import AuditLogger
         for read_id in read_from:
-            AuditLogger.log(
+            record_id = AuditLogger.log(
                 connection_id=read_id,
                 hypothesis_id=hypothesis_id,
                 sql=sql,
@@ -393,7 +394,11 @@ def _security_post(
                 duration_ms=duration_ms,
                 pii_redacted=pii_count,
                 error=result.error,
+                profile=profile if not (pii_count or pii_blocked or also_read) else None,
+                single_source=not also_read,
             )
+            if not (pii_count or pii_blocked or also_read):
+                result._history_id = record_id
         _passed("audited")
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
@@ -429,10 +434,10 @@ def security_pre(connection_id: str, hypothesis_id: str, sql: str) -> "QueryResu
 
 def security_post(connection_id: str, hypothesis_id: str, sql: str,
                   result: "QueryResult", duration_ms: float,
-                  also_read: "list[str] | tuple[str, ...]" = ()) -> "QueryResult":
+                  also_read: "list[str] | tuple[str, ...]" = (), *, profile: str | None = None) -> "QueryResult":
     """Post-execution PII redaction + audit + budget. Returns the (possibly modified) result. ``also_read`` names the
     other connections a cross-source answer read: the strictest budget applies and each one records the answer."""
-    return _security_post(connection_id, hypothesis_id, sql, result, duration_ms, also_read)
+    return _security_post(connection_id, hypothesis_id, sql, result, duration_ms, also_read, profile=profile)
 
 
 def offer_typed_rows(rows, *, truncated: bool, types: list[str]) -> None:
@@ -1487,7 +1492,6 @@ class DuckDBConnection(DatabaseConnection):
 
     def _run(self, hypothesis_id: str, sql: str, max_rows: int,
              params: dict | None = None) -> QueryResult:
-        import time as _time
         sql = sql.strip().rstrip(";")
         # `:name` survives validation, the safety pre-check and the row-policy rewrite
         # — sqlglot parses it as a Placeholder in every dialect we validate against, so
@@ -1509,7 +1513,6 @@ class DuckDBConnection(DatabaseConnection):
             return _rp_block
 
         sql = self._normalize_to_duckdb(sql)
-        _t0 = _time.monotonic()
 
         def _attempt(statement: str) -> QueryResult:
             try:
@@ -1543,9 +1546,10 @@ class DuckDBConnection(DatabaseConnection):
                                    error=str(e), error_kind=classify_error(e))
 
         # A refusal DuckDB names exactly is healed once, deterministically (`heal_duckdb_refusal`).
-        result = heal_duckdb_refusal(_attempt(sql), sql, _attempt)
-        elapsed_ms = (_time.monotonic() - _t0) * 1000
-        return _security_post(conn_id, hypothesis_id, result.sql, result, elapsed_ms)
+        from pramanyx.db.query_profile import run
+        local = self._conn if duckdb_is_local(getattr(self, "_path", "")) else None
+        result, elapsed_ms, profile = run(local, _attempt, sql, bound=bool(params))
+        return _security_post(conn_id, hypothesis_id, result.sql, result, elapsed_ms, profile=profile)
 
     def is_healthy(self) -> bool:
         """Cheap liveness probe for the pool (DE-3d): one `SELECT 1` on the handle, no file re-open."""
@@ -1882,13 +1886,23 @@ class PostgresConnection(DatabaseConnection):
         # applies `-c` in order and the last wins — so a DSN cannot turn read-only off.
         params["options"] = merge_options(
             params.get("options"), "-c default_transaction_read_only=on")
-        self._conn = psycopg2.connect(base, **params)
+        try:
+            self._conn = psycopg2.connect(base, **params)
+        except psycopg2.OperationalError as exc:
+            # libpq reports a stopped local server as a missing socket. Keep its
+            # filesystem path out of the response and leave login errors intact.
+            if re.search(r'connection to server on socket "[^\n]+" failed: (?:No such file or directory|Connection refused)',
+                         str(exc), re.IGNORECASE):
+                raise ConnectionUnreachable(self._connection_id) from exc
+            raise
         self.engine_read_only = True  # WP-1d — session-level read-only is enforced above
         self._conn.autocommit = True
         # Set search_path so unqualified table names resolve to the right schema
         if self._schema_name != "public":
+            from psycopg2 import sql
+
             with self._conn.cursor() as cur:
-                cur.execute(f"SET search_path = {self._schema_name}")
+                cur.execute(sql.SQL("SET search_path = {}").format(sql.Identifier(self._schema_name)))
 
     def make_reader(self) -> "PostgresConnection":
         """Open a fresh psycopg2 connection for use in a parallel thread.
@@ -1908,11 +1922,12 @@ class PostgresConnection(DatabaseConnection):
     def raw_execute(self, sql: str) -> tuple[list[str], list, list[str]]:
         """Execute a raw SQL query bypassing validation and security checks.
         For metadata queries only. Returns (column_names, rows, types)."""
-        self._conn.execute(sql)
-        rows = self._conn.fetchall()
-        desc = self._conn.description or []
-        columns = [d[0] for d in desc]
-        types = [_pg_type_name(d[1]) for d in desc]
+        with self._conn.cursor() as cur:
+            cur.execute(sql)
+            rows = cur.fetchall()
+            desc = cur.description or []
+            columns = [d[0] for d in desc]
+            types = [_pg_type_name(d[1]) for d in desc]
         return columns, rows, types
 
     def query_history(self, *, hours: int = 24 * 14, limit: int = 2000):
@@ -1943,7 +1958,9 @@ class PostgresConnection(DatabaseConnection):
         source = f"{schema}.pg_stat_statements"
         sql = (
             f"SELECT (SELECT stats_reset::text FROM {schema}.pg_stat_statements_info) AS since, s.query, r.rolname, "
-            f"s.calls FROM {schema}.pg_stat_statements s LEFT JOIN pg_roles r ON r.oid = s.userid "
+            # One representative text can cover several callers sharing this login.
+            "s.calls, CASE WHEN r.rolname <> CURRENT_USER THEN 0 ELSE 1 END AS same_role "
+            f"FROM {schema}.pg_stat_statements s LEFT JOIN pg_roles r ON r.oid = s.userid "
             "WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) "
             # a statement the platform signed opens with its comment, not with SELECT: read it too, so the reader can
             # count what was ours and leave it out (Arc NV-7) rather than the engine hiding it
@@ -2107,10 +2124,12 @@ class PostgresConnection(DatabaseConnection):
                     # breaks validation and the dialect rewrite.
                     from pramanyx.sql.params import expand_list_params, render_for_engine
                     exec_sql, bind_params = expand_list_params(sql, params)
-                    cur.execute(sign(render_for_engine(exec_sql, "pyformat")), bind_params)
+                    cur.execute(sign(render_for_engine(exec_sql, "pyformat"), postgres=True), bind_params)
                 else:
-                    cur.execute(sign(sql))
+                    cur.execute(sign(sql, postgres=True))
+                fetch_start = _time.monotonic()
                 rows = cur.fetchmany(max_rows)
+                fetch_ms = (_time.monotonic() - fetch_start) * 1000
                 columns = [desc[0] for desc in cur.description] if cur.description else []
                 # row_count from cursor (may be -1 for some queries)
                 total = cur.rowcount if cur.rowcount >= 0 else len(rows)
@@ -2127,16 +2146,23 @@ class PostgresConnection(DatabaseConnection):
                     row_count=total,
                 )
         except Exception as e:
-            # Reconnect on broken pipe
+            # A cancelled statement or SQL error leaves an autocommit session usable.
+            # Recover a lost socket for the next read without replaying this one.
             try:
-                self._connect()
+                if getattr(self._conn, "closed", False):
+                    self._connect()
             except Exception:
+                # Neither probing the socket nor reconnecting may mask the statement error.
                 pass
             result = QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[], row_count=0, error=str(e),
                                  error_kind=classify_error(e))
 
         elapsed_ms = (_time.monotonic() - _t0) * 1000
-        return _security_post(conn_id, hypothesis_id, sql, result, elapsed_ms)
+        import json
+        profile = None if result.error else json.dumps(
+            {"engine": "PostgreSQL", "nodes": [], "fetch": fetch_ms,
+             "driver": (fetch_start - _t0) * 1000})
+        return _security_post(conn_id, hypothesis_id, sql, result, elapsed_ms, profile=profile)
 
     def get_schema(self) -> str:
         """Introspect information_schema and return the prompt schema string with SQL hints.
@@ -2145,6 +2171,8 @@ class PostgresConnection(DatabaseConnection):
         ``TABLE: name  (N rows)`` header per table, two-space-indented ``column  type``
         lines under it, annotations injected inline, then the detected SQL hints.
         """
+        from psycopg2.sql import Identifier
+
         from pramanyx.kernel.stage_timer import stage as _stage
         try:
             with _stage("pg.information_schema"), self._conn.cursor() as cur:
@@ -2180,18 +2208,18 @@ class PostgresConnection(DatabaseConnection):
         for table, cols in by_table.items():
             if parts:
                 parts.append("")
+            ref = Identifier(self._schema_name, table).as_string(self._conn)
             try:
                 with _stage("pg.row_counts"), self._conn.cursor() as cur2:
-                    cur2.execute(f"SELECT COUNT(*) FROM {table}")
-                    count = cur2.fetchone()[0]
+                    cur2.execute(f"SELECT COUNT(*) FROM {ref}")
+                    count = f"{cur2.fetchone()[0]:,}"
             except Exception:
                 count = "?"
-            parts.append(f"TABLE: {table}  ({count:,} rows)")
+            parts.append(f"TABLE: {table}  ({count} rows)")
             inject_into_schema_parts(parts, table, None, _ann)
             # A2: one head scan per table so a column line says what it HOLDS.
             with _stage("pg.head_samples"):
-                samples = column_head_samples(
-                    _run, '"' + table.replace('"', '""') + '"', [c for c, _ in cols])
+                samples = column_head_samples(_run, ref, [c for c, _ in cols])
             for col, dtype in cols:
                 parts.append(f"  {col}  {dtype}" + samples.get(col, ""))
                 inject_into_schema_parts(parts, table, col, _ann)
@@ -2344,6 +2372,31 @@ class PostgresConnection(DatabaseConnection):
             return self._run("__bulk__", statement, MAX_ROWS)
         return _security_post(conn_id, "__bulk__", sql, result, (_time.monotonic() - t0) * 1000)
 
+    def readiness_check(self) -> tuple[bool, str]:
+        with self._conn.cursor() as cur:
+            # PostgreSQL exposes column metadata to a role with only UPDATE or
+            # REFERENCES, even after schema USAGE is revoked. SELECT 1 still works.
+            if type(self) is PostgresConnection:
+                cur.execute("""
+                    SELECT c.column_name, c.data_type
+                    FROM INFORMATION_SCHEMA.COLUMNS c
+                    JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema
+                    JOIN pg_catalog.pg_class t ON t.relnamespace = n.oid AND t.relname = c.table_name
+                    WHERE c.table_schema = %s
+                      AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+                      AND pg_catalog.has_column_privilege(t.oid, c.column_name, 'SELECT')
+                    LIMIT 1
+                """, (self._schema_name,))
+                if not cur.fetchone():
+                    return False, "Connected. No readable columns. Check schema USAGE and column SELECT access."
+            else:
+                # Other wire-compatible engines need not implement PostgreSQL's ACL functions.
+                cur.execute("SELECT column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
+                            "WHERE table_schema = %s LIMIT 1", (self._schema_name,))
+                if not cur.fetchone():
+                    return False, "Connected. No visible columns in the selected schema."
+        return True, "PostgreSQL schema and column types visible"
+
     def test(self) -> tuple[bool, str]:
         try:
             with self._conn.cursor() as cur:
@@ -2455,6 +2508,19 @@ def _open_connection(
         # Arc SH — the sheets, read from the projection the API process writes (`pramanyx/sheets/connection.py`)
         from pramanyx.sheets.connection import SheetsConnection
         return SheetsConnection(dsn, connection_id=connection_id or "sheets")
+    if conn_type == "ducklake":
+        # Operator-provisioned local catalogs only. Never attach an arbitrary
+        # request path or create a missing catalog during a receipt check.
+        from pramanyx.db.ducklake import DuckLakeConnection
+        from pramanyx.db.registry import get_connection_org, get_dsn
+        from pramanyx.org.context import current_org_id
+
+        if (not connection_id or get_connection_org(connection_id) != current_org_id()
+                or get_dsn(connection_id) != (conn_type, dsn)):
+            raise PermissionError("A registered local DuckLake catalog is required.")
+        if not Path(dsn).is_absolute() or not Path(dsn).is_file():
+            raise FileNotFoundError("The registered DuckLake catalog is unavailable.")
+        return DuckLakeConnection(dsn, schema_name=schema_name, connection_id=connection_id, read_only=True)
     if conn_type == "duckdb":
         if duckdb_is_local(dsn):
             # IN-4 — a file the connection names inside the checkout's data/ is read from the
@@ -2488,7 +2554,7 @@ def connection_traits(conn_type: str) -> dict:
     installed (importing the class module raises) — answer ``None`` values:
     the client must degrade to a generic grammar, never guess."""
     cls = None
-    if conn_type in ("duckdb", "pramanyx_ops", "sheets"):
+    if conn_type in ("duckdb", "ducklake", "pramanyx_ops", "sheets"):
         cls = DuckDBConnection
     elif conn_type == "postgres":
         cls = PostgresConnection
@@ -2506,7 +2572,7 @@ def connection_traits(conn_type: str) -> dict:
     }
 
 
-def _connection_pool_key(conn_id: str, schema: str | None) -> str:
+def connection_pool_key(conn_id: str, schema: str | None) -> str:
     # Keep the prefix for evict_conn while separating identical IDs across tenants.
     from pramanyx.org.context import current_org_id
     return f"{conn_id}|{(current_org_id(), schema or '')!r}"
@@ -2519,7 +2585,7 @@ def open_connection_for(conn_id: str) -> DatabaseConnection:
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
     schema_name = meta.get("schema_name")
-    key = _connection_pool_key(conn_id, schema_name)
+    key = connection_pool_key(conn_id, schema_name)
     return pool.acquire(key, lambda: open_connection(
         conn_type, dsn,
         schema_name=schema_name,
@@ -2540,7 +2606,7 @@ def open_connection_for_with_schema(conn_id: str, schema_name: str | None = None
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
     eff_schema = schema_name or meta.get("schema_name")
-    key = _connection_pool_key(conn_id, eff_schema)
+    key = connection_pool_key(conn_id, eff_schema)
     return pool.acquire(key, lambda: open_connection(
         conn_type, dsn,
         schema_name=eff_schema,

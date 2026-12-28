@@ -148,12 +148,25 @@ def as_of(conn: str, schema: str, kind: str, target_id: str, when: str) -> dict:
     ``known`` is False when the moment precedes everything kept and the earliest version was found on the tree:
     that is said as not known, never answered as "not declared". Raises ValueError when ``when`` is not a date."""
     at = _moment(when)
-    rows = [r for r in reversed(versions(conn, schema, kind, target_id)) if r["state"] != "drafted"]
-    in_force = None
-    for row in rows:
-        start = _moment_or_none(row["in_force_from"])
+    from pramanyx.kernel import lifecycle
+    key = element_key(conn, schema, kind, target_id)
+    earliest = in_force = None
+    for rev in lifecycle.effective_revisions(KIND, key):
+        earliest = rev
+        start = _moment_or_none(_effective(rev))
         if start is not None and start <= at:
-            in_force = row
+            in_force = _version_out(rev, None)
+            break
+    # Keep the original unversioned declaration fallback when there is no
+    # effective history. A draft alone does not establish an effective date.
+    if earliest is None:
+        rows = [r for r in versions(conn, schema, kind, target_id) if r["state"] != "drafted"]
+        if rows:
+            start = _moment_or_none(rows[0]["in_force_from"])
+            if start is not None and start <= at:
+                in_force = rows[0]
+    else:
+        rows = [_version_out(earliest, None)]
     if in_force is not None:
         declared = in_force["state"] == "declared"
         return {"known": True, "state": in_force["state"], "version": in_force["version"],

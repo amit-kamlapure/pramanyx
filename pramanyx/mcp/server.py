@@ -92,10 +92,10 @@ class PolicedFastMCP(FastMCP):
 
         low.create_initialization_options = _options
 
-    async def _caller(self) -> "tuple[Optional[tuple[str, str]], Optional[dict]]":
+    async def _caller(self, *, executing: bool = False) -> "tuple[Optional[tuple[str, str]], Optional[dict]]":
         """Arc ED, ED-2 — the HTTP caller this request comes from, as itself: ``((name, key), grant)`` when it presented
-        a service principal the API recognised, else ``(None, None)`` (stdio, the shared token, or the API's switch
-        off). The door already refused a name and key the API does not recognise."""
+        a service principal the API recognised, else ``(None, None)`` for stdio or the shared token.
+        A cached admission at the transport cannot authorise a new tool call."""
         from pramanyx.mcp import callers
         try:
             request = getattr(self.get_context().request_context, "request", None)
@@ -104,8 +104,15 @@ class PolicedFastMCP(FastMCP):
         pair = callers.presented(getattr(request, "headers", None)) if request is not None else None
         if pair is None:
             return None, None
-        status, body = await callers.answer(pair[0], pair[1], _client)
-        return (pair, (body or {}).get("grant") or {}) if status == 200 else (None, None)
+        if executing:
+            status, body = await _client.service_principal_me(*pair)
+        else:
+            status, body = await callers.answer(*pair, _client)
+        if (status != 200 or not isinstance(body, dict) or body.get("name") != pair[0]
+                or not isinstance(body.get("grant"), dict)):
+            from mcp.server.fastmcp.exceptions import ToolError
+            raise ToolError(callers.refused_because(status))
+        return pair, body["grant"]
 
     async def list_tools(self):
         from pramanyx.mcp import callers
@@ -159,9 +166,27 @@ class PolicedFastMCP(FastMCP):
         from mcp.server.fastmcp.exceptions import ToolError
 
         from pramanyx.mcp import callers
-        from pramanyx.mcp.client import CURRENT_CALLER, CURRENT_TOOL
+        from pramanyx.mcp.client import CURRENT_CALLER, CURRENT_DELEGATION, CURRENT_TOOL, DelegationError, current_delegation
         from pramanyx.mcp.policy import CODE_AREA, CODE_LEVEL, CODE_TOOL, refusal, tool_area, tool_level
-        pair, grant = await self._caller()
+        pair, grant = await self._caller(executing=True)
+        try:
+            person = current_delegation() if pair is None else ""
+        except DelegationError as exc:
+            raise ToolError(str(exc)) from exc
+        from pramanyx.mcp.client import CURRENT_WORKSPACE, WORKSPACE_HEADER
+        selected = None
+        if pair is not None:
+            try:
+                req = self.get_context().request_context.request
+                selectors = req.headers.getlist(WORKSPACE_HEADER)
+            except (LookupError, ValueError, AttributeError):
+                selectors = []
+            if len(selectors) > 1 or (selectors and not selectors[0].strip()):
+                raise ToolError("Select one workspace.")
+            if selectors:
+                selected = selectors[0].strip()
+        workspace_token = CURRENT_WORKSPACE.set(selected)
+        delegation_token = CURRENT_DELEGATION.set(person)
         caller_token = CURRENT_CALLER.set(pair)
         try:
             policy = await current_policy()
@@ -185,8 +210,12 @@ class PolicedFastMCP(FastMCP):
                 close_idle_groups()
                 if await refresh_live_tools() or frozenset(_opened) != opened:
                     await self._say_the_list_changed()
+        except DelegationError as exc:
+            raise ToolError(str(exc)) from exc
         finally:
+            CURRENT_WORKSPACE.reset(workspace_token)
             CURRENT_CALLER.reset(caller_token)
+            CURRENT_DELEGATION.reset(delegation_token)
 
     async def _say_the_list_changed(self) -> None:
         """`notifications/tools/list_changed` on the session this request came in on — a
@@ -243,10 +272,12 @@ async def current_policy():
     that caller — from the API; `run` when the API cannot say (and that is logged once per fetch, not hidden)."""
     import time as _time
 
-    from pramanyx.mcp.client import CURRENT_CALLER
+    from pramanyx.mcp.client import CURRENT_CALLER, DelegationError, current_delegation
     from pramanyx.orgsettings.agent_policy import AgentPolicy
     who = (CURRENT_CALLER.get() or ("",))[0]
-    kept = _policy_cache.get(who)
+    # Delegated calls share a process but may represent different people or organisations.
+    delegated = not who and bool(current_delegation())
+    kept = None if delegated else _policy_cache.get(who)
     if kept and (_time.monotonic() - kept[0]) < _POLICY_TTL:
         return kept[1]
     # A policy the API could not be asked for is no grant: the tools that change something stay hidden until it answers
@@ -261,9 +292,12 @@ async def current_policy():
             tools=tuple(eff["tools"]) if eff.get("tools") is not None else None,
             set_by=str(eff.get("set_by") or ""), source=str(eff.get("source") or "saved"),
         )
+    except DelegationError:
+        raise
     except Exception as exc:
         _log.warning("could not read the agent policy from the API (%s); listing what `run` allows until it answers", exc)
-    _policy_cache[who] = (_time.monotonic(), policy)
+    if not delegated:
+        _policy_cache[who] = (_time.monotonic(), policy)
     return policy
 
 
@@ -576,7 +610,9 @@ async def get_metric(
     `grain` or `window`, the metric grouped and cut so — compiled by the platform's metric engine from its approved
     definition (joins only through the ontology's links): `{columns, rows, sql, unit}`, or `grouped_error` saying why.
 
-    For a comparison, retrieve only missing sides and use compare_metric_answers on the two receipt_id
+    A successful read includes the caller type, scope, saved receipt_id and semantic_plan. Use the
+    plan's filter_scope and cut to explain the figure. For a comparison, retrieve only missing
+    sides and use compare_metric_answers on the two receipt_id
     values. For a breakdown check, use a separate scalar with identical filters and dates. Only reconcile
     complete, additive groups. Never add ratios or distinct counts. A grouped_error or value_error
     supplies no figure. Use dimension_paths to correct an unambiguous field, preserving every condition.

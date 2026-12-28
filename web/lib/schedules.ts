@@ -31,6 +31,11 @@ export interface ScheduledThing {
   /** The next run, UTC ("" when there will be none). */
   next_run: string;
   last_run_at: string;
+  attempted_at?: string;
+  last_check_at?: string;
+  diagnosis?: string;
+  historical_error?: boolean;
+  overdue?: boolean;
   last_status: string;
   last_error: string;
   goes_to: string;

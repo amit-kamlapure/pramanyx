@@ -1,0 +1,28 @@
+.trigger.trigger {
+  margin: 6px 8px 10px;
+  width: calc(100% - 16px);
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 500;
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  padding-inline: 12px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--t1);
+  border-radius: var(--r3);
+}
+.trigger.trigger:is(:hover,[data-state="open"]) { background:var(--bg-sel); }
+.trigger svg { color:var(--accent-text); flex:none; }
+.flyout.flyout { min-width:min(222px,88vw); padding:6px; }
+.item.item,.upload.upload { min-height:34px; gap:10px; font-size:14px; }
+.item.item svg,.upload.upload svg { color:currentColor; opacity:0.82; }
+.upload.upload {
+  justify-content:center;
+  margin:8px 4px 12px;
+  box-shadow:inset 0 0 0 1px var(--b1);
+  background:var(--bg-2);
+  color:var(--t1);
+}
+.upload.upload[data-highlighted] { box-shadow: inset 0 0 0 2px var(--accent); background:var(--bg-sel); }

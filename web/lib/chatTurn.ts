@@ -289,6 +289,8 @@ export interface ChatTurn {
   recheck?: AnswerRecheck | null;
 
   investigationId: string | null;
+  /** Reopened answer with a stored report but no SQL receipt. */
+  storedReportId?: string;
   receiptId: string | null;
   publicReceiptId: string | null;
   /** The run behind this turn, known from the stream's first frame, while its report has not come yet. */
@@ -616,6 +618,7 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
   },
   done: (t, d) => {
     if (typeof d.team_run === "string" && /^[a-f0-9]{32}$/.test(d.team_run)) t.teamRun = d.team_run;
+    if (typeof d.stored_report_id === "string" && d.stored_report_id) t.storedReportId = d.stored_report_id;
     if (d.has_receipt) t.receiptId = (d.inv_id as string) ?? t.receiptId;
   },
 };

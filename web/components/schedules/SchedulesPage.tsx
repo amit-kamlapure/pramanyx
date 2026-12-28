@@ -29,7 +29,7 @@ import { ScheduleHistory } from "./ScheduleHistory";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Loading, ReadFailed } from "@/components/ui/states";
-import { openInApp } from "@/lib/addressOnce";
+import { openInApp, useFromAddress } from "@/lib/addressOnce";
 import { formatCount, formatTimestamp, relTime } from "@/lib/format";
 import { executeSchedule, setScheduleEnabled, nextRunWords, openBriefScheduleNext, readSchedules, type ScheduleKind, type ScheduledThing, type Schedules } from "@/lib/schedules";
 
@@ -74,9 +74,10 @@ function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; r
   }
   const href = !canWrite && r.kind === "monitor" ? "/?tab=monitors"
     : !canWrite && r.kind === "delivery_trigger" ? DELIVERY : `/${r.edit}`;
-  const next = nextRunWords(r.next_run);
+  const [preview, setPreview] = useState(false);
+  const next = r.overdue ? "Overdue · " + formatTimestamp(r.next_run) : nextRunWords(r.next_run);
   const last = r.last_run_at ? `last ${relTime(r.last_run_at)} ago${r.last_status ? ` · ${r.last_status}` : ""}` : "";
-  const line = [r.kind_words, r.connection_name, r.said, next, last].filter(Boolean).join(" · ");
+  const line = [r.kind_words, r.connection_name, r.said, next, r.historical_error ? "" : last].filter(Boolean).join(" · ");
   const below = [r.goes_to && `Goes to: ${r.goes_to}`, r.origin, r.last_error && `Last error: ${redactError(r.last_error)}`].filter(Boolean).join(" · ");
   return (
     <div data-testid="schedule-row" data-kind={r.kind} data-state={r.state}>
@@ -92,9 +93,10 @@ function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; r
             <Chip tone={STATE_TONE[r.state] ?? "plain"} title={r.state_words}>{r.state_words}</Chip>
           </span>
         </a>
+        <Button size="xs" variant="ghost" aria-expanded={preview} onClick={() => setPreview(v => !v)}>{r.diagnosis || r.overdue ? "Diagnosis" : "Preview"}</Button>
         <Button size="xs" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>Logs</Button>
         {canWrite && <Button size="xs" variant="outline" disabled={busy} title={r.edit_words} aria-label={r.edit_words} onClick={() => edit(r)}>Edit</Button>}
-        {canWrite && r.state !== "ended" && <DropdownMenu.Root>
+        {canWrite && r.state !== "ended" && r.state !== "approval" && <DropdownMenu.Root>
           <DropdownMenu.Trigger>
             <Button size="xs" variant="outline" disabled={busy} aria-label={`Manage ${r.name}`}>{busy ? "Working…" : "Manage"}</Button>
           </DropdownMenu.Trigger>
@@ -105,6 +107,14 @@ function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; r
         </DropdownMenu.Root>}
       </div>
       {note && <div className="aug-fs-sm" role="status" style={{ padding: 8, overflowWrap: "anywhere" }}>{note}</div>}
+      {preview && <section aria-label={r.name + " details"} className="aug-fs-sm" style={{padding:12}}>
+        <strong>{r.name}</strong> · {r.connection_name} · {r.said}
+        {r.diagnosis && <div>{r.historical_error ? "Past error" : "Last error"} · {r.diagnosis}</div>}
+        <div>Last attempt · {r.attempted_at || r.last_run_at ? formatTimestamp(r.attempted_at || r.last_run_at) : "No attempt recorded"}</div>
+        {r.last_check_at && <div>Scheduler check · {formatTimestamp(r.last_check_at)}</div>}
+        <div>Next eligible run · {r.next_run ? formatTimestamp(r.next_run) : r.state === "on" || r.state === "failed" ? "When conditions match" : "None scheduled"}</div>
+        {r.goes_to && <div>{r.goes_to}</div>}
+      </section>}
       {expanded && <ScheduleHistory row={r} />}
     </div>
   );
@@ -117,6 +127,8 @@ export function SchedulesPage({ workspaceId, selectedId }: { workspaceId?: strin
 
 function WorkspaceSchedules({ workspaceId, selectedId }: { workspaceId?: string; selectedId?: string | null }) {
   const canWrite = !!useMe()?.permissions.includes("resource.write");
+  const [creating,create]=useState(false);
+  useFromAddress(["newSchedule"],({newSchedule})=>create(newSchedule==="1"));
   const [got, setGot] = useState<Schedules | null>(null);
   const [failed, setFailed] = useState("");
   const [tries, setTries] = useState(0);
@@ -128,6 +140,12 @@ function WorkspaceSchedules({ workspaceId, selectedId }: { workspaceId?: string;
   const source = origin === "pipelines" || origin === "catalog" ? params.get("conn") : null;
   const [connection, setConnection] = useState(source || "");
   const selected = selectedId ?? params.get("id");
+  const pipelineSource = connection || params.get("conn");
+  const pipelines = "/pipelines?" + new URLSearchParams({
+    ...(workspaceId && {workspace_id: workspaceId}),
+    ...(pipelineSource && {conn: pipelineSource}),
+    ...(origin === "pipelines" && params.get("view") === "products" && {view: "products"}),
+  });
   const refresh = () => setTries(n => n + 1);
   useEffect(() => {
     let live = true;
@@ -140,7 +158,7 @@ function WorkspaceSchedules({ workspaceId, selectedId }: { workspaceId?: string;
     .map(r => [r.connection_id, r.connection_name || r.connection_id] as const)), [got]);
   const needle = query.trim().toLowerCase();
   const matching = got?.items.filter(r => (!connection || r.connection_id === connection)
-    && (!state || r.state === state || (state === "on" && r.state === "failed" && r.enabled !== false) || (state === "paused" && (r.state === "muted" || r.enabled === false)))
+    && (!state || (state === "overdue" && r.overdue) || (state === "past" && r.historical_error) || r.state === state || (state === "on" && r.state === "failed" && r.enabled !== false) || (state === "paused" && (r.state === "muted" || r.enabled === false)))
     && (!needle || [r.name, r.kind_words, r.connection_name, r.goes_to, r.said, r.origin, r.state_words]
       .join(" ").toLowerCase().includes(needle))) ?? [];
 
@@ -153,19 +171,21 @@ function WorkspaceSchedules({ workspaceId, selectedId }: { workspaceId?: string;
   return (
     <Page testId="schedules">
       {source && origin === "catalog" && <a href={"/?" + new URLSearchParams({tab:"catalog",conn:source})}>← Back to source</a>}
-      {source && origin === "pipelines" && <a href={"/pipelines?" + new URLSearchParams({view:"ingest",conn:source,...(selected && {pipeline:selected})})}>← Back to pipeline and checkpoint</a>}
+      {source && origin === "pipelines" && params.get("view") === "products" && <a href={pipelines}>← Back to daily revenue products</a>}
+      {source && origin === "pipelines" && params.get("view") !== "products" && <a href={"/pipelines?" + new URLSearchParams({view:"ingest",conn:source,...(selected && {pipeline:selected})})}>← Back to pipeline and checkpoint</a>}
       <div style={ROW}>
         <p className="aug-fs-ui" data-testid="schedules-head" style={{ margin: 0, color: "var(--t2)" }}>
           {total ? [got.on ? `${formatCount(got.on)} on` : "None enabled", got.failed ? `${formatCount(got.failed)} failed last run` : ""].filter(Boolean).join(" · ")
             : got.not_read.length ? "Some schedules could not be loaded" : "No schedules or alerts yet"}
         </p>
         <div style={{ ...ROW, marginLeft: "auto" }}>
+          {origin !== "pipelines" && <Button size="xs" variant="outline" onClick={() => openInApp(pipelines)}>Pipelines</Button>}
           <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Review alerts</Button>
           <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=schedules&layer=checks")}>Check a metric</Button>
           <Button size="xs" variant="outline" onClick={() => openInApp(DELIVERY)}>Open Delivery</Button>
           <Button size="xs" variant="outline" onClick={() => openInApp(AUTOMATIONS)}>Agent Ops automations</Button>
           <Button size="xs" variant="outline" onClick={refresh}>Refresh</Button>
-          {canWrite && <DropdownMenu.Root>
+          {canWrite && <DropdownMenu.Root open={creating} onOpenChange={create}>
             <DropdownMenu.Trigger><Button size="sm"><Icon name="plus" size={12} />Create</Button></DropdownMenu.Trigger>
             <DropdownMenu.Content align="end" size="2">
               <DropdownMenu.Item onSelect={() => openInApp("/?tab=monitors&newMonitor=1")}>Monitor</DropdownMenu.Item>
@@ -190,8 +210,8 @@ function WorkspaceSchedules({ workspaceId, selectedId }: { workspaceId?: string;
             <option key={c} value={c}>{c} ({formatCount(matching.filter(r => r.category === c).length)})</option>)}
         </SelectField>
         <SelectField aria-label="Schedule status" value={state} onChange={e => setState(e.target.value)}>
-          <option value="">All states</option><option value="on">On</option><option value="failed">Failed last run</option>
-          <option value="paused">Paused</option><option value="off">Off</option><option value="ended">Ended</option>
+          <option value="">All states</option><option value="on">On</option><option value="failed">Failed last run</option><option value="past">Past error</option><option value="overdue">Overdue</option>
+          <option value="approval">Needs approval</option><option value="paused">Paused</option><option value="off">Off</option><option value="ended">Ended</option>
         </SelectField>
         <SelectField aria-label="Schedule connection" value={connection} onChange={e => setConnection(e.target.value)}>
           <option value="">All connections</option>

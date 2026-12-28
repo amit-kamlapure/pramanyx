@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Theme } from "@radix-ui/themes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Door = { available: boolean; url?: string | null; can_start?: boolean; reason?: string };
@@ -24,14 +26,20 @@ describe("the way to the coworker", () => {
 
   it("returns to the platform with the selected connection from Coworker", async () => {
     door.answer = { available: false };
-    render(<AppSwitcher current="coworker" connectionId="north & west" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Switch to" }));
+    render(<Theme><AppSwitcher current="coworker" connectionId="north & west" /></Theme>);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: "Switch to" });
+    expect(trigger.querySelector('[aria-label="Coworker"]')).toBeTruthy();
+    await user.click(trigger);
     expect(screen.getByRole("menuitem", { name: "Pramanyx" }).getAttribute("href")).toBe("/?tab=home&conn=north%20%26%20west");
     const here = screen.getByRole("menuitem", { name: "Coworker" });
+    expect(here.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(here).toHaveTextContent("Coworker");
     expect(here.getAttribute("aria-current")).toBe("page");
     expect(here.hasAttribute("href")).toBe(false);
-    fireEvent.keyDown(document, { key: "Escape" });
+    await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it.each([
@@ -43,6 +51,7 @@ describe("the way to the coworker", () => {
     await waitFor(() => expect(door.asked).toBe(1));
     fireEvent.click(screen.getByTestId("app-switcher"));
     expect(screen.getByText("Coworker").closest("a")?.getAttribute("href")).toBe(path);
+    expect(screen.getByRole("menuitem", { name: "Coworker" }).querySelector("svg")).toBeTruthy();
     expect(screen.queryByText(/Notebooks|Workers|Coworker Desktop/)).toBeNull();
   });
 

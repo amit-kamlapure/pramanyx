@@ -15,19 +15,37 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 _PREFIX = "enc:v1:"
 
 
-def vault_cipher(*, inference_file: bool = False) -> Fernet:
+def vault_cipher(*, inference_file: bool = False) -> Fernet | MultiFernet:
+    """Only an explicitly configured local inference file can use a second key.
+
+    MultiFernet always writes with the first key, including on ChatGPT token refresh.
+    Never infer another key from the workspace or generate a missing previous key.
+    """
     # A local operator can reuse their existing inference file in a separate
     # workspace without using the model vault key for the workspace's data.
-    if inference_file and os.getenv("PRAMANYX_INFERENCE_SECRET_KEY"):
+    previous = os.getenv("PRAMANYX_INFERENCE_PREVIOUS_KEY_FILE") if inference_file else None
+    if inference_file and (os.getenv("PRAMANYX_INFERENCE_SECRET_KEY") or previous):
         if os.getenv("PRAMANYX_HOSTED") == "1" or not os.getenv("PRAMANYX_LLM_CONFIG_PATH"):
             raise RuntimeError("An independent model vault requires an explicit local inference file.")
-        return Fernet(os.environ["PRAMANYX_INFERENCE_SECRET_KEY"].encode())
+        if not os.getenv("PRAMANYX_INFERENCE_SECRET_KEY"):
+            raise RuntimeError("A previous inference key requires a primary inference key.")
+        primary = Fernet(os.environ["PRAMANYX_INFERENCE_SECRET_KEY"].encode())
+        if previous:
+            try:
+                secondary = Fernet(Path(previous).expanduser().read_bytes().strip())
+            except (OSError, ValueError):
+                # A missing previous key must not take down an active sign-in.
+                # Older entries remain withheld by readable() and decrypt_secret().
+                return primary
+            return MultiFernet([primary, secondary])
+        return primary
     key_env = os.getenv("PRAMANYX_SECRET_KEY")
     if key_env:
         return Fernet(key_env.encode())

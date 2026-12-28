@@ -15,9 +15,10 @@ import {
   outcomeWord, owes, readingsOf, sourceName, stateHue, stateLabel, summaryLine, whenText,
   type DepartureFilter,
 } from "@/lib/departures";
+import styles from "./Ops.module.css";
 import { StatusChip } from "@/components/brief/StatusChip";
 import { Button } from "@/components/ui/button";
-import { ChromeActions, ChromeFacts, ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
+import { ChromeActions, useInShell } from "@/components/shell/PageChrome";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonRows } from "@/components/ui/motion";
 import {
@@ -114,12 +115,12 @@ export function DeparturesPanel({ onOpenAutomation, onOpenTrace }: Doors = {}) {
   const by = summary?.by_state ?? {};
   const held = (by.held ?? 0) + (by.held_probation ?? 0) + (by.held_owner ?? 0) + (by.held_budget ?? 0);
   const counts = summary && (
-    <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
+    <span className={styles.totals}>
       {by.departed ?? 0} departed · {held} held · {summary.awaiting} need a person
     </span>
   );
   const filterGroup = (
-    <div role="group" aria-label="Filter departures" style={{ display: "flex", gap: 4 }}>
+    <div role="group" aria-label="Filter departures" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
       {FILTERS.map(f => (
         <Button key={f.id} size="xs" variant={filter === f.id ? "secondary" : "ghost"}
           aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
@@ -131,31 +132,13 @@ export function DeparturesPanel({ onOpenAutomation, onOpenTrace }: Doors = {}) {
   const refresh = <Button variant="outline" size="xs" onClick={load}>Refresh</Button>;
 
   return (
-    <div style={{ flex: 1, background: "var(--bg-0)", display: "flex", flexDirection: "column", minHeight: 0 }}>
-      <div style={{
-        display: "flex", alignItems: "center", gap: 14, padding: "10px 16px 12px",
-        flexWrap: "wrap",
-      }}>
-        <span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>
-          What left the platform, and what was held
-        </span>
-        {/* Inside the app the counts stand beside the title, the filter is in the toolbar row and Refresh is one of the
-            page's actions (2026-11-10, ROADMAP §6 item 64); the line saying what the layer is stays its first line. */}
-        {inShell ? (
-          <>
-            {counts && <ChromeFacts>{counts}</ChromeFacts>}
-            <ChromeToolbar>{filterGroup}</ChromeToolbar>
-            <ChromeActions>{refresh}</ChromeActions>
-          </>
-        ) : (
-          <>
-            {counts}
-            <span style={{ flex: 1 }} />
-            {filterGroup}
-            {refresh}
-          </>
-        )}
+    <div className={styles.ledger}>
+      <div className={styles.tools}>
+        <h2 className={styles.heading}>Delivery history</h2>
+        {counts}
+        {inShell ? <ChromeActions>{refresh}</ChromeActions> : refresh}
       </div>
+      {filterGroup}
 
       {rows.length === 0 ? (
         <EmptyState icon="send" title="Nothing has left yet">
@@ -165,17 +148,17 @@ export function DeparturesPanel({ onOpenAutomation, onOpenTrace }: Doors = {}) {
       ) : shown.length === 0 ? (
         <EmptyState variant="inline" title="Nothing under this filter." />
       ) : (
-        <div style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
+        <div className={styles.scroll}>
           {/* Fixed layout: a long reason truncates in its own column instead of pushing the
               Review door off the right edge (measured: 1,233px of table in 1,160px). */}
-          <Table layout="fixed">
+          <Table layout="fixed" className={styles.deliveries}>
             <TableHeader>
               <TableRow>
-                <TableHead style={{ width: 132 }}>When</TableHead>
-                <TableHead style={{ width: "30%" }}>What, and where to</TableHead>
-                <TableHead style={{ width: 236 }}>State</TableHead>
+                <TableHead style={{ width: 128 }}>When</TableHead>
+                <TableHead style={{ width: "30%" }}>Delivery and destination</TableHead>
+                <TableHead style={{ width: "21%" }}>State</TableHead>
                 <TableHead>Why</TableHead>
-                <TableHead style={{ width: 84 }} />
+                <TableHead style={{ width: 78 }} aria-label="Details" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -206,7 +189,7 @@ function DepartureRow({ departure: d, open, focused, onToggle, onChanged, doors 
     <Fragment>
       <TableRow data-departure={d.id} aria-selected={focused || undefined}>
         <TableCell>
-          <span className="aug-fs-chrome" style={{ fontFamily: "var(--font-mono, monospace)", color: "var(--t2)", whiteSpace: "nowrap" }}>
+          <span className="aug-fs-chrome" style={{ color: "var(--t2)", fontVariantNumeric: "tabular-nums" }}>
             {whenText(d.ts)}
           </span>
         </TableCell>
@@ -224,7 +207,7 @@ function DepartureRow({ departure: d, open, focused, onToggle, onChanged, doors 
         <TableCell>
           <div className="aug-fs-chrome" title={summaryLine(d)} style={{
             color: d.state === "departed" ? "var(--t3)" : "var(--t2)", whiteSpace: "normal",
-            overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2,
+            overflow: "hidden", display: "-webkit-box", WebkitLineClamp: open ? "unset" : 2,
             WebkitBoxOrient: "vertical", padding: "3px 0",
           }}>
             {summaryLine(d)}

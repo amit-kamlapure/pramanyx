@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Card } from "./clarity/kit";
 import { countNoun } from "@/lib/format";
 import {
   getPacks, proposePackBindings, bindPack, evaluatePack, setPackStatus, getPackDeltas, setPackDeltaStatus,
@@ -9,6 +10,10 @@ import {
 } from "@/lib/api";
 import { PackInstalls } from "@/components/PackInstalls";
 import { SelectField } from "@/components/ui/select";
+import styles from "./settings/Settings.module.css";
+import { Input } from "./ui/input";
+import { Icon } from "./ui/icon";
+import { ReadFailed } from "./ui/states";
 import { Button } from "@/components/ui/button";
 
 // Deploy console for Specialist Packs: propose → bind/verify → evaluate → activate, plus the
@@ -18,35 +23,62 @@ export function PacksManager() {
   const [packs, setPacks] = useState<PackSummary[]>([]);
   const [sel, setSel] = useState<string | null>(null);
 
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    getPacks().then(r => { setEnabled(r.enabled); setPacks(r.packs); }).catch(() => {});
-  }, []);
+    let current = true;
+    getPacks().then(r => {
+      if (current) { setEnabled(r.enabled); setPacks(r.packs); }
+    }).catch(e => { if (current) setFailed(e instanceof Error ? e.message : String(e)); });
+    return () => { current = false; };
+  }, [attempt]);
 
-  if (packs.length === 0) return null;
+  if (failed) return <ReadFailed what="packs" error={failed} onRetry={() => { setFailed(""); setAttempt(n => n + 1); }} />;
+  if (!packs.length) return null;
+  const term = query.trim().toLowerCase();
+  const matches = (p: PackSummary) => !term || [p.id, p.name, p.status || "draft", scopeLabel(p.scope), layerLabel(p)]
+    .some(value => value?.toLowerCase().includes(term));
 
+  const results = packs.filter(matches);
+  const count = results.length;
+  const limit = 6;
+  const shown = new Set((term || showAll ? results : results.slice(0, limit)).map(p => p.id));
   return (
-    <div className="mb-5">
-      <p className="aug-label mb-2">
-        Packs{enabled ? "" : " · flag off (gated)"}
-      </p>
-      <div className="bg-white/[0.03] rounded-[var(--r3)] divide-y divide-white/5">
+    <Card label="Packs" right={<span role="status">{countNoun(count, "pack")}</span>}>
+      <div className={styles.packSearch}>
+        {!enabled && <span style={{ color: "var(--amb4)" }}>Feature flag off</span>}
+        <Input aria-label="Search packs" type="search" leading={<Icon name="search" size={14} />}
+          placeholder="Search by name, status or scope" value={query} onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => { if (e.key === "Escape") setQuery(""); }} style={{ flex: "1 1 220px", maxWidth: 340 }} />
+        {!term && count > limit && (
+          <Button variant="outline" aria-expanded={showAll} onClick={() => setShowAll(v => !v)}>
+            {showAll ? "Show fewer" : `Show all ${countNoun(count, "pack")}`}
+            <Icon name={showAll ? "chevu" : "chevd"} size={12} />
+          </Button>
+        )}
+      </div>
+      <div>
+        {count === 0 && <p role="status">No matching packs. Try a different name, status or scope.</p>}
+        {count > 0 && <div className={styles.packHeader} aria-hidden="true">
+          <span>Pack</span><span>Status</span><span>Checks</span><span>Scope or contents</span>
+        </div>}
         {packs.map(p => (
-          <div key={p.id} className="px-3 py-2">
+          <div key={p.id} hidden={!shown.has(p.id)} className={styles.pack}>
             <Button variant="plain" size="xs" onClick={() => setSel(sel === p.id ? null : p.id)}
-              className="w-full flex items-center justify-between gap-3 text-left">
-              <span className="flex items-center gap-2">
-                <span className="aug-fs-chrome text-zinc-200">{p.name || p.id}</span>
-                <Badge color={p.status === "active" ? "#46b06a" : p.status === "deprecated" ? "#888" : "#d4a72c"}>
-                  {p.status || "draft"}
-                </Badge>
-                <Badge color={p.ok ? "#46b06a" : "#e5534b"}>{p.ok ? "valid" : "invalid"}</Badge>
-                {scopeLabel(p.scope) && <Badge color="#888">{scopeLabel(p.scope)}</Badge>}
-                {layerLabel(p) && <Badge color="#888">{layerLabel(p)}</Badge>}
+              aria-expanded={sel === p.id} className={styles.packRow}>
+              <span className={styles.packName}>{p.name || p.id}</span>
+              <span style={{ color: p.status === "active" ? "var(--grn4)" : p.status === "deprecated" ? "var(--t3)" : "var(--amb4)" }}>
+                {p.status || "draft"}
               </span>
-              <span className="aug-fs-xs text-zinc-500">
-                {p.layer ? "" : `${countNoun(p.metrics ?? 0, "metric")} · ${countNoun(p.roles ?? 0, "role")} · ${countNoun(p.evals ?? 0, "eval")} `}
-                {sel === p.id ? "▾" : "▸"}
+              <span style={{ color: p.ok ? "var(--t2)" : "var(--red4)" }}>{p.ok ? "valid" : "invalid"}</span>
+              <span style={{ color: "var(--t2)" }}>
+                {[scopeLabel(p.scope), layerLabel(p) ||
+                  [countNoun(p.metrics ?? 0, "metric"), countNoun(p.roles ?? 0, "role"), countNoun(p.evals ?? 0, "eval")].join(" · ")]
+                  .filter(Boolean).join(" · ")}
               </span>
+              <Icon name={sel === p.id ? "chevd" : "chevr"} size={14} />
             </Button>
             {sel === p.id && (p.layer
               // IP-1 — a knowledge package is reference every connection reads: there is
@@ -58,7 +90,7 @@ export function PacksManager() {
           </div>
         ))}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -75,13 +107,6 @@ function scopeLabel(scope?: string[]): string {
   const stated = (scope ?? []).filter(s => s !== "*");
   if (stated.length === 0) return "";
   return stated.map(s => s.replace(/^engine:/, "")).join(", ");
-}
-
-function Badge({ children, color }: { children: React.ReactNode; color: string }) {
-  return (
-    <span className="aug-fs-xs font-mono px-1 py-0.5 rounded"
-      style={{ background: "var(--bg-1)", color }}>{children}</span>
-  );
 }
 
 function PackDeploy({ packId, onStatus }: { packId: string; onStatus: (status: string) => void }) {
@@ -182,7 +207,7 @@ function PackDeploy({ packId, onStatus }: { packId: string; onStatus: (status: s
           {busy === "activate" ? "Activating…" : activated ? "Active ✓" : "4 · Activate"}
         </Button>
       </div>
-      <p className="aug-fs-sm text-zinc-600">Deploy a package: propose → bind + verify → evaluate → activate. A package that is a map of entities and nothing else has no roles to bind and no questions to ask: it is evaluated by measuring its claims on the connection.</p>
+      <p className="aug-fs-sm text-zinc-600">Propose bindings, verify them, then evaluate the pack before activation. Entity-only packs are evaluated against the connection directly.</p>
       {err && <p className="aug-fs-sm text-rose-400">{err}</p>}
 
       {/* Step 1 — groundability (a PROPOSAL, not a deployment) */}

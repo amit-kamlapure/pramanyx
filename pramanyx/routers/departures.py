@@ -95,6 +95,35 @@ class VerdictBody(BaseModel):
     note: str = ""
 
 
+def _reviewable_automation(automation_id: str, request: Request):
+    """A past receipt's ID alone cannot identify the present schedule's organization."""
+    from pramanyx.automations.store import get_automation
+    from pramanyx.metastore import scoped_to_workspace
+    from pramanyx.org.context import current_org_id
+    from pramanyx.security.authz import Ownership, get_principal, require_identity_enabled, resolve_ownership
+    from pramanyx.workspace.catalog_access import reader_for
+    from pramanyx.workspace.context import current_workspace_id
+
+    auto = get_automation(automation_id)
+    if auto is None or not require_identity_enabled():
+        return auto
+    principal = get_principal(request)
+    if principal is None or principal.org_id != current_org_id():
+        return None
+    reader = reader_for(request)
+    if reader is None or not reader.permits(current_workspace_id()):
+        return None
+    if not scoped_to_workspace([auto], key="conn_id"):
+        return None
+    # A shared connection by itself establishes no ownership of a global schedule ID.
+    if auto.conn_id:
+        owner = resolve_ownership("connection", auto.conn_id, principal)
+        if owner is Ownership.OWNED or (owner is Ownership.SHARED and auto.workspace_id):
+            return auto
+        return None
+    return auto if auto.workspace_id else None
+
+
 @router.post("/departures/{departure_id}/verdict")
 def mark(departure_id: str, body: VerdictBody, request: Request):
     """The declarer's mark on one departure — accept / correct / reject.
@@ -135,11 +164,10 @@ def mark(departure_id: str, body: VerdictBody, request: Request):
         stats = precision_for(row["automation_id"])
         if (stats["marked"] >= GRADUATION_MIN_MARKED
                 and (stats["precision"] or 0.0) >= GRADUATION_PRECISION):
-            from pramanyx.automations.store import get_automation, set_probation
-            auto = get_automation(row["automation_id"])
+            from pramanyx.automations.store import set_probation
+            auto = _reviewable_automation(row["automation_id"], request)
             if auto is not None and auto.probation:
-                set_probation(row["automation_id"], False)
-                graduated = True
+                graduated = set_probation(auto.id, False, expected=auto) is not None
     return {"departure": _served(row), "precision": stats, "graduated": graduated}
 
 
@@ -177,17 +205,18 @@ def get_precision(automation_id: str):
 
 
 @router.post("/automations/{automation_id}/graduate")
-def graduate(automation_id: str):
+def graduate(automation_id: str, request: Request):
     """Take an automation off probation by hand — the declarer's override. The measured
     path (verdicts crossing the threshold) is the intended door; this one exists
     because a person outranks a threshold about their own automation."""
-    from pramanyx.automations.store import get_automation, set_probation
-    auto = get_automation(automation_id)
+    from pramanyx.automations.store import set_probation
+    auto = _reviewable_automation(automation_id, request)
     if auto is None:
         raise HTTPException(status_code=404, detail="Automation not found")
     if not auto.probation:
         return {"automation_id": automation_id, "probation": False,
                 "message": "already graduated"}
-    set_probation(automation_id, False)
+    if set_probation(automation_id, False, expected=auto) is None:
+        raise HTTPException(status_code=409, detail="Automation changed. Refresh and review again.")
     return {"automation_id": automation_id, "probation": False,
             "message": "graduated by hand", "precision": precision_for(automation_id)}

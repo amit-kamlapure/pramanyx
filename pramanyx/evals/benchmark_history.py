@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import closing
 from dataclasses import dataclass
 
@@ -48,6 +49,7 @@ def _public_answer(answer: dict) -> dict:
 class Access:
     scope: tuple[str, str, str, str]
     traces: bool
+    personal_release: bool = False
 
 
 def access(request: Request) -> Access:
@@ -97,7 +99,7 @@ def recent(reader: Access) -> list[dict]:
     return out
 
 
-def _evidence_gate(conn):
+def query_evidence_gate(conn):
     """Check each distinct query once during this read. No warehouse replay."""
     from functools import lru_cache
 
@@ -175,7 +177,7 @@ def read(reader: Access, conn: str, run_id: str) -> dict:
     if (saved["scope"] != list(reader.scope) or run["id"] != run_id or run["connection"] != conn
             or run["agent_id"] != aid or saved["pii"] != policy_for(aid).pii):
         raise unavailable
-    available = _evidence_gate(conn)
+    available = query_evidence_gate(conn)
     sources = {(q.key, q.schema) for q in questions}
     schemas = {}
     for case in run["cases"]:
@@ -195,6 +197,13 @@ def read(reader: Access, conn: str, run_id: str) -> dict:
 
 def _save(reader, report, pii):
     run, score = report["run"], report["summary"]
+    # Keep correlation inside the sealed final evaluation. An idempotent replay
+    # under another trace must never attribute the original fit to that replay.
+    if pii == "private" and "predictions" in report and re.fullmatch(RELIABILITY_PREFIX + r"[0-9a-f]{64}", run["id"]):
+        from pramanyx.telemetry import current_trace_id
+        trace = current_trace_id()
+        if isinstance(trace, str) and re.fullmatch(r"[0-9a-f]{8}|(?:eval-)?[0-9a-f]{12}|[0-9a-f]{32}", trace):
+            report = dict(report, trace_id=trace)
     payload = encrypt_secret(json.dumps({"scope": reader.scope, "report": report, "pii": pii}, default=str))
     if not is_encrypted(payload):
         raise ValueError("Report encryption unavailable")
@@ -217,7 +226,7 @@ def record(reader: Access, events):
         raise ValueError("Missing benchmark configuration")
     report = {"run": start, "references": {}, "answers": []}
     schemas = {case["id"]: case["schema"] for case in start["cases"]}
-    available = _evidence_gate(start["connection"])
+    available = query_evidence_gate(start["connection"])
     pii = policy_for(start["agent_id"]).pii
     yield json.dumps(public_run(start), default=str) + "\n"
     for msg in events:

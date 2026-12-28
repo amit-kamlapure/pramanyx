@@ -375,11 +375,11 @@ green tests alone.
 
 These are known limits of work already landed. Each is also stated beside its feature in FEATURES.md.
 
-- **A model-written statement's period boundaries are not checked against the person's clock (R4).** A
-  governed metric's period is bounded in the person's clock (seen on 2026-12-10: `'Asia/Calcutta'` boundaries);
-  a statement the model writes itself may still bound on the source's timestamps as stored.
-- **A Slack clarifying question does not carry the chosen reading back (R2).** The question and its
-  readings are posted; the person asks again with the reading in their own words.
+- **Period checks for arbitrary SQL (R4).** Quick SQL prompts now carry UTC instant ranges. Receipts flag
+  simple unzoned date casts against the requested range. Nested expressions, source-specific functions and
+  the stored zone of naive timestamps still need independent validation.
+- **Slack clarification (R2).** An identified sender can choose by number for ten minutes in the same
+  thread. Restarting the bot discards outstanding choices. Verify against an ambiguous live DM before rollout.
 - **Live Slack DM proof of the reply fix is pending deploy (R2).** It was proven by replaying captured real
   streams through the bot's transport.
 - **The cart-to-order metric's correction waits on the owner (R3).** The corrected statement is refused by
@@ -391,9 +391,9 @@ These are known limits of work already landed. Each is also stated beside its fe
   `.github/workflows/`, and two documents R12 left alone (`docs/GLOSSARY.md`,
   `web/pramanyx-v2/INSTRUMENT.md`), still cite study documents and roadmap sections this repository does
   not hold (see above). R12 changed documents only; removing those is a code change.
-- **Documented limits that are defects to fix.** FEATURES.md states these beside their features: a
-  receipt may list fewer guards than its stream reported; a stored chat turn's receipt cannot be found from
-  the turn; the Briefing's Ask control is not pinned to the Briefing's schema or edition; Agent Ops does not
-  say when tracing is not configured. (Three listed here before are settled: the summary-statistics export
+- **Receipt coverage.** Quick receipts now include distinct checks reported before persistence. Verify
+  late streaming caveats separately. A restored answer resolves by turn ID. Dated Briefing questions carry
+  their schema and period, and Agent Ops reports missing MLflow configuration.
+  (Three listed here before are settled: the summary-statistics export
   now says it is read here and sent nowhere; the governance feed's export says it exists only while the reason
   setting is on; the coworker's placeholder no longer offers "@ files".)

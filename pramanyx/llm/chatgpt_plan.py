@@ -337,6 +337,10 @@ def access_token() -> str:
 
 def _refresh(rec: dict) -> str:
     refresh, client_id = _secret(rec, "refresh_token"), str(rec.get("client_id") or "")
+    if not refresh and rec.get("refresh_token"):
+        # A local vault error is not a revocation. Keep the encrypted session
+        # intact so restoring the configured key can recover it.
+        raise RuntimeError("The stored ChatGPT sign-in is unreadable. Check the inference key.")
     if not refresh or not client_id:
         _update(lambda r: _clear_tokens(r, "the stored sign-in has no refresh token"))
         raise PlanNotSignedIn("the ChatGPT session cannot be renewed — sign in again from Settings ▸ Inference")

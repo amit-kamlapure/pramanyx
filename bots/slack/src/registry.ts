@@ -21,6 +21,7 @@ export interface BotRecord {
   app_token: string;
   signing_secret: string;
   agent_view: boolean;
+  team_id?: string;
   /** AO-6 — rehearse: a mention is answered in the asker's DM first and reaches the
    *  channel on their ✅. Absent on an older API's rows reads as off. */
   rehearse?: boolean;

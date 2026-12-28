@@ -58,7 +58,7 @@
   border-radius: 6px; color: var(--t2); background: transparent;
 }
 .listRows button:hover { background: var(--bg-hover); color: var(--t1); }
-.listRows button[aria-current] { background: var(--blue1); color: var(--blue4); font-weight: 600; }
+.listRows button[aria-current] { background: var(--mark-wash); color: var(--t1); font-weight: 600; }
 .listRows details { margin-top: 10px; }
 .listRows summary { cursor: pointer; color: var(--t2); padding: 7px 8px; font-size: 13px; font-weight: 600; }
 .listRows button[data-unread] { font-weight: 700; color: var(--t1); }
@@ -71,4 +71,33 @@
   .dock > .list { position: absolute; inset: 0 auto 0 0; width: min(288px, 88%); z-index: 11; }
   .scrim { position: absolute; inset: 0; z-index: 10; background: #0007; }
   .roomBar { flex-wrap: wrap; padding: 6px 12px; gap: 6px; min-height: 40px; }
+}
+
+.rail { background: var(--bg-1); }
+.rail .listHeader { padding-block: 15px 12px; }
+.rail .listHeader > :first-child { color: var(--t1); font-weight: 650; font-size: 15px; }
+.listRows details { border-top: 1px solid var(--divide); padding-top: 6px; }
+.listRows details button { height: auto; min-height: 36px; padding-block: 6px; }
+.roomLabel { display: grid; text-align: left; min-width: 0; gap: 1px; font-size: 14px; }
+.preview { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--t2); font-weight: 400; font-size: 12px; }
+.avatar { display: grid; place-items: center; width: 26px; height: 26px; flex-shrink: 0; border-radius: 7px; background: var(--blue1); color: var(--blue4); }
+.avatar[data-agent=true] { color: var(--mark-ink); background: var(--mark-wash); }
+
+.find, .matches { margin: 16px clamp(12px, 3vw, 24px); }
+.find, .find details > div, .matches article > div, .matches > div {
+  display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+}
+.find > :first-child { flex:1 1 220px; min-width:0; }
+.find details { flex:1 0 100%; min-width:0; color:var(--t2); }
+.find details > div { margin-block:12px; align-items:end; }
+.find details > div > * { flex:1 1 146px; min-width:0; }
+.find summary { cursor:pointer; }
+.matches article { padding:16px 0; border-top:1px solid var(--divide); overflow-wrap:anywhere; }
+.matches article > div { margin-bottom:6px; }
+.matches small { color:var(--t2); }
+.matches article > button { margin-top:6px; padding-inline:0; }
+@media(max-width:600px) {
+  .find > :first-child { flex-basis:100%; }
+  .find > :nth-child(2) { flex:1; }
+  .matches article > button { min-height:40px; }
 }

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from pydantic import BaseModel
@@ -21,6 +21,9 @@ class Source:
     name: str
     schema: str | None
     tables: tuple[str, ...] = ()
+    # The renderer uses () for all tables and None for the only schema. Approval
+    # must distinguish those shortcuts from a different actual schema or table set.
+    catalog_scope: tuple = field(default=(), compare=False)
 
     @property
     def label(self):
@@ -69,7 +72,7 @@ def sources_for(workspace_id: str):
             if not row["name"] or row.get("off") or (tables and not enabled):
                 continue
             sources.append(Source(conn, name, row["name"] if len(schemas) > 1 else None,
-                                  enabled if len(enabled) != len(tables) else ()))
+                                  enabled if len(enabled) != len(tables) else (), (row["name"], enabled)))
     if not sources:
         raise LookupError("No sources enabled for Analysis in this workspace.")
     return sources
@@ -121,7 +124,7 @@ def edit(parts, reader, llm=None):
 
 
 def generate(workspace_id: str, preset: str | None, reader: str, *, start: date | None = None,
-             end: date | None = None, scheduled=False, llm=None):
+             end: date | None = None, scheduled=False, llm=None, persist=True):
     """Stage the checked reports before publishing. No client supplies the source list."""
     from pramanyx.orgsettings.allows import allows
     if current_workspace_id() and current_workspace_id() != workspace_id:
@@ -139,18 +142,24 @@ def generate(workspace_id: str, preset: str | None, reader: str, *, start: date 
                 raise LookupError(f"{s.label} — {why}")
             entry = write.compose(s.connection, spec, scope_key=scope_for(workspace_id, s.connection, s.schema),
                                   schema=s.schema, reader_id=reader, tables=s.tables, llm=llm, persist=False,
-                                  may_start_analysis=not scheduled or allows("scheduled_model_work"))
+                                  may_start_analysis=persist and (not scheduled or allows("scheduled_model_work")))
             parts.append((s, spec, entry))
         ranked, priorities = edit(parts, reader, llm)
         if sources_for(workspace_id) != sources:
             raise LookupError("Catalog changed during generation. Refresh the workspace and retry.")
+        if not persist:
+            return [parts[i] for i in ranked]
+        from pramanyx.briefing.approval import recheck, retain_workspace_issue
+        recheck()
         run = uuid.uuid4().hex
         for rank, i in enumerate(ranked):
             s, spec, entry = parts[i]
             scope = entry["scope"][2]
-            entry["workspace_issue"] = {"id": run, "rank": rank, "priorities": priorities[i],
+            entry["workspace_issue"] = {**versions.generation(), "id": run, "rank": rank, "priorities": priorities[i],
                                         "size": len(parts)}
             keep_entry(edition.cache_key(scope, spec, reader), entry)
             entry["version"] = versions.record(s.connection, entry, scope_key=scope, range_key=spec.key,
                                                recipe=f"edition@{reader or '_organisation'}")
-        return [parts[i] for i in ranked]
+        issue = [parts[i] for i in ranked]
+        retain_workspace_issue(run, issue)
+        return issue

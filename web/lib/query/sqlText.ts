@@ -55,7 +55,7 @@ function maskLiterals(sql: string): Uint8Array {
       }
       continue;
     }
-    if (ch === "[") {                       // T-SQL / Databricks bracket quoting
+    if (ch === "[") {                       // T-SQL bracket quoting
       while (i < sql.length && sql[i] !== "]") { mask[i] = 1; i += 1; }
       if (i < sql.length) { mask[i] = 1; i += 1; }
       continue;

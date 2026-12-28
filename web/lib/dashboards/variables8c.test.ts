@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { checkDashboardSpec } from "@/lib/dashboards/rules";
 import { readSet, readersOf, readsItself, valueReads, valueRing, wiring, type SetRead, type ValueNow } from "@/lib/dashboards/sets";
-import { queryValue, typedValue, valueFits, valueWords, valuesFor } from "@/lib/dashboards/values";
+import { listText, queryValue, typedValue, valueFits, valueWords, valuesFor } from "@/lib/dashboards/values";
 
 function desk(): DashboardSpec {
   return {
@@ -37,6 +37,16 @@ const issues = (s: unknown) => checkDashboardSpec(s).issues.map(i => i.message);
 const now = (held: Record<string, ValueNow>) => (name: string): ValueNow => held[name] ?? { value: null };
 
 describe("a value of yes or no, and a list", () => {
+  it("round trips multiselect SQL text and numbers without changing their types or boundaries", () => {
+    const items = ["001", 1, "1", 0, "North, East", 'He said "Hi"', "O'Neil", " West ", "Line\nbreak", "1e3"];
+    expect(typedValue("list", listText(items))).toEqual(items);
+    expect(listText(["China", 3, "Japan"])).toBe("China, 3, Japan");
+    expect(typedValue("list", '"001", 1, "001", "1"')).toEqual(["001", 1, "1"]);
+    for (const invalid of ['"a,b', '"x"y, z', '"\\q"', '""', '"  "']) {
+      expect(typedValue("list", invalid)).toBeNull();
+    }
+  });
+
   it("fits, is typed, and is said as its kind", () => {
     expect([valueFits("yesno", true), valueFits("yesno", "yes"), valueFits("yesno", 1)]).toEqual([true, false, false]);
     expect(valueFits("list", ["a", 2])).toBe(true);

@@ -1,0 +1,57 @@
+.workspace {
+  container: workspace-summary / inline-size;
+}
+
+.workspace > :global(.aug-section) {
+  padding-bottom: 16px;
+}
+
+.workspace > :global(.aug-section) + :global(.aug-section) {
+  padding-top: 16px;
+}
+
+.workspace > :global(.aug-section) > :global(.aug-section-head),
+.workspace > :global(.aug-section) > :global(.aug-section-head) > span {
+  flex-wrap: wrap;
+}
+
+.overviewFigures {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+}
+
+.agent {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 96px 84px 56px auto;
+}
+
+@container workspace-summary (width < 680px) {
+  .agent {
+    gap: 8px;
+    grid-template-columns: minmax(0, 1fr) auto 66px 52px auto;
+  }
+}
+
+@container workspace-summary (width < 500px) {
+  .agent {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .agent > :first-child {
+    grid-column: 1 / -1;
+  }
+  .spark {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .spark:empty {
+    display: none;
+  }
+}
+
+@container workspace-summary (width < 540px) {
+  .overviewFigures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -109,8 +109,8 @@ def orgA(tmp_path):
 
     with using_org("orgA"):
         conn = registry.add_connection("orgA-body", "duckdb", str(tmp_path / "orgA.duckdb"))
-    canvas = create_canvas(name="orgA-canvas", scopes=[CanvasScope(connection_id=conn, schema_name=None, tables=[])])
-    inv = create_investigation(question="why did orgA's figure move", connection_id=conn, canvas_id=canvas.id)
+        canvas = create_canvas(name="orgA-canvas", scopes=[CanvasScope(connection_id=conn, schema_name=None, tables=[])])
+        inv = create_investigation(question="why did orgA's figure move", connection_id=conn, canvas_id=canvas.id)
     try:
         yield {"conn": conn, "canvas": canvas.id, "inv": inv}
     finally:
@@ -189,18 +189,48 @@ def test_every_door_that_addresses_an_investigation_depends_on_the_investigation
     assert not unguarded, f"a door addresses an investigation and never asks whose it is (SEC-05): {unguarded}"
 
 
-def test_another_org_naming_its_connection_in_a_body_is_refused_on_every_door(client, monkeypatch, orgA):
+@pytest.fixture
+def scoped_intruder(client, monkeypatch, tmp_path, orgA):
+    """Pass orgB's workspace gate so the sweeps exercise the cross-org guards."""
+    from pramanyx.metastore import store as catalog
+    from pramanyx.org.context import using_org
+    from pramanyx.rbac import store as roles
+    from pramanyx.workspace import store as spaces
+
+    monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
+    monkeypatch.setenv("PRAMANYX_RBAC_AUTO_BOOTSTRAP", "0")
+    for store, name in ((catalog, "catalog"), (roles, "roles"), (spaces, "workspaces")):
+        monkeypatch.setattr(store, "_DB_PATH", tmp_path / f"{name}.db")
+    org, user = INTRUDER["X-Pramanyx-Org"], INTRUDER["X-Pramanyx-User"]
+    roles.assign_role(org, "manager", "owner")
+    roles.assign_role(org, user, "analyst")
+    with using_org(org):
+        spaces.ensure_default_workspace()
+        workspace = next(w for w in spaces.list_workspaces() if w.is_default)
+    assert orgA["conn"] not in workspace.connection_ids
+    admin = {**INTRUDER, "X-Pramanyx-User": "manager"}
+    grant = client.post(f"/workspaces/{workspace.id}/readers", headers=admin,
+                        json={"principal": f"user:{user}"})
+    assert grant.status_code == 200, grant.text
+    headers = {**INTRUDER, "X-Pramanyx-Workspace": workspace.id}
+    assert client.get(f"/workspaces/{workspace.id}", headers=headers).status_code == 200
+    return headers
+
+
+def test_another_org_naming_its_connection_in_a_body_is_refused_on_every_door(client, monkeypatch, orgA, scoped_intruder):
     # Even a deployment admin must be refused another tenant's connection.
     # Exercise the body guard after the shared-integration check.
     from pramanyx.org import context
+    from pramanyx.rbac.store import assign_role
+
+    assign_role(INTRUDER["X-Pramanyx-Org"], INTRUDER["X-Pramanyx-User"], "owner")
     monkeypatch.setattr(context, "DEFAULT_ORG_ID", INTRUDER["X-Pramanyx-Org"])
-    monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     answered = {}
     for route, named in _body_doors():
         if route.path.endswith("/stream") or route.path in KEYED_DOORS:
             continue        # a stream that is NOT refused never ends; a keyed door is held by its own test below
         body = {n: orgA["conn"] for n in named}
-        r = client.request(sorted(route.methods)[0], _url(route, orgA["conn"]), json=body, headers=INTRUDER)
+        r = client.request(sorted(route.methods)[0], _url(route, orgA["conn"]), json=body, headers=scoped_intruder)
         answered[_door(route)] = (r.status_code, r.text[:120])
     assert len(answered) >= 90, len(answered)
     wrong = {door: got for door, got in answered.items() if not _refused(got)}
@@ -240,13 +270,26 @@ def test_an_agents_key_names_only_its_own_organisations_connection(client, monke
             delete_agent(a.id)
 
 
-def test_another_orgs_investigation_is_refused_on_every_door_that_addresses_one(client, monkeypatch, orgA):
-    monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
+def test_another_orgs_investigation_is_refused_on_every_door_that_addresses_one(client, orgA, scoped_intruder):
+    from pramanyx.db.registry import WORKSPACE_ID
+
     answered = {}
     for route in _inv_doors():
         r = client.request(sorted(route.methods)[0], _url(route, orgA["conn"], orgA["inv"]), json={},
-                           headers=INTRUDER)
-        answered[_door(route)] = (r.status_code, r.text[:120])
+                           headers=scoped_intruder)
+        detail = r
+        if r.request.method == "HEAD":
+            # HEAD has no body. Verify its status and use the matching GET for the refusal reason.
+            assert r.status_code == 403 and not r.content, _door(route)
+            detail = client.get(r.request.url, headers=scoped_intruder)
+            assert detail.status_code == r.status_code, _door(route)
+            assert "investigation belongs to another org" in detail.text, _door(route)
+        answered[_door(route)] = (r.status_code, detail.text[:120])
+        if "connection_id" in route.param_convertors:
+            # A shared connection must not mask the check on the foreign investigation itself.
+            r = client.request(sorted(route.methods)[0], _url(route, WORKSPACE_ID, orgA["inv"]), json={},
+                               headers=scoped_intruder)
+            assert r.status_code == 403 and "investigation belongs to another org" in r.text, _door(route)
     wrong = {door: got for door, got in answered.items() if not _refused(got)}
     assert not wrong, wrong
 

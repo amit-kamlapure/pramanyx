@@ -315,16 +315,11 @@ def test_a_tick_killed_after_an_unattended_slack_post_does_not_post_the_period_a
 def _engine_sends(monkeypatch):
     """The engine's real notify and Slack dispatchers, with the gate passed and the side work they
     do after a send (filing the link, drawing the chart) counted instead of done."""
-    from types import SimpleNamespace
-
     from pramanyx.automations import engine
     after: list[str] = []
     monkeypatch.setattr(engine, "_gate_departure", lambda *a, **k: None)
     monkeypatch.setattr(engine, "_file_departure_link", lambda *a, **k: after.append("filed") or "link-1")
     monkeypatch.setattr(engine, "_attach_chart", lambda *a, **k: after.append("chart"))
-    monkeypatch.setattr("pramanyx.slackbots.store.get_bot", lambda bot_id: None)
-    monkeypatch.setattr("pramanyx.slackbots.store.get_bot_decrypted",
-                        lambda bot_id: SimpleNamespace(id=bot_id, name="c3 bot", bot_token="test-token", enabled=True))
     return engine, after
 
 
@@ -343,13 +338,26 @@ def test_a_replayed_notify_is_not_filed_again(monkeypatch, receiver):
     assert again.message.startswith("not sent again — delivered at ")
 
 
-def test_a_replayed_slack_post_draws_and_files_nothing_again(monkeypatch, receiver):
+@pytest.fixture
+def saved_bot():
+    # Dispatch and the final delivery check must read the same stored bot.
+    from pramanyx.slackbots.models import SlackBot
+    from pramanyx.slackbots.store import delete_bot, save_bot
+
+    bot = save_bot(SlackBot(name="c3 bot", bot_token="test-token", connection_id="c1"))
+    try:
+        yield bot
+    finally:
+        delete_bot(bot.id)
+
+
+def test_a_replayed_slack_post_draws_and_files_nothing_again(monkeypatch, receiver, saved_bot):
     from pramanyx.automations.models import Automation, Condition, Effect
     from pramanyx.slackbots import post
     engine, after = _engine_sends(monkeypatch)
     rx = receiver()
     monkeypatch.setattr(post, "_POST_URL", rx.url)
-    effect = Effect(kind="slack_post", config={"bot_id": "b1", "channel": "C1", "message": "good morning",
+    effect = Effect(kind="slack_post", config={"bot_id": saved_bot.id, "channel": "C1", "message": "good morning",
                                                engine.DELIVERY_KEY_KEY: _key()})
     auto = Automation(id="c3-slack", conn_id="c1", name="n", effects=[effect],
                       conditions=[Condition(kind="schedule", config={"cron": "0 8 * * *"})])

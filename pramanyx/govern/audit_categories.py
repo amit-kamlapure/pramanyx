@@ -55,10 +55,15 @@ CATEGORIES: tuple[str, ...] = (
 
 #: Ledger event kind → category. The one place that mapping lives.
 KIND_CATEGORY: dict[str, str] = {
+    "connection.checked": "data_access",
+    "slack.collab": "data_access",
+    "collab.shared": "data_access",
+    "slack.weekly": "data_access",
     "action.approval": "action_decision",
     # Arc NV-5: the platform wrote DDL to a warehouse (pg_stat_statements created) — a governance change on the
     # install's posture, journaled with the connection and the engine's answer.
     "connection.prerequisite_enabled": "governance_change",
+    "cloud.recovery_review": "governance_change",
     "govern.tag": "governance_change",
     "answer.protection_removed": "governance_change",
     "agent.release_rule": "governance_change",
@@ -294,6 +299,24 @@ def _ledger_events(kind: str, limit: int, since: Optional[str] = None,
         return []
 
 
+def _collaboration_detail(kind: str, payload: dict) -> dict:
+    # The audit export must never contain private thread or post identifiers,
+    # link targets or message bodies, including on historical ledger events.
+    if kind == "slack.collab":
+        return {}
+    if kind == "collab.shared":
+        mode = payload.get("mode")
+        return {"mode": mode} if mode in ("snapshot", "link") else {}
+    if kind == "slack.weekly":
+        result = {}
+        if payload.get("outcome") in ("reading", "published", "failed"):
+            result["outcome"] = payload["outcome"]
+        if type(payload.get("revision")) is int:
+            result["revision"] = payload["revision"]
+        return result
+    return payload
+
+
 def _from_ledger(kind: str, limit: int, since: Optional[str] = None,
                  until: Optional[str] = None) -> list[AuditEvent]:
     category = KIND_CATEGORY[kind]
@@ -301,6 +324,10 @@ def _from_ledger(kind: str, limit: int, since: Optional[str] = None,
     window = _window(since, until)
     for e in (_ledger_events(kind, limit, **window) if window else _ledger_events(kind, limit)):
         p = e.get("payload") or {}
+        if kind == "cloud.recovery_review":
+            # Only project the reviewer and time. Keep the inventory, digest and
+            # session generation in the private receipt, even for old records.
+            p = {"actor": p.get("reviewer"), "approved_at": p.get("approved_at")}
         out.append(AuditEvent(
             # The ledger's column is `at`. `created_at` was read for as long as this
             # sink existed and matched nothing, so every governance event arrived
@@ -311,13 +338,23 @@ def _from_ledger(kind: str, limit: int, since: Optional[str] = None,
                       or p.get("read_by") or p.get("by") or ""),
             org_id=str(p.get("org_id") or e.get("org_id") or ""),
             conn_id=str(e.get("conn_id") or p.get("scope") or ""),
-            summary=_summarize(kind, p), detail=p, key=_seq_key("ledger", e.get("seq"))))
+            summary=_summarize(kind, p), detail=_collaboration_detail(kind, p), key=_seq_key("ledger", e.get("seq"))))
     return out
 
 
 def _summarize(kind: str, p: dict) -> str:
     """A one-line, reader-facing description. Per-kind because the interesting field
     differs, and a generic dump of the payload is not a summary."""
+    if kind == "connection.checked":
+        return "Connection check passed" if p.get("ok") else "Connection check failed"
+    if kind == "slack.collab":
+        return "Opened a Slack answer in private Collab"
+    if kind == "collab.shared":
+        return {"link": "Shared a Collab link", "snapshot": "Shared a Collab snapshot"}.get(
+            str(p.get("mode")), "Shared a Collab answer")
+    if kind == "slack.weekly":
+        return {"reading": "Started a Slack briefing", "published": "Published a Slack briefing",
+                "failed": "Slack briefing failed"}.get(str(p.get("outcome")), "Slack briefing activity")
     if kind == "mcp.tool_call":
         verdict = "allowed" if p.get("allowed") else f"refused ({p.get('code') or '?'})"
         return (f"agent {p.get('actor') or 'mcp'} called {p.get('tool') or p.get('route') or '?'}"
@@ -329,6 +366,8 @@ def _summarize(kind: str, p: dict) -> str:
                 f" {'the embedder was called' if p.get('embedder_called') else 'no embedder call'})")
     if kind == "action.approval":
         return f"{p.get('decision', '?')} {p.get('action', '?')} on {p.get('scope') or '*'}"
+    if kind == "cloud.recovery_review":
+        return "Administrator approved access after recovery"
     if kind == "govern.tag":
         act = p.get("action", "?")
         return (f"{act} {p.get('key', '?')}"
@@ -642,6 +681,10 @@ _SINKS: list[tuple[str, Callable[..., list[AuditEvent]]]] = [
     ("data_access", lambda n, **w: _from_ledger("web.searched", n, **w)),
     ("data_access", lambda n, **w: _from_ledger("thing.opened", n, **w)),
     ("data_access", lambda n, **w: _from_ledger("thing.used", n, **w)),
+    ("data_access", lambda n, **w: _from_ledger("connection.checked", n, **w)),
+    ("data_access", lambda n, **w: _from_ledger("slack.collab", n, **w)),
+    ("data_access", lambda n, **w: _from_ledger("collab.shared", n, **w)),
+    ("data_access", lambda n, **w: _from_ledger("slack.weekly", n, **w)),
     ("data_access", lambda n, **w: _from_ledger("email.sent", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("directory.imported", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("directory.scim", n, **w)),
@@ -649,6 +692,7 @@ _SINKS: list[tuple[str, Callable[..., list[AuditEvent]]]] = [
     ("governance_change", lambda n, **w: _from_ledger("connection.prerequisite_enabled", n, **w)),
     ("action_decision", lambda n, **w: _from_ledger("action.autonomous", n, **w)),
     ("action_decision", lambda n, **w: _from_ledger("action.undone", n, **w)),
+    ("governance_change", lambda n, **w: _from_ledger("cloud.recovery_review", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("govern.tag", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("answer.protection_removed", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("agent.release_rule", n, **w)),
@@ -713,7 +757,9 @@ def feed(*, category: Optional[str] = None, limit: int = 100,
 
             tolerate(exc, "one audit sink being unreadable must not blank the whole feed",
                      counter="govern.audit_feed_sink")
-    events.sort(key=lambda e: e.at, reverse=True)
+    # Match feed_page before truncation. A trailing Z sorts ahead of the
+    # decimal point in a later ledger timestamp in the same second.
+    events.sort(key=lambda e: (_order_at(e.at), e.key), reverse=True)
     return events[:max(1, int(limit))]
 
 

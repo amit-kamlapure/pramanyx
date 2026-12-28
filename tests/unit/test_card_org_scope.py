@@ -27,7 +27,14 @@ def signed(tmp_path, monkeypatch):
 
 
 def headers(org):
-    return {"X-Pramanyx-Org": org, "X-Pramanyx-User": "same@example.test"}
+    from pramanyx.metastore.store import add_grant
+    from pramanyx.workspace.store import create_workspace
+
+    with using_org(org):
+        workspace = create_workspace("Shared builtin", connection_ids=["workspace"])
+        add_grant("user:same@example.test", f"workspace:{workspace.id}", "catalog_read", source="explicit")
+    return {"X-Pramanyx-Org": org, "X-Pramanyx-User": "same@example.test",
+            "X-Pramanyx-Workspace": workspace.id}
 
 
 def test_shared_connection_does_not_share_cards():

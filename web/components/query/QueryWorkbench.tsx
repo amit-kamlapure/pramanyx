@@ -50,11 +50,13 @@ import { SelectField } from "@/components/ui/select";
 import { Chip } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+
 import { useInShell, usePageChrome } from "@/components/shell/PageChrome";
 import { ToolsMenu } from "@/components/catalog/CatalogTools";
 import { sharedTools as workbenchTools, tableStarter } from "@/lib/query/workbench";
 
 export type QueryMode = "visual" | "sql";
+
 
 /** Read/write `?mode=` without a router round-trip — matches page.tsx's tab sync. */
 function modeFromUrl(): QueryMode | null {
@@ -126,12 +128,13 @@ function useSchemaMap(connId: string) {
 }
 
 /** A query handed to the workbench from elsewhere; `nonce` makes each hand-off distinct. */
-type ImportRequest = { connId: string; sql: string; nonce: number; mode?: QueryMode; name?: string };
+type ImportRequest = { paramDefs?: Record<string, unknown>; connId: string; schemaName?: string; sql: string; nonce: number; mode?: QueryMode; name?: string };
 
 function WorkbenchInner({
-  initialConnId, onConnectionChange, onOpenCanvas, importRequest, connections, initialMode, workspaceId,
+  initialConnId, onConnectionChange, onHistory, onOpenCanvas, importRequest, connections, initialMode, workspaceId,
 }: {
   initialConnId?: string;
+  onHistory?: () => void;
   onConnectionChange?: (id: string) => void;
   onOpenCanvas?: (canvas: Canvas) => void;
   importRequest?: ImportRequest;
@@ -148,6 +151,7 @@ function WorkbenchInner({
   const [mode, setMode] = useState<QueryMode>("sql");
   const [connId, setConnId] = useState(initialConnId ?? "");
   const [defaultSchema, setDefaultSchema] = useState("");
+  const effectiveSchema = defaultSchema || connections?.find(c => c.id === connId)?.schema_name || "";
   const [showCatalog, setShowCatalog] = useState(true);
   // Visual mode's rail behaviours, published by QueryBuilder. Null until it mounts, so
   // the rail is a plain catalog rather than a broken builder rail in the meantime.
@@ -225,13 +229,13 @@ function WorkbenchInner({
   // connection and the tab are set in the SAME effect so SqlMode sees both in one render:
   // its tab restore (keyed on connId) must run before the new tab is appended, or the
   // switch would replace the tab set and the imported query would vanish.
-  const [pendingOpen, setPendingOpen] = useState<{ sql: string; name?: string; nonce: number; run?: boolean }>();
+  const [pendingOpen, setPendingOpen] = useState<{ sql: string; name?: string; nonce: number; paramDefs?: Record<string, unknown>; run?: boolean }>();
   useEffect(() => {
-    if (!importRequest?.sql) return;
+    if (!importRequest || (!importRequest.sql && importRequest.mode!=="sql")) return;
     if (importRequest.mode === "sql") {
       if (importRequest.connId && !pickConn(importRequest.connId)) return;
       setMode("sql");
-      setPendingOpen({ sql: importRequest.sql, name: importRequest.name, nonce: importRequest.nonce });
+      setPendingOpen({ sql: importRequest.sql, paramDefs: importRequest.paramDefs, name: importRequest.name, nonce: importRequest.nonce });
     } else {
       setMode("visual");
     }
@@ -240,8 +244,21 @@ function WorkbenchInner({
 
   const { map: schema, railTables, joins, schemas, loading: schemaLoading } = useSchemaMap(connId);
 
-  // A schema chosen for one warehouse means nothing in the next one.
-  useEffect(() => { setDefaultSchema(""); }, [connId]);
+  // Clear outgoing source metadata before the new editor can render or run.
+  const [metadataSource, setMetadataSource] = useState(connId);
+  if (metadataSource !== connId) {
+    setMetadataSource(connId);
+    setDefaultSchema("");
+    setActiveSaved(null);
+    setSavedList(undefined);
+    setShowVersions(false);
+    setSqlTitle(undefined);
+    setSqlTab("");
+  }
+  useEffect(() => {
+    if (importRequest?.connId === connId && importRequest?.schemaName !== undefined)
+      setDefaultSchema(importRequest.schemaName);
+  }, [connId, importRequest]);
 
   const chooseMode = useCallback((m: QueryMode) => {
     setMode(m);
@@ -253,6 +270,7 @@ function WorkbenchInner({
   const openSaved = useCallback((q: SavedQuery) => {
     const target: QueryMode = isVisualQuery(q) ? "visual" : "sql";
     chooseMode(target);
+    if (target === "sql" && q.schema_name !== undefined) setDefaultSchema(q.schema_name);
     savedBindings[target]?.load(q);
   }, [chooseMode, savedBindings]);
 
@@ -261,6 +279,15 @@ function WorkbenchInner({
   // open. Runs once per (connId, id): re-opening on every binding change would fight a
   // user who navigated away from the shared query inside the same session.
   const openedFromUrl = useRef("");
+  const sourceReads = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const current = new AbortController();
+    sourceReads.current = current;
+    return () => {
+      current.abort();
+      openedFromUrl.current = "";
+    };
+  }, [connId]);
   useEffect(() => {
     if (typeof window === "undefined" || !connId) return;
     const id = new URLSearchParams(window.location.search).get("query");
@@ -273,13 +300,15 @@ function WorkbenchInner({
     // unscoped by connection, and this list is already in hand and already filtered to
     // this connection — so a shared link for connection A cannot silently open a query
     // belonging to connection B against A's schema.
-    void listSavedQueries(connId)
+    const signal = sourceReads.current?.signal;
+    void listSavedQueries(connId, signal)
       .then(list => {
+        if (signal?.aborted) return;
         const q = list.find(x => x.id === id);
         if (q) openFromStart(q);
         else toast.error("That shared query could not be opened — it may have been deleted.");
       })
-      .catch(() => toast.error("That shared query could not be opened."));
+      .catch(() => { if (!signal?.aborted) toast.error("That shared query could not be opened."); });
   }, [connId, savedBindings, openFromStart]);
 
   /** A link that reopens the saved query. Only a SAVED query has a stable address: a
@@ -344,7 +373,10 @@ function WorkbenchInner({
   const [tree, setTree] = useState<CatalogTree | null>(null);
   useEffect(() => {
     if (mode !== "sql") return;                       // Visual composes against one
-    getCatalogTree(workspaceId).then(setTree).catch(() => setTree(null));
+    let current = true;
+    getCatalogTree(workspaceId).then(next => { if (current) setTree(next); })
+      .catch(() => { if (current) setTree(null); });
+    return () => { current = false; };
   }, [mode, workspaceId]);
 
   const allTables = useMemo<RailTable[]>(() => {
@@ -458,6 +490,14 @@ function WorkbenchInner({
    *  theLook and the table name was simply gone. It goes through `pendingInsert`
    *  instead, which lands in the restored tab's state. */
   const [pendingInsert, setPendingInsert] = useState<{ text: string; nonce: number; table?: boolean }>();
+  // Each insert/open is consumed once by the child mount or update. A return
+  // to this connection must not repeat an old preview or reopen a saved tab.
+  useEffect(() => {
+    if (pendingOpen) setPendingOpen(undefined);
+    if (pendingInsert) setPendingInsert(undefined);
+    if (savedOpen) setSavedOpen(undefined);
+  }, [pendingOpen, pendingInsert, savedOpen]);
+
   // The `»` and its card's Preview data go through the editor (`TableActions`): only it knows whether its text is empty.
   const tableActions = useRef<TableActions | null>(null);
   const insertTable = useCallback((t: RailTable) => {
@@ -539,6 +579,8 @@ function WorkbenchInner({
   );
   const savedControl = (
     <SavedQueryBar
+      key={connId}
+      schemaName={mode === "sql" ? effectiveSchema : undefined}
       connId={connId}
       mode={mode}
       sqlTab={sqlTab}
@@ -558,7 +600,10 @@ function WorkbenchInner({
   // What is open, kept or not: a saved query names its sync state on hover; a tab not saved as a query is a draft.
   const somethingOpen = mode === "sql" ? sqlTitle !== undefined : true;
   // a saved query says it is; a tab not saved says nothing (the user, 2026-11-19: remove "Draft · not saved")
+  const [modified, setModified] = useState(false);
   const stateChip = !somethingOpen || !syncWords ? null
+    : mode === "sql" && (modified || (activeSaved?.schema_name && activeSaved.schema_name !== effectiveSchema))
+      ? <Chip testId="saved-sync" tone="plain">Modified</Chip>
     : <Chip testId="saved-sync" tone="up" title={syncWords.title}>Saved · {syncWords.label}</Chip>;
   const shareControl = (
     <Button variant="soft" size="xs" data-testid="workbench-share" onClick={shareQuery}
@@ -573,6 +618,9 @@ function WorkbenchInner({
   // table selectors here", of the Run row). The shell draws no title above.
   const sharedControls = (
     <>
+      <Button size="xs" variant="ghost" disabled={!connId} onClick={onHistory}>
+        <Icon name="history" /> Open full history
+      </Button>
       {stateChip}
       {mode === "visual" && modeControl}
       {mode === "visual" && connControl}
@@ -668,6 +716,7 @@ function WorkbenchInner({
             <div style={{ flex: 1, minHeight: 0, display: mode === "sql" ? "flex" : "none",
                           flexDirection: "column" }}>
               <SqlMode
+                key={connId}
                 toolbar={sharedControls}
                 shown={mode === "sql"}
                 onTitle={setSqlTitle}
@@ -676,6 +725,7 @@ function WorkbenchInner({
                 sharedTools={[...shared, { label: "Visual builder", apart: true, onSelect: () => chooseMode("visual") }]}
                 connectionName={(connections ?? []).find(c => c.id === connId)?.name}
                 saved={savedList}
+                savedSource={activeSaved}
                 onOpenSaved={openFromStart}
                 startTables={connTables}
                 tablesLoading={schemaLoading}
@@ -685,6 +735,11 @@ function WorkbenchInner({
                 engine={engine}
                 schema={editorSchema}
                 joins={joins}
+                onHistory={onHistory}
+                savedSql={activeSaved?.sql}
+                savedParams={activeSaved?.param_defs}
+                onModified={setModified}
+                scopeSchema={effectiveSchema}
                 defaultSchema={defaultSchema || undefined}
                 onInsertReady={fn => { insertAtCursor.current = fn; }}
                 onTableActionsReady={a => { tableActions.current = a; }}
@@ -705,12 +760,14 @@ function WorkbenchInner({
               // same path a load takes, so the restored body reaches whichever mode owns
               // it — showing a "Restored" toast over the OLD text would be the lie.
               if (activeSaved) {
-                void listSavedQueries(connId)
+                const signal = sourceReads.current?.signal;
+                void listSavedQueries(connId, signal)
                   .then(list => {
+                    if (signal?.aborted) return;
                     const q = list.find(x => x.id === activeSaved.id);
                     if (q) { openSaved(q); setActiveSaved(q); }
                   })
-                  .catch(() => toast.error("Restored, but reloading the editor failed — reopen the query."));
+                  .catch(() => { if (!signal?.aborted) toast.error("Restored, but reloading the editor failed — reopen the query."); });
               }
             }}
           />
@@ -722,6 +779,7 @@ function WorkbenchInner({
 
 export function QueryWorkbench(props: {
   initialConnId?: string;
+  onHistory?: () => void;
   onConnectionChange?: (id: string) => void;
   onOpenCanvas?: (canvas: Canvas) => void;
   importRequest?: ImportRequest;

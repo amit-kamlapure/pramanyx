@@ -153,12 +153,16 @@ def reconcile(org: str = "") -> list[str]:
     for t in present - owned:
         con.execute(f"DROP TABLE IF EXISTS {ident(t)}")
     ids = {s.id for s in rebuilt}
+    live = {s.id for s in sheets}
     # every table is there before any is derived: a derived column reads another sheet's stored columns, and that sheet may
     # be rebuilt after this one (a lost projection, which is every restore from a backup: it is never backed up)
     for s in sheets:
-        if s.id in ids or _reads(s) & ids:
+        # A tombstone can commit before drop() clears dependent values. Their
+        # own stamps may still match, even after a previous reconciliation.
+        reads = _reads(s)
+        if s.id in ids or reads & ids or reads - live:
             _derive(con, s, org)
-    if rebuilt or set(marks) - {s.id for s in sheets}:
+    if rebuilt or set(marks) - live:
         _write_marks(org, {s.id: _stamp(s, org) for s in sheets})
     return [s.id for s in rebuilt]
 
@@ -325,6 +329,21 @@ def _reads(sheet: Sheet) -> set[str]:
 def dependents(sheet_id: str, org: str = "") -> list[Sheet]:
     from pramanyx.sheets.model import list_sheets
     return [s for s in list_sheets(org_id=org or _org()) if s.id != sheet_id and sheet_id in _reads(s)]
+
+
+def missing_sources(sheet: Sheet) -> set[str] | None:
+    """Removed inputs, or None if a tombstone has not reached the projection yet."""
+    from pramanyx.sheets.model import get
+
+    missing = {sid for sid in _reads(sheet) if get(sid) is None}
+    if missing:
+        org = _org()
+        database(org)  # Reconcile a cold projection before checking its marks.
+        # drop() removes the source mark only after clearing dependent values.
+        marks = _read_marks(org)
+        if sheet.id not in marks or not missing.isdisjoint(marks):
+            return None
+    return missing
 
 
 def rebuild(sheet: Sheet, org: str = "") -> None:

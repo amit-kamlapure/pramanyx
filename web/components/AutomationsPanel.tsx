@@ -42,7 +42,8 @@ import { bindingRefs } from "@/lib/automationFlow";
 import { formatTimestamp, sentenceCase } from "@/lib/format";
 import { NOTHING_SENT, type AutomationState } from "@/lib/monitorActions";
 import { approverName } from "@/lib/auth";
-import { MiniStat, MiniStatRow } from "@/components/ui/MiniStat";
+import styles from "./agentops/Ops.module.css";
+import { SelectField } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -371,7 +372,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg-0)", color: "var(--t1)" }}>
       {/* Header: the views as a tab strip, the list's toolbar at its end — not beside a conversation. */}
-      {!beside && <TabStrip label="Automation views" value={view} onChange={setView} style={{ padding: "12px 20px 0", flexShrink: 0 }}
+      {!beside && <TabStrip className={styles.innerTabs} label="Automation views" value={view} onChange={setView} style={{ padding: "12px 20px 0", flexShrink: 0 }}
         tabs={[{ id: "list", label: "Automations" }, { id: "runs", label: "Runs" }, { id: "inbox", label: "Inbox", badge: pendingCount }, { id: "local", label: "Test channel" }]}
         trailing={<>
         {view === "list" && (
@@ -408,7 +409,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
       )}
 
       {/* Body */}
-      <div style={{ flex: 1, overflowY: "auto", padding: 20, position: "relative" }}>
+      <div className={view === "canvas" ? undefined : styles.automationList} style={{ flex: 1, overflowY: "auto", padding: 20, position: "relative" }}>
         {/* DS-16 — the translation report, shown BEFORE the canvas: the refusals and
             their alternatives are half the receipt. */}
         {importReport && (
@@ -481,9 +482,8 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
             deployment has (DS-15, `automations/propose.py`) and it opens on the canvas with a dry-run receipt —
             nothing is saved until the person presses Create there. Designing by hand stays: "+ Design it yourself". */}
         {view === "list" && !showSpinner && (
-          <div data-testid="say-it" style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16,
-            padding: 14, borderRadius: "var(--r3)", background: "var(--bg-1, var(--bg-2))" }}>
-            <label htmlFor="say-it" className="aug-fs-sm" style={{ fontWeight: 600 }}>What should happen, and when?</label>
+          <div data-testid="say-it" className={styles.draft}>
+            <label htmlFor="say-it" className={styles.heading}>What should happen, and when?</label>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <Textarea id="say-it" rows={2} value={outcome} style={{ flex: "1 1 auto", resize: "vertical" }}
                 placeholder="Every Monday at 9 am, email me last week’s orders"
@@ -494,7 +494,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
                 {proposing ? "Drafting…" : "Draft it"}
               </Button>
             </div>
-            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
+            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>
               Review the draft before saving.
             </span>
           </div>
@@ -508,11 +508,12 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
                                          setCreating({}); setView("canvas"); }}
                 elsewhere={elsewhere} />
             : <>
-                <div style={{ color: "var(--t2)", marginBlock: 10 }} className="aug-fs-sm">
-                  {stats.total} {stats.total === 1 ? "automation" : "automations"} · {stats.enabled} enabled · {stats.total - stats.enabled} disabled
-                  {stats.paused > 0 && ` · ${stats.paused} temporarily muted`}
+                <div className={styles.tools}>
+                  <h2 className={styles.heading}>Saved automations</h2>
+                  <span>{stats.total} {stats.total === 1 ? "automation" : "automations"} · {stats.enabled} enabled · {stats.total - stats.enabled} disabled
+                  {stats.paused > 0 && ` · ${stats.paused} temporarily muted`}</span>
                 </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div>
                   {automations.map(a => (
                     <AutomationCard key={a.id} a={a}
                       onToggle={() => onToggle(a)} onPause={() => onPause(a)} onRun={() => onRun(a)}
@@ -641,14 +642,11 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
   // the graph is what you open when you want to see what feeds what. Mounted only when
   // open, so a page of automations does not fetch a graph per row.
   return (
-    <div style={{
-      background: "var(--bg-1, var(--bg-2))", borderRadius: "var(--r3)",
-      padding: "12px 16px",
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+    <div className={styles.automation}>
+      <div className={styles.automationRow}>
         <Switch checked={a.enabled} onChange={onToggle} title={a.enabled ? "Disable" : "Enable"} aria-label={a.enabled ? "Disable" : "Enable"} />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "4px 8px", flexWrap: "wrap" }}>
             <span className="aug-fs-chrome" style={{ fontWeight: 600 }}>{a.name}</span>
             {!a.enabled && <Badge variant="secondary">Disabled</Badge>}
             {a.enabled && muted && <Badge variant="amber">Muted</Badge>}
@@ -679,7 +677,7 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
             </div>
           ))}
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div className={styles.automationActions}>
           <Button variant="ghost" onClick={onCanvas} className="font-normal"
                   style={ghostBtn}>Design</Button>
           <Button variant="ghost" onClick={onRuns} className="font-normal" style={ghostBtn}>History</Button>
@@ -802,14 +800,24 @@ function RunsView({ automations, runsFor, runs, versions, onPick, historyStatus 
   versions: AutomationVersions | null | "failed";
   onPick: (a: Automation) => void;
 }) {
+  const names = new Map<string, number>();
+  for (const a of automations) names.set(a.name, (names.get(a.name) ?? 0) + 1);
   return (
     <div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
-        {automations.map(a => (
-          <Button key={a.id} size="xs" variant={runsFor?.id === a.id ? "default" : "outline"} static onClick={() => onPick(a)}>{a.name}</Button>
-        ))}
+      <div className={styles.tools}>
+        <h2 className={styles.heading}>Run history</h2>
+        <SelectField aria-label="Automation history" value={runsFor?.id ?? ""} onChange={event => {
+          const automation = automations.find(item => item.id === event.target.value);
+          if (automation) onPick(automation);
+        }}>
+          <option value="" disabled>Choose an automation</option>
+          {automations.map(a => <option key={a.id} value={a.id}>
+            {names.get(a.name) === 1 ? a.name : `${a.name} · ${a.enabled ? "enabled" : "disabled"} · ${a.id}`}
+          </option>)}
+        </SelectField>
+        {runsFor && <Button variant="outline" size="xs" onClick={() => onPick(runsFor)}>Refresh</Button>}
       </div>
-      {!runsFor && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>Pick an automation to see its tick history.</div>}
+      {!runsFor && <div className="aug-fs-chrome" style={{ color: "var(--t2)" }}>Choose an automation to see its run history and scheduled checks.</div>}
       {runsFor && <VersionsList versions={versions} />}
       {historyStatus && <div role="status">{historyStatus}</div>}
       {runsFor && !historyStatus && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No runs yet — hit “Run now”. A check that found nothing to do is not a run.</div>}
@@ -896,6 +904,8 @@ function InboxView({ conn, proposals, grants, onReload, flash, onOpenInEditor }:
   const resolved = proposals.filter(p => p.status !== "pending");
 
   const revoke = async (g: StandingGrant) => {
+    if (!await askConfirm({ title: "Revoke standing grant?", body: `Remove approval for ${g.action_id} where ${g.target_arg} is ${g.target_value}.`,
+      confirm: "Revoke grant", destructive: true })) return;
     try { await revokeGrant(g.id); flash("ok", "Grant revoked"); onReload(); }
     catch (e) { flash("err", (e as Error).message); }
   };
@@ -904,10 +914,8 @@ function InboxView({ conn, proposals, grants, onReload, flash, onOpenInEditor }:
 
   return (
     <div>
-      <MiniStatRow>
-        <MiniStat value={pending.length} label="Pending proposals" tone="var(--blue3)" />
-        <MiniStat value={grants.length} label="Standing grants" />
-      </MiniStatRow>
+      <h2 className={styles.heading}>Pending proposals · {pending.length}</h2>
+      {grants.length === 0 && <p className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 8 }}>No standing grants</p>}
 
       {pending.length === 0 && grants.length === 0 && (
         <div className="aug-fs-chrome" style={{ color: "var(--t3)", paddingTop: 12 }}>
@@ -929,7 +937,7 @@ function InboxView({ conn, proposals, grants, onReload, flash, onOpenInEditor }:
 
       {grants.length > 0 && (
         <>
-          <div className="aug-label" style={{ margin: "16px 0 8px" }}>Standing grants</div>
+          <h2 className={styles.heading} style={{ margin: "24px 0 8px" }}>Standing grants · {grants.length}</h2>
           {grants.map(g => (
             <div key={g.id} style={{ display: "flex", alignItems: "center", gap: 10, background: "var(--bg-2)", borderRadius: 6, padding: "8px 12px", marginBottom: 6 }}>
               <span className="aug-fs-chrome"><b>{g.action_id}</b> → {g.target_arg}=<code>{g.target_value}</code></span>
@@ -943,7 +951,7 @@ function InboxView({ conn, proposals, grants, onReload, flash, onOpenInEditor }:
 
       {resolved.length > 0 && (
         <>
-          <div className="aug-label" style={{ margin: "16px 0 8px" }}>Recently resolved</div>
+          <h2 className={styles.heading} style={{ margin: "24px 0 8px" }}>Recently resolved</h2>
           {resolved.slice(0, 8).map(p => (
             <div key={p.id} className="aug-fs-chrome" style={{ color: "var(--t3)", padding: "4px 0" }}>
               <span style={{ color: STATUS_COLOR[p.status] || "var(--t3)", fontWeight: 600 }}>{p.status}</span>

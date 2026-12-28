@@ -199,11 +199,13 @@ async def _compare_surfaces(warehouse, source):
             assert (await api.get(root + "/difference", params=dict(left=ids["Ask"], right=right))).status_code == code
 
 
-def test_scheduled_answer_impact(warehouse):
+@pytest.mark.parametrize("supervised", [False, True], ids=["inline", "supervised"])
+def test_scheduled_answer_impact(warehouse, monkeypatch, supervised):
     from pramanyx.api import app
     from pramanyx.automations.models import Automation, Condition, Effect
     from pramanyx.automations.scheduler import _run_one
     from pramanyx.automations.store import last_run, upsert_automation
+    from pramanyx.kernel import jobs
     from pramanyx.mcp.client import PramanyxClient
     from pramanyx.monitors.models import Monitor
     from pramanyx.monitors.runner import check_monitor, monitor_connection
@@ -233,11 +235,30 @@ def test_scheduled_answer_impact(warehouse):
     follower = Automation(conn_id=conn, name="Watch the floor", conditions=[
         Condition(kind="metric", config={"monitor_id": alert.id})], effects=[finance.effects[0]])
     upsert_automation(follower)
-    _run_one(legacy)
-    rejected = last_run(legacy.id).effects[0]
+
+    async def run_schedules():
+        # Own the loop and kernel instead of racing a previous TestClient's
+        # shutdown. Drain real queued work before reading either run.
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "_main_loop", asyncio.get_running_loop() if supervised else None)
+            patch.setattr(jobs, "_closing_loop", None)
+            patch.setattr(jobs, "_kernel", jobs.JobKernel())
+            patch.delenv("VERCEL", raising=False)
+            for automation in (legacy, finance):
+                await asyncio.to_thread(_run_one, automation)
+            if supervised:
+                await jobs.drain_background_ticks()
+
+    asyncio.run(run_schedules())
+
+    def scheduled_effect(automation):
+        run = last_run(automation.id)
+        assert run and run.effects, f"No effect recorded for {automation.name}"
+        return run.effects[0]
+
+    rejected = scheduled_effect(legacy)
     assert rejected.status == "dispatch_error" and "dataset" in rejected.message
-    _run_one(finance)
-    read = last_run(finance.id).effects[0]
+    read = scheduled_effect(finance)
     assert read.status == "executed" and read.data["value"] == 90 and read.data["plan_id"]
     token = set_actor(local_operator())
     try:

@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Optional
 
 from pramanyx.kernel.kept_reading import KeptReading
+from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,8 @@ class PageSource:
     page: str         # the rail section its page is (a `NavTab` id), said on the list
     words: str        # what one of its rows is, in a reader's words — the list's kind column
     read: Callable[[Any, set], list[dict]]
+    # Independent reads with network waits. Leave dependent sources in registration order.
+    concurrent: bool = False
 
 
 # ── queues that wait on a person to decide (what Now listed as "Waiting on you") ─────────────────────────────────────
@@ -195,6 +198,7 @@ def _load_sources() -> None:
 
 
 _KEPT = KeptReading("needs-you.pages", 60, include_visits=False)
+_PAGE_READERS = ContextThreadPoolExecutor(max_workers=3, thread_name_prefix="inbox-pages")
 
 
 def invalidate_page_rows() -> None:
@@ -211,9 +215,14 @@ def page_rows(scope) -> tuple[list[dict], list[str]]:
     def make() -> tuple[list[dict], list[str]]:
         rows: list[dict] = []
         failed: list[str] = []
+        # Start only on a cache miss. Propagate the caller's identity and collect
+        # in the original sequence, including the normal failure and scope checks.
+        pending = {s.source: _PAGE_READERS.submit(s.read, scope, allowed.copy())
+                   for s in PAGE_SOURCES if s.concurrent}
         for s in PAGE_SOURCES:
             try:
-                got = s.read(scope, allowed) or []
+                task = pending.get(s.source)
+                got = (task.result() if task is not None else s.read(scope, allowed)) or []
             except NotReadYet:
                 failed.append(s.source)
                 continue

@@ -771,13 +771,13 @@ def _owners(scope, allowed: set) -> list[dict]:
 register(
     PageSource("security_audit", "security", "Query checks", _security),
     PageSource("health", "health", "Metric health", _health),
-    PageSource("spend", "spend", "Model spend", _spend),
+    PageSource("spend", "spend", "Model spend", _spend, concurrent=True),
     PageSource("access", "settings", "Access", _access),
     PageSource("models", "settings", "Models", _models),
     PageSource("integrations", "settings", "Integrations", _integrations),
     PageSource("delivery", "actions", "Deliveries", _delivery),
-    PageSource("catalog", "catalog", "Catalog", _catalog_rows),
-    PageSource("documents", "documents", "Document search", _documents),
+    PageSource("catalog", "catalog", "Catalog", _catalog_rows, concurrent=True),
+    PageSource("documents", "documents", "Document search", _documents, concurrent=True),
     PageSource("owners", "settings", "Owners", _owners),
 )
 

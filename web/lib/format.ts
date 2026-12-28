@@ -279,8 +279,8 @@ export function formatPercent(n: number | null | undefined, digits = 1): string 
 }
 
 /** Preserve the requested precision for governed values and their shares. */
-export function formatPreciseNumber(value: number, options: Intl.NumberFormatOptions): string {
-  return value.toLocaleString(undefined, options);
+export function formatPreciseNumber(value: number, options: Intl.NumberFormatOptions, locale?:string): string {
+  return value.toLocaleString(locale, options);
 }
 
 /** A known ratio in [0,1+] → percent, always ×100: 0.118 → "12%" (digits 0). */

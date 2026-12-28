@@ -30,7 +30,7 @@ def _slack_stub(monkeypatch):
     class _Bot:
         name, enabled, bot_token = "Pramanyx", True, "xoxb-x"
 
-    def _post(token, channel, message, thread_ts=None, delivery_key="", departure_id=""):
+    def _post(token, channel, message, thread_ts=None, delivery_key="", departure_id="", *, before_send=None):
         posts.append({"channel": channel, "message": message, "thread_ts": thread_ts})
         return True, {"ts": f"ts{len(posts)}", "channel": channel}
 

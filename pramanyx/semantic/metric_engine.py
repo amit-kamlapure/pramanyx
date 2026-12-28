@@ -29,7 +29,15 @@ class NotCompiled(ValueError):
     """The engine does not compile this ask, and the message says why."""
 
 
-def _f(m: Any, name: str) -> Any:
+class AmbiguousRole(NotCompiled):
+    """Do not retry without a filter or substitute a different route."""
+
+    def __init__(self, message: str, options=()):
+        super().__init__(message)
+        self.options = tuple(options)
+
+
+def metric_field(m: Any, name: str) -> Any:
     return m.get(name) if isinstance(m, dict) else getattr(m, name, None)
 
 
@@ -39,7 +47,7 @@ def _bare(table: Any) -> str:
 
 def entity_of(metric: Any, graph: Any):
     """The entity a metric's source stands on — the one whose table it is."""
-    source = str(_f(metric, "source") or "").strip()
+    source = str(metric_field(metric, "source") or "").strip()
     for key in (source, _bare(source)):
         ent = graph.entity_for_table(key) if key else None
         if ent is not None:
@@ -53,13 +61,13 @@ def entity_of(metric: Any, graph: Any):
                       "the ontology's links, so it groups a metric whose source an entity stands on")
 
 
-def _time_property(metric: Any, entity: Any) -> str:
+def metric_time_property(metric: Any, entity: Any) -> str:
     from pramanyx.semantic.metric_statement import split_grain
-    table, column = split_grain(_f(metric, "time_column"))
+    table, column = split_grain(metric_field(metric, "time_column"))
     if not column:
         raise NotCompiled("its date is not set — a grain or a period needs the date its rows count on (Dates)")
-    if table and _bare(table) != _bare(_f(metric, "source")):
-        raise NotCompiled(f"its date is on {table}, not on its source {_f(metric, 'source')} — the engine reads a period "
+    if table and _bare(table) != _bare(metric_field(metric, "source")):
+        raise NotCompiled(f"its date is on {table}, not on its source {metric_field(metric, 'source')} — the engine reads a period "
                           "on the source's own date")
     props = entity.properties or {}
     if column in props:
@@ -83,7 +91,7 @@ def outcome_counted_by(metric: Any, measure: str, as_of: Any = None) -> str:
 
     from pramanyx.semantic import metric_time as mt
     from pramanyx.semantic.metric_statement import split_grain
-    if _f(metric, "time_kind") != "cohort" or not _f(metric, "outcome_column"):
+    if metric_field(metric, "time_kind") != "cohort" or not metric_field(metric, "outcome_column"):
         return measure
     try:
         import sqlglot
@@ -95,17 +103,17 @@ def outcome_counted_by(metric: Any, measure: str, as_of: Any = None) -> str:
     else:
         from pramanyx.kernel.clock import person_clock, today_for
         day = today_for(person_clock())
-    got, _why = mt.bound_outcome(tree, split_grain(str(_f(metric, "outcome_column")))[1], day)
+    got, _why = mt.bound_outcome(tree, split_grain(str(metric_field(metric, "outcome_column")))[1], day)
     return got.sql() if got is not None else measure
 
 
 def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Optional[str] = None,
          start: Optional[str] = None, end: Optional[str] = None, filters: Optional[list[dict]] = None,
-         limit: int = 1000, as_of: Optional[str] = None) -> tuple[Any, dict]:
+         limit: Optional[int] = 1000, as_of: Optional[str] = None) -> tuple[Any, dict]:
     """``(graph copy, object query)`` measuring ``metric`` grouped ``by`` dimensions (property paths of its source's
     entity, or through its to-one links: ``user.country``), by ``grain`` over ``[start, end)``, with ``filters``
     (the object query's own typed filters) — or :class:`NotCompiled`, saying why."""
-    from pramanyx.ontology.models import OntologyMetric, Segment
+    from pramanyx.ontology.models import Segment
     from pramanyx.semantic.metric_structure import NOT_GROUPABLE, structured
     if not structured(metric):
         raise NotCompiled(NOT_GROUPABLE)
@@ -114,14 +122,12 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
     if grain and grain not in GRAINS:
         raise NotCompiled(f"a grain is one of {', '.join(GRAINS)}")
     ent = entity_of(metric, graph)
-    g = graph.model_copy(deep=True)
-    key = f"{ENGINE_METRIC_PREFIX}{_f(metric, 'name')}"
-    g.metrics = {**(g.metrics or {}), key: OntologyMetric(
-        id=key, display_name=_f(metric, "label") or _f(metric, "name"), entity=ent.id,
-        formula_sql=outcome_counted_by(metric, str(_f(metric, "measure")), as_of), tables=[str(_f(metric, "source"))], verified=True,
-        verification_note="the metric's own measure, approved where its definition is")}
-    query: dict = {"object_type": ent.id, "measures": [{"metric": key}], "by": list(by or []), "limit": int(limit)}
-    conds = [str(c).strip() for c in (_f(metric, "filters") or []) if str(c).strip()]
+    g = graph.model_copy(update={"entities": {**graph.entities, ent.id: ent.model_copy()},
+                                 "metrics": dict(graph.metrics or {})})
+    query = {"object_type": ent.id, "measures": [], "by": list(by or []),
+             "limit": int(limit) if limit is not None else None}
+    _add_measure(g, query, metric, as_of)
+    conds = [str(c).strip() for c in (metric_field(metric, "filters") or []) if str(c).strip()]
     if conds:
         mine = g.entities[ent.id]
         mine.segments = {**(mine.segments or {}), FILTERS_SEGMENT: Segment(
@@ -129,7 +135,7 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
             filter_sql=" AND ".join(f"({c})" for c in conds), verified=True)}
         query["segment"] = FILTERS_SEGMENT
     if grain or start or end:
-        query["time"] = _time_property(metric, ent)
+        query["time"] = metric_time_property(metric, ent)
         if grain:
             query["grain"] = grain
         if start:
@@ -139,6 +145,17 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
     if filters:
         query["filters"] = list(filters)
     return g, query
+
+
+def _add_measure(g, query, metric, as_of):
+    from pramanyx.ontology.models import OntologyMetric
+    key = f"{ENGINE_METRIC_PREFIX}{metric_field(metric, 'name')}"
+    g.metrics[key] = OntologyMetric(
+        id=key, display_name=metric_field(metric, "label") or metric_field(metric, "name"), entity=query["object_type"],
+        formula_sql=outcome_counted_by(metric, str(metric_field(metric, "measure")), as_of),
+        tables=[str(metric_field(metric, "source"))], verified=True,
+        verification_note="the metric's own measure, approved where its definition is")
+    query["measures"].append({"metric": key})
 
 
 @dataclass
@@ -151,11 +168,13 @@ class Compiled:
     links: list[dict] = field(default_factory=list)
     caveats: list[str] = field(default_factory=list)
     semantic_plan: Any = None
+    history_id: str | None = field(default=None, init=False, repr=False, compare=False)
+    logical: dict = field(default_factory=dict)
+    physical: str = ""
+    bound_request: dict = field(default_factory=dict, repr=False)
 
 
 WINDOWS = ("cumulative", "trailing", "offset", "first", "last")
-#: The most rows a part of a composed or windowed statement reads — the groups it is joined or windowed over.
-INNER_LIMIT = 10000
 
 
 def check_window(window: Optional[dict]) -> str:
@@ -165,6 +184,16 @@ def check_window(window: Optional[dict]) -> str:
     kind = str(window.get("kind") or "")
     if kind not in WINDOWS:
         return f"a window is one of {', '.join(WINDOWS)}"
+    if "timezone" in window and (not isinstance(window["timezone"], str) or window["timezone"] == "source"):
+        return "choose a valid IANA time zone"
+    if window.get("basis", "calendar") not in ("calendar", "observed"):
+        return "choose calendar or observed periods"
+    if window.get("missing", "omit") not in ("omit", "zero", "null"):
+        return "choose omit, zero or null for missing periods"
+    if window.get("basis") == "observed" and kind not in ("offset", "trailing"):
+        return "observed periods apply to offsets or trailing sums"
+    if window.get("missing", "omit") != "omit" and (window.get("basis") == "observed" or kind in ("first", "last")):
+        return "filling missing periods requires a calendar offset, trailing or cumulative window"
     if kind in ("trailing", "offset"):
         n = window.get("n")
         if not isinstance(n, int) or not 1 <= n <= 366:
@@ -173,69 +202,108 @@ def check_window(window: Optional[dict]) -> str:
 
 
 def compile_metric(metric: Any, graph: Any, *, dialect: str = "duckdb", resolve: Optional[Callable[[str], Any]] = None,
-                   overlay: Any = None, window: Optional[dict] = None, _seen: frozenset = frozenset(), **ask) -> Compiled:
-    """The one statement measuring ``metric`` as asked (``by``, ``grain``, ``start``, ``end``, ``filters``, ``limit``):
-    over its source for a metric written as parts; each named metric compiled as asked and then combined for one built
-    from metrics (§4.3) — never inside one aggregate, so a ratio never cross-multiplies; run across periods when a
-    window is declared or asked (§4.4). Or :class:`NotCompiled`, saying why."""
-    from pramanyx.semantic.metric_structure import composed
-    name = str(_f(metric, "name") or "")
-    if name in _seen:
-        raise NotCompiled(f"MEASURE({name}) goes round in a circle")
-    win = window if window is not None else _f(metric, "window")
-    problem = check_window(win)
-    if problem:
-        raise NotCompiled(problem)
-    if win and not ask.get("grain"):
-        raise NotCompiled("a window runs across periods — choose a grain")
-    if composed(metric):
-        base = _compiled_composed(metric, graph, dialect=dialect, resolve=resolve, overlay=overlay,
-                                  _seen=_seen | {name}, **{**ask, "limit": INNER_LIMIT if win else ask.get("limit", 1000)})
+                   overlay: Any = None, window: Optional[dict] = None, **ask) -> Compiled:
+    """Bind all operands against one ontology and policy context before emitting any SQL."""
+    from pramanyx.semantic.query_planner import Planner
+    planner = Planner(graph, resolve, dialect)
+    node = planner.bind(metric, ask, window)
+    return _render(node, planner, overlay)
+
+
+def _render(node, planner, overlay):
+    dialect = planner.dialect
+    if node.daily:
+        base = _render(node.daily, planner, overlay)
+    elif node.strategy == "align":
+        parts = [(f"m{i}", _render(child, planner, overlay)) for i, child in enumerate(node.children)]
+        base = _align(node.metric, parts, dialect)
     else:
-        base = _compiled_parts(metric, graph, dialect=dialect, overlay=overlay,
-                               **{**ask, "limit": INNER_LIMIT if win else ask.get("limit", 1000)})
-    return _windowed(metric, base, win, dialect=dialect, graph=graph, overlay=overlay, ask=ask) if win else base
+        base = _aggregate(node, planner, overlay)
+    strategy = base.physical
+    if node.window:
+        base = _windowed(node, base, planner, overlay)
+    if (node.window or node.children) and node.request.get("limit", 1000) is not None:
+        keys = [i for i, c in enumerate(base.columns, 1) if c != base.value]
+        order = [str(i) for i in keys]
+        if not node.calendar.grain:
+            order.insert(0, f"{len(base.columns)} DESC")
+        base.sql += f" ORDER BY {', '.join(order)} LIMIT {int(node.request.get('limit', 1000))}"
+    base.logical = node.explain()
+    base.bound_request = node.request
+    if strategy:
+        base.logical["optimization"] = strategy
+    return base
 
 
-def _compiled_parts(metric: Any, graph: Any, *, dialect: str, overlay: Any = None, **ask) -> Compiled:
-    from pramanyx.semantic.object_query import ObjectQueryRefused, compile_object_query
-    g, query = plan(metric, graph, **ask)
-    try:
-        c = compile_object_query(query, g, dialect=dialect, overlay=overlay)
-    except ObjectQueryRefused as e:
-        raise NotCompiled(str(e)) from e
-    value = f"{ENGINE_METRIC_PREFIX}{_f(metric, 'name')}"
-    return Compiled(sql=c.sql, columns=[str(x) for x in (c.columns or [])], value=value,
-                    links=list(c.links or []), caveats=list(c.caveats or []))
-
-
-def _compiled_composed(metric: Any, graph: Any, *, dialect: str, resolve: Optional[Callable[[str], Any]],
-                       overlay: Any, _seen: frozenset, **ask) -> Compiled:
+def _aggregate(node, planner, overlay):
+    """Compile one or several compatible inputs with the same object-query security checks."""
     import sqlglot
     from sqlglot import exp
+    from pramanyx.semantic.object_query import AmbiguousLink, ObjectQueryRefused, compile_object_query
+    from pramanyx.semantic.query_optimizer import reduce_before_join
 
-    from pramanyx.semantic.metric_structure import safe_division, measure_refs
-    name = str(_f(metric, "name") or "")
-    refs = measure_refs(str(_f(metric, "measure")), dialect)
-    if resolve is None:
-        raise NotCompiled("a metric built from metrics is compiled with its connection's metrics in hand")
-    parts: list[tuple[str, Compiled]] = []
-    metrics = []
-    for ref in refs:
-        m = resolve(ref)
-        if m is None:
-            raise NotCompiled(f"MEASURE({ref}) names no metric of this connection")
-        metrics.append(m)
-    by = list(ask.get("by") or [])
-    reaches = _reaches(metrics[0], graph, resolve, by) if by else []
-    for i, (ref, m) in enumerate(zip(refs, metrics)):
-        try:
-            own = _paths_for(m, graph, resolve, reaches, by) if by else by
-            sub = compile_metric(m, graph, dialect=dialect, resolve=resolve, overlay=overlay, _seen=_seen,
-                                 **{**ask, "by": own, "limit": INNER_LIMIT})
-        except NotCompiled as e:
-            raise NotCompiled(f"MEASURE({ref}) {e}") from e
-        parts.append((f"m{i}", sub))
+    leaves = node.children or (node,)
+    ask = dict(node.request)
+    if node.children or node.window:
+        ask["limit"] = None
+    dialect = planner.dialect
+    g, query = plan(leaves[0].metric, planner.graph, **ask)
+    for child in leaves[1:]:
+        _add_measure(g, query, child.metric, ask.get("as_of"))
+    if node.calendar.timezone != "source":
+        query["time_zone"] = node.calendar.timezone
+    local_tree = []
+    try:
+        c = compile_object_query(query, g, dialect=dialect, overlay=overlay,
+                                 fiscal_start_month=node.calendar.fiscal_start, _capture_tree=local_tree.append)
+    except AmbiguousLink as e:
+        raise AmbiguousRole(str(e)) from e
+    except ObjectQueryRefused as e:
+        raise NotCompiled(str(e)) from e
+    executed = {(link.get("relationship_id"), link["from"], link["to"]) for link in c.links}
+    if any(edge not in executed for edge in leaves[0].contribution.relationships):
+        raise NotCompiled("the executed relationship differs from the requested relationship")
+    value = f"{ENGINE_METRIC_PREFIX}{metric_field(node.metric, 'name')}"
+    keys = c.columns[:-len(leaves)]
+    physical = ""
+    sql = c.sql
+    if node.children or (dialect == "duckdb" and c.links):
+        tree = local_tree[0] if local_tree else sqlglot.parse_one(sql, read=dialect)
+        if dialect == "duckdb" and c.links and not overlay and not c.cross_source:
+            reduced = reduce_before_join(tree, len(keys), c.links, g.entities[query["object_type"]])
+            if reduced is not None:
+                tree = reduced
+                physical = "aggregate_before_join"
+        if node.children:
+            # Use the verified aggregate expressions, never splice a user's SQL into a new FROM.
+            operands = {ref: projection.this for ref, projection in
+                        zip(node.refs, tree.expressions[len(keys):])}
+            expr = _expression(node.metric, dialect, operands)
+            tree.set("expressions", [*tree.expressions[:len(keys)], exp.alias_(expr, value)])
+            tree.set("order", None)
+        if node.children or physical:
+            sql = tree.sql(dialect=dialect)
+    return Compiled(sql=sql, columns=[*keys, value], value=value, links=list(c.links),
+                    caveats=list(c.caveats), physical=physical)
+
+
+def _expression(metric, dialect, operands):
+    import sqlglot
+    from sqlglot import exp
+    from pramanyx.semantic.metric_structure import safe_division
+
+    def swap(n):
+        if isinstance(n, exp.Anonymous) and n.name.upper() == "MEASURE":
+            return operands[n.expressions[0].name].copy()
+        return n
+    return safe_division(sqlglot.parse_one(str(metric_field(metric, "measure")), read=dialect).transform(swap))
+
+
+def _align(metric, parts, dialect):
+    from sqlglot import exp
+    from pramanyx.semantic.metric_structure import measure_refs
+    refs = measure_refs(str(metric_field(metric, "measure")), dialect)
+    name = metric_field(metric, "name")
     keys = [c for c in parts[0][1].columns if c != parts[0][1].value]
     renamed: dict[str, list[str]] = {}
     for alias, sub in parts[1:]:
@@ -247,28 +315,22 @@ def _compiled_composed(metric: Any, graph: Any, *, dialect: str, resolve: Option
             renamed[alias] = theirs              # the same dimension reached by another path: its column takes the first's name
     by_ref = {ref: (alias, sub) for ref, (alias, sub) in zip(refs, parts)}
 
-    def swap(n: exp.Expression) -> exp.Expression:
-        if isinstance(n, exp.Anonymous) and str(n.name).upper() == "MEASURE":
-            alias, sub = by_ref[str(n.expressions[0].name)]
-            return exp.column(sub.value, table=alias)
-        return n
-    value_expr = safe_division(sqlglot.parse_one(str(_f(metric, "measure")), read=dialect).transform(swap))
+    value_expr = _expression(metric, dialect, {
+        ref: exp.column(sub.value, table=alias) for ref, (alias, sub) in by_ref.items()})
     value = f"{ENGINE_METRIC_PREFIX}{name}"
-    first = parts[0][0]
-    select = exp.select(*[exp.alias_(exp.Coalesce(this=exp.column(k, table=first),
-                                                  expressions=[exp.column(k, table=a) for a, _ in parts[1:]]), k)
-                          for k in keys], exp.alias_(value_expr, value)).from_(first)
-    for alias, _ in parts[1:]:
-        if keys:
-            # one key column per part, compared as plain equality: BigQuery refuses a FULL JOIN on anything else (seen
-            # live, 2026-11-26: `IS NOT DISTINCT FROM` was refused), and "no value" is a group like any other
-            select = select.join(alias, on=exp.EQ(this=exp.column(KEY, table=first), expression=exp.column(KEY, table=alias)),
-                                 join_type="full outer")
-        else:
+    # All branches contribute typed tuples, including groups absent in the first branch.
+    # LEFT JOIN permits null-safe equality on BigQuery where FULL JOIN does not.
+    if keys:
+        select = exp.select(*(exp.column(k, table="_groups", quoted=True) for k in keys),
+                            exp.alias_(value_expr, value)).from_("_groups")
+        for alias, _ in parts:
+            on = exp.and_(*(exp.NullSafeEQ(this=exp.column(k, table="_groups", quoted=True),
+                                          expression=exp.column(k, table=alias, quoted=True)) for k in keys))
+            select = select.join(alias, on=on, join_type="left")
+    else:
+        select = exp.select(exp.alias_(value_expr, value)).from_(parts[0][0])
+        for alias, _ in parts[1:]:
             select = select.join(alias, join_type="cross")
-    if ask.get("limit"):
-        select = select.limit(int(ask["limit"]))
-    keyed = f", {_key_of(keys, dialect)} AS {KEY}" if keys else ""
 
     def lined_up(alias: str, sub: Compiled) -> str:
         if alias not in renamed:
@@ -276,7 +338,12 @@ def _compiled_composed(metric: Any, graph: Any, *, dialect: str, resolve: Option
         cols = ", ".join([exp.alias_(exp.column(c), k).sql(dialect=dialect) for c, k in zip(renamed[alias], keys)]
                          + [exp.column(sub.value).sql(dialect=dialect)])
         return f"(SELECT {cols} FROM ({sub.sql}) AS _r{alias}) AS _{alias}"
-    withs = ", ".join(f"{alias} AS (SELECT *{keyed} FROM {lined_up(alias, sub)})" for alias, sub in parts)
+    withs = ", ".join(f"{alias} AS (SELECT * FROM {lined_up(alias, sub)})" for alias, sub in parts)
+    if keys:
+        names = ", ".join(exp.column(k, quoted=True).sql(dialect=dialect) for k in keys)
+        union = " UNION DISTINCT " if dialect in ("bigquery", "clickhouse") else " UNION "
+        groups = union.join(f"SELECT {names} FROM {alias}" for alias, _ in parts)
+        withs += f", _groups AS ({groups})"
     links = [ln for _, sub in parts for ln in sub.links]
     return Compiled(sql=f"WITH {withs} {select.sql(dialect=dialect)}", columns=[*keys, value], value=value,
                     links=links, caveats=[c for _, sub in parts for c in sub.caveats])
@@ -306,83 +373,113 @@ def link_join(metric: Any, graph: Any, path: str) -> Optional[dict]:
     return None
 
 
-def _reaches(metric: Any, graph: Any, resolve: Optional[Callable[[str], Any]], by: list[str]) -> list[str]:
-    """What each of ``by`` reaches from ``metric`` (one entity's property), a path or a reach given."""
-    known = {d["path"]: d["reach"] for d in dimensions(metric, graph, resolve)}
-    reaches = set(known.values())
-    out = []
-    for b in by:
-        if b in known:
-            out.append(known[b])
-        elif b in reaches:
-            out.append(b)
+
+
+def _calendar_order(grain: str, dialect: str) -> tuple[str, int]:
+    """Numeric RANGE works on sparse buckets without substituting a previous observed row."""
+    import sqlglot
+    if grain in ("month", "quarter", "year"):
+        sql = "EXTRACT(YEAR FROM period) * 12 + EXTRACT(MONTH FROM period)"
+        width = {"month": 1, "quarter": 3, "year": 12}[grain]
+    else:
+        width = 7 if grain == "week" else 1
+        if grain == "hour":
+            if dialect == "mysql":
+                return "TIMESTAMPDIFF(HOUR, '1970-01-01', period)", 1
+            if dialect == "bigquery":
+                return "TIMESTAMP_DIFF(TIMESTAMP(period), TIMESTAMP('1970-01-01'), HOUR)", 1
+            sql = "date_diff('hour', TIMESTAMP '1970-01-01', CAST(period AS TIMESTAMP))"
         else:
-            raise NotCompiled(f"{b} is not a dimension its metrics reach")
-    return out
+            sql = "date_diff('day', DATE '1970-01-01', CAST(period AS DATE))"
+    return sqlglot.transpile(sql, read="duckdb", write=dialect)[0], width
 
 
-def _paths_for(metric: Any, graph: Any, resolve: Optional[Callable[[str], Any]], reaches: list[str], by: list[str]) -> list[str]:
-    """Each of ``reaches`` as ``metric``'s own path to it — the shortest, its own property before a linked one's."""
-    mine: dict[str, str] = {}
-    for d in dimensions(metric, graph, resolve):
-        if d["reach"] not in mine or len(d["path"]) < len(mine[d["reach"]]):
-            mine[d["reach"]] = d["path"]
-    out = []
-    for r, b in zip(reaches, by):
-        if r not in mine:
-            raise NotCompiled(f"{b} is not a dimension {_f(metric, 'name')} reaches")
-        out.append(mine[r])
-    return out
+def _fill_periods(base, calendar, keys, v):
+    """Build a bounded spine over only the authorized groups in the calculation."""
+    from datetime import datetime, timedelta
+    from pramanyx.semantic.query_planner import bucket_lookback
+    grain = calendar.grain
+    try:
+        start = datetime.fromisoformat(calendar.start)
+        end = datetime.fromisoformat(calendar.end)
+        if start.tzinfo or end.tzinfo or end <= start:
+            raise ValueError()
+        last = end - timedelta(microseconds=1)
+        _, visible = bucket_lookback(calendar.start, grain, 0, calendar.fiscal_start)
+        first = calendar.history_start or visible
+        _, stop = bucket_lookback(last.isoformat(), grain, 0, calendar.fiscal_start)
+        lo, hi = map(datetime.fromisoformat, (first, stop))
+        if grain in ("month", "quarter", "year"):
+            count = ((hi.year - lo.year) * 12 + hi.month - lo.month) // {"month": 1, "quarter": 3, "year": 12}[grain]
+        else:
+            count = (hi - lo) // timedelta(**{grain + "s": 1})
+    except (ValueError, OverflowError) as exc:
+        raise NotCompiled("calendar rows need increasing local date or timestamp bounds") from exc
+    if count >= 10000:
+        raise NotCompiled("choose at most 10000 calendar periods")
+    step = "3 months" if grain == "quarter" else f"1 {grain}"
+    spine = f"generate_series(TIMESTAMP '{first}', TIMESTAMP '{stop}', INTERVAL '{step}') AS cal(period)"
+    groups = ""
+    prefix = ""
+    on = "f.period = cal.period"
+    if keys:
+        groups = f"CROSS JOIN (SELECT DISTINCT {', '.join(keys)} FROM _facts) AS d"
+        prefix = "".join(f"d.{k}, " for k in keys)
+        on += "".join(f" AND f.{k} IS NOT DISTINCT FROM d.{k}" for k in keys)
+    value = f"f.{v}" if calendar.missing == "null" else f"CASE WHEN f.period IS NULL THEN 0 ELSE f.{v} END"
+    return (f"WITH _facts AS ({base.sql}) SELECT {prefix}cal.period, {value} AS {v}, "
+            f"CASE WHEN cal.period >= TIMESTAMP '{visible}' THEN 1 ELSE 0 END AS _visible "
+            f"FROM {spine} {groups} LEFT JOIN _facts AS f ON {on}")
 
 
-#: The one column a composed metric's parts are joined on: their group keys, "no value" read as a marker of its own.
-KEY = "_group_key"
-_NO_VALUE = "\u2205"
-
-
-def _key_of(keys: list[str], dialect: str) -> str:
-    from sqlglot import exp
-    parts = [exp.Coalesce(this=exp.Cast(this=exp.column(k), to=exp.DataType.build("TEXT")),
-                          expressions=[exp.Literal.string(_NO_VALUE)]) for k in keys]
-    node = parts[0] if len(parts) == 1 else exp.Concat(expressions=[p for i, x in enumerate(parts)
-                                                                    for p in ([exp.Literal.string("|")] if i else []) + [x]])
-    return node.sql(dialect=dialect)
-
-
-def _windowed(metric: Any, base: Compiled, window: dict, *, dialect: str, graph: Any, overlay: Any, ask: dict) -> Compiled:
-    """``base`` run across its periods: a running total or the last N periods (an additive metric only — a running
-    total of a rate is not a rate), the figure N periods before, or a stock's first or last reading in each period."""
+def _windowed(node, base, planner, overlay):
     from pramanyx.ontology.window_measures import WindowMeasure, compile_measure
+    ask, window, dialect = node.request, node.window, planner.dialect
     kind, n = window["kind"], window.get("n")
     keys = [c for c in base.columns if c not in (base.value, "period")]
     q = lambda c: f'"{c}"' if dialect not in ("bigquery", "mysql") else f"`{c}`"  # noqa: E731
     parts = ", ".join(q(k) for k in keys)
     v = q(base.value)
-    if kind in ("cumulative", "trailing"):
-        from pramanyx.semantic.metrics import metric_additivity
-        if not metric_additivity(metric):
-            raise NotCompiled(f"a {'running total' if kind == 'cumulative' else 'trailing sum'} of a rate or an average is "
-                              "not that rate — window the metrics it is built from, or mark it additive if it sums")
-        expr = compile_measure(WindowMeasure(expression=f"SUM({v})", order_by="period",
-                                             range="cumulative" if kind == "cumulative" else "trailing",
-                                             window=n if kind == "trailing" else None,
+    history = False
+    if kind == "cumulative":
+        expr = compile_measure(WindowMeasure(expression=f"SUM({v})", order_by="period", range="cumulative",
                                              partition_by=tuple(q(k) for k in keys)))
-    elif kind == "offset":
-        over = f"PARTITION BY {parts} ORDER BY period" if keys else "ORDER BY period"
-        expr = f"LAG({v}, {int(n)}) OVER ({over})"
+    elif kind in ("trailing", "offset"):
+        distance = n if kind == "offset" else n - 1
+        if node.calendar.basis == "observed":
+            order, width, frame = "period", 1, "ROWS"
+        else:
+            order, width = _calendar_order(ask["grain"], dialect)
+            frame = "RANGE"
+        preceding = f"{distance * width} PRECEDING"
+        stop = preceding if kind == "offset" else "CURRENT ROW"
+        agg = "MAX" if kind == "offset" else "SUM"
+        partition = f"PARTITION BY {parts} " if keys else ""
+        expr = f"{agg}({v}) OVER ({partition}ORDER BY {order} {frame} BETWEEN {preceding} AND {stop})"
+        if node.history:
+            prior = _render(node.history, planner, overlay)
+            base.sql = (f"SELECT *, 1 AS _visible FROM ({base.sql}) AS _current "
+                        f"UNION ALL SELECT *, 0 AS _visible FROM ({prior.sql}) AS _prior")
+            history = True
     else:
         # a stock read at its period's edge: the base by day, then each period's first or last day
-        day = compile_metric(metric, graph, dialect=dialect, overlay=overlay, window={},
-                             **{**ask, "grain": "day", "limit": INNER_LIMIT})
+        day = base
         from pramanyx.sql.fiscal import fiscal_period_expr
-        bucket = fiscal_period_expr(ask["grain"], "period", 1, dialect)
+        bucket = fiscal_period_expr(ask["grain"], "period", node.calendar.fiscal_start, dialect)
         order = "ASC" if kind == "first" else "DESC"
         over = f"PARTITION BY {', '.join([*(q(k) for k in keys), bucket])} ORDER BY period {order}"
         sql = (f"SELECT {''.join(f'{q(k)}, ' for k in keys)}{bucket} AS period, {q(day.value)} AS {v} FROM ("
                f"SELECT *, ROW_NUMBER() OVER ({over}) AS _edge FROM ({day.sql}) AS _d) AS _e WHERE _edge = 1")
         return Compiled(sql=sql, columns=[*keys, "period", base.value], value=base.value, links=day.links,
                         caveats=[*day.caveats, f"each {ask['grain']}'s {kind} day"])
-    sql = (f"SELECT {''.join(f'{q(k)}, ' for k in keys)}period, {expr} AS {v} FROM ({base.sql}) AS _b")
+    if node.calendar.missing != "omit":
+        base.sql = _fill_periods(base, node.calendar, [q(k) for k in keys], v)
+        history = True
+    prefix = "".join(f"{q(k)}, " for k in keys)
+    visible = ", _visible" if history else ""
+    sql = f"SELECT {prefix}period, {expr} AS {v}{visible} FROM ({base.sql}) AS _b"
+    if history:
+        sql = f"SELECT {prefix}period, {v} FROM ({sql}) AS _windowed WHERE _visible = 1"
     periods = "period" if n == 1 else f"{n} periods"
     said = {"cumulative": "a running total", "trailing": f"the last {periods} summed",
             "offset": f"the figure {'one period' if n == 1 else periods} before"}
@@ -403,10 +500,10 @@ def unit_of(metric: Any, resolve: Optional[Callable[[str], Any]] = None) -> tupl
     from sqlglot import exp
 
     from pramanyx.semantic.metric_structure import composed
-    declared = str(_f(metric, "unit") or "").strip()
+    declared = str(metric_field(metric, "unit") or "").strip()
     if declared or not composed(metric) or resolve is None:
         return declared or None, ""
-    node = sqlglot.parse_one(str(_f(metric, "measure")))
+    node = sqlglot.parse_one(str(metric_field(metric, "measure")))
     while isinstance(node, exp.Paren):
         node = node.this
     if not isinstance(node, exp.Div) or not all(isinstance(x, exp.Anonymous) and str(x.name).upper() == "MEASURE"
@@ -414,18 +511,33 @@ def unit_of(metric: Any, resolve: Optional[Callable[[str], Any]] = None) -> tupl
         return None, "its unit is not derived from the metrics it is built from — say it on the metric"
     a, b = (resolve(str(x.expressions[0].name)) for x in (node.this, node.expression))
     # a count's unit is a count: "count", "#", "items" — a figure over it keeps its own unit
-    ua, ub = ("" if _a_count(u) else u for u in (str(_f(m, "unit") or "").strip() if m is not None else "" for m in (a, b)))
+    def operand(m):
+        u = str(metric_field(m, "unit") or "").strip() if m is not None else ""
+        if u:
+            return "" if _a_count(u) else u
+        if m is not None and metric_field(m, "measure"):
+            try:
+                if isinstance(sqlglot.parse_one(metric_field(m, "measure")), exp.Count):
+                    return ""
+            except sqlglot.errors.ParseError:
+                return None  # An unparseable measure cannot establish a count unit.
+        return None
+
+    ua, ub = operand(a), operand(b)
+    if ua is None or ub is None:
+        return None, "an input has no known unit — declare the unit on the metric"
     if ua and ua == ub:
         return None, f"a ratio of two figures in {ua} — it has no unit"
     if ua and not ub:
-        return ua, f"{ua} for each of {_f(b, 'label') or _f(b, 'name')}"
+        return ua, f"{ua} for each of {metric_field(b, 'label') or metric_field(b, 'name')}"
     if not ua and not ub:
         return None, "a ratio of two counts — it has no unit"
     return None, "its unit is not derived from the metrics it is built from — say it on the metric"
 
 
 @contextmanager
-def runner(connection_id: str, schema_name: Optional[str], graph: Any, *, snapshot: dict | None = None) -> Iterator[Callable[..., tuple]]:
+def runner(connection_id: str, schema_name: Optional[str], graph: Any, *,
+           snapshot: dict | None = None, comparison=None) -> Iterator[Callable[..., tuple]]:
     """``run(metric, resolve=…, **ask) -> (Compiled, columns, rows)`` over the connection, through the object door as
     `POST /objects/query` reads: the accepted edits read as properties, row policies applied by the compiler, the guard
     battery on the statement."""
@@ -446,11 +558,18 @@ def runner(connection_id: str, schema_name: Optional[str], graph: Any, *, snapsh
                                     resolve=resolve, overlay=overlay, **ask)
         else:
             compiled = compile_metric(metric, graph, dialect=dialect, resolve=resolve, overlay=overlay, **ask)
-        from pramanyx.db.metric_snapshot import pin
+        from pramanyx.semantic.metric_snapshot import pin
         from contextlib import nullcontext
+        if snapshot is not None and compiled.semantic_plan and ask.get("by"):
+            from pramanyx.semantic.metric_roles import paired
+            try:
+                compiled.semantic_plan = paired(compiled.semantic_plan, graph, metric, resolve, overlay)
+            except NotCompiled:
+                pass  # Only an independently authorized alternative can be included.
         capture = pin(compiled.semantic_plan) if snapshot is not None else nullcontext()
         with object_door(), capture as evidence:
             result = execute_guarded(db, compiled.sql, query_id="metrics.query")
+            compiled.history_id = getattr(result, "_history_id", None)
         if evidence and compiled.semantic_plan:
             from dataclasses import replace
             compiled.semantic_plan = replace(compiled.semantic_plan, snapshot=evidence)
@@ -465,7 +584,12 @@ def runner(connection_id: str, schema_name: Optional[str], graph: Any, *, snapsh
         rows = [[None if (i == at and c == "NULL") else c for i, c in enumerate(r)] for r in (result.rows or [])]
         return compiled, list(result.columns or []) or compiled.columns, rows
     try:
-        yield run
+        # Keep every comparison read inside the checked-out connection's transaction.
+        if comparison is None:
+            yield run
+        else:
+            with comparison.transaction(db):
+                yield run
     finally:
         db.close()
 
@@ -480,36 +604,5 @@ def why_not_grouped(metric: Any, graph: Any, resolve: Optional[Callable[[str], A
 
 
 def dimensions(metric: Any, graph: Any, resolve: Optional[Callable[[str], Any]] = None) -> list[dict]:
-    """What ``metric`` may be grouped by: every property of its source's entity, and of each entity one to-one link
-    away that the compiler may join — ``{path, label, type, via}``; for a metric built from metrics, the ones every
-    metric it names may be grouped by. Empty where it cannot be grouped."""
-    from pramanyx.semantic.metric_structure import composed, measure_refs, structured
-    from pramanyx.semantic.object_query import link_problem, object_links
-    if composed(metric):
-        refs = [resolve(r) for r in measure_refs(str(_f(metric, "measure")))] if resolve else []
-        if not refs or any(r is None for r in refs):
-            return []
-        each = [dimensions(r, graph, resolve) for r in refs]
-        # shared by what each REACHES — one entity's property — not by the path's words: parts over different sources
-        # reach the same property by different paths (2026-11-26; before, only a path spelled alike in both was offered)
-        shared = set.intersection(*[{d["reach"] for d in ds} for ds in each]) if each else set()
-        return [d for d in each[0] if d["reach"] in shared]
-    if not structured(metric) or graph is None:
-        return []
-    try:
-        ent = entity_of(metric, graph)
-    except NotCompiled:
-        return []
-
-    def _label(e: Any, p: Any) -> str:
-        return p.display_name or p.name
-
-    out = [{"path": name, "label": _label(ent, p), "type": p.data_type or "", "via": "", "reach": f"{ent.id}.{name}"}
-           for name, p in sorted((ent.properties or {}).items())]
-    for link in object_links(graph, ent):
-        if not link.to_one or link_problem(link):
-            continue
-        for name, p in sorted((link.target.properties or {}).items()):
-            out.append({"path": f"{link.name}.{name}", "label": f"{link.target.display_name or link.target.id} · {_label(link.target, p)}",
-                        "type": p.data_type or "", "via": link.name, "reach": f"{link.target.id}.{name}"})
-    return out
+    from pramanyx.semantic.query_planner import Planner
+    return Planner(graph, resolve).dimensions(metric)

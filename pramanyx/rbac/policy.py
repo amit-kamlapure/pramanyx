@@ -39,8 +39,12 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # ── Admin / governance (owner-only) ──
     # A shared server can hold organisation credentials and run deployment processes.
     ("POST", "/coworker/source-search"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/ontology/release/owner"): P.ADMIN_MANAGE_ORG,
     # Membership changes which data a workspace exposes. Govern it like catalog grants.
     ("GET", "/workspace-membership-options"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/workspaces/{workspace_id}/readers"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/workspaces/{workspace_id}/readers"): P.ADMIN_MANAGE_ORG,
+    ("DELETE", "/workspaces/{workspace_id}/readers/{grant_id}"): P.ADMIN_MANAGE_ORG,
     ("POST", "/workspaces"): P.ADMIN_MANAGE_ORG,
     ("PUT", "/workspaces/{workspace_id}"): P.ADMIN_MANAGE_ORG,
     ("DELETE", "/workspaces/{workspace_id}"): P.ADMIN_MANAGE_ORG,
@@ -103,6 +107,8 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("PATCH", "/agents/{agent_id}"): P.ADMIN_MANAGE_ORG,
     ("PUT", "/agents/custom/{agent_id}/release-check"): P.ADMIN_MANAGE_ORG,
     ("PUT", "/system/flags/{name}"): P.ADMIN_MANAGE_ORG,
+    ("PUT", "/metastore/catalogs/{catalog_id}/label"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/metastore/workspaces/{workspace_id}/grants"): P.ADMIN_MANAGE_ORG,
     ("POST", "/metastore/workspaces/{workspace_id}/grants"): P.ADMIN_MANAGE_ORG,
     ("DELETE", "/metastore/workspaces/{workspace_id}/grants/{catalog_id}"): P.ADMIN_MANAGE_ORG,
     ("POST", "/llm/config"): P.ADMIN_MANAGE_BILLING,
@@ -126,6 +132,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # which model, and the audit feed spans every governance sink, so both sit with the
     # other org-administration reads rather than under the viewer-reads-everything floor.
     ("GET", "/usage"): P.ADMIN_MANAGE_BILLING,
+    ("POST", "/usage/reconcile"): P.ADMIN_MANAGE_BILLING,
     ("GET", "/usage/cost-sql"): P.ADMIN_MANAGE_BILLING,
     ("GET", "/audit/feed"): P.ADMIN_MANAGE_ORG,
     # Arc TC, TC-5 — the feed's window as a file carries what the feed does, so it sits beside it.
@@ -175,6 +182,13 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # AO-2a — the supervisor's heartbeat: the same caller as the runtime read (the
     # route checks the same key), so the same entry.
     ("POST", "/slack-bots/runtime/heartbeat"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/slack-bots/{bot_id}/weekly"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/slack-bots/{bot_id}/continue"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/slack-bots/{bot_id}/offer"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/me/collab-shares/{connection_id}"): P.RESOURCE_WRITE,
+    ("POST", "/me/slack-continuations/{token}"): P.ANALYSIS_RUN,
+    ("GET", "/me/weekly/{card}"): P.ANALYSIS_RUN,
+    ("POST", "/charts/slack"): P.ANALYSIS_RUN,
     # 2026-11-26 — the bot runtime asks for a person's one-time link code (it is sent to their Slack, never
     # returned); the same deployment credentials as the heartbeat.
     ("POST", "/slack-bots/{bot_id}/link-code"): P.ADMIN_MANAGE_ORG,
@@ -230,6 +244,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # the write floor). Object-level org scoping is separate (query.py DATA-06).
     ("POST", "/canvases/{canvas_id}/quick-reads/run"): P.ANALYSIS_RUN,
     ("POST", "/query/run"): P.ANALYSIS_RUN,
+    ("POST", "/connections/{conn_id}/sheets/refresh"): P.ANALYSIS_RUN,
     # DE-5d — the count and the next page of a cut result run the person's statement again.
     ("POST", "/query/count"): P.ANALYSIS_RUN,
     ("POST", "/query/more"): P.ANALYSIS_RUN,
@@ -242,6 +257,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("POST", "/query/auto-federated-answer"): P.ANALYSIS_RUN,
     ("POST", "/query/validate"): P.ANALYSIS_RUN,
     # Arc AP-7 — a person's own query on a dashboard runs their SQL against the warehouse, by the SQL editor's own rule.
+    ("POST", "/cards/{card_id}/published"): P.RESOURCE_READ,
     ("POST", "/dashboards/queries"): P.ANALYSIS_RUN,
     ("POST", "/dashboards/queries/preview"): P.ANALYSIS_RUN,
     # PENDING 54 — a question kept on a dashboard is asked by the agent on its rhythm, and asking now is a run.
@@ -254,6 +270,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("DELETE", "/investigations"): P.RESOURCE_DELETE,
     ("DELETE", "/investigations/{inv_id}"): P.RESOURCE_DELETE,
     ("GET", "/investigations/{inv_id}/export"): P.RESOURCE_EXPORT,
+    ("HEAD", "/investigations/{inv_id}/export"): P.RESOURCE_EXPORT,
     ("GET", "/exports/answers"): P.RESOURCE_EXPORT,
 }
 

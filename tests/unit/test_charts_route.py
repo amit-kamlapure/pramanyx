@@ -209,3 +209,35 @@ def test_every_row_count_in_the_band_renders(n):
 def test_the_shapes_that_already_rendered_still_do(columns, rows):
     r = client.post("/charts/svg", json={"columns": columns, "rows": rows, "chart_type": "auto"})
     assert r.status_code == 200
+
+
+@_ssr
+def test_slack_uses_resolved_vega_order_without_leaking_extra_columns():
+    grid = {"columns": ["period", "revenue", "private"], "chart_type": "line", "rows": [
+        ["2026-12-15 00:00:00+00:00", 120, "unused"], ["2026-12-14 00:00:00+00:00", 80, "unused"]]}
+    response = client.post("/charts/slack", json=grid)
+    assert response.status_code == 200
+    assert "unused" not in response.text
+    block = response.json()
+    assert block["type"] == "data_visualization"
+    assert block["chart"]["series"][0]["data"] == [
+        {"label": "2026-12-14", "value": 80}, {"label": "2026-12-15", "value": 120}]
+
+
+@_ssr
+def test_slack_aligns_two_series_and_refuses_incomplete_or_large_grids():
+    grid = {"columns": ["Offset", "Series", "Revenue"], "chart_type": "multi-line",
+            "rows": [["Day 01", "Selected", 12], ["Day 01", "Comparison", 20],
+                     ["Day 02", "Comparison", 24], ["Day 02", "Selected", 14]]}
+    chart = client.post("/charts/slack", json=grid).json()["chart"]
+    assert [[p["value"] for p in line["data"]] for line in chart["series"]] == [[12, 14], [20, 24]]
+    for rows in [grid["rows"][:3], grid["rows"] * 2, [[f"Day {i}", "Selected", i] for i in range(21)]]:
+        assert client.post("/charts/slack", json={**grid, "rows": rows}).status_code == 204
+
+
+@_ssr
+def test_slack_respects_chart_shapes_and_pie_constraints():
+    for kind in ("bar", "pie"):
+        assert client.post("/charts/slack", json={**_GRID, "chart_type": kind}).json()["chart"]["type"] == kind
+    for rows in [[["A", 2], ["B", -1]], [["A", 2], ["B", None]], [["A"*21, 2], ["B", 3]]]:
+        assert client.post("/charts/slack", json={**_GRID, "chart_type": "pie", "rows": rows}).status_code == 204

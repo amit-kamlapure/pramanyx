@@ -217,11 +217,14 @@ def get_patterns(
     domain_data: dict[str, list[dict]],
     force_refresh: bool = False,
 ) -> list[dict]:
-    """Return cached patterns if fresh, else recompute and cache."""
+    """Reuse patterns only for the same set of visible inputs."""
+    import hashlib
+    import json
+    inputs = hashlib.sha256(json.dumps(domain_data, sort_keys=True, default=str).encode()).hexdigest()
     if not force_refresh:
         try:
             entry = _store().get(connection_id)
-            if entry and _age_hours(entry.get("computed_at", "")) < _CACHE_TTL_HOURS:
+            if entry and entry.get("inputs") == inputs and _age_hours(entry.get("computed_at", "")) < _CACHE_TTL_HOURS:
                 return entry["patterns"]
         except Exception:
             pass
@@ -229,7 +232,7 @@ def get_patterns(
     patterns = extract_patterns(domain_data, connection_id)
 
     try:
-        _store().put(connection_id, {"computed_at": _now_iso(), "patterns": patterns})
+        _store().put(connection_id, {"computed_at": _now_iso(), "inputs": inputs, "patterns": patterns})
     except Exception:
         pass
 

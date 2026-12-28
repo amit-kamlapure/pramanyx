@@ -125,7 +125,7 @@ def freeze(
     """
 
     from pramanyx.db.connection import open_connection_for
-    from pramanyx.db.snapshot import as_of_supported, data_version
+    from pramanyx.db.snapshot import as_of_supported, data_version, native_version_id
 
     try:
         conn = open_connection_for(connection_id)
@@ -137,7 +137,7 @@ def freeze(
 
     try:
         token = data_version(conn, tables)
-        replayable = bool(token) and as_of_supported(conn)
+        replayable = native_version_id(token) is not None and as_of_supported(conn)
     finally:
         try:
             conn.close()
@@ -209,6 +209,13 @@ def verify(kind: str, natural_key: str) -> tuple[FreezeStatus, str]:
             if native_version_id(fz.data_version) is None:
                 return "gone", (f"the pinned data version {fz.data_version!r} is not a "
                                 "replayable snapshot id")
+            from pramanyx.db.snapshot import snapshot_status
+            state = snapshot_status(conn, fz.data_version, fz.tables)
+            if state != "pinned":
+                return "gone", {
+                    "expired": "The original snapshot expired or was removed.",
+                    "mixed": "The original snapshot does not cover all inputs.",
+                }.get(state, "Snapshot access or retention could not be verified.")
             return "ok", f"pinned snapshot {fz.data_version} is still replayable"
         if not current:
             return "gone", ("the data behind this frozen artifact can no longer be "

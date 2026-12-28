@@ -15,12 +15,13 @@ import os
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager, asynccontextmanager, ExitStack, suppress
+from contextlib import closing, contextmanager, asynccontextmanager, ExitStack, nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
+from anyio.lowlevel import RunVar
 from fastapi import HTTPException, Request
 
 from pramanyx.db.backend import connect_store, is_postgres
@@ -134,6 +135,9 @@ class Ticket:
     queued: bool = False
     simultaneous: int = 0
     wait_ms: int = 0
+    ordinal: int = 0
+    ahead: int = 0
+    active_lease: int = _LEASE
 
     def acquire(self, first):
         with locked_lane(self.lane) as (db, now):
@@ -149,7 +153,7 @@ class Ticket:
                     (self.key, now + _LEASE, self.lane),
                 )
             rows = db.execute(
-                "SELECT ticket, started FROM read_slots WHERE lane = ? ORDER BY ordinal",
+                "SELECT ticket, started, ordinal FROM read_slots WHERE lane = ? ORDER BY ordinal",
                 (self.lane,),
             ).fetchall()
             waiting = [row[0] for row in rows if not row[1]]
@@ -158,7 +162,10 @@ class Ticket:
                     503, "This query lost its queue position. Retry the read."
                 )
             running = len(rows) - len(waiting)
-            if running + waiting.index(self.key) >= self.limit:
+            self.ahead = waiting.index(self.key)
+            if running + self.ahead >= self.limit:
+                if first:
+                    self.ordinal = next(row[2] for row in rows if row[0] == self.key)
                 if first and len(waiting) > max(32, self.limit * 8):
                     raise HTTPException(
                         429,
@@ -170,7 +177,7 @@ class Ticket:
             self.simultaneous = running + 1
             db.execute(
                 "UPDATE read_slots SET started = 1, expires = ? WHERE ticket = ?",
-                (now + _LEASE, self.key),
+                (now + self.active_lease, self.key),
             )
             return True
 
@@ -178,7 +185,7 @@ class Ticket:
         with locked_lane(self.lane) as (db, now):
             changed = db.execute(
                 "UPDATE read_slots SET expires = ? WHERE ticket = ? AND started = 1",
-                (now + _LEASE, self.key),
+                (now + self.active_lease, self.key),
             )
             return changed.rowcount == 1
 
@@ -198,15 +205,53 @@ class Ticket:
         }
 
 
+_sqlite_writer = RunVar("admission_sqlite_writer")
+
+
+async def _ticket_write(operation, *args):
+    # SQLite has one writer. Concurrent BEGIN IMMEDIATE busy retries can let
+    # later requests take an ordinal first and exhaust the worker threads
+    # needed for releases. Queue only the small transactions on this loop.
+    # Other processes still coordinate in locked_lane, as do sync workers.
+    if is_postgres():
+        writer = nullcontext()  # Independent lanes have separate advisory locks.
+    else:
+        writer = _sqlite_writer.get(None)
+        if writer is None:
+            writer = asyncio.Lock()
+            _sqlite_writer.set(writer)
+    async with writer:
+        # A cancelled acquire must finish before its cleanup deletes the slot.
+        task = asyncio.create_task(asyncio.to_thread(operation, *args))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with anyio.CancelScope(shield=True):
+                await task
+            raise
+
+
 async def _keep(ticket, stop):
     while not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), _LEASE / 3)
         except asyncio.TimeoutError:
-            if not await asyncio.to_thread(ticket.renew):
+            if not await _ticket_write(ticket.renew):
                 raise HTTPException(
                     503, "The query reservation expired. Retry the read."
                 )
+
+
+async def reserve_backfill(request: Request):
+    """Bound concurrent product jobs before checkout, leaving room for readers.
+
+    A second, smaller queue limits bulk work across API replicas. Its reads still
+    take their normal workspace and user slots and are charged once by governed_read.
+    """
+    lane, limit = await asyncio.to_thread(_scope, request.path_params["conn_id"])
+    bulk = hashlib.sha256(f"backfill:{lane}".encode()).hexdigest()
+    async with _admit(request, bulk, max(1, limit // 2), time.monotonic()):
+        yield
 
 
 async def reserve(request: Request):
@@ -224,6 +269,9 @@ async def reserve(request: Request):
         if request.url.path.endswith(("/metrics/query", "/metrics/capacity"))
         else body.get("conn_id")
     )
+    # A route-bound connection is authoritative. Query parameters must never
+    # reserve another source's capacity for the same read.
+    connection = request.path_params.get("conn_id", connection)
     if not isinstance(connection, str) or not connection:
         raise HTTPException(422, "Select a connection.")
     start = time.monotonic()
@@ -270,7 +318,7 @@ async def _admit(request, lane, limit, start):
     try:
         first = True
         local_key = (asyncio.get_running_loop(), lane)
-        while not await asyncio.to_thread(ticket.acquire, first):
+        while not await _ticket_write(ticket.acquire, first):
             first = False
             if await request.is_disconnected():
                 raise HTTPException(499, "Query cancelled while queued.")
@@ -279,14 +327,16 @@ async def _admit(request, lane, limit, start):
                     429, "Workspace busy. No query ran.", headers={"Retry-After": "3"}
                 )
             wake = asyncio.Event()
-            waiting = _waiters.setdefault(local_key, set())
-            waiting.add(wake)
+            waiting = _waiters.setdefault(local_key, {})
+            waiting[ticket.ordinal] = wake
             try:
                 # Other processes cannot signal this event. Poll their releases too.
                 with suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(wake.wait(), 0.06)
+                    # Distant tickets need fewer write transactions. The shared
+                    # store still decides admission and detects lost leases.
+                    await asyncio.wait_for(wake.wait(), min(0.30, 0.06 + 0.01 * ticket.ahead))
             finally:
-                waiting.discard(wake)
+                waiting.pop(ticket.ordinal, None)
                 if not waiting:
                     _waiters.pop(local_key, None)
         if await request.is_disconnected():
@@ -304,9 +354,14 @@ async def _admit(request, lane, limit, start):
         if ticket:
             with anyio.CancelScope(shield=True):
                 try:
-                    await asyncio.to_thread(ticket.release)
-                    for waiter in _waiters.get(local_key, ()):
-                        waiter.set()
+                    await _ticket_write(ticket.release)
+                    # One freed slot needs one poll. Parallel releases signal
+                    # distinct tickets while earlier waiters are still waking.
+                    waiting = _waiters.get(local_key, {})
+                    for ordinal in sorted(waiting):
+                        if not waiting[ordinal].is_set():
+                            waiting[ordinal].set()
+                            break
                 except Exception:
                     log.exception("Unable to release query slot. It will expire.")
 
@@ -355,16 +410,16 @@ def team_capacity(connection):
 
 
 @contextmanager
-def _blocking_slot(lane, limit):
+def _blocking_slot(lane, limit, *, active_lease=_LEASE):
     """FIFO admission for synchronous workers with a renewable, crash-expiring lease."""
     from threading import Event, Thread
 
     start = time.monotonic()
-    ticket = Ticket(lane, limit, uuid.uuid4().hex)
+    ticket = Ticket(lane, limit, uuid.uuid4().hex, active_lease=active_lease)
     done, lost = Event(), Event()
 
     def heartbeat():
-        while not done.wait(_LEASE / 3):
+        while not done.wait(ticket.active_lease / 3):
             try:
                 if ticket.renew():
                     continue
@@ -418,9 +473,16 @@ def assignment(connection, *, check_before_publish=False):
             _activity(-1)
 
 
-def governed_read(fn):
-    """Join the same admission lane used by interactive SQL and metric queries."""
-    from functools import wraps
+def governed_read(fn=None, *, active_lease=_LEASE):
+    """Share interactive limits. Only running slots follow the job's lease.
+
+    Waiting tickets have no heartbeat and must survive the full queue timeout.
+    A running job renews both its personal and workspace slots independently.
+    """
+    from functools import partial, wraps
+
+    if fn is None:
+        return partial(governed_read, active_lease=active_lease)
 
     @wraps(fn)
     def measure(connection, *args, reserve_read=None, **kwargs):
@@ -428,8 +490,8 @@ def governed_read(fn):
         with ExitStack() as stack:
             quota = _personal(lane, limit)
             if quota:
-                stack.enter_context(_blocking_slot(*quota))
-            ticket = stack.enter_context(_blocking_slot(lane, limit))
+                stack.enter_context(_blocking_slot(*quota, active_lease=active_lease))
+            ticket = stack.enter_context(_blocking_slot(lane, limit, active_lease=active_lease))
             from pramanyx.cloud.releases import charge
             charge(reserve_read=reserve_read)
             _activity(1)

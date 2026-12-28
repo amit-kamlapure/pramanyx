@@ -8,8 +8,8 @@ Subclasses implement:
   _objects()                    → list of object names to sync
   _fetch_page(obj, after, since) → (records: list[dict], next_cursor: str | None)
 
-State is persisted in data/sync_state_{conn_id}.json so incremental syncs
-survive server restarts.
+The mirror and its checkpoint commit together. Older installations start from
+sync_state_{conn_id}.json until the first write to the mirror.
 
 An incremental sync must leave the mirror as a full sync of the same data would
 (Arc SV-3, the reload oracle — tests/unit/test_api_sync_rebuild.py). One
@@ -22,9 +22,8 @@ from __future__ import annotations
 import json
 import logging
 from abc import abstractmethod
+from collections.abc import Callable
 from datetime import datetime, timezone
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import duckdb
 
@@ -50,6 +49,47 @@ FULL_SYNC_LOOKBACK_DAYS = 730   # 2 years of history on first sync
 # The column an incremental sync replaces changed rows by. Matched without case, as DuckDB
 # matches names — Salesforce spells it `Id`. An object without it is always synced in full.
 KEY_COLUMN  = "id"
+
+
+class MirrorSchemaError(ValueError):
+    """The candidate cannot safely replace the current projection."""
+
+
+def _source_window(entry: dict) -> dict | None:
+    # Catalog displays "Full collection" unless a delta has a lower bound.
+    # Omit ambiguous legacy evidence instead of implying a full read.
+    window = entry.get("source_window")
+    if isinstance(window, dict):
+        if window.get("mode") == "full" and window.get("since") is None:
+            return window
+        if window.get("mode") == "incremental" and window.get("since"):
+            return window
+    return None
+
+
+def _full_window(entry: dict, now: datetime) -> dict | None:
+    """Older checkpoints dated every successful delta as last_complete.
+    Only carry that date forward with evidence of a matching full read.
+    """
+    latest = _source_window(entry)
+    if not latest:
+        return None
+    incremental = latest["mode"] == "incremental"
+    window = entry.get("last_full_window") if incremental else latest
+    if (not isinstance(window, dict) or window.get("mode") != "full" or window.get("since") is not None
+            or type(window.get("pages")) is not int or window["pages"] < 1
+            or latest.get("started_at") != entry.get("last_sync")):
+        return None
+    try:
+        start = datetime.fromisoformat(window["started_at"])
+        finish = datetime.fromisoformat(window["finished_at"])
+        completed = datetime.fromisoformat(entry["last_complete"])
+        watermark = datetime.fromisoformat(entry["last_sync"])
+        if start <= finish <= completed <= now and (not incremental or completed <= watermark <= now):
+            return window
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 class RestApiSync(Connector):
@@ -83,27 +123,46 @@ class RestApiSync(Connector):
         self._state_path = _STATE_ROOT / f"sync_state_{connection_id}.json"
         _SYNC_ROOT.mkdir(parents=True, exist_ok=True)
         self._duckdb = duckdb.connect(str(self._db_path))
+        self._catalog = self._duckdb.execute("SELECT current_database()").fetchone()[0]
+
+    def _main_table(self, name: str) -> str:
+        # A temporary relation can shadow even main.<name> in DuckDB.
+        return '"{}"."main"."{}"'.format(self._catalog.replace('"', '""'), name.replace('"', '""'))
+
+    def _snapshot_tables(self) -> set[str]:
+        return {row[0] for row in self._duckdb.execute(
+            "SELECT table_name FROM INFORMATION_SCHEMA.TABLES WHERE table_catalog = ? "
+            "AND table_schema = 'main' AND table_type = 'BASE TABLE'", [self._catalog]).fetchall()}
 
     # ── Sync state ─────────────────────────────────────────────────────────────
 
     def _load_state(self) -> dict:
+        if self._duckdb.execute(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE table_catalog = current_database() "
+            "AND table_schema = '_pramanyx_mirror' AND table_name = 'checkpoint'"
+        ).fetchone():
+            return json.loads(self._duckdb.execute("SELECT body FROM _pramanyx_mirror.checkpoint").fetchone()[0])
+        # A legacy sidecar can outlive a purged or rebuilt DuckDB. Never use
+        # that watermark to skip the initial download into an empty mirror.
         try:
             if self._state_path.exists():
-                return json.loads(self._state_path.read_text())
-        except Exception:
-            pass
+                legacy = json.loads(self._state_path.read_text())
+                tables = self._snapshot_tables()
+                return {obj: entry for obj, entry in legacy.items()
+                        if self._table_name(obj) in tables and isinstance(entry, dict)}
+        except (OSError, ValueError, AttributeError):
+            logger.warning("Unreadable legacy checkpoint. The next sync will fetch a full snapshot.")
         return {}
 
     def _save_state(self, state: dict) -> None:
-        # Status reads can race a background sync. Never publish half a checkpoint.
-        temp = NamedTemporaryFile("w", dir=_STATE_ROOT, delete=False)
-        path = Path(temp.name)
-        try:
-            with temp:
-                json.dump(state, temp, indent=2)
-            path.replace(self._state_path)
-        finally:
-            path.unlink(missing_ok=True)
+        # Keep bookkeeping out of main (the catalog of provider collections).
+        self._duckdb.execute("CREATE SCHEMA IF NOT EXISTS _pramanyx_mirror")
+        self._duckdb.execute("CREATE OR REPLACE TABLE _pramanyx_mirror.checkpoint AS SELECT ? AS body",
+                             [json.dumps(state)])
+
+    @staticmethod
+    def _table_name(obj: str) -> str:
+        return obj.lower().replace("-", "_").replace(" ", "_")
 
     # ── Subclass contract ──────────────────────────────────────────────────────
 
@@ -127,22 +186,33 @@ class RestApiSync(Connector):
         """
         ...
 
-    def _flatten(self, record: dict, prefix: str = "") -> dict:
-        """Flatten a nested dict → dot-separated keys (for DuckDB column names)."""
+    _json_fields: tuple[str, ...] = ()
+    _column_translation = str.maketrans(".-", "__")
+
+    def _flatten(self, record: dict, prefix: str = "", *, origins=None, path=()) -> dict:
+        """Refuse two different provider paths mapping to one column, even across pages."""
+        if origins is None:
+            origins = {}
         flat: dict = {}
         for k, v in record.items():
-            key = f"{prefix}{k}".replace(".", "_").replace("-", "_")
-            if isinstance(v, dict):
-                flat.update(self._flatten(v, prefix=f"{key}_"))
-            elif isinstance(v, list):
-                flat[key] = json.dumps(v)  # store lists as JSON string
+            key = f"{prefix}{k}".translate(self._column_translation)
+            source = (*path, k)
+            if isinstance(v, dict) and k not in self._json_fields:
+                flat.update(self._flatten(v, prefix=f"{key}_", origins=origins, path=source))
+                continue
+            if origins.setdefault(key, source) != source:
+                raise MirrorSchemaError("Ambiguous mirror columns")
+            if isinstance(v, (list, dict)):
+                flat[key] = json.dumps(v)
             else:
                 flat[key] = str(v) if v is not None else None
         return flat
 
     # ── Full / incremental sync ────────────────────────────────────────────────
 
-    def sync_object(self, obj: str, since: datetime | None = None) -> int:
+    def sync_object(self, obj: str, since: datetime | None = None, *,
+                    guard: Callable[[], None] | None = None,
+                    before_commit: Callable[[dict[str, str]], None] | None = None) -> int:
         """Sync one API object. Returns count of records written.
 
         `since` set → incremental: the records changed since then replace their rows by
@@ -150,95 +220,149 @@ class RestApiSync(Connector):
         which is the only way a deletion at the source reaches the mirror. An object with no
         key_column, or no table yet, has nothing to replace rows by — appended, every changed
         row would sit in the mirror twice — so its sync is a full one whatever `since` says.
+        A background grant can veto the staged projection up to the commit.
         """
-        state      = self._load_state()
-        table_name = obj.lower().replace("-", "_").replace(" ", "_")
-        table      = quote_ident(self, table_name)
-        columns    = self._table_columns(table_name)
-        if not self.supports_incremental or self.key_column not in {c.lower() for c in columns}:
+        if obj not in self._objects():
+            raise ValueError("Collection outside this connection")
+        state = self._load_state()
+        name = self._table_name(obj)
+        previous = self._table_shape(name)
+        started = datetime.now(timezone.utc)
+        if (not self.supports_incremental or self.key_column.lower() not in {c.lower() for c in previous}
+                or (since and (not since.tzinfo or since > started))):
             since = None
 
-        # The watermark is when the fetch STARTS. Stamped after it, a record changed while the
-        # pages were being read sits before the next sync's `since` and is never fetched.
-        started = datetime.now(timezone.utc)
-        cursor  = None
+        # An abrupt process exit leaves a visible unfinished attempt. The previous
+        # successful window stays intact. Never advance the cursor on a partial read.
+        prior = state.get(obj, {})
+        state[obj] = {**prior, "pending_since": started.isoformat()}
+        self._save_state(state)
+        try:
+            records, pages = self._download(obj, since, guard)
+            finished = datetime.now(timezone.utc)
+            self._duckdb.execute("BEGIN TRANSACTION")
+            try:
+                self._publish(obj, name, previous, records, since)
+                current = self._table_shape(name)
+                table = self._main_table(name)
+                rows = self._duckdb.execute(f"SELECT count(*) FROM {table}").fetchone()[0] if current else 0
+                # A watermark at the end would skip edits made during pagination.
+                entry = dict(last_sync=started.isoformat(), rows=rows, fetched=len(records))
+                if self.validated_pages:
+                    # Advance the incremental watermark without redating the
+                    # last full membership check, even for an empty delta.
+                    if since is None:
+                        complete = datetime.now(timezone.utc).isoformat()
+                    else:
+                        full = _full_window(prior, started)
+                        complete = prior["last_complete"] if full else None
+                        if full:
+                            entry["last_full_window"] = full
+                    entry.update(
+                        last_complete=complete,
+                        source_window=dict(mode="incremental" if since else "full",
+                                           since=since.isoformat() if since else None,
+                                           started_at=started.isoformat(), finished_at=finished.isoformat(),
+                                           pages=pages),
+                        schema_change=dict(
+                            added=len(current.keys() - previous.keys()) if previous else 0,
+                            removed=len(previous.keys() - current.keys()),
+                            changed=sum(current[k] != previous[k] for k in current.keys() & previous.keys()),
+                        ),
+                    )
+                state[obj] = entry
+                self._save_state(state)
+                if before_commit:
+                    before_commit(current)
+                if guard:
+                    guard()
+                self._duckdb.execute("COMMIT")
+            except BaseException:
+                self._duckdb.execute("ROLLBACK")
+                raise
+        except Exception as exc:
+            # Both manual and Fabric callers arrive here. No provider text,
+            # cursors, field names or record values belong in the checkpoint.
+            state[obj] = {**prior, "failed_at": datetime.now(timezone.utc).isoformat(),
+                          "failure": "schema" if isinstance(exc, MirrorSchemaError) else "refresh"}
+            state[obj].pop("pending_since", None)
+            self._save_state(state)
+            raise
+        logger.info("API sync: %s.%s → %d records", self._connection_id, obj, len(records))
+        return len(records)
+
+    def _download(self, obj, since, guard=None):
+        cursor = None
         records: list[dict] = []
         cursors: set[str] = set()
-
         while True:
+            if guard:
+                guard()
             page, next_cursor = self._fetch_page(obj, after=cursor, since=since)
+            if guard:
+                guard()
             records.extend(page)
             if not next_cursor:
-                break
+                return records, len(cursors) + 1
             if next_cursor in cursors:
                 raise ValueError("Repeated pagination cursor")
             cursors.add(next_cursor)
             cursor = next_cursor
 
+    def _publish(self, obj, name, previous, records, since):
+        """Only called inside the transaction that also publishes the checkpoint."""
         fields = self.snapshot_fields.get(obj)
-        if records or fields:
-            if self.validated_pages and len({r[self.key_column] for r in records}) != len(records):
-                raise ValueError("Duplicate record ID in API response")
-            flat_records = [self._flatten(r) for r in records]
-            all_keys = list(fields) if fields else sorted({k for r in flat_records for k in r})
-            tmp = quote_ident(self, f"_tmp_{table_name}")
-            try:
-                self._load_records(tmp, all_keys, flat_records)
-                if fields and since is None:
-                    self._replace_keyed_snapshot(table, tmp, fields)
-                elif since is None:
-                    self._duckdb.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM {tmp}")
-                else:
-                    self._merge_page_set(table, tmp, columns, all_keys)
-            finally:
-                self._duckdb.execute(f"DROP TABLE IF EXISTS {tmp}")
-        elif since is None and columns and self.validated_pages:
-            # An explicitly empty, successful snapshot means the last record left.
-            # Keep its schema. Failed and malformed pages raise before this point.
-            self._duckdb.execute(f"DELETE FROM {table}")
-
-        rows = self._duckdb.execute(f"SELECT count(*) FROM {table}").fetchone()[0] if records or columns else 0
-        state[obj] = {"last_sync": started.isoformat(), "rows": rows, "fetched": len(records)}
-        self._save_state(state)
-        logger.info("API sync: %s.%s → %d records", self._connection_id, obj, len(records))
-        return len(records)
+        table = self._main_table(name)
+        if not records and not fields:
+            if since is None and self.validated_pages and not previous:
+                # An empty first response still has the provider's identity column.
+                self._duckdb.execute(f"CREATE TABLE {table} ({quote_ident(self, self.key_column)} VARCHAR)")
+            elif since is None and previous and self.validated_pages:
+                # An explicitly empty full read retains the known table shape.
+                self._duckdb.execute(f"DELETE FROM {table}")
+            return
+        if self.validated_pages and len({r[self.key_column] for r in records}) != len(records):
+            raise ValueError("Duplicate record ID in API response")
+        origins = {}
+        flat_records = [self._flatten(r, origins=origins) for r in records]
+        keys = list(fields) if fields else sorted({k for r in flat_records for k in r})
+        if (len({k.lower() for k in keys}) != len(keys)
+                or any(not k or '"' in k or "\x00" in k for k in keys)):
+            raise MirrorSchemaError("Invalid or ambiguous mirror columns")
+        tmp = quote_ident(self, f"_tmp_{name}")
+        self._load_records(tmp, keys, flat_records)
+        if fields and since is None:
+            self._replace_keyed_snapshot(table, tmp, fields)
+        elif since is None:
+            self._duckdb.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM {tmp}")
+        else:
+            self._merge_page_set(table, tmp, list(previous), keys)
+        self._duckdb.execute(f"DROP TABLE {tmp}")
 
     def _replace_keyed_snapshot(self, table: str, tmp: str, fields: dict[str, str]) -> None:
-        # CREATE TABLE AS discards constraints. Keep the swap atomic, including the key.
+        # CREATE TABLE AS discards constraints. Keep the key on fixed projections.
         columns = ", ".join(f"{quote_ident(self, k)} {dtype}" for k, dtype in fields.items())
-        self._duckdb.execute("BEGIN TRANSACTION")
-        try:
-            self._duckdb.execute(
-                f"CREATE OR REPLACE TABLE {table} ({columns}, PRIMARY KEY ({quote_ident(self, self.key_column)}))")
-            self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
-            self._duckdb.execute("COMMIT")
-        except Exception:
-            self._duckdb.execute("ROLLBACK")
-            raise
+        self._duckdb.execute(
+            f"CREATE OR REPLACE TABLE {table} ({columns}, PRIMARY KEY ({quote_ident(self, self.key_column)}))")
+        self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
 
     def _merge_page_set(self, table: str, tmp: str, columns: list[str], all_keys: list[str]) -> None:
-        # Add nullable columns and replace changed rows by name as one transaction.
-        # A failed insert must never leave the previous versions deleted.
         known = {c.lower() for c in columns}
         id_col = quote_ident(self, self.key_column)
-        self._duckdb.execute("BEGIN TRANSACTION")
-        try:
-            for key in all_keys:
-                if key.lower() not in known:
-                    self._duckdb.execute(f"ALTER TABLE {table} ADD COLUMN {quote_ident(self, key)} VARCHAR")
-            self._duckdb.execute(f"DELETE FROM {table} WHERE {id_col} IN (SELECT {id_col} FROM {tmp})")
-            self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
-            self._duckdb.execute("COMMIT")
-        except Exception:
-            self._duckdb.execute("ROLLBACK")
-            raise
+        for key in all_keys:
+            if key.lower() not in known:
+                self._duckdb.execute(f"ALTER TABLE {table} ADD COLUMN {quote_ident(self, key)} VARCHAR")
+        self._duckdb.execute(f"DELETE FROM {table} WHERE {id_col} IN (SELECT {id_col} FROM {tmp})")
+        self._duckdb.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {tmp}")
+
+    def _table_shape(self, table_name: str) -> dict[str, str]:
+        return dict(self._duckdb.execute(
+            "SELECT column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE table_catalog = current_database() AND table_schema = 'main' AND table_name = ? "
+            "ORDER BY ordinal_position", [table_name]).fetchall())
 
     def _table_columns(self, table_name: str) -> list[str]:
-        """The mirror table's column names — none when it has not been synced yet."""
-        return [r[0] for r in self._duckdb.execute(
-            "SELECT column_name FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE table_catalog = current_database() AND table_schema = 'main' AND table_name = ? "
-            "ORDER BY ordinal_position", [table_name]).fetchall()]
+        return list(self._table_shape(table_name))
 
     def _load_records(self, tmp: str, keys: list[str], flat_records: list[dict]) -> None:
         """The records as a temp table of named VARCHAR columns, a missing key read as NULL
@@ -254,11 +378,15 @@ class RestApiSync(Connector):
             f"INSERT INTO {tmp} VALUES ({', '.join('?' for _ in keys)})",
             [[r.get(k) for k in keys] for r in flat_records])
 
-    def sync_all(self, incremental: bool = True) -> dict[str, int]:
-        """Sync all objects. Returns {object: row_count}."""
+    def sync_all(self, incremental: bool = True, *, guard: Callable[[], None] | None = None) -> dict[str, int]:
+        """Sync selected objects. Pass incremental=False for explicit full
+        replacement, including removal of absent IDs. Returns {object: row_count}.
+        """
         state   = self._load_state()
         results = {}
         for obj in self._objects():
+            if guard:
+                guard()
             since = None
             if incremental and obj in state:
                 try:
@@ -266,27 +394,57 @@ class RestApiSync(Connector):
                 except Exception:
                     pass
             try:
-                count = self.sync_object(obj, since=since)
+                count = self.sync_object(obj, since=since, guard=guard)
                 results[obj] = count
             except Exception as exc:
-                # Exception text may include remote data. Keep the last good watermark.
-                failed = self._load_state()
-                failed.setdefault(obj, {})["failed_at"] = datetime.now(timezone.utc).isoformat()
-                self._save_state(failed)
                 logger.warning("API sync failed for %s.%s: %s", self._connection_id, obj, type(exc).__name__)
                 results[obj] = -1
         return results
 
     def sync_status(self) -> dict:
-        state = self._load_state()
-        tables = {r[0] for r in self._duckdb.execute("SHOW TABLES").fetchall()}
+        """Read local evidence only. last_sync is the change-feed watermark.
+        last_complete and snapshot age refer to the last validated full read.
+        """
+        stored = self._load_state()
+        tables = self._snapshot_tables()
         selected = self._objects()
+        tables.intersection_update(self._table_name(obj) for obj in selected)
+        state = {}
+        stamps = []
+        now = datetime.now(timezone.utc)
+        for obj in selected:
+            entry = stored.get(obj, {}).copy()
+            if self._table_name(obj) not in tables:
+                # A valid empty snapshot still has a table. Keep failure/attempt
+                # information even when there is no longer a usable snapshot.
+                entry = {k: v for k, v in entry.items() if k in ("pending_since", "failed_at", "failure")}
+            # Preserve the watermark for delta retries and Fabric even when
+            # no historical full-read date can be established.
+            try:
+                stamp = entry["last_sync"]
+                stamps.append(stamp if datetime.fromisoformat(stamp) <= now else None)
+            except (KeyError, ValueError, TypeError):
+                stamps.append(None)
+            if not _source_window(entry):
+                entry.pop("source_window", None)
+            full = _full_window(entry, now) if self.validated_pages else None
+            if not full:
+                entry.pop("last_full_window", None)
+                entry.pop("last_complete", None)
+            entry["age_seconds"] = (
+                int((now - datetime.fromisoformat(full["started_at"])).total_seconds()) if full else None)
+            entry["deletions_reconciled"] = bool(
+                full and entry["source_window"]["mode"] == "full"
+                and not entry.get("pending_since") and not entry.get("failed_at"))
+            state[obj] = entry
         # A partial run must not present the newest object as the freshness of all.
-        stamps = [state.get(obj, {}).get("last_sync") for obj in selected]
+        complete = [item.get("last_complete") for item in state.values()]
         return {
             "connection_id": self._connection_id,
             "synced_objects": sorted(tables),
             "last_sync": min(stamps) if stamps and all(stamps) else None,
+            "last_complete": min(complete) if complete and all(complete) else None,
+            "deletions_reconciled": bool(state) and all(item["deletions_reconciled"] for item in state.values()),
             "failed_objects": [obj for obj in selected if state.get(obj, {}).get("failed_at")],
             "last_sync_per_object": state,
             "total_tables": len(tables),
@@ -302,7 +460,11 @@ class RestApiSync(Connector):
         return cols, self._duckdb.fetchall()
 
     def execute(self, hypothesis_id: str, sql: str, *, sql_dialect: str | None = None, internal: bool = False) -> QueryResult:
-        return through_door(self, sql, sql_dialect, lambda statement: self._duckdb_read(self._duckdb, hypothesis_id, statement, MAX_ROWS), internal=internal)
+        result = through_door(self, sql, sql_dialect, lambda statement: self._duckdb_read(
+            self._duckdb, hypothesis_id, statement, MAX_ROWS), internal=internal)
+        if internal and not result.error and hypothesis_id in {"__catalog__", "__explorer_catalog__", "__schemas__"}:
+            self._filter_metadata(result)
+        return result
 
     def execute_bounded(self, hypothesis_id: str, sql: str, max_rows: int, *,
                         sql_dialect: str | None = None, internal: bool = False) -> QueryResult:
@@ -316,14 +478,57 @@ class RestApiSync(Connector):
         except Exception as e:
             return False, str(e)
 
+    @staticmethod
+    def is_server_schema(schema: str) -> bool:
+        """Only the REST mirror reserves this DuckDB namespace for sync state."""
+        return schema.casefold() == "_pramanyx_mirror"
+
+    def _retired_tables(self, state: dict) -> set[str]:
+        # Only checkpointed provider tables in main belong to this selection.
+        # Neither a matching user table elsewhere nor a custom table is retired.
+        retired = (state.keys() & set(getattr(self, "allowed_objects", ()))) - set(self._objects())
+        return {self._table_name(obj) for obj in retired if state[obj].get("last_sync")}
+
+    def _filter_metadata(self, result: QueryResult) -> None:
+        """Apply the same projection to DuckDB's catalog, estimates and schema picker.
+
+        Catalog reads INFORMATION_SCHEMA and duckdb_tables() directly. Keep the
+        measured counts on surviving rows. Never rewrite user SQL or drop a table.
+        """
+        columns = result.columns
+        if not result.rows or not columns or columns[0] not in ("table_schema", "schema_name"):
+            return  # e.g. the current_database() probe
+        retired = self._retired_tables(self._load_state())
+        rows = [row for row in result.rows if not self.is_server_schema(row[0])]
+        if retired and columns[1:2] == ["table_name"]:
+            rows = [row for row in rows if row[0] != "main" or row[1] not in retired]
+        elif retired and len(columns) == 1 and not (self._snapshot_tables() - retired):
+            rows = [row for row in rows if row[0] != "main"]
+        result.row_count -= len(result.rows) - len(rows)
+        result.rows = rows
+
+    def catalog_table_names(self) -> list[tuple[str, str]]:
+        """Explorer enumerates base tables separately from Catalog's schema picker."""
+        result = self.execute(
+            "__explorer_catalog__",
+            "SELECT table_schema, table_name FROM INFORMATION_SCHEMA.TABLES "
+            "WHERE table_catalog = current_database() AND table_type = 'BASE TABLE' "
+            "AND table_schema NOT IN ('information_schema', 'pg_catalog', 'temp') "
+            "ORDER BY table_schema, table_name",
+            internal=True,
+        )
+        if result.error:
+            raise RuntimeError("Could not list mirror tables")
+        return [(schema, table) for schema, table in result.rows]
+
     def get_schema(self) -> str:
         lines: list[str] = []
         try:
             self._duckdb.execute(
                 "SELECT table_name, column_name, data_type "
                 "FROM INFORMATION_SCHEMA.COLUMNS "
-                "WHERE table_schema = 'main' "
-                "ORDER BY table_name, ordinal_position"
+                "WHERE table_catalog = ? AND table_schema = 'main' "
+                "ORDER BY table_name, ordinal_position", [self._catalog]
             )
             rows = self._duckdb.fetchall()
             from collections import OrderedDict
@@ -331,6 +536,7 @@ class RestApiSync(Connector):
             for tname, col, dtype in rows:
                 table_cols.setdefault(tname, []).append((col, dtype))
             state = self._load_state()
+            retired = self._retired_tables(state)
             # Canonical house format + A2 head samples (the bracketed one-liner hid
             # every column from the schema-linker and the data catalog).
             from pramanyx.db.schema_render import column_head_samples
@@ -338,10 +544,12 @@ class RestApiSync(Connector):
                 self._duckdb.execute(sql)
                 return self._duckdb.fetchall()
             for tname, cols in table_cols.items():
+                if tname in retired:
+                    continue
                 row_count = state.get(tname, {}).get("rows", "?")
                 lines.append(f"TABLE: {tname}  ({row_count} rows)")
                 samples = column_head_samples(
-                    _run, '"' + tname.replace('"', '""') + '"', [c for c, _ in cols])
+                    _run, self._main_table(tname), [c for c, _ in cols])
                 for col, dtype in cols:
                     lines.append(f"  {col}  {dtype}" + samples.get(col, ""))
                 lines.append("")

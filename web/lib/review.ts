@@ -40,7 +40,9 @@ export interface Review {
 
 export async function readReview(connectionId: string, area = ""): Promise<Review> {
   const url = `${getApiBase()}/knowledge/${encodeURIComponent(connectionId)}/review`;
-  const res = await fetch(area ? `${url}?${new URLSearchParams({ area })}` : url);
+  // Filter by kind and text locally, using the full window the review endpoint permits.
+  const query = new URLSearchParams({ limit: "500", ...(area ? { area } : {}) });
+  const res = await fetch(`${url}?${query}`);
   if (!res.ok) throw new Error(`The review list could not be read (${res.status})`);
   return res.json();
 }
