@@ -113,6 +113,11 @@ def test_it_agrees_with_what_backups_never_copy_or_restore():
     ("audit.db-shm", sc.EVIDENCE),
     ("sheets/default/projection.duckdb", sc.EPHEMERAL),     # rebuilt, inside a folder of artifacts
     ("sheets/default/files/book.xlsx", sc.ARTIFACT),
+    ("owned-tables", sc.ARTIFACT),
+    ("owned-tables/scope/orders/_delta_log/00000000000000000000.json", sc.ARTIFACT),
+    ("owned-tables/scope/catalog.db-wal", sc.ARTIFACT),
+    ("owned-tables/scope/retail/orders/metadata/v1.metadata.json", sc.ARTIFACT),
+    ("catalog.db", sc.ARTIFACT),
     ("exploration_program.json", sc.EVIDENCE),              # the first match wins over `exploration_*.json`
     ("exploration_34ad77cc.json", sc.LEFT_BEHIND),
     ("episodes_canvas_27502973.jsonl", sc.EVIDENCE),

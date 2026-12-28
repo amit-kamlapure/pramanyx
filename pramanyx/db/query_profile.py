@@ -1,11 +1,17 @@
 """Bounded physical telemetry from the actual DuckDB statement, never a second execution."""
 from __future__ import annotations
 
+from contextvars import ContextVar
 import json
 import re
 import time
 
 from pramanyx.kernel.errors import tolerate
+
+
+# Request context is copied onto the worker. A retry is another dispatch
+# within the same logical read, including when the corrective SQL fails.
+before_retry = ContextVar("before_sql_retry", default=None)
 
 
 def run(db, attempt, sql, *, bound=False):
@@ -21,7 +27,13 @@ def run(db, attempt, sql, *, bound=False):
             tolerate(exc, "Query profile unavailable", counter="profile.unavailable")
     start = time.monotonic()
     try:
-        result = heal_duckdb_refusal(attempt(sql), sql, attempt)
+        def retry(statement):
+            admit = before_retry.get()
+            if admit is not None and not statement_is_internal():
+                admit()
+            return attempt(statement)
+
+        result = heal_duckdb_refusal(attempt(sql), sql, retry)
         elapsed = (time.monotonic() - start) * 1000
         profile = None
         if enabled and not result.error:

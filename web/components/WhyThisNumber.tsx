@@ -25,6 +25,7 @@ import { Icon } from "@/components/ui/icon";
 import { renderEmphasis } from "@/components/brief/BriefProse";
 import { MetricProvenancePanel } from "@/components/ontology/MetricProvenance";
 import { StatusChip } from "@/components/brief/StatusChip";
+import { ReceiptCost } from "@/components/SqlCost";
 import { GuardChip, type GuardVerdict } from "@/components/ui/trust";
 import { WarrantChip } from "@/components/graph/WarrantChip";
 import { AddToEvalSuite } from "@/components/AddToEvalSuite";
@@ -328,6 +329,7 @@ function ReceiptBody({ receiptId, onClose, asPage = false, showWarehouse }: Draw
           {state === "missing" && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>No receipt is available for this answer.</div>}
           {rec && (
             <>
+              {rec.mode === "builder" && <ReceiptCost id={receiptId}/>}
               {rec.mode === "builder" && !plan
                 ? <p role="status" className="aug-fs-sm">SQL receipt only. No governed source snapshot for factor replay.</p>
                 : <>

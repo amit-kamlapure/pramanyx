@@ -18,6 +18,8 @@ from pramanyx.org.context import current_org_id
 from pramanyx.security.authz import connection_owner_guard
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
+from pramanyx.intake.report_package import Transfer
+from pramanyx.semantic.portable import Period, PortableBinding, PortableDefinition, Strict
 from pramanyx.security.authz import caller
 
 router = APIRouter(tags=["intake"], dependencies=[Depends(connection_owner_guard)])
@@ -601,3 +603,95 @@ def intake_provenance(ref: str):
     from pramanyx.intake import store
     rows = store.provenance(ref, org_id=_org())
     return {"ref": ref, "found": bool(rows), "trail": rows}
+
+
+# Portable definitions use a closed schema. Local names and groups are never part
+# of the export, and only a destination administrator can review those mappings.
+
+
+class PortableImport(Strict):
+    definition: PortableDefinition
+    binding: PortableBinding
+    approval: str = Field(default="", max_length=64)
+
+
+class CatalogSample(Strict):
+    provider: str = Field(max_length=12)
+    payload: dict
+
+
+@router.post("/intake/portable/{conn_id}/sample")
+def catalog_sample(conn_id: str, body: CatalogSample, request: Request):
+    from pramanyx.intake.catalog_portability import parse_catalog
+    from pramanyx.intake.portable import destination
+
+    destination(request, conn_id, admin=True)
+    try:
+        return parse_catalog(body.provider, body.payload)
+    except ValueError as exc:
+        raise HTTPException(422, "Check the provider and sample metadata.") from exc
+
+
+@router.get("/intake/portable/{conn_id}")
+def portable_list(conn_id: str, request: Request):
+    import json
+
+    from pramanyx.intake.catalog_portability import capabilities
+    from pramanyx.intake.portable import destination, scopes
+    from pramanyx.metastore.store import current_definitions
+    from pramanyx.rbac.permissions import Permission
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.semantic.portable import meaning
+
+    dest, actor = destination(request, conn_id)
+    admin = has_permission(actor, Permission.ADMIN_MANAGE_ORG)
+    result = []
+    for row in current_definitions(*dest).values():
+        readable = bool(scopes(dest[0], actor.user_id, row))
+        if not admin and not readable:
+            continue
+        d = PortableDefinition.model_validate_json(row["definition"])
+        record = dict(id=d.id, revision=d.revision, meaning=meaning(d), readable=readable,
+                      start=d.valid_from, end=d.valid_to, units=d.units(),
+                      labels={key: metric.label for key, metric in d.metrics.items()})
+        if row.get("report_json"):
+            layout = json.loads(row["report_json"])
+            record.update(dashboard=layout["dashboard"], saved_query=layout["query"]["id"])
+        if admin:
+            record.update(definition=d.model_dump(), binding=json.loads(row["binding"]),
+                          reviewed_at=row["reviewed_at"], reviewer=row["reviewer"])
+        result.append(record)
+    return {"items": result, "admin": admin, "adapters": capabilities()}
+
+
+@router.post("/intake/portable/{conn_id}")
+def import_portable(conn_id: str, body: PortableImport, request: Request):
+    from pramanyx.intake.portable import review
+
+    return review(request, conn_id, body.definition, body.binding, body.approval)
+
+
+@router.post("/intake/portable/{conn_id}/migration")
+def review_migration(conn_id: str, body: Transfer, request: Request):
+    from pramanyx.intake.report_package import review
+    return review(request, conn_id, body)
+
+
+@router.get("/intake/portable/{conn_id}/migration/{package}")
+def export_migration(conn_id: str, package: str, request: Request):
+    from pramanyx.intake.report_package import export
+    return export(request, conn_id, package)
+
+
+@router.post("/intake/portable/{conn_id}/statement")
+def saved_report_statement(conn_id: str, body: Period, request: Request):
+    from pramanyx.intake.portable import statement
+    from pramanyx.db.registry import get_conn_type
+    from pramanyx.ontology.security_sql import rules_for
+    from pramanyx.sql.rls import apply_entity_rules
+    sql, _ = statement(request, conn_id, body)
+    try:
+        apply_entity_rules(sql, rules_for(conn_id), get_conn_type(conn_id))
+    except Exception as exc:
+        raise HTTPException(403, "This statement references restricted fields.") from exc
+    return {"sql": sql}

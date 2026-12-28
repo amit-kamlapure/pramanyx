@@ -466,6 +466,12 @@ def _row_policy_principal() -> "tuple[str, str, list[str]] | None":
     return org, user, resolve_roles(Principal(user_id=user, org_id=org))
 
 
+def row_policy_for_actor(org_id: str, user_id: str) -> "tuple[str, str, list[str]] | None":
+    """Return the current policy principal only when it matches both expected identities."""
+    principal = _row_policy_principal()
+    return principal if principal and principal[:2] == (org_id, user_id) else None
+
+
 def rbac_filtered_tables() -> set[tuple[str, ...]]:
     """Table names whose whole-table counts the current role must not receive in the catalog."""
     principal = _row_policy_principal()

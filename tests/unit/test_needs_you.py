@@ -162,6 +162,17 @@ def test_the_doors_answer_for_the_person_signed_in(quiet_sources):
     assert client.post("/needs-you/read", json={"keys": ["monitor_alert:a1"]}).json() == {"marked": 1, "read": 1}
     assert set(N.read_marks(ana)) == {"monitor_alert:a1"}
 
+    key = "outcome_review:case_1"
+    quiet_sources.setattr("pramanyx.record.outcome_evidence.inbox_reviews", lambda *_: [])
+    quiet_sources.setattr("pramanyx.record.retail_case.inbox", lambda *_: [])
+    assert client.post("/needs-you/read", json={"keys": [key, "monitor_alert:a2"]}).json() == {"marked": 1, "read": 2}
+    assert key not in N.read_marks(ana)
+    quiet_sources.setattr("pramanyx.record.retail_case.inbox", lambda *_: [{"key": key}])
+    assert client.post("/needs-you/read", json={"keys": [key]}).json() == {"marked": 1, "read": 3}
+    quiet_sources.setattr("pramanyx.record.retail_case.inbox", lambda *_: [])
+    assert client.post("/needs-you/read", json={"keys": [key], "read": False}).json() == {"marked": 0, "read": 3}
+    assert key in N.read_marks(ana)
+
 
 def test_one_count_the_queues_now_listed_and_the_pages_boxes_are_in_the_list_and_its_badge(quiet_sources):
     """R9: one list, one count. A decision due (what Now listed) lands in To decide; a page's box (Evidence's unreviewed

@@ -113,6 +113,7 @@ def _personal(request, scope):
     # Never merge private data into its cached dict, including its nested lists.
     from pramanyx.record.needs_you import read_marks
     from pramanyx.record.outcome_evidence import inbox_reviews
+    from pramanyx.record.retail_case import inbox as retail_reviews
     from pramanyx.routers.cloud_workers import waiting_checks
     from pramanyx.routers.fabric import waiting_reviews
 
@@ -121,6 +122,7 @@ def _personal(request, scope):
     view = _visible_maintenance(_needs_you(scope), allowed_tools(request, scope.workspace_id or "", navigation=True))
     for lane_id, source, read in (
         ("for_you", "Outcome reviews", lambda: inbox_reviews(request, scope)),
+        ("for_you", "Retail reviews", lambda: retail_reviews(request, scope)),
         ("for_you", "Collab mentions", lambda: _collab(request, scope)),
         ("decide", "Business reviews", lambda: waiting_reviews(request, scope.workspace_id)),
         ("alerts", "Stopped schedules", lambda: incidents(request, scope)),
@@ -176,17 +178,27 @@ def mark_needs_you_read(req: Marks, request: Request, workspace_id: Optional[str
     let go, read afresh then rather than on every mark."""
     from pramanyx.record.needs_you import TIDY_AT, mark, needs_you
     scope = _scope(request, workspace_id)
-    marks = mark(scope.person, req.keys, read=req.read)
+    from pramanyx.record.outcome_evidence import inbox_reviews
+    from pramanyx.record.retail_case import inbox as retail_reviews
+
+    keys = req.keys
+    if any(key.startswith("outcome_review:") for key in keys):
+        # A link in an open tab can outlive the underlying permission. Recheck
+        # pending reviews before changing a read mark, including bulk requests.
+        allowed = {row["key"] for source in (inbox_reviews, retail_reviews)
+                   for row in source(request, scope)}
+        keys = [key for key in keys if not key.startswith("outcome_review:") or key in allowed]
+    marks = mark(scope.person, keys, read=req.read)
     if len(marks) > TIDY_AT:
-        from pramanyx.record.outcome_evidence import inbox_reviews
         from pramanyx.routers.cloud_workers import waiting_checks
         from pramanyx.routers.fabric import waiting_reviews
         from pramanyx.automations.operational import incidents
         live = set(needs_you(scope, with_live=True)["live"])
         live.update(r["key"] for r in inbox_reviews(request, scope))
+        live.update(r["key"] for r in retail_reviews(request, scope))
         live.update(r["key"] for r in waiting_reviews(request, scope.workspace_id))
         live.update(r["key"] for r in waiting_checks(request, scope))
         live.update(r["key"] for r in _collab(request, scope))
         live.update(r["key"] for r in incidents(request, scope))
         marks = mark(scope.person, [], live=live)
-    return {"marked": len(req.keys), "read": len(marks)}
+    return {"marked": len(keys), "read": len(marks)}

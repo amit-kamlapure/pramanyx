@@ -1,5 +1,6 @@
 "use client";
 
+import { CostBreakdown, type RunCost } from "@/components/SqlCost";
 import { Loading } from "@/components/ui/states";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import css from "./QueryHistory.module.css";
 import { bytes, duration, type Operator, type Profile } from "./profileFormat";
 
 type Run = {
+  run_cost?:RunCost;
   calculation?:Calculation; schema_name?:string; engine?:string; bound?:number; id: string; sql: string; written: string; finished: string; source: string;
   status: string; ms: number; rows: number; available: boolean; profile?: Profile;
 };
@@ -248,6 +250,7 @@ function RunPanel({conn, id, close, refresh, baseline, pin, editor}: {baseline?:
     {run.schema_name && <span className={css.meta}>Schema · {run.schema_name}</span>}
     {pin && run.profile && <Button variant="link" size="xs" onClick={()=>pin(baseline?"":run.id)}>{baseline?"Clear comparison":"Set as comparison baseline"}</Button>}
     {baseline && baseline!==id && <Compare conn={conn} run={run} id={baseline}/>}
+    {tab==="Details" && run.run_cost && <CostBreakdown data={run.run_cost}/>}
     {tab==="Details" && run.calculation && <HowCalculated manual conn={conn} facts={run.calculation}/>}
     {tab==="Details" && <Summary pick={focusNode} expanded={expanded} run={run} sql={()=>setTab("SQL")} show={open}/>}
     {tab==="SQL" && <>

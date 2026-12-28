@@ -162,6 +162,8 @@ def _receipt_route(path: str) -> bool:
 
 
 def _protected(method: str, path: str) -> bool:
+    if path.startswith(("/pipelines/{conn_id}/owned/", "/intake/portable/", "/query/portable/", "/query/routes/")):
+        return True
     # Refreshes use saved provider credentials. Resolve the signed workspace
     # and catalog before opening the connector or scheduling any background I/O.
     if method == "POST" and path in {

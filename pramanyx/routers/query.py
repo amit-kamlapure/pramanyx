@@ -18,7 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from pramanyx.agent.combine import Combine, combine
 from pramanyx.connectors.join_economics import JoinBudget
 from pramanyx.db.admission import reserve
+from pramanyx.record.retail_case import CaseAction
+from pramanyx.semantic.portable import Period
+from pramanyx.semantic.report_routes import RouteChoice, RouteRegistration
 from pramanyx.kernel import cancellation
+from pramanyx.govern.sql_meter import metered_read
 from pramanyx.licensing import Capability, gate, require_capability
 from pramanyx.security.authz import connection_owner_guard
 from pramanyx.metastore.sync import require_visible, visible_ids
@@ -208,6 +212,7 @@ DEFAULT_QUERY_LIMIT = 500
 
 
 class _QueryRunRequest(BaseModel):
+    price_revision: Optional[int] = Field(default=None, ge=0)
     schema_name: str = Field(default='', max_length=512)
     conn_id: str
     sql: str
@@ -554,11 +559,94 @@ def _read_history(conn_id, request, response, run_id="", **filters):
     from pramanyx.ontology.security_sql import history_snapshot
     with history_snapshot(conn_id):
         result = AuditLogger.query_history(conn_id, run_id=run_id, **filters)
+    if run_id:
+        from pramanyx.govern.sql_meter import visible_cost
+        for item in result["items"]:
+            if item.get("id") == run_id and item.get("written"):
+                cost = visible_cost(request, "history_id", run_id)
+                if cost:
+                    item["run_cost"] = cost
     if run_id and "semantic" not in allowed_tools(request, workspace):
         for item in result["items"]:
             item["calculation"] = None
     if run_id and not result["items"]:
         raise HTTPException(404, "Query unavailable under current access.")
+    return result
+
+
+@router.post("/query/routes/{conn_id}/register")
+def register_route(conn_id: str, body: RouteRegistration, request: Request):
+    from pramanyx.semantic.report_routes import register
+    return register(request, conn_id, body)
+
+
+@router.get("/query/routes/{conn_id}/{package}")
+def route_info(conn_id: str, package: str, request: Request):
+    from pramanyx.semantic.report_routes import route_info_for
+    return route_info_for(request, conn_id, package)
+
+
+@router.post("/query/routes/{conn_id}", dependencies=[Depends(reserve)])
+async def compare_routes(conn_id: str, body: RouteChoice, request: Request, response: Response):
+    from pramanyx.semantic.report_routes import compare
+    return await compare(request, response, conn_id, body)
+
+
+@router.get("/query/portable/{conn_id}/cases")
+def retail_cases(conn_id: str, request: Request, response: Response):
+    from pramanyx.record.retail_case import summaries
+    response.headers["Cache-Control"] = "private, no-store"
+    return summaries(request, conn_id)
+
+
+@router.get("/query/portable/{conn_id}/cases/{case_id}")
+def retail_case_view(conn_id: str, case_id: str, request: Request, response: Response):
+    from pramanyx.record.retail_case import view_case
+    response.headers["Cache-Control"] = "private, no-store"
+    return view_case(request, conn_id, case_id)
+
+
+@router.post("/query/portable/{conn_id}/cases", dependencies=[
+    Depends(reserve), gate_permission(Permission.RESOURCE_WRITE),
+])
+async def update_retail_case(conn_id: str, body: CaseAction, request: Request, response: Response):
+    from pramanyx.record.retail_case import change
+    return await change(request, response, conn_id, body)
+
+
+class PortableRun(Period):
+    price_revision: int | None = Field(default=None, ge=0)
+
+
+async def run_report_query(
+    request: Request, response: Response, *, conn_id: str, schema_name: str, sql: str,
+    price_revision: int | None, limit: int = DEFAULT_QUERY_LIMIT, typed: bool = False,
+):
+    """Run a report on an admitted request through the same metered path as the workbench."""
+    command = _QueryRunRequest(
+        conn_id=conn_id, schema_name=schema_name, sql=sql, limit=limit,
+        price_revision=price_revision, source="query_workbench", use_cache=False,
+        format="typed" if typed else "legacy",
+    )
+    return await query_run(command, request, response)
+
+
+@router.post("/query/portable/{conn_id}", dependencies=[Depends(reserve)])
+async def query_portable(conn_id: str, body: PortableRun, request: Request, response: Response):
+    from pramanyx.intake.portable import statement
+
+    sql, schema = await asyncio.to_thread(statement, request, conn_id, body)
+    result = await run_report_query(
+        request, response, conn_id=conn_id, schema_name=schema, sql=sql,
+        price_revision=body.price_revision, typed=True,
+    )
+    if (sql, schema) != await asyncio.to_thread(statement, request, conn_id, body, verify_fields=False):
+        raise HTTPException(409, "Access changed during the run. Review the definition again.")
+    if result.get("error"):
+        raise HTTPException(409, "Unable to calculate. Check the source, access and column mapping.")
+    rows = result.get("rows") or []
+    if len(rows) != 1 or str(rows[0][0]).lower() not in {"true", "1"}:
+        raise HTTPException(409, "No visible rows or the join and grain check failed. Totals withheld.")
     return result
 
 
@@ -589,6 +677,12 @@ async def query_run(body: _QueryRunRequest, request: Request, response: Response
 
 
 async def _query_run(body: _QueryRunRequest, request: Request, *, stages=None):
+    async with metered_read() as meter:
+        meter.output = await _run_sql(body, request, meter, stages=stages)
+        return meter.output
+
+
+async def _run_sql(body, request, meter, *, stages=None):
     from pramanyx.db.connection import (
         gate_user_sql, is_metadata_statement,
     )
@@ -649,6 +743,7 @@ async def _query_run(body: _QueryRunRequest, request: Request, *, stages=None):
         tenancy = result_cache_tenancy()
         entry = get_cached_entry(body.conn_id, body.sql, tenancy=tenancy, variant=_variant)
         if entry is not None:
+            await meter.admit(cached=True, revision=body.price_revision)
             cached, extras = entry
             receipt_id = _write_builder_receipt(body.conn_id, body.sql)
             caveats = list(getattr(cached, "caveats", []) or [])
@@ -686,6 +781,7 @@ async def _query_run(body: _QueryRunRequest, request: Request, *, stages=None):
                 "caveats": caveats,
             }
 
+    await meter.admit(revision=body.price_revision)
     _sql_to_run = body.sql
     _use_bulk   = body.use_bulk
     _limit      = body.limit
@@ -707,6 +803,7 @@ async def _query_run(body: _QueryRunRequest, request: Request, *, stages=None):
         cancellation.checkpoint()
         with as_written(body.sql, schema_name=body.schema_name, bound=bool(body.params), facts=facts,
                         engine=type(db).__name__):
+            meter.dispatched = True
             if _use_bulk:
                 result = db.bulk_read(_sql_to_run, limit=_limit)
             else:
@@ -888,32 +985,49 @@ async def query_count(body: _QueryCountRequest, request: Request):
     answered: the table may have changed by the time the number is read, so the number says when it was
     true. A refusal carries a ``code`` (`BLOCKED`, `NOT_WRAPPABLE`, `FAILED`) and the gate's or the engine's
     own words; ``total`` is then null, never 0."""
-    import time as _t
-    from pramanyx.sql.paging import count_sql
     from pramanyx.util.time import now_iso
 
     refusal = _cut_prelude(body, request)
     if refusal:
         return _count_response(body, None, now_iso(), 0.0, **refusal)
+    async with metered_read() as meter:
+        await meter.admit()
+        meter.output = await _run_count(body, request, meter)
+        return meter.output
+
+
+async def _run_count(body, request, meter):
+    import time as _t
+    from pramanyx.sql.paging import count_sql
+    from pramanyx.util.time import now_iso
+
     _sql, _params, _source = count_sql(body.sql), body.params or None, body.source
 
     def _work(db):
         t0 = _t.monotonic()
-        if _params:
-            result = db.execute_with_params(_source, _sql, _params)
-        else:
-            result = db.execute(_source, _sql)
+        from pramanyx.security.audit import as_written
+        with as_written(body.sql, bound=bool(_params), engine=type(db).__name__):
+            meter.dispatched = True
+            if _params:
+                result = db.execute_with_params(_source, _sql, _params)
+            else:
+                result = db.execute(_source, _sql)
         return result, now_iso(), (_t.monotonic() - t0) * 1000
 
     result, as_of, duration_ms = await _watched_as_the_run(_work, body, request)
+    # The wrapper is its own billed statement. Use only the ID released by the audit gate.
+    def counted(total, error=None):
+        response = _count_response(body, total, as_of, duration_ms, error, CODE_FAILED if error else None)
+        response["run_id"] = getattr(result, "_history_id", None)
+        return response
+
     if result.error:
-        return _count_response(body, None, as_of, duration_ms, error=result.error, code=CODE_FAILED)
+        return counted(None, result.error)
     try:
         total = int(str(result.rows[0][0]))
     except Exception:
-        return _count_response(body, None, as_of, duration_ms,
-                               error="the engine answered the count with no number", code=CODE_FAILED)
-    return _count_response(body, total, as_of, duration_ms)
+        return counted(None, "the engine answered the count with no number")
+    return counted(total)
 
 
 def _page_refusal(body: _QueryMoreRequest, *, error: str, code: Optional[str], duration_ms: float = 0.0,
@@ -939,10 +1053,13 @@ async def query_more(body: _QueryMoreRequest, request: Request):
     refusal = _cut_prelude(body, request)
     if refusal:
         return _page_refusal(body, **refusal)
-    return await _watched_as_the_run(lambda db: _more_rows(db, body), body, request)
+    async with metered_read() as meter:
+        await meter.admit()
+        meter.output = await _watched_as_the_run(lambda db: _more_rows(db, body, meter), body, request)
+        return meter.output
 
 
-def _more_rows(db, body):
+def _more_rows(db, body, meter=None):
     from pramanyx.connectors.declarations import declaration
     from pramanyx.db.metadata import engine_type_of
     from pramanyx.sql.paging import has_top_level_order, page_sql
@@ -962,10 +1079,14 @@ def _more_rows(db, body):
 
     t0 = time.monotonic()
     cancellation.checkpoint()
-    if _params:
-        result, payload = db.execute_with_params_typed(_source, _sql, _params, max_rows=_limit + 1)
-    else:
-        result, payload = db.execute_typed(_source, _sql, max_rows=_limit + 1)
+    from pramanyx.security.audit import as_written
+    with as_written(body.sql, bound=bool(_params), engine=type(db).__name__):
+        if meter is not None:
+            meter.dispatched = True
+        if _params:
+            result, payload = db.execute_with_params_typed(_source, _sql, _params, max_rows=_limit + 1)
+        else:
+            result, payload = db.execute_typed(_source, _sql, max_rows=_limit + 1)
     duration_ms = (time.monotonic() - t0) * 1000
     caveats = list(getattr(result, "caveats", []) or [])
     if ordered is False:
@@ -975,13 +1096,14 @@ def _more_rows(db, body):
     elif ordered is None:
         caveats.append("Could not parse the statement to see whether it orders its rows; without an ORDER BY "
                        "a page can repeat or skip rows.")
-    if result.error:
-        return _page_refusal(body, error=result.error, code=CODE_FAILED, duration_ms=duration_ms, caveats=caveats)
-    if payload is None:
-        return _page_refusal(body, error="this connector returns no typed rows, so the page cannot be joined to "
-                                         "the grid; re-run with a higher limit instead",
-                             code=CODE_FAILED, duration_ms=duration_ms, caveats=caveats)
+    if result.error or payload is None:
+        message = result.error or ("this connector returns no typed rows, so the page cannot be joined to "
+                                   "the grid; re-run with a higher limit instead")
+        failure = _page_refusal(body, error=message, code=CODE_FAILED, duration_ms=duration_ms, caveats=caveats)
+        failure["run_id"] = getattr(result, "_history_id", None)
+        return failure
     typed = _typed_response(result, payload, _limit, duration_ms, None, caveats, requested_sql=body.sql)
+    typed["run_id"] = getattr(result, "_history_id", None)
     # The grid must not append rows from a later export after refresh/expiry.
     stamp = getattr(db, "sheet_snapshot_at", Ellipsis)
     if stamp is None or isinstance(stamp, str):

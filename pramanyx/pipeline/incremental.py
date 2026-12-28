@@ -31,7 +31,7 @@ from pramanyx.metastore.models import catalog_securable, schema_securable, table
 from pramanyx.kernel.registries.exclusions import is_table_off
 from pramanyx.metastore import scoped_to_workspace
 from pramanyx.org.context import current_actor, current_org_id, current_user_id
-from pramanyx.pipeline import cdc, lakehouse, native_cdc, runner, schema_impact
+from pramanyx.pipeline import cdc, lakehouse, native_cdc, owned, runner, schema_impact
 from pramanyx.pipeline.cdc import Held
 from pramanyx.pipeline.runner import store as _store
 from pramanyx.rbac.deps import gate_permission
@@ -52,6 +52,7 @@ router = APIRouter(
     },
 )
 router.include_router(schema_impact.router)
+router.include_router(owned.router)
 _WRITE = [gate_permission(Permission.RESOURCE_WRITE)]
 _CONFLICT = {409: {"description": "Refresh to resolve a conflicting name, revision or automation change."}}
 FABRIC_ENGINES = ("duckdb", "postgres", "local_upload", "sqlite", *API_MIRROR_ENGINES)

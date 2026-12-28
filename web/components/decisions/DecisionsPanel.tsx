@@ -47,6 +47,7 @@ import { SelectField } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Segmented } from "@/components/ui/segmented";
 import { Callout } from "@/components/ui/callout";
+import { RetailCase, RetailCases } from "@/components/intake/RetailCase";
 import { DecisionReview } from "./DecisionReview";
 import { MarginScenario } from "./MarginScenario";
 import { FormDialog } from "@/components/ui/dialog";
@@ -86,6 +87,12 @@ export function DecisionsPanel({ connections, selectedConn, openId, onOpen, onOp
   onOpen: (id: string | null) => void;
   onOpenClaim: (id: string) => void;
 }) {
+  if (openId?.startsWith("retail_")) {
+    return <ClarityPage testId="retail-case-page">
+      <Button variant="link" onClick={() => onOpen(null)}>All decisions</Button>
+      <RetailCase key={selectedConn + openId} conn={selectedConn} lookup={openId} />
+    </ClarityPage>;
+  }
   if (openId) {
     return <DecisionReader id={openId} connections={connections} onBack={() => onOpen(null)} onMoved={onOpen} onOpenClaim={onOpenClaim} />;
   }
@@ -100,6 +107,7 @@ function DecisionLedger({ connections, selectedConn, onOpen }: {
   return (
     <ClarityPage testId="decisions-page">
       <NorthStarLine />
+      <RetailCases key={selectedConn} conn={selectedConn} onOpen={onOpen} />
       <Gate load={load} what="decisions">
         {all => <DecisionOverview all={all} connections={connections} onOpen={onOpen} onDeclare={() => setDeclaring(true)} />}
       </Gate>

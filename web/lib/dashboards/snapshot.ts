@@ -15,7 +15,7 @@ const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "IFRAME", "OBJE
 
 /** The copy of `from` with every element's computed style written on it, its canvases as pictures. */
 function styledCopy(from: Element): Element | null {
-  if (SKIP.has(from.tagName)) return null;
+  if (SKIP.has(from.tagName) || from.hasAttribute("data-private-metric")) return null;
   if (from instanceof HTMLCanvasElement) {
     const img = document.createElement("img");
     try { img.src = from.toDataURL("image/png"); } catch { return null; }

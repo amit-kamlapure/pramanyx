@@ -51,6 +51,7 @@ import {
 } from "@/components/query/TabsBar";
 import { sqlDiagnostics } from "@/components/query/editor/diagnostics";
 import { StatementResults } from "../editor/StatementResults";
+import { EstimateSql } from "@/components/SqlCost";
 import { useSqlRun } from "../editor/useSqlRun";
 import { sqlStatements } from "../editor/statements";
 import { statementAt, findParams, type StatementRange } from "@/lib/query/parserClient";
@@ -500,14 +501,14 @@ export function SqlMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const run = (ranges: StatementRange[]) => {
+  const run = (ranges: StatementRange[], revision?:number) => {
     editorApi.current?.dismissSuggestions?.();
     if (!ranges.length || running) return;
     setMaximizeResults(false);
     void execute(sqlText, ranges, limit, boundParams, status => {
       patchActive({ status });
       setHistoryKey(k => k + 1);
-    });
+    }, revision);
   };
 
   const explainWith = explainPrefix(engine);
@@ -757,6 +758,7 @@ export function SqlMode({
               Run all {formatCount(statementCount)}
             </Button>
           )}
+          <EstimateSql key={connId} count={preferred.length} run={revision=>run(preferred,revision)} disabled={running||!connId||!preferred.length}/>
           {/* Format, on the row as the mockup draws it (it stays in Tools ▾ too, with its preferences). */}
           <Button variant="soft" size="xs" className="aug-fs-ui" data-testid="sql-format"
             disabled={!sqlText.trim()} title="Format the SQL (⌘⇧F) — its preferences are in Tools ▾"

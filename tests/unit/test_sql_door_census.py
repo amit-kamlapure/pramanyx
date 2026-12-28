@@ -198,7 +198,9 @@ def test_the_walk_finds_the_doors(sites):
     """A walk that found nothing would pass every test below. These sites are the study's own examples."""
     for key in ("pramanyx/sql/join_guard.py::_probe_overlap::execute::__domain_probe__",
                 "pramanyx/monitors/runner.py::_query::rows::__monitor__",
-                "pramanyx/routers/query.py::_query_run._work::execute::{_source}",
+                "pramanyx/routers/query.py::_run_sql._work::execute::{_source}",
+                "pramanyx/routers/query.py::_run_count._work::execute::{_source}",
+                "pramanyx/intake/portable.py::live_fields::execute::columns",
                 "pramanyx/agent/investigate.py::_execute_safe::execute_guarded::{phase_id}",
                 "pramanyx/semantic/metrics.py::compute_value::execute::__metric_value__"):
         assert key in sites, f"the walk no longer finds {key}"

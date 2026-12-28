@@ -17,6 +17,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from pramanyx.obs.week import Week, report
+from pramanyx.govern.run_cost import Plan
+from pramanyx.govern.sql_budget import Conflict
 from pramanyx.security.authz import connection_owner_guard
 
 router = APIRouter(tags=["governance"])
@@ -325,3 +327,55 @@ def get_certification(kind: str, connection_id: str = "", ref: str = "", schema:
         return {"by_ref": K.artifacts_of(kind)}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.get("/usage/sql/estimate")
+def preview_sql_cost(response: Response):
+    """Local price card at the current revision. No warehouse operation."""
+    from pramanyx.govern.sql_budget import quote_run
+    from pramanyx.govern.sql_meter import actor
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return quote_run(actor())
+
+
+@router.get("/usage/sql")
+def sql_spend(response: Response):
+    from pramanyx.govern.sql_budget import policy, spending
+    from pramanyx.govern.sql_meter import actor
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return {**policy(), **spending(actor())}
+
+
+class SqlPlanChange(BaseModel):
+    revision: int = Field(ge=0)
+    plan: Plan | None
+
+
+@router.put("/usage/sql/plan")
+def configure_sql_spend(body: SqlPlanChange):
+    from pramanyx.govern.sql_budget import configure
+    from pramanyx.govern.sql_meter import actor
+
+    try:
+        return {"revision": configure(body.plan, author=actor(), expected=body.revision)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/usage/sql/bills")
+def record_sql_bill(body: Week):
+    from pramanyx.govern.sql_budget import record_bill
+    from pramanyx.govern.sql_meter import actor
+
+    try:
+        return record_bill(body, author=actor())
+    except PermissionError as exc:
+        raise HTTPException(403, "Use the active organization.") from exc
+    except OverflowError as exc:
+        raise HTTPException(413, "Too much activity to record this bill.") from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc

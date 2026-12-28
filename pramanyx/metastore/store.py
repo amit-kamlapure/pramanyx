@@ -35,6 +35,8 @@ _MIGRATIONS = [
     # ignores them (fresh installs get 'explicit' from the base CREATE default).
     Migration(2, "grants.source (legacy rows = membership)",
               lambda c: add_column_if_missing(c, "grants", "source", "TEXT NOT NULL DEFAULT 'membership'")),
+    Migration(3, "portable_definition.report_json (filtered report)",
+              lambda c: add_column_if_missing(c, "portable_definition", "report_json", "TEXT NOT NULL DEFAULT ''")),
 ]
 
 
@@ -78,6 +80,31 @@ def _ensure_schema(c: sqlite3.Connection) -> None:
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL,
             PRIMARY KEY (org_id, catalog_id, name)
+        )
+    """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS portable_definition (
+            org_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            connection_id TEXT NOT NULL,
+            generation INTEGER NOT NULL,
+            package_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            definition TEXT NOT NULL,
+            binding TEXT NOT NULL,
+            group_stamps TEXT NOT NULL,
+            reviewer TEXT NOT NULL,
+            reviewed_at TEXT NOT NULL,
+            PRIMARY KEY (org_id, workspace_id, connection_id, generation),
+            UNIQUE (org_id, workspace_id, connection_id, package_id, revision)
+        )
+    """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS report_route (
+            org_id TEXT NOT NULL, workspace_id TEXT NOT NULL, connection_id TEXT NOT NULL,
+            package_id TEXT NOT NULL, generation INTEGER NOT NULL, definition_generation INTEGER NOT NULL,
+            profile TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL,
+            PRIMARY KEY (org_id, workspace_id, connection_id, package_id, generation)
         )
     """)
     run_migrations(c, _MIGRATIONS, store="metastore")
@@ -269,3 +296,73 @@ def set_catalog_schemas(catalog_id: str, names: List[str], org_id: Optional[str]
         c.close()
         changed += len(current - desired)
     return changed
+
+
+def current_definitions(org: str, workspace: str, connection: str) -> dict[str, dict]:
+    """Last accepted version of each package within one exact destination."""
+    c = _conn()
+    try:
+        rows = c.execute("""
+            SELECT * FROM portable_definition
+            WHERE org_id=? AND workspace_id=? AND connection_id=?
+            ORDER BY generation
+        """, (org, workspace, connection))
+        return {r["package_id"]: dict(r) for r in rows}
+    finally:
+        c.close()
+
+
+def append_definition(org: str, workspace: str, connection: str, *, previous: int,
+                      package: str, revision: int, definition: str, binding: str,
+                      group_stamps: str, reviewer: str, report_json: str = "") -> bool:
+    """Append only if the destination is still at the reviewed generation."""
+    from pramanyx.util.time import now_iso
+
+    c = _conn()
+    try:
+        changed = c.execute("""
+            INSERT INTO portable_definition
+            (org_id,workspace_id,connection_id,generation,package_id,revision,
+             definition,binding,group_stamps,reviewer,reviewed_at,report_json)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+        """, (org, workspace, connection, previous + 1, package, revision,
+              definition, binding, group_stamps, reviewer, now_iso(), report_json)).rowcount
+        c.commit()
+        return changed == 1
+    finally:
+        c.close()
+
+
+def route_profile(org, workspace, connection, package):
+    c = _conn()
+    try:
+        row = c.execute("""
+            SELECT * FROM report_route WHERE org_id=? AND workspace_id=?
+            AND connection_id=? AND package_id=? ORDER BY generation DESC LIMIT 1
+        """, (org, workspace, connection, package)).fetchone()
+        return dict(row) if row else None
+    finally:
+        c.close()
+
+
+def append_profile(org, workspace, connection, package, *, previous, definition_generation,
+                   profile, reviewer):
+    from pramanyx.util.time import now_iso
+
+    c = _conn()
+    try:
+        args = (org, workspace, connection, package)
+        inserted = c.execute("""
+            INSERT INTO report_route
+            (org_id, workspace_id, connection_id, package_id, generation,
+             definition_generation, profile, reviewer, reviewed_at)
+            SELECT ?,?,?,?,?,?,?,?,? WHERE ?=(
+              SELECT COALESCE(MAX(generation),0) FROM report_route
+              WHERE org_id=? AND workspace_id=? AND connection_id=? AND package_id=?)
+            ON CONFLICT DO NOTHING
+        """, (*args, previous+1, definition_generation, profile, reviewer,
+              now_iso(), previous, *args)).rowcount
+        c.commit()
+        return inserted == 1
+    finally:
+        c.close()

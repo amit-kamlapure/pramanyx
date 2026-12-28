@@ -394,6 +394,20 @@ const valueColors = z.record(z.string().min(1).max(200),
   .refine(r => Object.keys(r).length <= MAX_COLOR_FIELDS, `At most ${MAX_COLOR_FIELDS} fields keep colours.`)
   .nullable().optional();
 
+// Only the local reference and initial filter travel with a native report.
+const portableKey = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
+export const portableReport = z.object({
+  kind: z.literal("portable"),
+  connection: z.string().min(1).max(256),
+  workspace: z.string().min(1).max(256),
+  id: portableKey,
+  revision: z.number().int().min(1).max(1_000_000),
+  metric: portableKey,
+  defaults: z.object({ start: z.iso.date(), end: z.iso.date(), as_of: z.iso.date() }).strict()
+    .refine(d => d.start <= d.end && d.end <= d.as_of),
+}).strict();
+export type PortableReportConfig = z.infer<typeof portableReport>;
+
 export const dashboardCatalog = defineCatalog(schema, {
   components: {
     Cockpit: {
@@ -854,7 +868,7 @@ export const dashboardCatalog = defineCatalog(schema, {
     },
     ReportView: {
       props: z.object({ label: z.string().min(1).max(MAX_LABEL),
-        report: reportConfig.optional(), size, w, h, x, y }).strict(),
+        report: z.union([reportConfig, portableReport]).optional(), size, w, h, x, y }).strict(),
       description: "A story, set of key figures, chart or table. Data is read with the viewer’s permissions.",
     },
   },

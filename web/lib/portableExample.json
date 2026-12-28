@@ -1,0 +1,115 @@
+{
+  "version": "portable/1",
+  "id": "order_book",
+  "revision": 1,
+  "owner_requirement": "steward",
+  "access": {
+    "unrestricted": {
+      "equals": {}
+    },
+    "western": {
+      "equals": {
+        "region": "West"
+      }
+    }
+  },
+  "currency": "USD",
+  "amount_unit": "minor",
+  "calendar": "UTC_date_inclusive",
+  "valid_from": "2023-12-01",
+  "valid_to": "2024-03-15",
+  "root": "orders",
+  "sources": {
+    "orders": {
+      "grain": "order_id",
+      "fields": {
+        "order_id": "text",
+        "order_date": "date",
+        "region": "text",
+        "status": "text",
+        "order_cents": "integer",
+        "refund_date": "date",
+        "refund_cents": "integer"
+      }
+    }
+  },
+  "joins": {},
+  "metrics": {
+    "gross_sales": {
+      "label": "Gross sales",
+      "calculation": {
+        "op": "sum",
+        "field": "order_cents",
+        "date_field": "order_date",
+        "include": {
+          "status": "completed"
+        },
+        "null_date": "exclude",
+        "null_value": "exclude"
+      },
+      "synonyms": []
+    },
+    "posted_refunds": {
+      "label": "Posted refunds",
+      "calculation": {
+        "op": "sum",
+        "field": "refund_cents",
+        "date_field": "refund_date",
+        "include": {
+          "status": "completed"
+        },
+        "null_date": "exclude",
+        "null_value": "exclude"
+      },
+      "synonyms": []
+    },
+    "net_sales": {
+      "label": "Net sales",
+      "calculation": {
+        "op": "difference",
+        "left": "gross_sales",
+        "right": "posted_refunds"
+      },
+      "synonyms": [
+        "Sales after returns"
+      ]
+    },
+    "completed_orders": {
+      "label": "Completed orders",
+      "calculation": {
+        "op": "count",
+        "field": "order_id",
+        "date_field": "order_date",
+        "include": {
+          "status": "completed"
+        },
+        "null_date": "exclude",
+        "null_value": "exclude"
+      },
+      "synonyms": []
+    },
+    "cancelled_orders": {
+      "label": "Cancelled orders",
+      "calculation": {
+        "op": "count",
+        "field": "order_id",
+        "date_field": "order_date",
+        "include": {
+          "status": "cancelled"
+        },
+        "null_date": "exclude",
+        "null_value": "exclude"
+      },
+      "synonyms": []
+    },
+    "mean_order": {
+      "label": "Average order amount",
+      "calculation": {
+        "op": "ratio",
+        "left": "gross_sales",
+        "right": "completed_orders"
+      },
+      "synonyms": []
+    }
+  }
+}

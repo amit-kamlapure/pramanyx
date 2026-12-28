@@ -145,6 +145,10 @@ def require_receipt_sources(raw: dict | None, *, connection_id: str | None = Non
         raise missing
     if artifact.get("kind") in ("agent_metric_session", "agent_metric_publication"):
         raise missing
+    if artifact.get("kind") == "report_route":
+        from pramanyx.semantic.report_routes import history_permitted
+        if not history_permitted(artifact):
+            raise missing
     allowed, workspace = org_visible_conn_ids(), visible_ids()
     if allowed is not None or workspace is not None:
         try:
@@ -290,3 +294,21 @@ def _health_caveats(conn_id, raw: dict) -> list:
         tolerate(exc, "health caveats are best-effort; the receipt renders without them",
                  counter="quality.receipt_caveats")
         return []
+
+
+@router.get("/receipt/{receipt_id}/run-cost")
+def receipt_run_cost(receipt_id: str, request: Request, response: Response):
+    """Cost is a separate live projection. It must never modify a signed receipt."""
+    from pramanyx.govern.sql_meter import visible_cost
+    from pramanyx.routers.query import visible_history_run
+
+    response.headers["Cache-Control"] = "private, no-store"
+    artifact = visible_receipt(receipt_id)["artifact"]
+    if artifact.get("kind") != "builder" or not artifact.get("conn_id"):
+        return None
+    cost = visible_cost(request, "receipt_id", receipt_id)
+    if cost and cost.get("history_id"):
+        rows = visible_history_run(artifact["conn_id"], request, response, cost["history_id"])
+        if len(rows) != 1 or rows[0].get("run_cost", {}).get("ticket") != cost["ticket"]:
+            return None
+    return cost

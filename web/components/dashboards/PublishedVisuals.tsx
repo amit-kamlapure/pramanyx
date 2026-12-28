@@ -82,6 +82,7 @@ export function visualSource(type: ComponentName, props: Record<string, unknown>
     case "ChooseOne": return "Live object choices";
     case "ReportView": {
       const report = props.report as { kind?: string; source?: string; view?: string } | undefined;
+      if (report?.kind === "portable") return "Private metric · Withheld";
       if (report?.kind === "story") return "Fixed at publication";
       if (report?.kind === "answer") return "Saved answer · No rerun";
       if (report?.kind !== "brief") return "Report unavailable";

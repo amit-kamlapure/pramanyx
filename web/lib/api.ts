@@ -6017,6 +6017,7 @@ export async function runWorkbenchQuery(
    *  than letting a runaway query finish into a response nobody will read. */
   signal?: AbortSignal,
   schemaName?: string,
+  priceRevision?: number,
 ): Promise<TypedQueryResult> {
   let res: Response;
   try {
@@ -6024,7 +6025,7 @@ export async function runWorkbenchQuery(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        conn_id: connId, sql, limit, schema_name: schemaName,
+        conn_id: connId, sql, limit, schema_name: schemaName, price_revision: priceRevision,
         use_cache: false, use_bulk: false,
         format: "typed",
         // Names this surface for the audit trail and for gate_user_sql's policy.

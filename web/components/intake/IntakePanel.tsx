@@ -36,6 +36,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
+import { PortableDefinitions } from "./PortableDefinitions";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -606,6 +607,7 @@ export function IntakePanel({ connId, schema }: { connId: string; schema?: strin
         <h2 className="aug-section-title">Import</h2>
         <p className={styles.detail}>Review each item before accepting it. Existing approval rules still apply.</p>
       </div>
+      <PortableDefinitions connId={connId} schema={schema} />
       <Doors connId={connId} schema={schema} onStaged={onStaged} knowledgeConns={knowledgeConns} />
 
       {refused.length > 0 && (
