@@ -351,18 +351,18 @@ def rollback_image(root, state, prior):
     stage = retained(root, target)
     journal = {JOURNAL + suffix for suffix in ("", "-wal", "-shm", "-journal")}
     current = tree(live)
-    expected = {name: digest for name, digest in current.items() if name not in journal}
+    expected = {name: file_hash for name, file_hash in current.items() if name not in journal}
     shutil.copytree(
         live,
         stage,
         symlinks=True,
         ignore=lambda path, names: journal if Path(path) == live else set(),
     )
-    for name, digest in tree(backup).items():
+    for name, file_hash in tree(backup).items():
         if name in journal:
-            require(digest, "Invalid journal file")
+            require(file_hash, "Invalid journal file")
             shutil.copy2(backup / name, stage / name)
-            expected[name] = digest
+            expected[name] = file_hash
     require(
         tree(stage, sync=True) == expected and current == tree(live),
         "Rollback copy changed",

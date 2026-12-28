@@ -11,6 +11,22 @@ from pydantic import ValidationError
 from pramanyx.pipeline import owned
 
 
+def test_iceberg_files_follow_the_configured_state_directory(tmp_path, monkeypatch):
+    from pramanyx.pipeline import owned_iceberg
+
+    monkeypatch.setattr(owned.runner, "is_postgres", lambda: False)
+    monkeypatch.chdir(tmp_path)
+    for home in (tmp_path / "first", tmp_path / "second"):
+        monkeypatch.setenv("PRAMANYX_STATE_DIR", str(home))
+        with owned.locked("scope", "iceberg:orders") as (root, _):
+            assert root.parent == home / "owned-tables"
+            folder = root / "retail" / "orders" / owned_iceberg._PARQUET_SUBDIR
+            assert folder == root / "retail" / "orders" / "data"
+            page = folder / "part.parquet"
+            assert owned_iceberg._local_file(folder, page.as_uri()) == page
+    assert not (tmp_path / "data").exists()
+
+
 @pytest.fixture
 def table(tmp_path, monkeypatch):
     @contextmanager

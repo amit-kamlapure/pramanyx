@@ -330,7 +330,7 @@ def record_bill(bill, *, author):
     """Explicit, immutable posting of a balanced normalized comparison.
 
     Line IDs must be stable and unique within an organization, including the
-    provider and invoice namespace. Only digests, amounts and linked local
+    provider and invoice namespace. Only hashes, amounts and linked local
     history IDs are retained. No invoice causes a second budget debit.
     """
     from pramanyx.obs.week import report

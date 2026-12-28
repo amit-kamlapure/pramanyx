@@ -14,6 +14,8 @@ from pathlib import Path
 
 _TABLE = "retail.orders"
 _DB = "catalog.db"
+# Iceberg's Parquet subdirectory within the table root supplied by owned.locked.
+_PARQUET_SUBDIR = "data"
 _OPERATION = "pramanyx.operation-id"
 _CHECKSUM = "pramanyx.rows-sha256"
 _PROPERTIES = {"commit.retry.num-retries": "0"}
@@ -111,7 +113,7 @@ def _catalog(root, *, create):
     db = root / _DB
     if (
         db.is_symlink()
-        or (directory / "data").is_symlink()
+        or (directory / _PARQUET_SUBDIR).is_symlink()
         or (directory / "metadata").resolve() != directory / "metadata"
         or any(c in str(root) for c in "?#;\n\r\t")
     ):
@@ -161,7 +163,7 @@ def _snapshot(table, directory, version):
     files, rows = [], []
     for task in scan.plan_files():
         data = task.file
-        path = _local_file(directory / "data", data.file_path)
+        path = _local_file(directory / _PARQUET_SUBDIR, data.file_path)
         if task.delete_files or path.stat().st_size != data.file_size_in_bytes:
             raise ValueError("Unexpected Iceberg data file")
         with pq.ParquetFile(path) as parquet:
