@@ -67,7 +67,10 @@ def _reference() -> PortableDefinition:
     path = Path(__file__).with_name("portableExample.json")
     if not path.is_file():
         path = Path(__file__).resolve().parents[2] / "web" / "lib" / "portableExample.json"
-    return PortableDefinition.model_validate_json(path.read_bytes())
+    try:
+        return PortableDefinition.model_validate_json(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "The installed report template is unavailable.") from exc
 
 
 def contract(d, layout):

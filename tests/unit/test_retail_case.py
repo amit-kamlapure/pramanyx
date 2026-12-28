@@ -138,6 +138,14 @@ def test_refuse_bad_evidence(fault):
         R.observation(data)
 
 
+def test_missing_reference_withholds_the_case(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "__file__", str(tmp_path / "app/pramanyx/record/retail_case.py"))
+    R._reference.cache_clear()
+    with pytest.raises(HTTPException) as err:
+        R._reference()
+    assert err.value.status_code == 409
+
+
 def test_approved_contract_and_calendar():
     d = R.PortableDefinition.model_validate_json(
         Path("web/lib/portableExample.json").read_text()

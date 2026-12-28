@@ -111,7 +111,11 @@ def seed(root, renamed):
         ignore=shutil.ignore_patterns("__pycache__", "*.db*", "*.duckdb*", ".env*"),
     )
     (root / "data").mkdir()
-    example = json.loads(Path("web/lib/portableExample.json").read_text())
+    # The isolated service runs from the package alone. Include the same
+    # resource as the wheel, without depending on the source UI directory.
+    template = root / "pramanyx" / "record" / "portableExample.json"
+    shutil.copyfile("web/lib/portableExample.json", template)
+    example = json.loads(template.read_bytes())
     logical = example["sources"]["orders"]["fields"]
     assert example["id"] == "order_book" and logical.keys() == RENAMED.keys()
     fields = RENAMED if renamed else {k: k for k in logical}
