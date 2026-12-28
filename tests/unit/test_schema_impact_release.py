@@ -32,6 +32,9 @@ ME = "private-operator"
 @pytest.fixture
 def review(tmp_path, monkeypatch, request):
     monkeypatch.setenv("PRAMANYX_STATE_DIR", str(tmp_path / "state"))
+    # The suite pins the system ledger separately. Export this review's entire
+    # audit trail without unrelated automations' criteria from earlier tests.
+    monkeypatch.setenv("PRAMANYX_SYSTEM_DB", str(tmp_path / "review.db"))
     monkeypatch.setenv("PRAMANYX_LOCAL_USER", ME)
     monkeypatch.setattr(object_policies, "tenancy", lambda: "private-policy")
     monkeypatch.setattr(object_policies, "applies", lambda: True)
