@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import calendar
 import logging
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -11,6 +12,7 @@ from statistics import median
 from pramanyx.answer.saved_chart import briefing_notes
 from pramanyx.db.admission import governed_read
 from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
+from pramanyx.kernel.parallel_safety import fanout_region as _fanout_region
 from pramanyx.semantic.execution_plan import definition_digest
 
 REVENUE = "revenue"
@@ -28,7 +30,10 @@ DIMENSIONS = {"channel": "traffic_source", "country": "country"}
 DRILLS = {"summary": "Overview", "channel": "By channel", "country": "By country", "day": "By day"}
 QUESTIONS = {"change": "What changed?", "peak": "When did revenue peak?",
              "swing": "Which day moved revenue most?", "anomaly": "Investigate revenue anomalies"}
-DEFAULT = dict(days=7, compare="prior", metric=REVENUE, channel="", country="", drill="summary")
+# Contract for the additive USD series in saved cards and daily watches.
+AMOUNT_METRIC = REVENUE
+AMOUNT_LABEL = LABELS[AMOUNT_METRIC]
+DEFAULT = dict(days=7, compare="prior", metric=AMOUNT_METRIC, channel="", country="", drill="summary")
 WITHHELD = "Gross margin withheld. Its approved definition does not support customer filters."
 
 
@@ -121,13 +126,13 @@ def path(metric, field):
 
 @governed_read
 def read(conn, schema, name, window, filters, group, daily):
-    from pramanyx.routers.metrics import _MetricQuery, query_metric
+    from pramanyx.routers.metrics import answer_metric
     first, stop = window
-    result = query_metric(_MetricQuery(
+    result = answer_metric(
         connection_id=conn, schema_name=schema, metric=name, grain="day" if daily else None,
         start=first.isoformat(), end=stop.isoformat(), limit=1000,
         by=[path(name, key) for key in group],
-        filters=[dict(path=path(name, field), op="=", value=value) for field, value in filters.items()]))
+        filters=[dict(path=path(name, field), op="=", value=value) for field, value in filters.items()])
     expected = (["period"] if daily else []) + [DIMENSIONS[field] for field in group] + [name]
     if result["columns"] != expected or len(result["rows"]) >= 1000 or result.get("unfollowed"):
         raise ValueError("Incomplete metric read")
@@ -177,7 +182,7 @@ def measure(conn, schema, end, settings=None, options=None):
     queries = _queries(end, settings, options)
     # Each worker gets the same principal, active agent, policy and metering context.
     # Acquire a separate admission ticket per read. Never keep an outer slot while waiting.
-    with ContextThreadPoolExecutor(max_workers=2, thread_name_prefix="briefing") as workers:
+    with _fanout_region("briefing.metric_reads"), ContextThreadPoolExecutor(max_workers=2, thread_name_prefix="briefing") as workers:
         jobs = {k: workers.submit(_timed, conn, schema, k, *args) for k, args in queries.items()}
         results = {key: job.result() for key, job in jobs.items()}
     return summarize(results, end, settings, options)
@@ -437,3 +442,50 @@ def compose(data, card_id, revision, url, file_id=None, native=None, *, workspac
                           button("explore", "Hide filters" if data.get("expanded") else "Explore filters"),
                           button("open", "Open in Pramanyx ↗", url=url)))
     return {"text": "\n".join([*summary, source]), "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
+
+
+DRIVERS = {"Compare revenue by acquisition channel for these two days.": "channel",
+           "Compare revenue by country for these two days.": "country"}
+
+
+def driver(question):
+    """Restrict the direct route to the selected pair and one approved dimension."""
+    if question in DRIVERS:
+        return DRIVERS[question]
+    match = re.fullmatch(
+        r"(?:which|what) (acquisition channel|country) (?:contributed (?:the )?most to|drove)"
+        r" (?:the )?revenue (?:increase|decrease|change|growth)"
+        r"(?: (?:between|across|for) (?:these|the selected) (?:two )?(?:days|dates))?[?.!]?"
+        r"(?: show (?:its )?revenue (?:on|for) both (?:days|dates) and the (?:dollar )?change[.!]?)?",
+        " ".join(question.casefold().split()))
+    if match:
+        return "country" if match[1] == "country" else "channel"
+    return None
+
+
+def contributions(days, totals, groups, dimension, notes):
+    """Only rank additive contributions that reconcile with BOTH historical totals."""
+    for values, expected in zip(groups, totals, strict=True):
+        if not values or round(sum(values.values()), 2) != round(expected, 2):
+            raise ValueError("Daily revenue changed")
+    current, prior = groups
+    delta = totals[0] - totals[1]
+    changes = [(k, current.get(k, Decimal(0)), prior.get(k, Decimal(0)))
+               for k in current.keys() | prior.keys()]
+    changes.sort(key=lambda r: ((r[2]-r[1]) * (1 if delta >= 0 else -1), r[0]))
+    name = "Acquisition channel" if dimension == "channel" else "Country"
+    label, new, old = changes[0]
+    first = new-old
+    tied = sum(a-b == first for _, a, b in changes)
+    leader = f"{label} " + ("tied for the largest" if tied > 1 else "had the largest")
+    change = "increase" if delta >= 0 else "decrease"
+    text = (f"{leader} {change}, from ${old:,.2f} to ${new:,.2f} ({first:+,.2f} USD)."
+            if round(delta, 2) else "Total revenue was unchanged to the cent.")
+    if current.keys() != prior.keys():
+        notes = [*notes, "Groups without matching sales on one date contribute zero on that date."]
+    return dict(text=text, details=f"{days[0]} versus {days[1]} UTC. Both totals match the saved revenue "
+                "to the cent. These are contributions, not proof of cause.",
+                sources=["Approved revenue · customer "+name.lower()], warnings=list(dict.fromkeys(notes)),
+                grid=dict(columns=[name, str(days[0]), str(days[1]), "Change (USD)"],
+                          rows=[[k, float(round(a, 2)), float(round(b, 2)), float(round(a-b, 2))]
+                                for k, a, b in changes]))

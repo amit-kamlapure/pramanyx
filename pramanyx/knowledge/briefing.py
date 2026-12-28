@@ -531,6 +531,7 @@ def generate_narrative(
     period: Optional[dict] = None,
     period_note_today: Any = None,
     schema: Optional[str] = None,
+    persist: bool = True,
 ) -> dict[str, Any]:
     """
     Call the LLM narrator and return a serialisable briefing dict.
@@ -841,8 +842,10 @@ def generate_narrative(
         })
 
     # P5 — standing text is projected privately when the reader opens a finding.
-    # Distinguish remaining dossier writes from legacy, unscoped copies.
-    if period is not None:
+    # Dossier versions are durable too. A preview or revoked schedule cannot write them.
+    if period is not None and persist:
+        from pramanyx.briefing.approval import recheck
+        recheck()
         try:
             from pramanyx.explorer.dossier import update_dossier
             for ref, text in attributed_sentences(result.narrative).items():
@@ -1082,16 +1085,15 @@ def get_briefing(
         reading.check([], source_findings)
     if metric_moves is not None:
         try:
-            moves = metric_moves() or []
+            moves = (reading.metric_moves(metric_moves) if reading else metric_moves()) or []
         except Exception:
             moves = []
         if moves:
             domain_data = {**domain_data, "Key Metrics": list(moves) + list(domain_data.get("Key Metrics", []))}
 
-    # HB-3 — fold in the promise chains (breach rate at filing vs now, the filed
-    # ticket/thread refs, recorded outcomes), same shape and same fold as the moves:
-    # deterministic candidates under their own domain, citable by the narrative.
-    if promise_chains is not None:
+    # Unqueried promise chains still display ticket details in held_back.
+    # Only the local operator's non-canvas standing view can use unscoped links.
+    if promise_chains is not None and (reading is None or reading.local_chains):
         try:
             chains = promise_chains() or []
         except Exception:
@@ -1114,7 +1116,7 @@ def get_briefing(
         briefing = generate_narrative(domain_data, patterns, connection_id, macro_context,
                                       profile=profile, workspace_id=workspace_id,
                                       col_types=col_types, period=period,
-                                      period_note_today=period_note_today, schema=_scope_schema)
+                                      period_note_today=period_note_today, schema=_scope_schema, persist=persist)
 
     cache_entry = reading.seal(briefing, queries, source_findings) if reading else briefing
     if not persist:

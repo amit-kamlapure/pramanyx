@@ -151,3 +151,39 @@ def test_other_worksheet_selection_stays_warm(sheet):
         assert other.is_healthy()
         assert other.raw_execute("select n from notes")[1] == [(1,)]
     assert calls == ["Notes", "Orders", "Notes"]
+
+
+def test_shared_export_refresh_replaces_cached_schema_for_other_connection(sheet):
+    from pramanyx.routers._shared import peek_schema_cached
+
+    cid, data, calls = sheet
+    peer = registry.add_connection("Peer", "gsheets", "gsheet://synthetic", {"sheets": "Orders,Notes"})
+    try:
+        url = f"/connections/{peer}/schema"
+        old = client.get(url).json()["schema"]
+        assert "amount" in old and peek_schema_cached(peer) == old
+        data["Orders"] = "order_id,code\n101,A\n"
+        assert refresh(cid).is_success
+        before_read = peek_schema_cached(peer)
+        updated = client.get(url).json()["schema"]
+        assert "code" in updated and "amount" not in updated
+        assert before_read is None
+        assert peek_schema_cached(peer) == updated
+        assert calls == ["Orders", "Notes"] * 2
+    finally:
+        invalidate_schema_cache(peer)
+        registry.delete_connection(peer)
+
+
+def test_removed_export_cannot_hide_incomplete_reload_behind_cached_schema(sheet):
+    from pramanyx.routers._shared import get_schema_cached, peek_schema_cached
+
+    cid, data, _ = sheet
+    with closing(open_connection_for(cid)) as db:
+        assert "amount" in get_schema_cached(cid, db)
+    gsheets.invalidate_sheet_cache("synthetic")
+    assert peek_schema_cached(cid) is None
+    del data["Notes"]
+    with closing(open_connection_for(cid)) as db:
+        with pytest.raises(RuntimeError, match="only 1 of 2"):
+            get_schema_cached(cid, db)

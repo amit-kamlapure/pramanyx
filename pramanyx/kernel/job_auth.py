@@ -66,10 +66,10 @@ def _directory_stamp(org: str, person: str) -> dict:
     import json
     from pramanyx.identity.provisioning import job_membership
     from pramanyx.rbac.groups import groups_of
-    from pramanyx.security.sessions import _binding
+    from pramanyx.security.sessions import session_identity_binding
 
     groups = groups_of(org, f"user:{person}")
-    return {"membership": job_membership(org, person), "identity_binding": _binding(),
+    return {"membership": job_membership(org, person), "identity_binding": session_identity_binding(),
             "team_version": hashlib.sha256(json.dumps(sorted(groups)).encode()).hexdigest()}
 
 

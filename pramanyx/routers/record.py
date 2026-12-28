@@ -56,6 +56,11 @@ def _visible(conn_id: str) -> bool:
     return _gate()(conn_id)
 
 
+def record_connection_visible(conn_id: str) -> bool:
+    """Check the Record reader's organisation and workspace together."""
+    return _visible(conn_id)
+
+
 def _claim_view(c: C.Claim, tallies: Optional[dict] = None) -> dict:
     """The claim with its confidence COUNTED on read (P1-4): a hit rate with its n, the count
     alone below the threshold, or nothing — with why — when no class counts this kind yet."""
@@ -1568,6 +1573,11 @@ def _record_session(request: Request, response: Response):
     if "record" not in tools:
         raise HTTPException(403, "Record unavailable in this profile.")
     return tools
+
+
+def require_record_session(request: Request, response: Response):
+    """Require a personal Record session and return its allowed tools."""
+    return _record_session(request, response)
 
 
 def channel_session(connection_id: str, request: Request, response: Response):

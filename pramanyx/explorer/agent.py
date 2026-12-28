@@ -348,7 +348,7 @@ def _lineage_schema_for(connection_id: str, conn) -> dict | None:
     return mapping or None
 
 
-class _FindingStamp(NamedTuple):
+class FindingStamp(NamedTuple):
     version: Optional[str]
     reader: Optional[str]
 
@@ -730,21 +730,21 @@ class SchemaExplorer:
             if wait > 0:
                 await asyncio.sleep(wait)
 
-    async def _run_finding(self, sql: str, think: str, *, schema: str) -> tuple[Optional[list], str, _FindingStamp]:
+    async def _run_finding(self, sql: str, think: str, *, schema: str) -> tuple[Optional[list], str, FindingStamp]:
         """Keep the executed statement, result and version together across interpretation.
 
         A commit during the read makes a native pin ambiguous. A commit *after* this
         method returns must never silently replace the version that produced the rows.
         Avoid probing remote warehouses for candidate questions that may be discarded.
         """
-        from pramanyx.db.snapshot import _native_snapshot, data_version, snapshot_receipts_enabled
+        from pramanyx.db.snapshot import data_version, native_snapshot_token, snapshot_receipts_enabled
         from pramanyx.db.connection import result_cache_tenancy
         reader = result_cache_tenancy()
         local = getattr(self._conn, "dialect", "") == "duckdb" and snapshot_receipts_enabled()
         before = None
         if local:
             try:
-                before = await asyncio.to_thread(_native_snapshot, self._conn)
+                before = await asyncio.to_thread(native_snapshot_token, self._conn)
             except Exception:
                 logger.debug("No starting snapshot", exc_info=True)
         rows = await self._run(sql, think=think, schema=schema)
@@ -757,11 +757,11 @@ class SchemaExplorer:
                     version = after
             except Exception:
                 logger.debug("No ending snapshot", exc_info=True)
-        stamp = _FindingStamp(version, reader)
+        stamp = FindingStamp(version, reader)
         # Discard a read whose audience changed before the rows could be interpreted.
         return rows if stamp.still_current() else [], ran, stamp
 
-    def _finding_dossier(self, *, insight, rows, stamp: _FindingStamp, question, rationale="", grounding=None, portable=False):
+    def _finding_dossier(self, *, insight, rows, stamp: FindingStamp, question, rationale="", grounding=None, portable=False):
         from pramanyx.db.snapshot import data_version, snapshot_receipts_enabled
         from pramanyx.explorer.dossier import build_dossier
         try:

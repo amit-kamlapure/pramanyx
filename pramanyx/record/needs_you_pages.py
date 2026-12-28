@@ -216,7 +216,7 @@ def page_rows(scope) -> tuple[list[dict], list[str]]:
         rows: list[dict] = []
         failed: list[str] = []
         # Start only on a cache miss. Propagate the caller's identity and collect
-        # in the original order, including the normal failure and scope checks.
+        # in the original sequence, including the normal failure and scope checks.
         pending = {s.source: _PAGE_READERS.submit(s.read, scope, allowed.copy())
                    for s in PAGE_SOURCES if s.concurrent}
         for s in PAGE_SOURCES:

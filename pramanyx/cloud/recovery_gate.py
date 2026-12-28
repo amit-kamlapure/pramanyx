@@ -195,20 +195,26 @@ def verify_receipt(root, ledger, *, fresh=False):
             raise RuntimeError(BLOCKED)
         return
     if fresh and volume and not record and not receipt:
-        # Only the process which created the organization in a new ledger
-        # can register a new disk. Upgrades of populated disks require review.
+        # Only a matching unfinished installation can resume a disk write.
+        # An existing deployment with missing evidence still needs review.
         with _exclusive(root):
-            record = {
+            initial = ledger.kv_get("cloud_install", "initial_volume")
+            record = initial or {
                 **volume,
                 "status": "bound",
                 "started": int(time.time()),
                 "generation": secrets.token_hex(24),
             }
-            if _read(root) or not ledger.kv_put_if_absent(
+            if (_read(root) or not isinstance(record, dict)
+                    or record.get("volume") != volume["volume"]
+                    or record.get("status") != "bound"):
+                raise RuntimeError(BLOCKED)
+            if initial is None and not ledger.kv_put_if_absent(
                 "cloud_install", "initial_volume", record
             ):
                 raise RuntimeError(BLOCKED)
             _write(root, record)
+            record = _read(root)
     if not record or record.get("volume") != volume.get("volume"):
         raise RuntimeError(BLOCKED)
     if record["status"] == "bound":

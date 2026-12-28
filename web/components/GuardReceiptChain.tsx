@@ -32,6 +32,8 @@ import type { GuardReceipt } from "@/lib/chatTurn";
 const GUARD_LABEL: Record<string, string> = {
   canvas_scope: "Canvas scope",
   agent_scope: "Measure excluded by the agent's instructions",
+  metric_scope: "Metric breakdown or period could not be verified",
+  unverified_answer: "Answer could not be verified",
   approved_measures: "Answer unavailable from approved metrics",
   semantic_plan: "Metric execution plan",
   fanout_defan: "Join over-count prevented",
@@ -76,6 +78,8 @@ const GUARD_LABEL: Record<string, string> = {
 
 /** The mechanism's short name, for its chip. */
 const GUARD_SHORT: Record<string, string> = {
+  metric_scope: "metric scope",
+  unverified_answer: "verification",
   fanout_defan: "fan-out",
   preflight_repair: "preflight",
   sql_repair: "repair",

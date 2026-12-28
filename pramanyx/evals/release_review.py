@@ -27,7 +27,7 @@ def _designated(reader):
         if isinstance(people, list) and all(isinstance(p, str) and p.strip() == p and p for p in people):
             return {"user:" + person for person in people}
     except (ValueError, KeyError, TypeError):
-        pass
+        return set()
     return set()
 
 
@@ -40,7 +40,7 @@ def _read(reader):
         if proposal["scope"] == list(reader.scope[:2]):
             return sealed, proposal
     except (KeyError, ValueError, TypeError):
-        pass
+        raise HTTPException(409, "Cannot verify this workspace's release review.") from None
     raise HTTPException(409, "Cannot verify this workspace's release review.")
 
 

@@ -99,7 +99,7 @@ def recent(reader: Access) -> list[dict]:
     return out
 
 
-def _evidence_gate(conn):
+def query_evidence_gate(conn):
     """Check each distinct query once during this read. No warehouse replay."""
     from functools import lru_cache
 
@@ -177,7 +177,7 @@ def read(reader: Access, conn: str, run_id: str) -> dict:
     if (saved["scope"] != list(reader.scope) or run["id"] != run_id or run["connection"] != conn
             or run["agent_id"] != aid or saved["pii"] != policy_for(aid).pii):
         raise unavailable
-    available = _evidence_gate(conn)
+    available = query_evidence_gate(conn)
     sources = {(q.key, q.schema) for q in questions}
     schemas = {}
     for case in run["cases"]:
@@ -226,7 +226,7 @@ def record(reader: Access, events):
         raise ValueError("Missing benchmark configuration")
     report = {"run": start, "references": {}, "answers": []}
     schemas = {case["id"]: case["schema"] for case in start["cases"]}
-    available = _evidence_gate(start["connection"])
+    available = query_evidence_gate(start["connection"])
     pii = policy_for(start["agent_id"]).pii
     yield json.dumps(public_run(start), default=str) + "\n"
     for msg in events:

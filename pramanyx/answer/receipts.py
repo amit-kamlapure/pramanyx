@@ -17,6 +17,8 @@ from __future__ import annotations
 GUARD_LABEL: dict[str, str] = {
     "canvas_scope": "Canvas scope",
     "agent_scope": "Measure excluded by the agent's instructions",
+    "metric_scope": "Metric breakdown or period could not be verified",
+    "unverified_answer": "Answer could not be verified",
     "approved_measures": "Answer unavailable from approved metrics",
     "semantic_plan": "Metric execution plan",
     "fanout_defan": "Join over-count prevented",

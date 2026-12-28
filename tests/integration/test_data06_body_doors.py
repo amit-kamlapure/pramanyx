@@ -277,7 +277,14 @@ def test_another_orgs_investigation_is_refused_on_every_door_that_addresses_one(
     for route in _inv_doors():
         r = client.request(sorted(route.methods)[0], _url(route, orgA["conn"], orgA["inv"]), json={},
                            headers=scoped_intruder)
-        answered[_door(route)] = (r.status_code, r.text[:120])
+        detail = r
+        if r.request.method == "HEAD":
+            # HEAD has no body. Verify its status and use the matching GET for the refusal reason.
+            assert r.status_code == 403 and not r.content, _door(route)
+            detail = client.get(r.request.url, headers=scoped_intruder)
+            assert detail.status_code == r.status_code, _door(route)
+            assert "investigation belongs to another org" in detail.text, _door(route)
+        answered[_door(route)] = (r.status_code, detail.text[:120])
         if "connection_id" in route.param_convertors:
             # A shared connection must not mask the check on the foreign investigation itself.
             r = client.request(sorted(route.methods)[0], _url(route, WORKSPACE_ID, orgA["inv"]), json={},

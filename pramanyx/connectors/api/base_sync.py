@@ -151,7 +151,7 @@ class RestApiSync(Connector):
                 return {obj: entry for obj, entry in legacy.items()
                         if self._table_name(obj) in tables and isinstance(entry, dict)}
         except (OSError, ValueError, AttributeError):
-            pass
+            logger.warning("Unreadable legacy checkpoint. The next sync will fetch a full snapshot.")
         return {}
 
     def _save_state(self, state: dict) -> None:

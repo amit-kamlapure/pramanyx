@@ -27,7 +27,7 @@ class StartConversation(BaseModel):
     title: str = Field(default="", max_length=120, pattern=r"^[^\x00-\x1f]*$")
 
 
-def _partition(org, user):
+def channel_access_partition(org, user):
     # No fallback role. Identical role names alone do not imply identical row or object access.
     roles = store.roles_for_user(org, user)
     if not roles:
@@ -99,7 +99,7 @@ class _Inbox(ChannelLog):
         self.connection = self.subject = team.connection
         self.ledger, self.revision, self.members = team.ledger, 0, []
         membership = _membership(self.org, self.who, directory.person(self.org, self.who))
-        self.partition = _partition(self.org, self.who.removeprefix("user:"))
+        self.partition = channel_access_partition(self.org, self.who.removeprefix("user:"))
         if (membership is None or not self.partition or reader().principals != [self.who]
                 or not policy.startswith("rp:")):
             raise HTTPException(403, "Sign in as an active coworker to use private conversations.")
@@ -121,7 +121,7 @@ class _Inbox(ChannelLog):
         if membership is None:
             return False
         user = person.email
-        if _partition(self.org, user) != self.partition:
+        if channel_access_partition(self.org, user) != self.partition:
             return False
         # Evaluate the same workspace profile without borrowing the sender's headers or
         # profile groups. Only the server's directory and existing assignments are inputs.

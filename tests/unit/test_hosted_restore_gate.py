@@ -116,6 +116,53 @@ class VolumeLedger:
 VOLUME = "PRAMANYX_STATE_VOLUME_ID"
 
 
+@pytest.mark.parametrize("interrupted", ["after_claim", "before_disk", "before_finalize"])
+def test_first_mount_resumes_only_with_matching_identity(root, monkeypatch, interrupted):
+    from cryptography.fernet import Fernet
+
+    from pramanyx.cloud import boundary
+    from pramanyx.kernel.ledger import Ledger
+
+    monkeypatch.setenv("PRAMANYX_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("PRAMANYX_WEB_URL", "https://app.invalid")
+    monkeypatch.setenv("PRAMANYX_OIDC_ISSUER", "https://id.invalid")
+    monkeypatch.setenv("PRAMANYX_OIDC_REDIRECT_URI", "https://app.invalid/auth/oidc/callback")
+    monkeypatch.setenv(VOLUME, "vol-01234567")
+    path = root / "test.db"
+    ledger = Ledger(path)
+    monkeypatch.setattr(Ledger, "default", staticmethod(lambda: ledger))
+
+    def interrupt(*args, **kwargs):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        if interrupted == "after_claim":
+            patch.setattr(gate, "verify_receipt", interrupt)
+        elif interrupted == "before_disk":
+            patch.setattr(gate, "_write", interrupt)
+        else:
+            patch.setattr(ledger, "kv_replace_if", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            boundary.bind()
+
+    ledger = Ledger(path)
+    initial = ledger.kv_get("cloud_install", "initial_volume")
+    for key, other in [(VOLUME, "vol-aaaaaaaa"), ("PRAMANYX_DEPLOYMENT_ORG", "other")]:
+        with monkeypatch.context() as patch:
+            patch.setenv(key, other)
+            with pytest.raises(RuntimeError):
+                boundary.bind()
+    boundary.bind()
+    boundary.bind()
+    boundary.verify_installation()
+    assert gate._read(root)["status"] == "bound"
+    if initial:
+        assert gate._read(root) == initial
+    (root / gate.MARKER).unlink()
+    with pytest.raises(RuntimeError, match="reconciliation"):
+        boundary.bind()
+
+
 def test_first_mount_is_not_a_recovery_approval(root, monkeypatch):
     monkeypatch.setenv(VOLUME, "vol-0123456789abcdef0")
     ledger = VolumeLedger()

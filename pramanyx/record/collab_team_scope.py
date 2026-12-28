@@ -14,7 +14,7 @@ def shared_scope(connection, scope, ledger, original):
     from pramanyx.ontology import security, security_sql, store
     from pramanyx.org.context import current_user_id
     from pramanyx.rbac import directory, offboarding
-    from pramanyx.record.private_channels import _partition
+    from pramanyx.record.private_channels import channel_access_partition
 
     user = current_user_id()
     if not user or who != "user:" + user or security.reader().principals != [who]:
@@ -25,7 +25,7 @@ def shared_scope(connection, scope, ledger, original):
     if not reader or reader != security_sql.tenancy_words() or production().get("denied"):
         return original
     person = directory.person(org, user)
-    partition = _partition(org, user)
+    partition = channel_access_partition(org, user)
     if (not partition or partition[1] or (person and not person.active)
             or offboarding.disabled(org, user) or policy != result_cache_tenancy()):
         return original

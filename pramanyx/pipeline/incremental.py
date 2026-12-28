@@ -194,6 +194,11 @@ def _owner(request: Request, conn_id: str) -> str:
     return pipeline_scope(conn_id, get_principal(request))
 
 
+def require_pipeline_owner(request: Request, conn_id: str) -> str:
+    """Resolve the personal pipeline scope outside FastAPI dependency injection."""
+    return _owner(request, conn_id)
+
+
 def pipeline_scope(conn_id, principal, *, fabric=False):
     from pramanyx.kernel.registries import object_policies
 

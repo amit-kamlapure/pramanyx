@@ -312,11 +312,11 @@ def parse_lookml(text: str) -> list[tuple[str, str | None, Any]]:
     return parsed
 
 
-def _first(body: list, key: str, default: Any = None) -> Any:
+def lookml_value(body: list, key: str, default: Any = None) -> Any:
     return next((v for k, _, v in body if k == key), default)
 
 
-def _named(body: list, *keys: str) -> list[tuple[str, str, list]]:
+def lookml_blocks(body: list, *keys: str) -> list[tuple[str, str, list]]:
     return [(k, name, v) for k, name, v in body if k in keys and name and isinstance(v, list)]
 
 
@@ -331,16 +331,16 @@ def _lookml_holds(project: list[list]) -> dict[str, str]:
     restricted = {"sql_always_where", "sql_always_having", "always_filter", "conditionally_filter",
                   "access_filter", "access_filters", "required_access_grants", "always_join", "extends"}
     for parsed in project:
-        for _, name, body in _named(parsed, "view"):
+        for _, name, body in lookml_blocks(parsed, "view"):
             view = name.lstrip("+").lower()
             if name.startswith("+") or view in seen:
                 holds[view] = "its view has refinements or multiple definitions"
             if any(k in restricted or k == "extension" for k, _, _ in body):
                 holds[view] = "its view has unresolved inheritance or access conditions"
             seen.add(view)
-        for _, name, body in _named(parsed, "explore"):
-            base = _first(body, "from") or _first(body, "view_name") or name.lstrip("+")
-            views = {base, *(_first(join, "from") or joined for _, joined, join in _named(body, "join"))}
+        for _, name, body in lookml_blocks(parsed, "explore"):
+            base = lookml_value(body, "from") or lookml_value(body, "view_name") or name.lstrip("+")
+            views = {base, *(lookml_value(join, "from") or joined for _, joined, join in lookml_blocks(body, "join"))}
             if name.startswith("+") or any(k in restricted for k, _, _ in body):
                 for view in views:
                     holds[view.lower()] = f"Explore {name} has unresolved scope, filters or access conditions"
@@ -359,20 +359,20 @@ def map_lookml(text: str) -> tuple[dict, list[str]]:
         parsed = parse_lookml(text)
     except LookMLError as exc:
         raise ValueError(f"the LookML could not be read: {exc}") from exc
-    return _map_lookml(parsed, _lookml_holds([parsed]))
+    return map_parsed_lookml(parsed, _lookml_holds([parsed]))
 
 
-def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
+def map_parsed_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
     metrics: list[dict] = []
     definitions: list[dict] = []
     joins: list[dict] = []
     glossary: list[dict] = []
     not_translated: list[str] = []
 
-    for _, view, body in _named(parsed, "view"):
-        table = str(_first(body, "sql_table_name", "") or "").strip().strip("`").strip()
-        derived = _first(body, "derived_table") is not None
-        fields = {name: (k, b) for k, name, b in _named(body, "dimension", "dimension_group", "measure")}
+    for _, view, body in lookml_blocks(parsed, "view"):
+        table = str(lookml_value(body, "sql_table_name", "") or "").strip().strip("`").strip()
+        derived = lookml_value(body, "derived_table") is not None
+        fields = {name: (k, b) for k, name, b in lookml_blocks(body, "dimension", "dimension_group", "measure")}
         columns: dict[str, dict] = {}
 
         def sql_of(name: str, depth: int = 0) -> str:
@@ -381,7 +381,7 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
             if not got or depth > 4:
                 return ""
             kind, b = got
-            raw = str(_first(b, "sql", "") or "").strip()
+            raw = str(lookml_value(b, "sql", "") or "").strip()
             if not raw:
                 raw = "${TABLE}." + name if kind != "measure" else ""
             if not raw or _LIQUID.search(raw):
@@ -407,9 +407,9 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
         def aggregate(name: str, depth: int = 0) -> tuple[str, str]:
             """A measure of this view as an aggregate SQL expression and its WHERE; ``("", why)`` when not translated."""
             kind, b = fields[name]
-            mtype = str(_first(b, "type", "count" if kind == "measure" else "") or "").lower()
+            mtype = str(lookml_value(b, "type", "count" if kind == "measure" else "") or "").lower()
             if mtype == "number":
-                raw = str(_first(b, "sql", "") or "")
+                raw = str(lookml_value(b, "sql", "") or "")
                 if _LIQUID.search(raw) or depth > 3:
                     return "", "a number measure with Liquid"
 
@@ -429,14 +429,14 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
                 return (expr, "") if expr and not bad else ("", f"a number measure over {', '.join(bad) or raw!r}")
             if mtype not in _AGG:
                 return "", f"a {mtype or 'typeless'} measure"
-            inner = sql_of(name) if _first(b, "sql") else ""
-            if _first(b, "sql") and not inner:
+            inner = sql_of(name) if lookml_value(b, "sql") else ""
+            if lookml_value(b, "sql") and not inner:
                 return "", "its SQL reaches another view or uses Liquid"
             if not inner and mtype != "count":
                 return "", f"a {mtype} measure with no sql"
             agg = "COUNT(*)" if mtype == "count" and not inner else _AGG[mtype].format(inner)
             where: list[str] = []
-            for f in _first(b, "filters", []) or []:
+            for f in lookml_value(b, "filters", []) or []:
                 m = re.fullmatch(r'\s*([A-Za-z0-9_.]+)\s*:\s*"([^"]*)"\s*', str(f))
                 if not m:
                     return "", f"a filter it does not translate ({f})"
@@ -446,7 +446,7 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
                 if field not in fields:
                     return "", f"a filter on another view's field ({f})"
                 fsql = sql_of(field)
-                ftype = str(_first(fields[field][1], "type", "string") or "string").lower()
+                ftype = str(lookml_value(fields[field][1], "type", "string") or "string").lower()
                 if not fsql:
                     return "", f"a filter on a field it cannot read ({f})"
                 if ftype == "yesno" and value.lower() in ("yes", "no"):
@@ -458,30 +458,30 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
             return agg, " AND ".join(where)
 
         time_groups = [n for n, (k, b) in fields.items() if k == "dimension_group"
-                       and str(_first(b, "type", "") or "").lower() == "time"]
+                       and str(lookml_value(b, "type", "") or "").lower() == "time"]
         time_column = ""
         if table and len(time_groups) == 1:
-            raw = str(_first(fields[time_groups[0]][1], "sql", "") or "").strip()
+            raw = str(lookml_value(fields[time_groups[0]][1], "sql", "") or "").strip()
             m = re.fullmatch(r"\$\{TABLE\}\.([A-Za-z_][A-Za-z0-9_]*)", raw)
             if m:
                 time_column = f"{table.lower()}.{m.group(1).lower()}"
 
         for name, (kind, b) in fields.items():
-            label = str(_first(b, "label", "") or "").strip() or _words(name)
-            description = str(_first(b, "description", "") or "").strip()
+            label = str(lookml_value(b, "label", "") or "").strip() or _words(name)
+            description = str(lookml_value(b, "description", "") or "").strip()
             if kind != "measure":
-                raw = str(_first(b, "sql", "") or "").strip()
+                raw = str(lookml_value(b, "sql", "") or "").strip()
                 m = re.fullmatch(r"\$\{TABLE\}\.([A-Za-z_][A-Za-z0-9_]*)", raw)
                 if description and m and table:
                     columns[m.group(1).lower()] = {"description": description}
                 continue
-            mtype = str(_first(b, "type", "count") or "").lower()
+            mtype = str(lookml_value(b, "type", "count") or "").lower()
             why = holds.get(view.lstrip("+").lower(), "")
             if not table or derived:
                 why = "its view is a derived table" if derived else "its view names no table"
             elif "@{" in table or _LIQUID.search(table) or _REF.search(table):
                 why = "its table depends on an unresolved constant or expression"
-            elif _first(b, "required_access_grants") is not None:
+            elif lookml_value(b, "required_access_grants") is not None:
                 why = "its measure has unresolved access conditions"
             agg, where = ("", "")
             if not why:
@@ -500,7 +500,7 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
                     metric["schema_name"] = table.lower().rsplit(".", 1)[0].split(".")[-1]
                 if time_column:
                     metric.update(time_column=time_column, time_kind="flow")
-                fmt = str(_first(b, "value_format_name", "") or "").lower()
+                fmt = str(lookml_value(b, "value_format_name", "") or "").lower()
                 if fmt.startswith(("usd", "gbp", "eur")):
                     metric["unit"] = fmt[:3].upper()
                 elif fmt.startswith("percent"):
@@ -512,22 +512,22 @@ def _map_lookml(parsed: list, holds: dict[str, str]) -> tuple[dict, list[str]]:
                     definitions.append(_definition(label, description, aliases=[name]))
                 continue
             not_translated.append(f"LookML measure {view}.{name}: {why} — its definition is offered, not a metric")
-            raw = str(_first(b, "sql", "") or "").strip()
+            raw = str(lookml_value(b, "sql", "") or "").strip()
             definitions.append(_definition(label, (description + "\n\n" if description else "")
                                            + f"In LookML ({view}): a {mtype} measure" + (f" of {raw}" if raw else "")
                                            + "."))
         if columns:
             glossary.append({"table": table.lower(), "columns": columns})
 
-    for _, explore, body in _named(parsed, "explore"):
-        for _, joined, jb in _named(body, "join"):
-            on = str(_first(jb, "sql_on", "") or "").strip()
+    for _, explore, body in lookml_blocks(parsed, "explore"):
+        for _, joined, jb in lookml_blocks(body, "join"):
+            on = str(lookml_value(jb, "sql_on", "") or "").strip()
             if not on:
                 continue
             readable = _REF.sub(lambda m: m.group(1), on)
-            relationship = str(_first(jb, "relationship", "") or "").replace("_", " ")
-            how = str(_first(jb, "type", "") or "").replace("_", " ")
-            frm = str(_first(jb, "from", "") or "")
+            relationship = str(lookml_value(jb, "relationship", "") or "").replace("_", " ")
+            how = str(lookml_value(jb, "type", "") or "").replace("_", " ")
+            frm = str(lookml_value(jb, "from", "") or "")
             joins.append({"title": f"{explore} joins {joined}",
                           "body": f"In LookML's {explore} explore, {joined}" + (f" (the view {frm})" if frm else "")
                                   + f" joins on {readable}"
@@ -690,7 +690,7 @@ def map_tmdl(text: str) -> tuple[dict, list[str]]:
 MAX_FILES, MAX_TOTAL, MAX_FILE = 2000, 50 * 1024 * 1024, 5 * 1024 * 1024
 
 
-def _merge(into: dict, sections: dict) -> None:
+def merge_model_sections(into: dict, sections: dict) -> None:
     """One file's sections into the project's: the first metric, definition, join or table of a name stands."""
     keys = {"metrics": lambda x: x.get("name"), "definitions": lambda x: (x.get("title", "").lower(), x.get("area", "")),
             "joins": lambda x: x.get("title", "").lower(), "glossary": lambda x: x.get("table")}
@@ -764,7 +764,7 @@ def map_project_zip(data: bytes, *, graph=None) -> tuple[dict, list[str]]:
             if lower.endswith(".lkml"):
                 if scoped or m not in lookml:
                     continue
-                got, said = _map_lookml(lookml[m], holds)
+                got, said = map_parsed_lookml(lookml[m], holds)
             elif lower.endswith(".tmdl"):
                 got, said = map_tmdl(text)
             else:
@@ -781,7 +781,7 @@ def map_project_zip(data: bytes, *, graph=None) -> tuple[dict, list[str]]:
             notes.append(f"{name}: {exc}")
             continue
         read += 1
-        _merge(sections, got)
+        merge_model_sections(sections, got)
         notes.extend(f"{name}: {s}" for s in said)
     if not read:
         raise ValueError("the archive holds no .lkml, .tmdl, model.bim or dbt manifest.json this can read")

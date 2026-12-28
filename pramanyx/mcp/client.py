@@ -67,7 +67,7 @@ def _kept_clock() -> str:
     return readable_zone(zone)
 
 
-def _delegation() -> str:
+def current_delegation() -> str:
     """Keep one identity through a tool call. A configured host must supply its person."""
     pinned = CURRENT_DELEGATION.get()
     if pinned is not None:
@@ -199,7 +199,7 @@ class PramanyxClient:
             h["X-Api-Key"] = self.api_key
         # Arc ED, ED-2 — an HTTP caller let in as itself: its own service principal, and none of this process's.
         caller = CURRENT_CALLER.get()
-        person = _delegation() if caller is None else ""
+        person = current_delegation() if caller is None else ""
         # An external service must never inherit the process operator’s workspace.
         workspace = CURRENT_WORKSPACE.get() if caller else ("" if person else self.workspace)
         if workspace:
@@ -755,7 +755,7 @@ class PramanyxClient:
         A shell folder identifies a connection, not a sub-tenant. Never guess between
         several workspaces or let a model choose one. Other MCP callers retain their scope.
         """
-        if CURRENT_CALLER.get() is not None or not _delegation():
+        if CURRENT_CALLER.get() is not None or not current_delegation():
             selected = CURRENT_WORKSPACE.get() if CURRENT_CALLER.get() else self.workspace
             return {"workspace_id": selected} if selected else {}
         if not connection:
@@ -851,7 +851,7 @@ class PramanyxClient:
             if plan:
                 result["scope"] = {"workspace_id": workspace.get("workspace_id"), "connection_id": connection,
                                    "schema": plan.get("schema"), "dataset": plan.get("dataset")}
-                result["caller"] = "service" if service else "delegated" if _delegation() else "server"
+                result["caller"] = "service" if service else "delegated" if current_delegation() else "server"
 
         result: dict[str, Any] = {"name": name, "definition": definition}
         if connection and definition.get("status") != "approved":

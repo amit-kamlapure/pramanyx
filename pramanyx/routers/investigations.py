@@ -8566,7 +8566,7 @@ def _require_export_access(inv: dict, principal) -> None:
     """Apply current catalog and conversation access to each report, including decks."""
     from pramanyx.metastore.sync import require_visible
     from pramanyx.org.context import current_org_id
-    from pramanyx.routers.receipt import _visible_receipt
+    from pramanyx.routers.receipt import visible_receipt
     from pramanyx.security.authz import check_owner
 
     if principal is None:
@@ -8584,7 +8584,7 @@ def _require_export_access(inv: dict, principal) -> None:
     report = inv.get("report")
     envelope = report.get("envelope") if isinstance(report, dict) else None
     if isinstance(envelope, dict) and (receipt := (envelope.get("provenance") or {}).get("receipt_id")):
-        _visible_receipt(receipt)
+        visible_receipt(receipt)
 
 
 def _report_for_export(inv_id: str, principal) -> dict:

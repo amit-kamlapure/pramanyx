@@ -77,7 +77,7 @@ def inbox_reviews(request: Request, scope) -> list[dict]:
 
 
 def _reader(request, response):
-    from pramanyx.routers.record import _record_session
+    from pramanyx.routers.record import require_record_session
     from pramanyx.security import delegation
     from pramanyx.security.authz import require_identity_enabled
     from pramanyx.workspace.catalog_access import reader_for
@@ -90,14 +90,14 @@ def _reader(request, response):
             or reader.principal.org_id != current_org_id()
             or len(request.headers.getlist("x-pramanyx-workspace")) > 1
             or request.headers.get("x-pramanyx-workspace", ws) != ws
-            or not reader.permits(ws) or "catalog" not in _record_session(request, response)):
+            or not reader.permits(ws) or "catalog" not in require_record_session(request, response)):
         raise _unavailable()
     return reader, ws
 
 
 def _comparison(d):
     from pramanyx.db.connection import result_cache_tenancy, result_replay_allowed
-    from pramanyx.evals.benchmark_history import _evidence_gate
+    from pramanyx.evals.benchmark_history import query_evidence_gate
     from pramanyx.govern.decision_lineage import readable_artifact
     from pramanyx.routers.receipt import require_receipt_sources
     from pramanyx.semantic.metrics import get_metric
@@ -119,7 +119,7 @@ def _comparison(d):
         raise _unavailable()
     pred = claims.get(d.expectation_claim)
     metric = get_metric(pred.statement.metric, connection_id=conn, require_unambiguous=True)
-    allowed = _evidence_gate(conn)
+    allowed = query_evidence_gate(conn)
     policy = result_cache_tenancy()
     window = versions[-1].extra["review_window"]
     rows = []
@@ -155,13 +155,13 @@ def _comparison(d):
 
 def evidence(decision_id: str, request: Request, response: Response, *, opening=False) -> dict:
     """Opening records one receipt per outcome. A retry reads the same opened state."""
-    from pramanyx.routers.record import _visible
+    from pramanyx.routers.record import record_connection_visible
 
     response.headers["Cache-Control"] = "private, no-store"
     try:
         reader, ws = _reader(request, response)
         d = D.get_decision(decision_id)
-        if not d or d.owner != "user:" + reader.principal.user_id or not _visible(d.connection_id):
+        if not d or d.owner != "user:" + reader.principal.user_id or not record_connection_visible(d.connection_id):
             raise _unavailable()
         comparison = _comparison(d)
         event = (d.extra.get("reopened") or [{}])[-1]
@@ -169,7 +169,7 @@ def evidence(decision_id: str, request: Request, response: Response, *, opening=
         active = (current and current.id == d.id and d.reopened_by and event.get("outcome") == d.outcome
                   and event.get("restated_as") == d.reopened_by)
         if opening:
-            if not reader.permits(ws) or not _visible(d.connection_id):
+            if not reader.permits(ws) or not record_connection_visible(d.connection_id):
                 raise _unavailable()
             if not active:
                 raise HTTPException(409, "Open the current decision to review this change.")
@@ -183,7 +183,7 @@ def evidence(decision_id: str, request: Request, response: Response, *, opening=
             if opening and not receipt:
                 raise HTTPException(409, "Refresh the current decision.")
             status = "opened" if receipt else "pending"
-        if not reader.permits(ws) or not _visible(d.connection_id):
+        if not reader.permits(ws) or not record_connection_visible(d.connection_id):
             raise _unavailable()
         from pramanyx.rbac import Permission
         from pramanyx.rbac.resolver import has_permission
@@ -204,9 +204,9 @@ def remeasure(decision_id: str, request: Request, response: Response) -> dict:
     from contextlib import contextmanager
 
     from pramanyx.db.connection import result_cache_tenancy, result_replay_allowed
-    from pramanyx.evals.benchmark_history import _evidence_gate
+    from pramanyx.evals.benchmark_history import query_evidence_gate
     from pramanyx.knowledge.period_brief import connection_runner
-    from pramanyx.routers.record import _visible
+    from pramanyx.routers.record import record_connection_visible
 
     view = evidence(decision_id, request, response)
     if not view["can_recheck"]:
@@ -216,7 +216,7 @@ def remeasure(decision_id: str, request: Request, response: Response) -> dict:
     def checked_runner(conn, *, cached=False):
         def allowed(sql):
             reader, ws = _reader(request, response)
-            return (reader.permits(ws) and _visible(conn) and _evidence_gate(conn)(sql, "")
+            return (reader.permits(ws) and record_connection_visible(conn) and query_evidence_gate(conn)(sql, "")
                     and result_replay_allowed(conn, sql, result_cache_tenancy()))
 
         # The metric compiler normalizes query failures, so repeat the check

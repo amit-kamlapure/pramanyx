@@ -78,6 +78,7 @@ class Reading:
     scope: str
     reader: str
     inputs: str
+    local_chains: bool
 
     @classmethod
     def bind(cls, connection, scope, findings, macro):
@@ -86,7 +87,21 @@ class Reading:
         canvas_scope = None
         if scope.startswith("canvas:"):
             canvas_scope = canvas_for_reader(scope.partition(":")[2]).scopes[0].model_dump()
-        return cls(connection, scope, _reader(), _digest([findings, macro, canvas_scope]))
+        # Link summaries have neither reader provenance nor canvas table evidence.
+        # Stamp the decision so older caches containing unscoped text cannot replay.
+        local_chains = (canvas_scope is None and not authz.require_identity_enabled()
+                        and not context.current_user_id() and authz.caller() == authz.local_operator())
+        return cls(connection, scope, _reader(), _digest([findings, macro, canvas_scope]), local_chains)
+
+    def metric_moves(self, provider):
+        if not self.scope.startswith("canvas:"):
+            return provider()
+        from pramanyx.canvas.scope import holding_its_canvas
+        canvas_id = self.scope.partition(":")[2]
+        with holding_its_canvas(self.connection, canvas_id):
+            moves = provider() or []
+        # A result-cache hit bypasses the SQL execution door.
+        return canvas_rows(canvas_for_reader(canvas_id), moves)
 
     def check(self, queries: list[str], findings: dict) -> None:
         """Repeat live checks after a slow generation and before replaying any text."""
@@ -105,7 +120,9 @@ class Reading:
         rows = [f for group in findings.values() for f in group]
         if self.scope.startswith("canvas:"):
             canvas = canvas_for_reader(self.scope.partition(":")[2])
-            if canvas.primary_connection_id != self.connection or len(canvas_rows(canvas, rows)) != len(rows):
+            # Include materialized moves on replay, even if the brief never cited them.
+            sources = rows + [{"sql": sql} for sql in queries]
+            if canvas.primary_connection_id != self.connection or len(canvas_rows(canvas, sources)) != len(sources):
                 _deny()
             schema = canvas.scopes[0].schema_name
         else:

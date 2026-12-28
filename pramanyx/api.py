@@ -654,6 +654,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
     allow_credentials=_cors_credentials,
 )
 

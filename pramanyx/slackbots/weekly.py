@@ -30,7 +30,7 @@ from pramanyx.secretvault import decrypt_secret, encrypt_secret
 from pramanyx.security.authz import local_operator, require_identity_enabled
 from pramanyx.slackbots import store, trading
 from pramanyx.workspace.context import current_workspace_id, workspace_scope
-from pramanyx.workspace.store import _default_id, get_workspace
+from pramanyx.workspace.store import default_workspace_id, get_workspace
 
 log = logging.getLogger(__name__)
 CARDS = "slack.weekly.v1"
@@ -75,7 +75,7 @@ def principal(event, bot_id):
     agent = get_agent(bot.agent_id) if bot.agent_id else None
     require(agent and agent.enabled and agent.connection_id == bot.connection_id and agent.schema_scope)
     require(not bot.workspace_id or not agent.workspace_id or bot.workspace_id == agent.workspace_id)
-    workspace = bot.workspace_id or agent.workspace_id or _default_id()
+    workspace = bot.workspace_id or agent.workspace_id or default_workspace_id()
     scope = get_workspace(workspace)
     require(scope and bot.connection_id in scope.connection_ids)
     access = dict(org=org, workspace=workspace, agent=agent.id, agent_rev=agent.config_rev, schema=agent.schema_scope,
@@ -315,7 +315,7 @@ def open_card(card, revision):
     record = Ledger.default().kv_get(CARDS, card)
     require(record and record.get("snapshot") and record["expires"] > time.time())
     a = record["access"]
-    require(person_now() == a["owner"] and (current_workspace_id() or _default_id()) == a["workspace"])
+    require(person_now() == a["owner"] and (current_workspace_id() or default_workspace_id()) == a["workspace"])
     event = Event(action="refresh", card=card, user=a["user"], channel=a["channel"], team=a["team"],
                   ts=record["ts"], revision=revision)
     with authorized(event, a["bot"], a):

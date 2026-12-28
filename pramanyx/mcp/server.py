@@ -166,11 +166,11 @@ class PolicedFastMCP(FastMCP):
         from mcp.server.fastmcp.exceptions import ToolError
 
         from pramanyx.mcp import callers
-        from pramanyx.mcp.client import CURRENT_CALLER, CURRENT_DELEGATION, CURRENT_TOOL, DelegationError, _delegation
+        from pramanyx.mcp.client import CURRENT_CALLER, CURRENT_DELEGATION, CURRENT_TOOL, DelegationError, current_delegation
         from pramanyx.mcp.policy import CODE_AREA, CODE_LEVEL, CODE_TOOL, refusal, tool_area, tool_level
         pair, grant = await self._caller(executing=True)
         try:
-            person = _delegation() if pair is None else ""
+            person = current_delegation() if pair is None else ""
         except DelegationError as exc:
             raise ToolError(str(exc)) from exc
         from pramanyx.mcp.client import CURRENT_WORKSPACE, WORKSPACE_HEADER
@@ -272,11 +272,11 @@ async def current_policy():
     that caller — from the API; `run` when the API cannot say (and that is logged once per fetch, not hidden)."""
     import time as _time
 
-    from pramanyx.mcp.client import CURRENT_CALLER, DelegationError, _delegation
+    from pramanyx.mcp.client import CURRENT_CALLER, DelegationError, current_delegation
     from pramanyx.orgsettings.agent_policy import AgentPolicy
     who = (CURRENT_CALLER.get() or ("",))[0]
     # Delegated calls share a process but may represent different people or organisations.
-    delegated = not who and bool(_delegation())
+    delegated = not who and bool(current_delegation())
     kept = None if delegated else _policy_cache.get(who)
     if kept and (_time.monotonic() - kept[0]) < _POLICY_TTL:
         return kept[1]

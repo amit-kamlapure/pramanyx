@@ -1,7 +1,6 @@
 """Resolve an investigation against a visible message, never a client-supplied number."""
 from __future__ import annotations
 
-import re
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
 
@@ -9,6 +8,9 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from pramanyx.answer.saved_chart import briefing_notes
+from pramanyx.kernel.parallel_safety import fanout_region as _fanout_region
+from pramanyx.slackbots import trading
+from pramanyx.slackbots.trading import DRIVERS as DRIVERS, contributions as contributions, driver as driver
 
 
 class Point(BaseModel):
@@ -47,7 +49,7 @@ def _display(n, usd=False):
 
 def _label(columns, row, index, meta):
     # The briefing compares equal offsets in two different calendar windows.
-    if columns == ["Offset", "Series", "Revenue"] and row[1] in ("Selected", "Comparison", "Previous"):
+    if columns == ["Offset", "Series", trading.AMOUNT_LABEL] and row[1] in ("Selected", "Comparison", "Previous"):
         window = meta.get("period" if row[1] == "Selected" else "comparison")
         if window and str(row[0]).startswith("Day "):
             start, end = map(date.fromisoformat, window)
@@ -97,7 +99,7 @@ def resolve_point(posts, root, point: Point, connection):
             ids.append(point.baseline)
         cells = []
         values = []
-        usd = field.casefold() == "revenue" and (meta.get("source") == "Slack briefing"
+        usd = field.casefold() == trading.AMOUNT_METRIC and (meta.get("source") == "Slack briefing"
                                                  or snapshot and meta.get("revision"))
         for i in ids:
             row = rows[i]
@@ -146,57 +148,10 @@ def context(evidence):
                           for role, c in zip(("Selected", "Baseline"), evidence["cells"])])
 
 
-DRIVERS = {"Compare revenue by acquisition channel for these two days.": "channel",
-           "Compare revenue by country for these two days.": "country"}
-
-
-def driver(question):
-    """Restrict the direct route to the selected pair and one approved dimension."""
-    if question in DRIVERS:
-        return DRIVERS[question]
-    match = re.fullmatch(
-        r"(?:which|what) (acquisition channel|country) (?:contributed (?:the )?most to|drove)"
-        r" (?:the )?revenue (?:increase|decrease|change|growth)"
-        r"(?: (?:between|across|for) (?:these|the selected) (?:two )?(?:days|dates))?[?.!]?"
-        r"(?: show (?:its )?revenue (?:on|for) both (?:days|dates) and the (?:dollar )?change[.!]?)?",
-        " ".join(question.casefold().split()))
-    if match:
-        return "country" if match[1] == "country" else "channel"
-    return None
-
-
 def _day(row, meta):
     if len(row) == 2:
         return date.fromisoformat(row[0])
-    return date.fromisoformat(_label(["Offset", "Series", "Revenue"], row, 2, meta)[:10])
-
-
-def contributions(days, totals, groups, dimension, notes):
-    """Only rank additive contributions that reconcile with BOTH historical totals."""
-    for values, expected in zip(groups, totals, strict=True):
-        if not values or round(sum(values.values()), 2) != round(expected, 2):
-            raise ValueError("Daily revenue changed")
-    current, prior = groups
-    delta = totals[0] - totals[1]
-    changes = [(k, current.get(k, Decimal(0)), prior.get(k, Decimal(0)))
-               for k in current.keys() | prior.keys()]
-    changes.sort(key=lambda r: ((r[2]-r[1]) * (1 if delta >= 0 else -1), r[0]))
-    name = "Acquisition channel" if dimension == "channel" else "Country"
-    label, new, old = changes[0]
-    first = new-old
-    tied = sum(a-b == first for _, a, b in changes)
-    leader = f"{label} " + ("tied for the largest" if tied > 1 else "had the largest")
-    change = "increase" if delta >= 0 else "decrease"
-    text = (f"{leader} {change}, from ${old:,.2f} to ${new:,.2f} ({first:+,.2f} USD)."
-            if round(delta, 2) else "Total revenue was unchanged to the cent.")
-    if current.keys() != prior.keys():
-        notes = [*notes, "Groups without matching sales on one date contribute zero on that date."]
-    return dict(text=text, details=f"{days[0]} versus {days[1]} UTC. Both totals match the saved revenue "
-                "to the cent. These are contributions, not proof of cause.",
-                sources=["Approved revenue · customer "+name.lower()], warnings=list(dict.fromkeys(notes)),
-                grid=dict(columns=[name, str(days[0]), str(days[1]), "Change (USD)"],
-                          rows=[[k, float(round(a, 2)), float(round(b, 2)), float(round(a-b, 2))]
-                                for k, a, b in changes]))
+    return date.fromisoformat(_label(["Offset", "Series", trading.AMOUNT_LABEL], row, 2, meta)[:10])
 
 
 def explain_days(source, point, dimension, agent_id, connection, schema):
@@ -204,7 +159,6 @@ def explain_days(source, point, dimension, agent_id, connection, schema):
     from pramanyx.custom_agents.context import activate_agent, release_agent
     from pramanyx.custom_agents.store import get_agent
     from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
-    from pramanyx.slackbots import trading
 
     meta = source["origin"]
     grid = source["grid"]
@@ -212,7 +166,7 @@ def explain_days(source, point, dimension, agent_id, connection, schema):
     if (not agent or not agent.enabled or source["id"] != point.source or source["agent"] != agent_id
             or meta["source"] != "Slack briefing" or agent.connection_id != connection
             or meta["connection"] != connection or not schema or agent.schema_scope != schema or meta["schema"] != schema
-            or grid["columns"] not in (["date", "revenue"], ["Offset", "Series", "Revenue"])
+            or grid["columns"] not in (["date", trading.AMOUNT_METRIC], ["Offset", "Series", trading.AMOUNT_LABEL])
             or point.column != len(grid["columns"]) - 1 or point.baseline is None):
         raise ValueError("Incompatible scope")
     filters = meta.get("filters")
@@ -226,17 +180,17 @@ def explain_days(source, point, dimension, agent_id, connection, schema):
     totals = [_amount(row[point.column]) for row in rows]
     token = activate_agent(agent)
     try:
-        metric = trading.definitions(connection, schema)["revenue"]
-        if metric["version"] != meta["versions"]["Revenue"] or (
+        metric = trading.definitions(connection, schema)[trading.AMOUNT_METRIC]
+        if metric["version"] != meta["versions"][trading.AMOUNT_LABEL] or (
                 meta.get("revenue_digest") and metric[trading.DEFINITION_HASH_KEY] != meta["revenue_digest"]):
             raise ValueError("Definition changed")
-        with ContextThreadPoolExecutor(max_workers=2, thread_name_prefix="point-read") as workers:
-            jobs = [workers.submit(trading.read, connection, schema, "revenue", (day, day + trading.DAY),
+        with _fanout_region("collab.day_comparison"), ContextThreadPoolExecutor(max_workers=2, thread_name_prefix="point-read") as workers:
+            jobs = [workers.submit(trading.read, connection, schema, trading.AMOUNT_METRIC, (day, day + trading.DAY),
                                    filters, [dimension], False) for day in days]
             results = [job.result() for job in jobs]
-        if trading.definitions(connection, schema)["revenue"] != metric:
+        if trading.definitions(connection, schema)[trading.AMOUNT_METRIC] != metric:
             raise ValueError("Definition changed during comparison")
-        groups = [trading._values(result["rows"], "revenue") for result in results]
+        groups = [trading._values(result["rows"], trading.AMOUNT_METRIC) for result in results]
         notes = [*source.get("warnings", []), *(n for result in results for n in result["notes"])]
         return contributions(days, totals, groups, dimension, briefing_notes(notes, revenue_only=True))
     finally:

@@ -37,12 +37,15 @@ _VERSION = re.compile(r"[a-f0-9]{64}\.[a-f0-9]{64}")
 _EMAIL = re.compile(r"email:([a-z0-9._%+-]+@[a-z0-9.-]+)", re.I)
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True)
 class Edge:
     source: str
     target: str
     relation: str
     status: str = "verified"
+
+    def sort_key(self):
+        return self.source, self.target, self.relation, self.status
 
 
 def readable_artifact(row: dict) -> bool:
@@ -52,10 +55,10 @@ def readable_artifact(row: dict) -> bool:
 def _single_source(row, rows):
     # Use the same catalog identities as the exact receipt route. This walk's
     # table and policy checks apply to one connection only.
-    from pramanyx.routers.receipt import _source_ids
+    from pramanyx.routers.receipt import receipt_source_ids
 
     try:
-        return _source_ids(row, [{"ref": ref} for _, _, ref, _ in rows]) == {row["conn_id"]}
+        return receipt_source_ids(row, [{"ref": ref} for _, _, ref, _ in rows]) == {row["conn_id"]}
     except (ValueError, TypeError, AttributeError):
         return False
 
@@ -454,7 +457,7 @@ class Trace:
             audience, hidden = self._sealed_audience(inbox, answers, channels, eligible)
             edges.update(audience)
             withheld |= hidden
-        return {"edges": [asdict(e) for e in sorted(edges)], "withheld": withheld, "truncated": self.truncated}
+        return {"edges": [asdict(e) for e in sorted(edges, key=Edge.sort_key)], "withheld": withheld, "truncated": self.truncated}
 
     def result(self, *, save: bool = False) -> dict:
         """Retain structural edges, never a new copy of private labels or recipients.
@@ -469,7 +472,7 @@ class Trace:
                 return kind + ":" + source_fingerprint([self.connection, value])
             return node
 
-        edges = sorted(self.edges)
+        edges = sorted(self.edges, key=Edge.sort_key)
         rows = [(e.relation, pointer(e.source), json.dumps({"target": pointer(e.target), "status": e.status}))
                 for e in edges]
         fingerprint = source_fingerprint(rows)

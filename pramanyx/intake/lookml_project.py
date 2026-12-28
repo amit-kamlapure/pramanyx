@@ -4,7 +4,8 @@ import json
 import posixpath
 import re
 
-from pramanyx.intake.bi_models import _first, _map_lookml, _merge, _named, _slug
+from pramanyx.intake.bi_models import lookml_blocks, lookml_value, map_parsed_lookml, merge_model_sections
+from pramanyx.semantic.metric_catalogue import normalize_name
 
 
 def _order(files, model):
@@ -63,7 +64,7 @@ def _overlay(base, patch):
 
 def _views(parsed, constants):
     bases, changes, resolved = {}, {}, {}
-    for _, name, body in _named(parsed, "view"):
+    for _, name, body in lookml_blocks(parsed, "view"):
         if name.startswith("+"):
             changes.setdefault(name[1:], []).append(body)
         elif name in bases:
@@ -81,13 +82,13 @@ def _views(parsed, constants):
         blocks = [bases[name], *changes.get(name, [])]
         body = []
         for block in blocks:
-            for parent in _first(block, "extends", []) or []:
+            for parent in lookml_value(block, "extends", []) or []:
                 body = _overlay(body, build(parent, (*trail, name)))
         for block in blocks:
-            if _first(body, "final") == "yes":
+            if lookml_value(body, "final") == "yes":
                 raise ValueError(f"{name} is final")
             body = _overlay(body, block)
-        table = _first(body, "sql_table_name")
+        table = lookml_value(body, "sql_table_name")
         if table:
             table = re.sub(r"@\{(\w+)\}", lambda m: constants.get(m[1], m[0]), table).strip(" \x60")
             if not re.fullmatch(r"(?:[\w-]+\.)?\w+(?:\.\w+)?", table):
@@ -102,27 +103,27 @@ def _views(parsed, constants):
 
 
 def _column(body, field):
-    dims = {n: b for _, n, b in _named(body, "dimension")}
-    if field not in dims or _first(dims[field], "required_access_grants") is not None:
+    dims = {n: b for _, n, b in lookml_blocks(body, "dimension")}
+    if field not in dims or lookml_value(dims[field], "required_access_grants") is not None:
         return None
-    sql = _first(dims[field], "sql", "$" + "{TABLE}." + field)
+    sql = lookml_value(dims[field], "sql", "$" + "{TABLE}." + field)
     col = re.fullmatch(r"\$\{TABLE\}\.(\w+)", sql.strip())
     return col[1] if col else None
 
 
 def _reviewed(graph, views, explore, base, alias, join):
-    on = _first(join, "sql_on", "")
+    on = lookml_value(join, "sql_on", "")
     pair = re.fullmatch(r"\$\{(\w+)\.(\w+)\}\s*=\s*\$\{(\w+)\.(\w+)\}", on.strip())
     if graph is None or not pair or {pair[1], pair[3]} != {explore, alias}:
         return None
     keys = []
     for name, field in [(pair[1], pair[2]), (pair[3], pair[4])]:
-        target = base if name == explore else _first(join, "from", alias)
+        target = base if name == explore else lookml_value(join, "from", alias)
         body = views.get(target, [])
         col = _column(body, field)
         if not col:
             return None
-        keys.append((_first(body, "sql_table_name", "").lower(), col.lower()))
+        keys.append((lookml_value(body, "sql_table_name", "").lower(), col.lower()))
     matches = [r.id for r in graph.relationships.values() if r.measured_cardinality
                and r.join_confidence in ("declared", "verified") and
                set(keys) == {(r.from_table.lower(), r.from_col.lower()), (r.to_table.lower(), r.to_col.lower())}]
@@ -133,12 +134,12 @@ def _predicate(view, name, body, scope):
     unsupported = {k for k, _, _ in scope} - {"from", "view_name", "label", "description", "join", "sql_always_where"}
     if unsupported or any(k in ("required_access_grants", "access_filter") for k, _, _ in body):
         raise ValueError("unresolved Explore scope or access conditions")
-    raw = _first(scope, "sql_always_where")
+    raw = lookml_value(scope, "sql_always_where")
     if raw is None:
         return ""
     m = re.fullmatch(r"\$\{(\w+)\.(\w+)\}\s*=\s*'([a-zA-Z0-9 _.:-]+)'", raw.strip())
     col = _column(body, m[2]) if m and m[1] in (view, name) else None
-    if not col or _named(scope, "join") or sum(k == "sql_always_where" for k, _, _ in scope) != 1:
+    if not col or lookml_blocks(scope, "join") or sum(k == "sql_always_where" for k, _, _ in scope) != 1:
         raise ValueError("unsupported Explore predicate")
     return f"{view}.{col} = '{m[3]}'"
 
@@ -146,7 +147,7 @@ def _predicate(view, name, body, scope):
 def resolve_project(files, graph=None):
     models = sorted(f for f in files if not f.startswith("imported_projects/") and f.endswith(".model.lkml"))
     revision = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    constants = {n: _first(b, "value", "") for _, n, b in _named(files.get("manifest.lkml", []), "constant")}
+    constants = {n: lookml_value(b, "value", "") for _, n, b in lookml_blocks(files.get("manifest.lkml", []), "constant")}
     sections, notes, proposed = {}, [], set()
     for path in models:
         model = posixpath.basename(path).removesuffix(".model.lkml")
@@ -157,7 +158,7 @@ def resolve_project(files, graph=None):
         except (ValueError, RecursionError) as exc:
             notes.append(f"{model} held for review. {exc}")
             continue
-        declarations = _named(parsed, "explore")
+        declarations = lookml_blocks(parsed, "explore")
         base = {name: b for _, name, b in declarations if not name.startswith("+")}
         if (len(base) != sum(not n.startswith("+") for _, n, _ in declarations)
                 or any(n[1:] not in base or any(k not in ("label", "description") for k, _, _ in b)
@@ -166,30 +167,30 @@ def resolve_project(files, graph=None):
             continue
         explores = [("explore", n, b) for n, b in base.items()]
         for view, body in views.items():
-            contexts = [(n, b) for _, n, b in explores if (_first(b, "from") or _first(b, "view_name") or n) == view]
+            contexts = [(n, b) for _, n, b in explores if (lookml_value(b, "from") or lookml_value(b, "view_name") or n) == view]
             for name, scope in contexts or [("", [])]:
                 try:
                     condition = _predicate(view, name, body, scope)
                     mapped = []
-                    for _, alias, join in _named(scope, "join"):
+                    for _, alias, join in lookml_blocks(scope, "join"):
                         edge = _reviewed(graph, views, name, view, alias, join)
                         if edge:
                             mapped.append(edge)
                         else:
                             notes.append(f"{model}.{name} join {alias} needs a reviewed relationship")
-                    if _first(body, "extension") == "required":
+                    if lookml_value(body, "extension") == "required":
                         continue
-                    got, said = _map_lookml([("view", view, body)], {})
+                    got, said = map_parsed_lookml([("view", view, body)], {})
                     notes.extend(f"{model}.{view} {s}" for s in said)
                     for m in got.get("metrics", []):
                         prefix = (model + "_" if len(models) > 1 else "") + (name + "_" if len(contexts) > 1 else "")
                         original = m["name"]
-                        m["name"] = _slug(prefix + original)
+                        m["name"] = normalize_name(prefix + original)
                         if m["name"] in proposed:
                             raise ValueError("colliding scoped metric names")
                         proposed.add(m["name"])
                         m["sql"] = m["sql"].replace(f" AS {original} FROM ", f" AS {m['name']} FROM ", 1)
-                        table = _first(body, "sql_table_name", "")
+                        table = lookml_value(body, "sql_table_name", "")
                         if "-" in table:
                             quoted = chr(96) + table + chr(96)
                             m["sql"] = m["sql"].replace(f" FROM {table} AS ", f" FROM {quoted} AS ", 1)
@@ -201,9 +202,9 @@ def resolve_project(files, graph=None):
                         m["caveats"] = f"LookML model {model}, {kind}. Review before approval. Project revision {revision}."
                         m["lookml_scope"] = {"model": model, "view": view, "explore": name if condition else None,
                                              "revision": revision, "files": order, "relationships": mapped}
-                    _merge(sections, got)
+                    merge_model_sections(sections, got)
                 except ValueError as exc:
                     notes.append(f"{model}.{name or view} held for review. {exc}")
-        joins, _ = _map_lookml(explores, {})
-        _merge(sections, joins)
+        joins, _ = map_parsed_lookml(explores, {})
+        merge_model_sections(sections, joins)
     return sections, notes

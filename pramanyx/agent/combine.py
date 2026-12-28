@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pramanyx.agent.federated_planner import FederatedPlan, FederatedStep, validate_plan
 from pramanyx.connectors.join_economics import JoinBudget, SourceTime, decision, projection_stamp, valid_stamp
-from pramanyx.connectors.remote_join import _hash_join
+from pramanyx.connectors.remote_join import hash_join
 from pramanyx.control_plane.contracts.execution import QueryResult
 from pramanyx.db import connection, registry
 from pramanyx.licensing import Capability, require_capability
@@ -186,7 +186,7 @@ def combine(body: Combine, *, if_match: str | None = None):
         return report
     left = QueryResult(hypothesis_id="combine_sources", sql=a.sql(), columns=[a.key, a.field],
                        rows=[list(r) for r in facts], row_count=len(facts))
-    _, joined = _hash_join(left, 0, str, [b.field], {k: [[v]] for k, v in labels.items()}, "inner", len(facts))
+    _, joined = hash_join(left, 0, str, [b.field], {k: [[v]] for k, v in labels.items()}, "inner", len(facts))
     if len(joined) != len(facts):
         raise HTTPException(409, "The join changed the number of rows. No total calculated.")
     totals: dict[str, Decimal] = {}

@@ -26,7 +26,7 @@ _DB_PATH = resolve_db_path("PRAMANYX_WORKSPACES_DB", Path(__file__).parent.paren
 DEFAULT_WORKSPACE_ID = "default"
 
 
-def _default_id() -> str:
+def default_workspace_id() -> str:
     """Keep existing single-org links and give each additional org its own default."""
     org = current_org_id()
     if org == DEFAULT_ORG_ID:
@@ -256,7 +256,7 @@ def join_connection(conn_id: str, workspace_id: Optional[str] = None) -> Optiona
 
     Returns the workspace joined, or None when there was nothing to join.
     """
-    target = workspace_id or _default_id()
+    target = workspace_id or default_workspace_id()
     ws = get_workspace(target)
     if ws is None:
         if workspace_id:
@@ -363,7 +363,7 @@ def ensure_default_workspace() -> bool:
     except Exception:
         all_ids = []
 
-    default_id = _default_id()
+    default_id = default_workspace_id()
     existing = get_workspace(default_id)
     c = _conn()
     ensure_once(c, _ensure_schema)

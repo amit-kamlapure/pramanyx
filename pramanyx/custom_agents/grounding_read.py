@@ -200,8 +200,13 @@ def read(agent, *, question: str, connection_id: str = "", schema: str = "", pri
     from pramanyx.semantic.embedder import describe_backend, tally_calls
 
     check_agent_reader(agent, reader)
+    # Validate the stored binding before scope resolution can turn an
+    # ownership refusal into a misleading configuration conflict.
+    if agent.connection_id:
+        check_connection_reader(agent.connection_id, reader)
     conn, schema_name = resolve_scope(agent, connection_id, schema)
-    check_connection_reader(conn, reader)
+    if conn != agent.connection_id:
+        check_connection_reader(conn, reader)
     db, open_why = _open(conn, schema_name)
     token = activate_agent(agent)
     try:

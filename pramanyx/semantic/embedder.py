@@ -133,12 +133,12 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 def endpoint() -> tuple[str, str]:
     """`(base_url, api_key)` for the embedding backend, through the provider ladder."""
     backend = embed_backend()
-    from pramanyx.llm.provider import _ollama_openai_base, endpoint_for
+    from pramanyx.llm.provider import endpoint_for, ollama_openai_base
 
     override = os.getenv("OLLAMA_BASE_URL", "").strip() if backend == "ollama" else ""
     base_url, key = (override, "") if override else endpoint_for(backend)
     if base_url and backend == "ollama":
-        base_url = _ollama_openai_base(base_url)
+        base_url = ollama_openai_base(base_url)
     if not base_url:
         raise EmbeddingConfigError(f"no base URL for embedding backend {backend!r}")
     from pramanyx.llm.provider import NEEDS_KEY

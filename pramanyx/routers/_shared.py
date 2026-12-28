@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import threading
 import time as _time
+from pathlib import Path
 
 from pramanyx.org.context import current_org_id
 
 # ── Schema cache ──────────────────────────────────────────────────────────────
-_schema_cache: dict[str, tuple[float, str]] = {}
+_SheetExport = tuple[Path, int | None]
+_schema_cache: dict[str, tuple[float, str, _SheetExport | None]] = {}
 _SCHEMA_CACHE_TTL = 300.0  # seconds
 
 
@@ -33,12 +35,19 @@ def _schema_cache_key(conn_id: str, db) -> str:
 
 
 def get_schema_cached(conn_id: str, db) -> str:
+    # Another connection or worker can refresh the same export. Keep only
+    # one version per scope, and never reuse a schema for an uncached load.
+    export = getattr(db, "sheet_cache_identity", None)
+    if not isinstance(export, tuple):
+        export = None
+    elif export[1] is None:
+        return db.get_schema()
     key = _schema_cache_key(conn_id, db)
     cached = _schema_cache.get(key)
-    if cached and (_time.monotonic() - cached[0]) < _SCHEMA_CACHE_TTL:
+    if cached and cached[2] == export and (_time.monotonic() - cached[0]) < _SCHEMA_CACHE_TTL:
         return cached[1]
     schema = db.get_schema()
-    _schema_cache[key] = (_time.monotonic(), schema)
+    _schema_cache[key] = (_time.monotonic(), schema, export)
     return schema
 
 
@@ -50,9 +59,16 @@ def peek_schema_cached(conn_id: str) -> str | None:
     best: tuple[int, str] | None = None
     now = _time.monotonic()
     prefix = _schema_prefix(conn_id)
-    for key, (at, text) in list(_schema_cache.items()):
+    for key, (at, text, export) in list(_schema_cache.items()):
         if not key.startswith(prefix) or (now - at) >= _SCHEMA_CACHE_TTL:
             continue
+        if export is not None:
+            path, stamp = export
+            try:
+                if path.stat().st_mtime_ns != stamp:
+                    continue
+            except OSError:
+                continue
         if best is None or len(text) > best[0]:
             best = (len(text), text)
     return best[1] if best else None

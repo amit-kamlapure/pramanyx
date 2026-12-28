@@ -87,6 +87,11 @@ def _native_snapshot(conn: Any) -> Optional[str]:
     return f"dl:{cat}:{row[0]}" if row and row[0] is not None else None
 
 
+def native_snapshot_token(conn: Any) -> Optional[str]:
+    """Read the native token before a query, without a fingerprint fallback."""
+    return _native_snapshot(conn)
+
+
 def native_version_id(token: Optional[str]) -> Optional[int]:
     """Accept only complete DuckLake tokens."""
     match = re.fullmatch(r"dl:([^:]+):([0-9]{1,19})", token or "")

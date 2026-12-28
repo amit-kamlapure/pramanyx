@@ -298,3 +298,96 @@ def test_narrowing_canvas_stops_replay_and_regeneration(lab):
         assert not briefing.peek_briefing("canvas:" + lab.canvas.id)
     assert not post(lab, A, canvas=True)["available"]
     assert lab.calls == [A]
+
+
+def test_canvas_limits_metric_moves_during_measurement_synthesis_and_replay(lab, monkeypatch):
+    from pramanyx.db.doors import held
+    from pramanyx.knowledge import standing
+
+    canvases.update_canvas(lab.canvas.id, scopes=[CanvasScope(connection_id=lab.cid, tables=["orders"])])
+    allowed = "SELECT SUM(id) FROM orders"
+    outside = "SELECT SUM(pay) FROM payroll"
+    observed = []
+    generate = briefing.generate_narrative
+
+    def measure():
+        observed.append(held())
+        # A materialized result can come back without executing SQL at the door.
+        return [dict(lab.items[0], id="inside", sql=allowed),
+                dict(lab.items[0], id="outside", sql=outside)]
+
+    def capture(data, *args, **kwargs):
+        observed.append([item["sql"] for item in data["Key Metrics"]])
+        return generate(data, *args, **kwargs)
+
+    monkeypatch.setattr("pramanyx.routers.exploration._metric_moves_provider", lambda *a: measure)
+    monkeypatch.setattr(briefing, "generate_narrative", capture)
+    scope = "canvas:" + lab.canvas.id
+    with reader(lab, A):
+        from pramanyx.routers.exploration import generate_canvas_briefing
+        assert generate_canvas_briefing(lab.canvas.id)["available"]
+        assert observed[1] == [allowed]
+        assert observed[0] and observed[0].tables == ("orders",)
+        assert briefing.peek_briefing(scope)
+        key = standing.cache_key(scope, standing._reader())
+        entry = briefing._store().get(key)
+        assert entry["_standing"]["queries"] == [allowed]
+        entry["_standing"]["queries"].append(outside)
+        briefing.keep_entry(key, entry)
+        assert briefing.peek_briefing(scope) is None
+
+
+def test_period_attribution_requires_persistence_and_approval(lab, monkeypatch):
+    from pramanyx.briefing import approval
+
+    ledger = Ledger.default()
+    key = receipt_key(lab.cid, A)
+    item = lab.items[0]
+    ledger.artifact_write("finding", key, {**item, "dossier": item}, conn_id=lab.cid)
+    period = dict(period="day", label="Day", covers="today", compared_with="yesterday")
+
+    def build(persist):
+        return briefing.get_briefing(lab.cid, {"Test": [item]}, [], period=period, persist=persist)
+
+    def revoke():
+        raise approval.Held("revoked")
+
+    with reader(lab, A):
+        assert build(False)["narrative"]
+        assert len(ledger.artifact_versions(key)) == 1
+        with monkeypatch.context() as patch:
+            patch.setattr(approval, "recheck", revoke)
+            with pytest.raises(approval.Held, match="revoked"):
+                build(True)
+        assert len(ledger.artifact_versions(key)) == 1
+        assert build(True)["narrative"]
+        assert len(ledger.artifact_versions(key)) == 2
+        assert ledger.artifact_latest(key)["payload"]["dossier"]["narrative_source"] == "period"
+
+
+@pytest.mark.parametrize("canvas", [False, True])
+def test_unscoped_promise_details_never_reach_private_brief_or_cache(lab, monkeypatch, canvas):
+    from pramanyx.knowledge import standing
+
+    def chains(*args):
+        return [dict(id="promise-chain", finding="Ticket PRIVATE-42 closed", sql="", promise_chain=True)]
+
+    monkeypatch.setattr("pramanyx.knowledge.promise_chains.promise_chain_findings", chains)
+    assert "PRIVATE-42" not in str(post(lab, A, canvas=canvas))
+    assert "PRIVATE-42" not in str(briefing._store().load())
+    with reader(lab, A):
+        scope = "canvas:" + lab.canvas.id if canvas else lab.cid
+        key = standing.cache_key(scope, standing._reader())
+        old = briefing._store().get(key)
+        old["_standing"].pop("local_chains")
+        old["held_back"] = chains()
+        briefing.keep_entry(key, old)
+        assert briefing.peek_briefing(scope) is None
+    assert "PRIVATE-42" not in str(post(lab, A, canvas=canvas))
+
+
+def test_local_operator_still_sees_held_promise_details(lab, monkeypatch):
+    monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "0")
+    chain = dict(id="promise-chain", finding="Ticket LOCAL-42 closed", sql="", promise_chain=True)
+    result = briefing.get_briefing(lab.cid, {}, [], promise_chains=lambda: [chain], persist=False)
+    assert result["held_back"][0]["finding"] == chain["finding"]

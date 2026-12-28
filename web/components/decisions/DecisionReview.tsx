@@ -7,7 +7,7 @@ import { formatTimestamp } from "@/lib/format";
 import { useReaderWorkspace } from "@/lib/useReaderWorkspace";
 import { FormDialog } from "@/components/ui/dialog";
 import { DecisionLineage } from "./DecisionLineage";
-import { OutcomeEvidence } from "./OutcomeEvidence";
+import { isCorrectedOutcome, originalMeasurementId, OutcomeEvidence } from "./OutcomeEvidence";
 
 // Portable references contain no evidence or access tokens. Compare the stable
 // business record only. Invite addresses and reader-specific integrations vary.
@@ -31,10 +31,10 @@ export function DecisionReview({ decision: d, source, band }: {
   const approvals = Array.isArray(d.extra.approvals) ? d.extra.approvals : [];
   const changes = Array.isArray(d.extra.amendments) ? d.extra.amendments : [];
   const workspace = useReaderWorkspace();
-  const corrected = d.outcome && Array.isArray(d.extra.reopened)
-    && d.extra.reopened.some(event => event?.outcome === d.outcome);
+  const corrected = isCorrectedOutcome(d);
   const measured = d.outcome_record?.extra?.measurement_scope && d.outcome_record.baseline != null;
-  const scope = JSON.stringify([d.id, workspace]);
+  const originalId = originalMeasurementId(d);
+  const scope = JSON.stringify([d.id, workspace, originalId]);
   async function save() {
     setBusy(true);
     try {
@@ -74,7 +74,8 @@ export function DecisionReview({ decision: d, source, band }: {
         <div>Expected · {band || "No target recorded"}</div>
         {corrected || measured ? open && (workspace === null
           ? <span role="alert">Sign in again to compare outcomes.</span>
-          : <OutcomeEvidence key={scope} id={d.id} originalReason={d.outcome_record?.why} />) : <>
+          : <OutcomeEvidence key={scope} id={d.id} originalReason={d.outcome_record?.why}
+              originalId={originalId} />) : <>
           <div>Actual · {d.outcome_record?.actual ?? "No value recorded"} {d.expectation?.statement.unit}</div>
           {d.outcome_record?.why && <div>{d.outcome_record.why}</div>}
         </>}

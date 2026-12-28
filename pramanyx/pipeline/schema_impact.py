@@ -268,12 +268,12 @@ def _briefing_evidence(conn_id, schema, change, metrics, database):
 
 
 def _card_impact(card, change, database, owner=""):
-    from pramanyx.routers.cards import _governed_metric_of, _metric_statement
+    from pramanyx.routers.cards import current_card_sql
 
     if card.kind == "note" or card.provenance.superseded_by:
         return None
     try:
-        sql = _metric_statement(_governed_metric_of(card)) or card.sql
+        sql = current_card_sql(card)
         hit = sql_evidence(sql, change, database=database)
     except HTTPException:
         sql, hit = "", Evidence("unknown", "The card definition is unavailable.")
@@ -406,9 +406,9 @@ def _consumers(conn_id, change, scope, person, warnings, database):
 
 def _scope(request: Request, conn_id: str) -> str:
     from pramanyx.metastore.sync import require_visible
-    from pramanyx.pipeline.incremental import _owner
+    from pramanyx.pipeline.incremental import require_pipeline_owner
 
-    scope = _owner(request, conn_id)
+    scope = require_pipeline_owner(request, conn_id)
     require_visible(conn_id)
     return scope
 

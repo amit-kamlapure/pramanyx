@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "@/lib/auth";
 import type { DecisionDetail } from "@/lib/record";
-import { fireEvent, render, screen, within } from "@/lib/testing";
+import { act, fireEvent, render, screen, waitFor, within } from "@/lib/testing";
 import { setActiveWorkspace } from "@/lib/workspace";
 import { DecisionReview } from "./DecisionReview";
 
@@ -19,6 +19,17 @@ const comparison = {
     { id: "second", version: 2, actual: 85, against: "below", measured_on: "2026-05-11", receipt: "test/48" },
   ],
 };
+
+const original = {
+  ...decision, outcome: "first", reopened_by: "", extra: {},
+  expectation: { statement: { unit: "USD" } },
+  outcome_record: { id: "first", actual: 120, why: "Recorded reason", baseline: 100, extra: { measurement_scope: "scoped" } },
+} as DecisionDetail;
+
+function review(d: DecisionDetail) {
+  render(<DecisionReview decision={d} source="Shop" band="110 to 130 USD" />);
+  fireEvent.click(screen.getByRole("button", { name: "Review evidence" }));
+}
 
 afterEach(() => { vi.unstubAllGlobals(); setActiveWorkspace(""); });
 
@@ -74,16 +85,69 @@ it("drops private values on a refused opening and recovers a lost response by re
   expect(document.body).not.toHaveTextContent(/120 USD|85 USD|fixture-owner/);
 });
 
+it("shows only the original measurement authorized by a fresh decision read when comparison is private", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json(original));
+  vi.stubGlobal("fetch", fetch);
+  review({ ...original, outcome_record: { ...original.outcome_record!, actual: 999, why: "Stale reason" } });
+  await screen.findByText("Actual · 120 USD");
+  expect(screen.getByText("Recorded reason")).toBeInTheDocument();
+  expect(fetch).toHaveBeenLastCalledWith(expect.stringMatching(/record\/decisions\/fixture48$/),
+    expect.objectContaining({ cache: "no-store", method: "GET" }));
+  expect(document.body).not.toHaveTextContent(/999|Stale reason|Recheck outcome|Original baseline|Open outcome review/);
+  fireEvent(window, new Event(AUTH_EXPIRED_EVENT));
+  expect(document.body).not.toHaveTextContent(/120 USD|Recorded reason/);
+});
+
+it.each([
+  ["denied", 403, {}],
+  ["different decision", 200, { ...original, id: "other" }],
+  ["different outcome", 200, { ...original, outcome: "other" }],
+  ["corrected", 200, { ...original, extra: { reopened: [{ outcome: "first" }] } }],
+] as const)("withholds stale original values when the fresh decision is %s", async (_, status, body) => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json(body, { status }));
+  vi.stubGlobal("fetch", fetch);
+  review(original);
+  await screen.findByRole("alert");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(document.body).not.toHaveTextContent(/120 USD|Recorded reason/);
+});
+
+it("discards an authorized detail read that arrives after a workspace switch", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockReturnValueOnce(pending).mockResolvedValueOnce(Response.json({}, { status: 403 }));
+  vi.stubGlobal("fetch", fetch);
+  review(original);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  act(() => setActiveWorkspace("other48"));
+  await screen.findByRole("alert");
+  expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
+  await act(async () => { finish(Response.json(original)); });
+  expect(document.body).not.toHaveTextContent(/120 USD|Recorded reason/);
+});
+
+it.each([
+  { ...original, extra: { reopened: [{ outcome: "first" }] } },
+  { ...original, outcome_record: { ...original.outcome_record!, extra: { measurement_scope: "scoped", previous_outcome: "prior" } } },
+])("never falls back to decision details for a refused correction %#", async d => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  vi.stubGlobal("fetch", fetch);
+  review(d);
+  await screen.findByRole("alert");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(document.body).not.toHaveTextContent(/120 USD|Recorded reason/);
+});
+
 it("checks an original measurement only on request and links to the new revision", async () => {
-  const first = { ...decision, outcome: "first", reopened_by: "", extra: {},
-    outcome_record: { baseline: 100, extra: { measurement_scope: "scoped" } } } as DecisionDetail;
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({
     ...comparison, versions: comparison.versions.slice(0, 1), review: "history", can_recheck: true,
-  })).mockResolvedValueOnce(Response.json({ changed: false, decision_id: first.id }))
+  })).mockResolvedValueOnce(Response.json({ changed: false, decision_id: original.id }))
     .mockResolvedValueOnce(Response.json({ changed: true, decision_id: "next/48" }));
   vi.stubGlobal("fetch", fetch);
-  render(<DecisionReview decision={first} source="Shop" band="110 to 130 USD" />);
-  fireEvent.click(screen.getByRole("button", { name: "Review evidence" }));
+  review(original);
   const button = await screen.findByRole("button", { name: "Recheck outcome" });
   expect(fetch).toHaveBeenCalledTimes(1);
   fireEvent.click(button);

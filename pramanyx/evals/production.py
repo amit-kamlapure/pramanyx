@@ -62,7 +62,7 @@ def _sql_gate(conn, schema):
     from pramanyx.sql.readonly import disallowed_functions, is_mutating
     from pramanyx.sql.tables import extract_tables
 
-    available = history._evidence_gate(conn)
+    available = history.query_evidence_gate(conn)
     dialect = dialect_of(conn)
 
     def allowed(sql):

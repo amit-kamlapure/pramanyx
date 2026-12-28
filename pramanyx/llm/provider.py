@@ -984,7 +984,7 @@ def require_model(backend: str, role: Role) -> str:
 
 # ── Client builders ───────────────────────────────────────────────────────────
 
-def _ollama_openai_base(base_url: str) -> str:
+def ollama_openai_base(base_url: str) -> str:
     """Ollama's OpenAI-compatible base — the inverse of ``models._ollama_root``.
 
     Ollama advertises itself as ``http://localhost:11434``: that is what ``ollama serve``
@@ -1005,13 +1005,17 @@ def _ollama_openai_base(base_url: str) -> str:
     return root if root.endswith("/v1") else root + "/v1"
 
 
+# Previous spelling retained for callers using the original helper.
+_ollama_openai_base = ollama_openai_base
+
+
 def _build_ollama_client(model: str, base_url: str) -> instructor.Instructor:
     # Cloud-backed models (e.g. kimi:cloud, qwen3-coder-next:cloud) go through Ollama
     # to an external API and can hang indefinitely without a timeout.
     # connect=30s, read=300s (5 min) — enough for any realistic single inference call.
     import httpx
     _timeout = httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=10.0)
-    raw = OpenAI(base_url=_ollama_openai_base(base_url), api_key="ollama",
+    raw = OpenAI(base_url=ollama_openai_base(base_url), api_key="ollama",
                  timeout=_timeout, max_retries=_SDK_RETRIES)
     # TOOLS mode when the model declares native tool calling, so <think>…</think>
     # tokens stay isolated from structured output; JSON mode lets reasoning tokens
@@ -3889,7 +3893,7 @@ def door_binding(role: Role) -> tuple[str, str, str, str]:
         return backend, model.strip(), f"{chatgpt_plan.API_BASE}/chat/completions", ""
     base_url, key = endpoint_for(backend)
     if backend == "ollama":
-        base_url = _ollama_openai_base(base_url)
+        base_url = ollama_openai_base(base_url)
     if not (base_url or "").strip():
         raise NotOnTheDoorsWire(backend)
     return backend, model.strip(), base_url.rstrip("/") + "/chat/completions", key
@@ -3918,7 +3922,7 @@ def door_fallback_bindings(role: Role) -> list[tuple[str, str, str, str]]:
         except Exception:  # noqa: BLE001 — a key that cannot be read is a link that cannot serve
             continue
         if b == "ollama":
-            base_url = _ollama_openai_base(base_url)
+            base_url = ollama_openai_base(base_url)
         if (base_url or "").strip():
             out.append((b, model, base_url.rstrip("/") + "/chat/completions", key))
     return out

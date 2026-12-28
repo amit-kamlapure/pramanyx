@@ -2,7 +2,7 @@
 
 Four claims, each with the failure it guards against:
 
-  1. The LEGACY response shape is unchanged (plus the additive ``caveats`` key):
+  1. Legacy responses carry ``caveats`` and executed queries add an audit ``run_id``:
      every cell a string, NULL spelled "NULL". Agent prompts and receipts are
      built from this shape — a silent drift here shifts them all.
   2. ``format:"typed"`` distinguishes a real SQL NULL from the string 'NULL',
@@ -59,7 +59,10 @@ def _run(cid: str, sql: str, **extra) -> dict:
 
 def test_legacy_shape_unchanged_and_stringified(typed_conn):
     body = _run(typed_conn, "SELECT id, name FROM t ORDER BY id")
-    assert set(body.keys()) == _LEGACY_KEYS, "legacy adds ONLY the caveats key"
+    assert set(body) == _LEGACY_KEYS | {"run_id"}
+    audit = client.get("/security/audit", params={"label": "query_builder", "connection_id": typed_conn})
+    assert audit.status_code == 200
+    assert body["run_id"] in {row["id"] for row in audit.json()["records"]}
     assert body["error"] is None
     assert all(isinstance(v, str) for row in body["rows"] for v in row), \
         "legacy rows stay all-string — agent prompts depend on this"
@@ -132,6 +135,7 @@ def test_pii_redaction_mirrors_into_typed_rows(typed_conn, tmp_path):
         assert body["rows"][0][0] == "[REDACTED]", \
             "a typed cell must carry the SAME redaction as the legacy cell"
         assert body["rows"][0][1] == 7
+        assert body["run_id"] is None, "redacted results must not link to replayable history"
     finally:
         registry.delete_connection(cid)
 

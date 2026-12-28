@@ -158,6 +158,33 @@ def test_concurrent_prewarm_and_suggestions_download_once(monkeypatch):
     assert parse_qs(urlparse(requests[0].full_url).query)["sheet"] == ["US & EU"]
 
 
+def test_replacement_between_stat_and_attach_keeps_rows_and_stamp_together(monkeypatch):
+    exports = iter([b"version\n1\n", b"version\n2\n"])
+    monkeypatch.setattr(gsheets.urllib.request, "urlopen", lambda *a, **kw: Export(next(exports)))
+    with closing(GoogleSheetsConnector("gsheet://abc")) as old:
+        path = old._cache_path
+        prior = old.sheet_snapshot_at
+    with closing(GoogleSheetsConnector("gsheet://replacement")) as new:
+        replacement = new._cache_path
+        expected = new.sheet_snapshot_at
+    assert prior != expected
+
+    # Another worker publishes a complete file after the reader observes the old timestamp.
+    fresh_stamp = GoogleSheetsConnector._fresh_stamp
+
+    def replace_after_stat(self):
+        stamp = fresh_stamp(self)
+        if replacement.exists():
+            os.replace(replacement, path)
+        return stamp
+
+    monkeypatch.setattr(GoogleSheetsConnector, "_fresh_stamp", replace_after_stat)
+    with closing(GoogleSheetsConnector("gsheet://abc")) as reader:
+        assert reader.raw_execute("select * from sheet1")[1] == [(2,)]
+        assert reader.sheet_snapshot_at == expected
+        assert reader.is_healthy()
+
+
 def test_snapshot_expires_even_if_used_and_invalidation_reaches_pool(monkeypatch):
     downloads = []
 

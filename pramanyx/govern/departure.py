@@ -528,6 +528,11 @@ def answer_owner_question(departure_id: str, reading: str, *, answered_by: str =
 AUTHORITY_PERMISSION = "resource.export"
 
 
+def job_authority_holds_delivery(org_id: str) -> bool:
+    """Whether the current job's authority check blocks delivery."""
+    return _authority(org_id).outcome == HOLDS
+
+
 def _authority(org_id: str) -> _Check:
     """Re-check the job in flight's recorded authority against the person's grants NOW.
 

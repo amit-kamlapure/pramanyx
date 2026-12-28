@@ -2572,7 +2572,7 @@ def connection_traits(conn_type: str) -> dict:
     }
 
 
-def _connection_pool_key(conn_id: str, schema: str | None) -> str:
+def connection_pool_key(conn_id: str, schema: str | None) -> str:
     # Keep the prefix for evict_conn while separating identical IDs across tenants.
     from pramanyx.org.context import current_org_id
     return f"{conn_id}|{(current_org_id(), schema or '')!r}"
@@ -2585,7 +2585,7 @@ def open_connection_for(conn_id: str) -> DatabaseConnection:
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
     schema_name = meta.get("schema_name")
-    key = _connection_pool_key(conn_id, schema_name)
+    key = connection_pool_key(conn_id, schema_name)
     return pool.acquire(key, lambda: open_connection(
         conn_type, dsn,
         schema_name=schema_name,
@@ -2606,7 +2606,7 @@ def open_connection_for_with_schema(conn_id: str, schema_name: str | None = None
     conn_type, dsn = get_dsn(conn_id)
     meta = get_meta(conn_id)
     eff_schema = schema_name or meta.get("schema_name")
-    key = _connection_pool_key(conn_id, eff_schema)
+    key = connection_pool_key(conn_id, eff_schema)
     return pool.acquire(key, lambda: open_connection(
         conn_type, dsn,
         schema_name=eff_schema,

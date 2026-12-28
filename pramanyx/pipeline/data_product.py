@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from pramanyx.db import pool
 from pramanyx.db.admission import governed_read
-from pramanyx.db.connection import _connection_pool_key, duckdb_is_local, result_cache_tenancy, result_replay_allowed
+from pramanyx.db.connection import connection_pool_key, duckdb_is_local, result_cache_tenancy, result_replay_allowed
 from pramanyx.metastore.sync import require_visible
 from pramanyx.ontology.dataset_layers import layer_of
 from pramanyx.org.context import current_actor, current_org_id, current_user_id
@@ -83,7 +83,7 @@ class Check(BaseModel):
 
 
 def scope_for(request: Request, conn_id: str) -> str:
-    scope = incremental._owner(request, conn_id)
+    scope = incremental.require_pipeline_owner(request, conn_id)
     require_visible(conn_id)
     return scope
 
@@ -262,7 +262,7 @@ def capture(conn_id, scope, product_id, definition: Definition):
     _authorize(conn_id, definition)
     # A healthy idle DuckDB handle can still refer to a replaced file. Retire
     # only this connection's idle handles in the current org and schema.
-    pool.clear_pool(_connection_pool_key(conn_id, incremental.get_meta(conn_id).get("schema_name")))
+    pool.clear_pool(connection_pool_key(conn_id, incremental.get_meta(conn_id).get("schema_name")))
     stamp = _source_stamp(conn_id)
     if stamp is None:
         raise HTTPException(503, "The source file is unavailable. No version saved.")
@@ -553,7 +553,7 @@ def _quality(candidate, gate):
                 return checks
     except Exception:
         # The provider may include protected source values in its exception.
-        pass
+        return [dict(name="quality_gate", status="unavailable")]
     return [dict(name="quality_gate", status="unavailable")]
 
 

@@ -19,6 +19,7 @@ from pramanyx.rbac import Permission
 from pramanyx.rbac.deps import require_permission
 from pramanyx.record import buzz
 from pramanyx.record import investigation
+from pramanyx.slackbots.trading import AMOUNT_METRIC
 from pramanyx.record.mission_review import ChannelChange, MissionPost
 from pramanyx.record.private_channels import PrivateChannel
 
@@ -330,7 +331,7 @@ async def _respond(room, key, claim, body, target, choices, question, req, reque
     comparison = evidence and question == investigation.COMPARE
     dimension = (investigation.driver(question) if evidence and source and source["id"] == body.point.source
                  and body.point.baseline is not None and source["origin"]["source"] == "Slack briefing"
-                 and evidence["field"].lower() == "revenue" else None)
+                 and evidence["field"].lower() == AMOUNT_METRIC else None)
     selected = target if comparison else await choose(choices, target, question)
     if selected["id"] != AUTO:
         req.agent_id = selected["id"]

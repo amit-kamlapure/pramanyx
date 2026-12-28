@@ -1957,12 +1957,15 @@ def dismiss_connection_insight(connection_id: str, insight_id: str, req: Dismiss
     return dismiss_connection_finding(connection_id, insight_id, req, principal=principal)
 
 
-def _require_receipt_access(connection_id: str, rec: dict) -> None:
+def require_finding_receipt_access(connection_id: str, rec: dict) -> None:
     """A frozen result cannot be made safe by narrowing only the new query."""
     from pramanyx.explorer.access import visible_findings
     payload = rec["artifact"]["payload"]
     if not visible_findings(connection_id, [payload], payload.get("schema_name")).kept:
         raise HTTPException(403, "Historical evidence withheld under current permissions.")
+
+
+_require_receipt_access = require_finding_receipt_access
 
 
 @router.get("/exploration/{connection_id}/findings/{finding_id}/receipt")

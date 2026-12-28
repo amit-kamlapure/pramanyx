@@ -768,12 +768,12 @@ def _deliver_edition_once(sub, trigger, result, *, delivery_key: str) -> None:
 
 def _authorize_edition(sub, *, trigger=None, bot=None) -> None:
     """The job may have lost its grant since the message was judged."""
-    from pramanyx.govern.departure import HOLDS, _authority
+    from pramanyx.govern.departure import job_authority_holds_delivery
     from pramanyx.org.context import current_org_id
 
     approval.recheck(transport=sub, trigger=trigger, bot=bot)
     try:
-        if _authority(current_org_id()).outcome == HOLDS:
+        if job_authority_holds_delivery(current_org_id()):
             raise approval.Held("The job no longer has permission to send this Briefing.")
         # Enabled is an operating switch, independent of the approved address.
         if bot is not None:

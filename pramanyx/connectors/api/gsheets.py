@@ -248,12 +248,21 @@ class GoogleSheetsConnector(Connector):
         return stamp if 0 <= age < _SHEET_TTL_SECONDS * 1_000_000_000 else None
 
     def _load_from_cache(self, tables: list[str]) -> bool:
-        stamp = self._fresh_stamp()
-        if stamp is None or self._cache_path.is_symlink():
-            return False
         try:
             path = str(self._cache_path).replace("'", "''")
-            self._duckdb.execute(f"ATTACH '{path}' AS _cache (READ_ONLY)")
+            # A different worker may replace the file between stat and ATTACH.
+            # Once attached, DuckDB holds that file through the entire copy.
+            for _ in range(2):
+                stamp = self._fresh_stamp()
+                if stamp is None or self._cache_path.is_symlink():
+                    return False
+                self._duckdb.execute(f"ATTACH '{path}' AS _cache (READ_ONLY)")
+                if self._fresh_stamp() == stamp:
+                    break
+                self._duckdb.execute("DETACH _cache")
+                cancellation.checkpoint()
+            else:
+                return False
             for table in tables:
                 cancellation.checkpoint()
                 self._duckdb.execute(f'CREATE TABLE "{table}" AS SELECT * FROM _cache."{table}"')
@@ -337,8 +346,8 @@ class GoogleSheetsConnector(Connector):
     def _read_exception(self, exc: Exception) -> Exception:
         # DuckDB suggests unrelated system tables when no worksheet was loaded.
         # Preserve real SQL errors and never return a provider URL or diagnostic.
-        if (self._load_errors and len(self._load_errors) == (len(self._sheets) or 1)
-                and isinstance(exc, duckdb.CatalogException) and "Table with name" in str(exc)):
+        if (isinstance(exc, duckdb.CatalogException) and "Table with name" in str(exc)
+                and self._load_errors and len(self._load_errors) == (len(self._sheets) or 1)):
             return ConnectionError("Google Sheets could not load any worksheets. Check access and retry.")
         return exc
 
@@ -419,6 +428,11 @@ class GoogleSheetsConnector(Connector):
         columns = [d[0] for d in desc]
         types = [str(d[1]) if len(d) > 1 and d[1] is not None else "" for d in desc]
         return columns, rows, types
+
+    @property
+    def sheet_cache_identity(self) -> tuple[Path, int | None]:
+        """The exact on-disk export backing this handle, shared across connection IDs."""
+        return self._cache_path, self._snapshot
 
     @property
     def sheet_snapshot_at(self) -> str | None:

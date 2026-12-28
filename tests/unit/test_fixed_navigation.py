@@ -3,7 +3,7 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from pramanyx.rbac.permissions import Permission
 from pramanyx.rbac.profiles import PIN, TOOLS, Pin, Profile, Section, TEMPLATES, _schema, template
@@ -48,24 +48,26 @@ def assigned(monkeypatch, tmp_path):
 
 
 def test_saved_choice_and_layout_cannot_override_fixed_navigation(assigned):
+    request = Request({"type": "http", "method": "POST", "path": "/profiles/preferences",
+                       "headers": [], "query_string": b""})
     with assigned() as db:
-        state = profiles._resolve(None, "team", db)
+        state = profiles._resolve(request, "team", db)
     assert state["profile"].sections == TEMPLATES["all"].sections
     assert not state["profile"].hidden and not state["profile"].labels
     assert state["profile"].pins[0].id == "demo"
     with pytest.raises(HTTPException) as denied:
-        profiles.preferences(profiles.Preference(action="choose", key="business"), None)
+        profiles.preferences(profiles.Preference(action="choose", key="business"), request)
     assert denied.value.status_code == 403
     edited = state["profile"].model_copy(deep=True)
     edited.sections.reverse()
     with pytest.raises(HTTPException) as rejected:
-        profiles.preferences(profiles.Preference(action="customize", value=edited), None)
+        profiles.preferences(profiles.Preference(action="customize", value=edited), request)
     assert rejected.value.status_code == 422
     edited.sections.reverse()
     edited.pins = []
-    profiles.preferences(profiles.Preference(action="customize", value=edited), None)
+    profiles.preferences(profiles.Preference(action="customize", value=edited), request)
     with assigned() as db:
-        assert profiles._resolve(None, "team", db)["profile"].pins == []
+        assert profiles._resolve(request, "team", db)["profile"].pins == []
 
 
 def test_specific_assignment_wins_over_role_and_workspace_defaults():

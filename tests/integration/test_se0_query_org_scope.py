@@ -15,41 +15,43 @@ from __future__ import annotations
 
 def _mk_conn(org: str, name: str) -> str:
     from pramanyx.db import registry
+    from pramanyx.demo.setup import fixture_db_path
     from pramanyx.org.context import using_org
     with using_org(org):
-        return registry.add_connection(name, "duckdb", "data/pramanyx.duckdb")
+        return registry.add_connection(name, "duckdb", str(fixture_db_path()))
 
 
-def test_query_run_body_conn_is_org_scoped(client, monkeypatch):
+def test_query_run_body_conn_is_org_scoped(client, monkeypatch, workspace_headers):
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     from pramanyx.db import registry
     cid = _mk_conn("se0run_a", "se0-run-conn")
     try:
         payload = {"conn_id": cid, "sql": "SELECT 1"}
         assert client.post("/query/run", json=payload,
-                           headers={"X-Pramanyx-Org": "se0run_b", "X-Pramanyx-User": "amit"}).status_code == 403
-        assert client.post("/query/run", json=payload,
-                           headers={"X-Pramanyx-Org": "se0run_a", "X-Pramanyx-User": "amit"}).status_code != 403
+                           headers=workspace_headers("se0run_b")).status_code == 403
+        own = client.post("/query/run", json=payload, headers=workspace_headers("se0run_a"))
+        assert own.status_code != 403
+        assert own.status_code == 200 and own.json()["row_count"] == 1, own.text
     finally:
         registry.delete_connection(cid)
 
 
-def test_query_validate_and_semantic_context_are_org_scoped(client, monkeypatch):
+def test_query_validate_and_semantic_context_are_org_scoped(client, monkeypatch, workspace_headers):
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     from pramanyx.db import registry
     cid = _mk_conn("se0val_a", "se0-val-conn")
     try:
         assert client.post("/query/validate", json={"conn_id": cid, "sql": "SELECT 1"},
-                           headers={"X-Pramanyx-Org": "se0val_b", "X-Pramanyx-User": "amit"}).status_code == 403
+                           headers=workspace_headers("se0val_b")).status_code == 403
         assert client.post("/query/semantic-context", json={"conn_id": cid, "question": "q"},
-                           headers={"X-Pramanyx-Org": "se0val_b", "X-Pramanyx-User": "amit"}).status_code == 403
+                           headers=workspace_headers("se0val_b")).status_code == 403
         assert client.post("/query/validate", json={"conn_id": cid, "sql": "SELECT 1"},
-                           headers={"X-Pramanyx-Org": "se0val_a", "X-Pramanyx-User": "amit"}).status_code != 403
+                           headers=workspace_headers("se0val_a")).status_code != 403
     finally:
         registry.delete_connection(cid)
 
 
-def test_cross_source_join_checks_both_sides(client, monkeypatch):
+def test_cross_source_join_checks_both_sides(client, monkeypatch, workspace_headers):
     """The sneaky shape: drive from your OWN connection but point the right side at
     another org's — both ids must pass the owner check."""
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
@@ -60,40 +62,40 @@ def test_cross_source_join_checks_both_sides(client, monkeypatch):
         assert client.post("/query/cross-source-join", json={
             "left_conn_id": mine, "left_sql": "SELECT 1 AS k", "left_key": "k",
             "right_conn_id": theirs, "right_table": "t", "right_key": "k",
-        }, headers={"X-Pramanyx-Org": "se0xj_a", "X-Pramanyx-User": "amit"}).status_code == 403
+        }, headers=workspace_headers("se0xj_a")).status_code == 403
     finally:
         registry.delete_connection(mine)
         registry.delete_connection(theirs)
 
 
-def test_chat_feedback_is_org_scoped(client, monkeypatch):
+def test_chat_feedback_is_org_scoped(client, monkeypatch, workspace_headers):
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     from pramanyx.db import registry
     cid = _mk_conn("se0fb_a", "se0-fb-conn")
     try:
         payload = {"conn_id": cid, "turn_id": "t1", "verdict": "helpful"}
         assert client.post("/chat/feedback", json=payload,
-                           headers={"X-Pramanyx-Org": "se0fb_b", "X-Pramanyx-User": "amit"}).status_code == 403
+                           headers=workspace_headers("se0fb_b")).status_code == 403
         assert client.post("/chat/feedback", json=payload,
-                           headers={"X-Pramanyx-Org": "se0fb_a", "X-Pramanyx-User": "amit"}).status_code != 403
+                           headers=workspace_headers("se0fb_a")).status_code != 403
     finally:
         registry.delete_connection(cid)
 
 
-def test_conn_id_path_params_on_query_router_are_org_scoped(client, monkeypatch):
+def test_conn_id_path_params_on_query_router_are_org_scoped(client, monkeypatch, workspace_headers):
     """measure-grains / distinct / cache-invalidate live on the QUERY router, so the
     connections router's path guard never saw them."""
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     from pramanyx.db import registry
     cid = _mk_conn("se0path_a", "se0-path-conn")
     try:
-        wrong = {"X-Pramanyx-Org": "se0path_b", "X-Pramanyx-User": "amit"}
-        mine = {"X-Pramanyx-Org": "se0path_a", "X-Pramanyx-User": "amit"}
+        wrong = workspace_headers("se0path_b")
+        mine = workspace_headers("se0path_a")
+        assert client.get(f"/connections/{cid}/measure-grains", headers=mine).status_code != 403
+        assert client.delete(f"/query/cache/{cid}", headers=mine).status_code != 403
         assert client.get(f"/connections/{cid}/measure-grains", headers=wrong).status_code == 403
         assert client.get(f"/connections/{cid}/distinct",
                           params={"table": "t", "column": "c"}, headers=wrong).status_code == 403
         assert client.delete(f"/query/cache/{cid}", headers=wrong).status_code == 403
-        assert client.get(f"/connections/{cid}/measure-grains", headers=mine).status_code != 403
-        assert client.delete(f"/query/cache/{cid}", headers=mine).status_code != 403
     finally:
         registry.delete_connection(cid)

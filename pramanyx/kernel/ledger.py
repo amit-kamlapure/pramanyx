@@ -1041,7 +1041,7 @@ class Ledger:
             ).rowcount != 1:
                 raise ClaimExpired("Operation lease expired")
             # Superseding a version updates this very row. Take the write lock
-            # before inserting anything, in a consistent order across publishers.
+            # before inserting anything, in the same sequence for every publisher.
             for key, version in sorted((expected_versions or {}).items()):
                 if conn.execute(
                     "UPDATE artifacts SET superseded_by=superseded_by "

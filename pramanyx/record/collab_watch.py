@@ -34,7 +34,7 @@ class Thread(BaseModel):
 
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    metric: Literal["revenue", "session_to_purchase_conversion_rate"]
+    metric: Literal[trading.AMOUNT_METRIC, trading.CONVERSION_METRIC]
     direction: Literal["rise", "fall", "either"]
     percent: FiniteFloat = Field(gt=0, le=100000)
     quiet_from: int | None = Field(None, ge=0, le=23)
@@ -137,7 +137,7 @@ def binding(meta, agent, rule):
     require(version is not None, "This metric was not in the briefing.")
     return {
         "metric": rule.metric, "schema": meta["schema"], "filters": filters, "version": version,
-        DEFINITION_HASH_KEY: meta.get("revenue_digest") if rule.metric == "revenue" else None,
+        DEFINITION_HASH_KEY: meta.get("revenue_digest") if rule.metric == trading.AMOUNT_METRIC else None,
         "agent": agent["id"], "agent_revision": agent["revision"],
     }
 
@@ -205,7 +205,7 @@ def _defer(claim, end):
 
 def amount(metric, value):
     n = Decimal(value)
-    return f"${n:,.2f}" if metric == "revenue" else f"{n:,.2f}%"
+    return f"${n:,.2f}" if metric == trading.AMOUNT_METRIC else f"{n:,.2f}%"
 
 
 def latest(events, *kinds):
@@ -301,7 +301,7 @@ def next_event(events, body, now):
         require(stage not in ("Proposed", "Approved"), "Finish the open decision first.")
         p = body.proposal
         require(now.date() <= p.due <= now.date() + DAY * 365, "Choose a review day within the next year.")
-        if state["reading"]["metric"] != "revenue":
+        if state["reading"]["metric"] != trading.AMOUNT_METRIC:
             require(0 <= p.target <= 100, "Use a conversion target from 0 to 100%.")
         else:
             require(round(p.target, 2) == p.target, "Enter a dollar target to the nearest cent.")
@@ -329,7 +329,7 @@ def measure(connection, state, today):
     day = min(due, today - DAY)
     data = read_days(connection, state["head"]["binding"], day, 1)
     target, actual = Decimal(str(proposal["target"])), Decimal(data["values"][0])
-    if data["metric"] == "revenue":
+    if data["metric"] == trading.AMOUNT_METRIC:
         actual = round(actual, 2)
     met = actual >= target if proposal["goal"] == "at least" else actual <= target
     return dict(kind="Measured" if day == due else "Progress", proposal=proposal["revision"],

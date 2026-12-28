@@ -481,6 +481,12 @@ def read_published_card(request: Request, card_id: str, connection_id: str, owne
     return result
 
 
+def read_subscription_card(card: StoredCard, *, preset: str, workspace_id: Optional[str]) -> dict:
+    """Run the reader's card without remembering a dashboard interaction."""
+    from pramanyx.dashboards.cards import for_reader
+    return _run_card(for_reader(card), preset=preset, workspace_id=workspace_id, remember=False)
+
+
 def _run_card(card: StoredCard, preset=None, start=None, end=None, workspace_id=None,
               compare=False, body=None, *, remember: bool) -> dict:
     from pramanyx.dashboards import focus as F
@@ -722,6 +728,11 @@ def _governed_metric_of(card):
         tolerate(exc, "a card's metric could not be read; it runs the SQL it was made with",
                  counter="dashboard.card_metric")
         return None
+
+
+def current_card_sql(card: StoredCard) -> str:
+    """Resolve the current governed statement with the same fallback as a card run."""
+    return _metric_statement(_governed_metric_of(card)) or card.sql
 
 
 def _metric_statement(metric) -> str:

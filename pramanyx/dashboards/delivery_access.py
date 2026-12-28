@@ -162,7 +162,7 @@ def recheck(
     sub: BriefSubscription, before: Access, *, scheduled: bool, preview: bool = False
 ) -> Access:
     from pramanyx.briefing.store import review_row
-    from pramanyx.govern.departure import HOLDS, _authority
+    from pramanyx.govern.departure import job_authority_holds_delivery
 
     try:
         if scheduled:
@@ -187,7 +187,7 @@ def recheck(
             raise Held(
                 "The published version or access changed during calculation. A new calculation is required."
             )
-        if not preview and _authority(after.org).outcome == HOLDS:
+        if not preview and job_authority_holds_delivery(after.org):
             raise Held("The job no longer has permission to send this dashboard.")
         return after
     except Held:

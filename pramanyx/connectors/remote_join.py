@@ -366,7 +366,7 @@ def _match_rate(keys: list[str], by_key: dict[str, list[list]]) -> float:
     return (sum(1 for k in keys if k in by_key) / len(keys)) if keys else 0.0
 
 
-def _hash_join(
+def hash_join(
     left: QueryResult, li: int, keyfn: Callable[[str], str],
     right_columns: list[str], by_key: dict[str, list[list]], how: str, max_out: int,
 ) -> tuple[list[str], list[list]]:
@@ -479,7 +479,7 @@ def _join(left, left_key, right_conn, right_key, right_table, right_sql, right_c
             from pramanyx.stats import bump
             bump("federation.remote_join.reconciled")
 
-    out_cols, out_rows = _hash_join(left, li, keyfn, right_columns, by_key, how, max_out_rows)
+    out_cols, out_rows = hash_join(left, li, keyfn, right_columns, by_key, how, max_out_rows)
     if len(out_rows) > max_out_rows:
         return _join_refused(f"the join produces more than {max_out_rows:,} rows, and it is never cut to part of them")
 

@@ -41,12 +41,12 @@ def measurement_scope(d: D.Decision) -> str:
 
 
 def _reviewer(d):
-    from pramanyx.routers.record import _visible
+    from pramanyx.routers.record import record_connection_visible
     from pramanyx.security.authz import require_identity_enabled
 
     who = current_user_id() or ("" if require_identity_enabled() else current_actor())
     if (not who or who == "anonymous" or not d or not d.connection_id or not _approved(d)
-            or d.owner != "user:" + who or not _visible(d.connection_id)):
+            or d.owner != "user:" + who or not record_connection_visible(d.connection_id)):
         raise ValueError("This decision is unavailable for review.")
     return d.owner
 

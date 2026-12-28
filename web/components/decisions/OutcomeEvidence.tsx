@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getApiBase } from "@/lib/config";
 import { formatTableNumber } from "@/lib/format";
+import type { DecisionDetail } from "@/lib/record";
 
 type Evidence = {
   owner: string; review_on: string; metric: string; unit: string; window: string;
@@ -14,21 +15,47 @@ type Evidence = {
   }[];
 };
 
-type Result = Evidence | Pick<Evidence, "review">;
+type Result = Evidence | Pick<Evidence, "review"> | {
+  review: "history"; recorded: { actual: number; unit: string; why: string };
+};
 
-async function read(id: string, action: "status" | "compare" | "open", signal?: AbortSignal): Promise<Result> {
-  const url = `${getApiBase()}/record/decisions/${encodeURIComponent(id)}/outcome`;
+export function isCorrectedOutcome(d: DecisionDetail) {
+  return "previous_outcome" in (d.outcome_record?.extra ?? {}) ||
+    (!!d.outcome && Array.isArray(d.extra.reopened) && d.extra.reopened.some(event => event?.outcome === d.outcome));
+}
+
+export function originalMeasurementId(d: DecisionDetail) {
+  const record = d.outcome_record;
+  if (!d.outcome || record?.id !== d.outcome || !record.extra?.measurement_scope ||
+      record.baseline == null || record.actual == null || d.reopened_by || isCorrectedOutcome(d)) return;
+  return record.id;
+}
+
+async function read(id: string, action: "status" | "compare" | "open", signal?: AbortSignal, originalId?: string): Promise<Result> {
+  const decisionUrl = `${getApiBase()}/record/decisions/${encodeURIComponent(id)}`;
   const path = action === "open" ? "/open" : action === "status" ? "?status_only=true" : "";
-  const response = await fetch(url + path, {
+  const response = await fetch(decisionUrl + "/outcome" + path, {
     method: action === "open" ? "POST" : "GET", cache: "no-store", signal,
   });
+  // A private comparison can be unavailable to a reader of the original decision.
+  // Reauthorize the exact record and use only the fields returned by that fresh read.
+  if (response.status === 404 && action === "compare" && originalId && !signal?.aborted) {
+    const detail = await fetch(decisionUrl, { method: "GET", cache: "no-store", signal });
+    if (!detail.ok) throw new Error();
+    const current: DecisionDetail = await detail.json();
+    const record = current.outcome_record;
+    if (current.id !== id || originalMeasurementId(current) !== originalId || record?.actual == null) throw new Error();
+    return { review: "history", recorded: {
+      actual: record.actual, unit: current.expectation?.statement.unit ?? "", why: record.why,
+    } };
+  }
   if (!response.ok) throw new Error();
   return response.json();
 }
 
 /** Remounted on each dialog opening, decision change or workspace switch. */
-export function OutcomeEvidence({ id, compact = false, originalReason }: {
-  id: string; compact?: boolean; originalReason?: string;
+export function OutcomeEvidence({ id, compact = false, originalReason, originalId }: {
+  id: string; compact?: boolean; originalReason?: string; originalId?: string;
 }) {
   const [data, setData] = useState<Result>();
   const [failed, setFailed] = useState(false);
@@ -39,11 +66,11 @@ export function OutcomeEvidence({ id, compact = false, originalReason }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    read(id, compact ? "status" : "compare", controller.signal).then(result => {
+    read(id, compact ? "status" : "compare", controller.signal, originalId).then(result => {
       if (!controller.signal.aborted) setData(result);
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [id, compact, attempt]);
+  }, [id, compact, attempt, originalId]);
 
   async function openReview() {
     setData(undefined);
@@ -82,6 +109,10 @@ export function OutcomeEvidence({ id, compact = false, originalReason }: {
       Check again
     </Button>
   </div>;
+  if (data && "recorded" in data) return <>
+    <div>Actual · {data.recorded.actual} {data.recorded.unit}</div>
+    {data.recorded.why && <div>{data.recorded.why}</div>}
+  </>;
   if (!data || !("versions" in data)) return <span role="status">Checking outcome access…</span>;
   const value = (n: number) => [formatTableNumber(n), data.unit].filter(Boolean).join(" ");
   return <section aria-label="Outcome comparison" className="grid gap-2">

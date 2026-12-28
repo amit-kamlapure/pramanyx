@@ -61,6 +61,11 @@ def _binding() -> str:
     return _key(base + epoch) if epoch else base
 
 
+def session_identity_binding() -> str:
+    """Current identity configuration and recovery generation for saved jobs."""
+    return _binding()
+
+
 def mint(principal: Principal, *, issued_at: Optional[int] = None) -> tuple[str, int]:
     """A new session for a VERIFIED principal: the cookie value (returned once, never stored)
     and the epoch second it expires."""

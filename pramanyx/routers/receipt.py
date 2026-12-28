@@ -64,7 +64,7 @@ def _may_read_statement(request: Request, response: Response, artifact: dict) ->
     """A private statement ID follows the exact run's current Query History audience."""
     from pramanyx.rbac.permissions import Permission
     from pramanyx.rbac.resolver import has_permission
-    from pramanyx.routers.query import _read_history
+    from pramanyx.routers.query import visible_history_run
     from pramanyx.security.authz import get_principal
     from pramanyx.trust.warehouse_receipt import statement_id
 
@@ -82,7 +82,7 @@ def _may_read_statement(request: Request, response: Response, artifact: dict) ->
         # here too. The local audit read checks actor, workspace, profile and row policy.
         if not has_permission(get_principal(request), Permission.ANALYSIS_RUN):
             return False
-        rows = _read_history(conn_id, request, response, run_id=run_id, offset=0)["items"]
+        rows = visible_history_run(conn_id, request, response, run_id)
         return (len(rows) == 1 and rows[0]["id"] == run_id and rows[0]["status"] == "Finished"
                 and rows[0]["source"] in ("query_builder", "query_workbench")
                 and rows[0]["written"] == payload.get("sql"))
@@ -100,7 +100,7 @@ def get_receipt(receipt_id: str, request: Request, response: Response) -> dict:
     return _public_receipt(receipt_id, request, response)
 
 
-def _source_ids(artifact: dict, lineage: list) -> set[str]:
+def receipt_source_ids(artifact: dict, lineage: list) -> set[str]:
     """Read the recorded identifiers, never try to infer catalog names from SQL."""
     ids = {artifact.get("conn_id")}
     payload = artifact.get("payload") or {}
@@ -122,7 +122,7 @@ def _source_ids(artifact: dict, lineage: list) -> set[str]:
     return ids
 
 
-def _visible_receipt(receipt_id: str) -> dict:
+def visible_receipt(receipt_id: str) -> dict:
     """One access decision before projecting, signing or traversing the live graph."""
     from pramanyx.kernel.ledger import Ledger
     return require_receipt_sources(Ledger.default().receipt_by_id(receipt_id))
@@ -148,7 +148,7 @@ def require_receipt_sources(raw: dict | None, *, connection_id: str | None = Non
     allowed, workspace = org_visible_conn_ids(), visible_ids()
     if allowed is not None or workspace is not None:
         try:
-            sources = _source_ids(artifact, raw.get("lineage") or [])
+            sources = receipt_source_ids(artifact, raw.get("lineage") or [])
         except (ValueError, TypeError, AttributeError):
             raise missing from None
         if any(ids is not None and not sources.issubset(ids) for ids in (allowed, workspace)):
@@ -165,15 +165,15 @@ def require_receipt_sources(raw: dict | None, *, connection_id: str | None = Non
             if not visible_findings(artifact["conn_id"], [payload], payload.get("schema_name")).kept:
                 raise missing
     if finding:
-        from pramanyx.routers.exploration import _require_receipt_access
-        _require_receipt_access(artifact["conn_id"], raw)
+        from pramanyx.routers.exploration import require_finding_receipt_access
+        require_finding_receipt_access(artifact["conn_id"], raw)
     return raw
 
 
 def _public_receipt(receipt_id: str, request: Request | None = None, response: Response | None = None) -> dict:
     from pramanyx.trust.receipt import build_public_receipt
 
-    raw = _visible_receipt(receipt_id)
+    raw = visible_receipt(receipt_id)
     conn_id = raw["artifact"].get("conn_id")
     payload = raw["artifact"].get("payload")
     if isinstance(payload, dict) and "warehouse_statement" in payload:
@@ -210,7 +210,7 @@ def get_receipt_sources(receipt_id: str) -> dict:
     fail-closed org check as the receipt: an id outside the caller's org is 404, as one that does not exist."""
     from pramanyx.trust.lineage_edges import sources_from_lineage
 
-    raw = _visible_receipt(receipt_id)
+    raw = visible_receipt(receipt_id)
     conn_id = raw["artifact"].get("conn_id")
     payload = raw["artifact"].get("payload") or {}
     plan = payload.get("semantic_plan") if isinstance(payload, dict) else None

@@ -10,7 +10,7 @@ from typing import Any, Literal, Optional
 import anyio
 from anyio.lowlevel import RunVar
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, Query
 from pramanyx.rbac.deps import gate_permission
 from pramanyx.rbac.permissions import Permission
 from pydantic import BaseModel, ConfigDict, Field
@@ -521,6 +521,11 @@ class HistorySearch(BaseModel):
 @router.post("/query/history/{conn_id}", dependencies=[gate_permission(Permission.ANALYSIS_RUN)])
 async def search_history(conn_id: str, request: Request, response: Response, body: HistorySearch) -> dict:
     return await _history_page(conn_id, request, response, **body.model_dump())
+
+
+def visible_history_run(conn_id: str, request: Request, response: Response, run_id: str) -> list:
+    """History rows for one receipt, subject to the reader's current access."""
+    return _read_history(conn_id, request, response, run_id=run_id, offset=0)["items"]
 
 
 def _read_history(conn_id, request, response, run_id="", **filters):
@@ -1244,12 +1249,13 @@ async def query_semantic(body: _SemanticOpRequest, request: Request):
 
 
 @router.post("/query/combine", dependencies=[gate(Capability.FEDERATION), gate_permission(Permission.ANALYSIS_RUN)])
-def combine_sources(body: Combine, request: Request, response: Response):
+def combine_sources(body: Combine, request: Request, response: Response,
+                    if_match: str | None = Header(None, alias="If-Match")):
     """Pass the check's quoted checked_version as If-Match to sum the same selection."""
     _check_conn_org(request, body.facts.connection_id, body.lookup.connection_id)
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return combine(body, if_match=request.headers.get("if-match"))
+        return combine(body, if_match=if_match)
     except HTTPException:
         raise
     except (ArithmeticError, KeyError, ValueError, TypeError) as exc:

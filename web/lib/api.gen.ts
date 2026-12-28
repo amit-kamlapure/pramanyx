@@ -74282,7 +74282,9 @@ export interface operations {
             query?: {
                 connection_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };

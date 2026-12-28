@@ -37,7 +37,7 @@ class AmbiguousRole(NotCompiled):
         self.options = tuple(options)
 
 
-def _f(m: Any, name: str) -> Any:
+def metric_field(m: Any, name: str) -> Any:
     return m.get(name) if isinstance(m, dict) else getattr(m, name, None)
 
 
@@ -47,7 +47,7 @@ def _bare(table: Any) -> str:
 
 def entity_of(metric: Any, graph: Any):
     """The entity a metric's source stands on — the one whose table it is."""
-    source = str(_f(metric, "source") or "").strip()
+    source = str(metric_field(metric, "source") or "").strip()
     for key in (source, _bare(source)):
         ent = graph.entity_for_table(key) if key else None
         if ent is not None:
@@ -61,13 +61,13 @@ def entity_of(metric: Any, graph: Any):
                       "the ontology's links, so it groups a metric whose source an entity stands on")
 
 
-def _time_property(metric: Any, entity: Any) -> str:
+def metric_time_property(metric: Any, entity: Any) -> str:
     from pramanyx.semantic.metric_statement import split_grain
-    table, column = split_grain(_f(metric, "time_column"))
+    table, column = split_grain(metric_field(metric, "time_column"))
     if not column:
         raise NotCompiled("its date is not set — a grain or a period needs the date its rows count on (Dates)")
-    if table and _bare(table) != _bare(_f(metric, "source")):
-        raise NotCompiled(f"its date is on {table}, not on its source {_f(metric, 'source')} — the engine reads a period "
+    if table and _bare(table) != _bare(metric_field(metric, "source")):
+        raise NotCompiled(f"its date is on {table}, not on its source {metric_field(metric, 'source')} — the engine reads a period "
                           "on the source's own date")
     props = entity.properties or {}
     if column in props:
@@ -91,7 +91,7 @@ def outcome_counted_by(metric: Any, measure: str, as_of: Any = None) -> str:
 
     from pramanyx.semantic import metric_time as mt
     from pramanyx.semantic.metric_statement import split_grain
-    if _f(metric, "time_kind") != "cohort" or not _f(metric, "outcome_column"):
+    if metric_field(metric, "time_kind") != "cohort" or not metric_field(metric, "outcome_column"):
         return measure
     try:
         import sqlglot
@@ -103,7 +103,7 @@ def outcome_counted_by(metric: Any, measure: str, as_of: Any = None) -> str:
     else:
         from pramanyx.kernel.clock import person_clock, today_for
         day = today_for(person_clock())
-    got, _why = mt.bound_outcome(tree, split_grain(str(_f(metric, "outcome_column")))[1], day)
+    got, _why = mt.bound_outcome(tree, split_grain(str(metric_field(metric, "outcome_column")))[1], day)
     return got.sql() if got is not None else measure
 
 
@@ -127,7 +127,7 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
     query = {"object_type": ent.id, "measures": [], "by": list(by or []),
              "limit": int(limit) if limit is not None else None}
     _add_measure(g, query, metric, as_of)
-    conds = [str(c).strip() for c in (_f(metric, "filters") or []) if str(c).strip()]
+    conds = [str(c).strip() for c in (metric_field(metric, "filters") or []) if str(c).strip()]
     if conds:
         mine = g.entities[ent.id]
         mine.segments = {**(mine.segments or {}), FILTERS_SEGMENT: Segment(
@@ -135,7 +135,7 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
             filter_sql=" AND ".join(f"({c})" for c in conds), verified=True)}
         query["segment"] = FILTERS_SEGMENT
     if grain or start or end:
-        query["time"] = _time_property(metric, ent)
+        query["time"] = metric_time_property(metric, ent)
         if grain:
             query["grain"] = grain
         if start:
@@ -149,11 +149,11 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
 
 def _add_measure(g, query, metric, as_of):
     from pramanyx.ontology.models import OntologyMetric
-    key = f"{ENGINE_METRIC_PREFIX}{_f(metric, 'name')}"
+    key = f"{ENGINE_METRIC_PREFIX}{metric_field(metric, 'name')}"
     g.metrics[key] = OntologyMetric(
-        id=key, display_name=_f(metric, "label") or _f(metric, "name"), entity=query["object_type"],
-        formula_sql=outcome_counted_by(metric, str(_f(metric, "measure")), as_of),
-        tables=[str(_f(metric, "source"))], verified=True,
+        id=key, display_name=metric_field(metric, "label") or metric_field(metric, "name"), entity=query["object_type"],
+        formula_sql=outcome_counted_by(metric, str(metric_field(metric, "measure")), as_of),
+        tables=[str(metric_field(metric, "source"))], verified=True,
         verification_note="the metric's own measure, approved where its definition is")
     query["measures"].append({"metric": key})
 
@@ -263,7 +263,7 @@ def _aggregate(node, planner, overlay):
     executed = {(link.get("relationship_id"), link["from"], link["to"]) for link in c.links}
     if any(edge not in executed for edge in leaves[0].contribution.relationships):
         raise NotCompiled("the executed relationship differs from the requested relationship")
-    value = f"{ENGINE_METRIC_PREFIX}{_f(node.metric, 'name')}"
+    value = f"{ENGINE_METRIC_PREFIX}{metric_field(node.metric, 'name')}"
     keys = c.columns[:-len(leaves)]
     physical = ""
     sql = c.sql
@@ -296,14 +296,14 @@ def _expression(metric, dialect, operands):
         if isinstance(n, exp.Anonymous) and n.name.upper() == "MEASURE":
             return operands[n.expressions[0].name].copy()
         return n
-    return safe_division(sqlglot.parse_one(str(_f(metric, "measure")), read=dialect).transform(swap))
+    return safe_division(sqlglot.parse_one(str(metric_field(metric, "measure")), read=dialect).transform(swap))
 
 
 def _align(metric, parts, dialect):
     from sqlglot import exp
     from pramanyx.semantic.metric_structure import measure_refs
-    refs = measure_refs(str(_f(metric, "measure")), dialect)
-    name = _f(metric, "name")
+    refs = measure_refs(str(metric_field(metric, "measure")), dialect)
+    name = metric_field(metric, "name")
     keys = [c for c in parts[0][1].columns if c != parts[0][1].value]
     renamed: dict[str, list[str]] = {}
     for alias, sub in parts[1:]:
@@ -397,7 +397,7 @@ def _calendar_order(grain: str, dialect: str) -> tuple[str, int]:
 def _fill_periods(base, calendar, keys, v):
     """Build a bounded spine over only the authorized groups in the calculation."""
     from datetime import datetime, timedelta
-    from pramanyx.semantic.query_planner import _lookback
+    from pramanyx.semantic.query_planner import bucket_lookback
     grain = calendar.grain
     try:
         start = datetime.fromisoformat(calendar.start)
@@ -405,9 +405,9 @@ def _fill_periods(base, calendar, keys, v):
         if start.tzinfo or end.tzinfo or end <= start:
             raise ValueError()
         last = end - timedelta(microseconds=1)
-        _, visible = _lookback(calendar.start, grain, 0, calendar.fiscal_start)
+        _, visible = bucket_lookback(calendar.start, grain, 0, calendar.fiscal_start)
         first = calendar.history_start or visible
-        _, stop = _lookback(last.isoformat(), grain, 0, calendar.fiscal_start)
+        _, stop = bucket_lookback(last.isoformat(), grain, 0, calendar.fiscal_start)
         lo, hi = map(datetime.fromisoformat, (first, stop))
         if grain in ("month", "quarter", "year"):
             count = ((hi.year - lo.year) * 12 + hi.month - lo.month) // {"month": 1, "quarter": 3, "year": 12}[grain]
@@ -500,10 +500,10 @@ def unit_of(metric: Any, resolve: Optional[Callable[[str], Any]] = None) -> tupl
     from sqlglot import exp
 
     from pramanyx.semantic.metric_structure import composed
-    declared = str(_f(metric, "unit") or "").strip()
+    declared = str(metric_field(metric, "unit") or "").strip()
     if declared or not composed(metric) or resolve is None:
         return declared or None, ""
-    node = sqlglot.parse_one(str(_f(metric, "measure")))
+    node = sqlglot.parse_one(str(metric_field(metric, "measure")))
     while isinstance(node, exp.Paren):
         node = node.this
     if not isinstance(node, exp.Div) or not all(isinstance(x, exp.Anonymous) and str(x.name).upper() == "MEASURE"
@@ -512,15 +512,15 @@ def unit_of(metric: Any, resolve: Optional[Callable[[str], Any]] = None) -> tupl
     a, b = (resolve(str(x.expressions[0].name)) for x in (node.this, node.expression))
     # a count's unit is a count: "count", "#", "items" — a figure over it keeps its own unit
     def operand(m):
-        u = str(_f(m, "unit") or "").strip() if m is not None else ""
+        u = str(metric_field(m, "unit") or "").strip() if m is not None else ""
         if u:
             return "" if _a_count(u) else u
-        if m is not None and _f(m, "measure"):
+        if m is not None and metric_field(m, "measure"):
             try:
-                if isinstance(sqlglot.parse_one(_f(m, "measure")), exp.Count):
+                if isinstance(sqlglot.parse_one(metric_field(m, "measure")), exp.Count):
                     return ""
             except sqlglot.errors.ParseError:
-                pass
+                return None  # An unparseable measure cannot establish a count unit.
         return None
 
     ua, ub = operand(a), operand(b)
@@ -529,7 +529,7 @@ def unit_of(metric: Any, resolve: Optional[Callable[[str], Any]] = None) -> tupl
     if ua and ua == ub:
         return None, f"a ratio of two figures in {ua} — it has no unit"
     if ua and not ub:
-        return ua, f"{ua} for each of {_f(b, 'label') or _f(b, 'name')}"
+        return ua, f"{ua} for each of {metric_field(b, 'label') or metric_field(b, 'name')}"
     if not ua and not ub:
         return None, "a ratio of two counts — it has no unit"
     return None, "its unit is not derived from the metrics it is built from — say it on the metric"

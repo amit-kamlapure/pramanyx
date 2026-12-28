@@ -13,8 +13,8 @@ def selected(metric, graph, resolve, cut):
     filters = cut.get("filters") or []
     if not by and not filters:
         return []
-    from pramanyx.semantic.query_planner import _anchor
-    anchor = _anchor(metric, graph, resolve)
+    from pramanyx.semantic.query_planner import metric_anchor
+    anchor = metric_anchor(metric, graph, resolve)
     result = []
     for section, items in [("by", enumerate(by)), ("filters", enumerate(filters))]:
         for index, item in items:

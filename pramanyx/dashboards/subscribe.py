@@ -54,9 +54,8 @@ def placed_cards(spec: dict) -> list[tuple[str, str]]:
 
 
 def _read_card(card, preset: str, workspace_id: Optional[str]) -> dict:
-    from pramanyx.dashboards.cards import for_reader
-    from pramanyx.routers.cards import _run_card
-    return _run_card(for_reader(card), preset=preset, workspace_id=workspace_id, remember=False)
+    from pramanyx.routers.cards import read_subscription_card
+    return read_subscription_card(card, preset=preset, workspace_id=workspace_id)
 
 
 def piece_of(title: str, run: dict, covers: str) -> Piece:

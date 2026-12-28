@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from pramanyx.db.connection import result_cache_tenancy, result_replay_allowed
-from pramanyx.evals.benchmark_history import _evidence_gate
+from pramanyx.evals.benchmark_history import query_evidence_gate
 from pramanyx.govern.decision_lineage import Trace, readable_artifact
 from pramanyx.kernel.ledger import Ledger
 from pramanyx.ontology.security_sql import history_snapshot
@@ -20,15 +20,15 @@ router = APIRouter(prefix="/record/decisions/{decision_id}/lineage", tags=["reco
 
 
 def _trace(decision_id: str, request: Request, response: Response) -> Trace:
-    record._record_session(request, response)
+    record.require_record_session(request, response)
     if require_identity_enabled() and not get_principal(request):
         raise HTTPException(403, "Sign in to view decision lineage.")
     decision = Ledger.default().artifact_by_id(decision_id)
     if (not decision or decision["kind"] != "decision" or not decision["conn_id"]
-            or not record._visible(decision["conn_id"]) or not readable_artifact(decision)):
+            or not record.record_connection_visible(decision["conn_id"]) or not readable_artifact(decision)):
         raise HTTPException(404, "Decision unavailable.")
     graph = Trace(decision)
-    permitted = _evidence_gate(graph.connection)
+    permitted = query_evidence_gate(graph.connection)
     policy = result_cache_tenancy()
 
     def can_read(sql: str, schema: str) -> bool:

@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable, Optional
 
 from pramanyx.semantic.metric_engine import (
-    AmbiguousRole, GRAINS, NotCompiled, _f, _time_property, check_window, entity_of, unit_of,
+    AmbiguousRole, GRAINS, NotCompiled, check_window, entity_of, metric_field, metric_time_property, unit_of,
 )
 from pramanyx.semantic.metric_structure import measure_refs, structured
 
@@ -55,7 +55,7 @@ class LogicalPlan:
     daily: Optional[LogicalPlan] = None
 
     def explain(self):
-        info = {"metric": _f(self.metric, "name"), "strategy": self.strategy,
+        info = {"metric": metric_field(self.metric, "name"), "strategy": self.strategy,
                 "group_by": list(self.request.get("by") or []), "unit": self.unit,
                 "additive": self.additive, "limit": self.request.get("limit", 1000)}
         if self.contribution:
@@ -89,7 +89,7 @@ class Planner:
         from pramanyx.semantic.metric_structure import NOT_GROUPABLE
         if not structured(metric):
             raise NotCompiled(NOT_GROUPABLE)
-        return _anchor(metric, self.graph, self.resolve)
+        return metric_anchor(metric, self.graph, self.resolve)
 
     def dimensions(self, metric):
         return dimensions(metric, self.graph, self.resolve)
@@ -97,10 +97,10 @@ class Planner:
     def bind(self, metric, request, window=None, seen=frozenset(), zone=""):
         from pramanyx.semantic.metrics import metric_additivity
         from pramanyx.semantic.metric_structure import NOT_GROUPABLE
-        name = _f(metric, "name")
+        name = metric_field(metric, "name")
         if name in seen:
             raise NotCompiled(f"MEASURE({name}) goes round in a circle")
-        win = dict(window if window is not None else (_f(metric, "window") or {}))
+        win = dict(window if window is not None else (metric_field(metric, "window") or {}))
         problem = check_window(win)
         if problem:
             raise NotCompiled(problem)
@@ -136,7 +136,7 @@ class Planner:
         if start and kind in ("trailing", "offset"):
             distance = win["n"] - (kind == "trailing")
             if distance:
-                lo, hi = _lookback(start, grain, distance if basis == "calendar" else 0, self.fiscal)
+                lo, hi = bucket_lookback(start, grain, distance if basis == "calendar" else 0, self.fiscal)
                 if basis == "observed":
                     lo = None  # No fixed time bound contains N observations on a sparse series.
                 history = self.bind(metric, {**request, "start": lo, "end": hi, "limit": None}, {}, seen, zone)
@@ -145,17 +145,17 @@ class Planner:
             daily = self.bind(metric, {**request, "grain": "day", "limit": None}, {}, seen, zone)
             return LogicalPlan(metric, request, win, calendar, daily.contribution, daily.children,
                                daily.refs, daily.strategy, additive, daily.unit, daily=daily)
-        refs = measure_refs(str(_f(metric, "measure") or ""), self.dialect)
+        refs = measure_refs(str(metric_field(metric, "measure") or ""), self.dialect)
         children = []
         contribution = None
         if refs:
-            anchor = _anchor(metric, self.graph, self.resolve)
+            anchor = metric_anchor(metric, self.graph, self.resolve)
             for ref in refs:
                 child = self.resolve(ref)
                 if child is None:
                     raise NotCompiled(f"MEASURE({ref}) names no metric of this connection")
                 try:
-                    branch = _branch_request(request, anchor, _anchor(child, self.graph, self.resolve), self.graph)
+                    branch = _branch_request(request, anchor, metric_anchor(child, self.graph, self.resolve), self.graph)
                     children.append(self.bind(child, {**branch, "limit": None}, None, seen | {name}, zone))
                 except AmbiguousRole:
                     raise
@@ -169,13 +169,13 @@ class Planner:
                 raise NotCompiled(NOT_GROUPABLE)
             from pramanyx.semantic.measure_grain import entity_grain_misuse
             entity = entity_of(metric, self.graph)
-            problem = entity_grain_misuse(entity, _f(metric, "measure"), self.dialect)
+            problem = entity_grain_misuse(entity, metric_field(metric, "measure"), self.dialect)
             if problem:
                 raise NotCompiled(problem)
-            clock = _time_property(metric, entity) if grain or start or end else ""
+            clock = metric_time_property(metric, entity) if grain or start or end else ""
             contribution = Contribution(
-                _f(metric, "source"), entity.id, entity.identity_key, entity.grain_verified,
-                clock, _f(metric, "measure"), tuple(_f(metric, "filters") or ()), tuple(_requested_links(entity, self.graph, request)))
+                metric_field(metric, "source"), entity.id, entity.identity_key, entity.grain_verified,
+                clock, metric_field(metric, "measure"), tuple(metric_field(metric, "filters") or ()), tuple(_requested_links(entity, self.graph, request)))
             strategy = "aggregate"
         unit, _ = unit_of(metric, self.resolve)
         return LogicalPlan(metric, request, win, calendar, contribution, tuple(children), tuple(refs),
@@ -193,7 +193,7 @@ def _compatible(children):
             return False
         # Independent filters, stock readings, custom SQL and linked measures stay isolated.
         try:
-            expr = parse_one(_f(child.metric, "measure"), read="duckdb")
+            expr = parse_one(metric_field(child.metric, "measure"), read="duckdb")
         except (ValueError, ParseError):
             return False
         if not isinstance(expr, (exp.Sum, exp.Count, exp.Min, exp.Max, exp.Avg)):
@@ -203,16 +203,16 @@ def _compatible(children):
     return True
 
 
-def _anchor(metric, graph, resolve):
+def metric_anchor(metric, graph, resolve):
     """The first leaf supplies the vocabulary of a composed request."""
     from pramanyx.semantic.metric_structure import composed, measure_refs
     seen = set()
     while composed(metric):
-        name = _f(metric, "name")
+        name = metric_field(metric, "name")
         if name in seen:
             raise NotCompiled(f"MEASURE({name}) goes round in a circle")
         seen.add(name)
-        refs = measure_refs(_f(metric, "measure"))
+        refs = measure_refs(metric_field(metric, "measure"))
         metric = resolve(refs[0]) if refs and resolve else None
         if metric is None:
             raise NotCompiled("the source of a referenced measure cannot be resolved")
@@ -315,7 +315,7 @@ def _requested_links(entity, graph, ask):
     return requested
 
 
-def _lookback(start: str, grain: str, count: int, fiscal: int) -> tuple[str, str]:
+def bucket_lookback(start: str, grain: str, count: int, fiscal: int) -> tuple[str, str]:
     """The requested number of complete buckets before the first displayed bucket."""
     from datetime import datetime, timedelta
     try:
@@ -350,19 +350,19 @@ def dimensions(metric: Any, graph: Any, resolve: Optional[Callable[[str], Any]] 
     if graph is None:
         return []
     if composed(metric):
-        name = _f(metric, "name")
+        name = metric_field(metric, "name")
         if name in _seen:
             return []
-        refs = [resolve(r) for r in measure_refs(str(_f(metric, "measure")))] if resolve else []
+        refs = [resolve(r) for r in measure_refs(str(metric_field(metric, "measure")))] if resolve else []
         if not refs or any(r is None for r in refs):
             return []
         each = [dimensions(r, graph, resolve, _seen=_seen | {name}) for r in refs]
         if not all(each):
             return []
-        anchor = _anchor(refs[0], graph, resolve)
+        anchor = metric_anchor(refs[0], graph, resolve)
         shared = each[0]
         for ref, options in zip(refs[1:], each[1:]):
-            source = _anchor(ref, graph, resolve)
+            source = metric_anchor(ref, graph, resolve)
             valid = {(d["path"], d["reach"]) for d in options}
             kept = []
             for d in shared:

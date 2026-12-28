@@ -7,7 +7,6 @@ SQL, source names, prompts, actor details or stored trace IDs are returned.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from contextlib import closing
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -58,7 +57,7 @@ class Week(BaseModel):
 def report(bill: Week):
     from pramanyx.kernel.ledger import Ledger
     from pramanyx.org.context import current_org_id
-    from pramanyx.security.audit import _connect
+    from pramanyx.security.audit import safe_statement_traces
 
     org = current_org_id()
     if not org or bill.org != org:
@@ -68,13 +67,7 @@ def report(bill: Week):
     calls = Ledger.default().session_events(
         kind=LLM_CALL, org_id=org, since=start, until=end, limit=_LIMIT + 1
     )
-    with closing(_connect()) as db:
-        statements = db.execute(
-            """SELECT id, trace_id FROM audit_log
-               WHERE org_id=? AND ts>=? AND ts<? AND verdict='safe'
-               ORDER BY ts DESC, id DESC LIMIT ?""",
-            (org, start, end, _LIMIT + 1),
-        ).fetchall()
+    statements = safe_statement_traces(org, start, end, _LIMIT + 1)
     if len(calls) > _LIMIT or len(statements) > _LIMIT:
         raise OverflowError
     return reconcile(bill, calls, statements)

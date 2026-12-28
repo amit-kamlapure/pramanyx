@@ -41,7 +41,7 @@ from pramanyx.explorer import store as _store
 from pramanyx.explorer.episodes import EpisodeCollector
 from pramanyx.explorer.grounding import verify_finding, numeric_cells_block
 from pramanyx.explorer.agent import (
-    _FindingStamp,
+    FindingStamp,
     _semantic_metric_drift,
     _query_columns,
 )
@@ -231,7 +231,7 @@ def _repair(ctx: _RepairContext, error, think, phase, hint):
     before = None
     if capture and ctx.dialect == "duckdb":
         try:
-            before = snapshot._native_snapshot(db)
+            before = snapshot.native_snapshot_token(db)
         except Exception:
             logger.debug("No starting snapshot for the repaired query", exc_info=True)
     # SqlWriter.fix already owns the model retry. The executor adds deterministic guards only.
@@ -254,7 +254,7 @@ def _repair(ctx: _RepairContext, error, think, phase, hint):
     elif has_fabricated_dimension(fixed_sql):
         out["reason"] = "query fixed, but it groups by a constant literal (fabricated dimension) — vacuous, not stored"
     else:
-        stamp = _FindingStamp(_version(db, fixed_sql, before) if capture else None, ctx.reader)
+        stamp = FindingStamp(_version(db, fixed_sql, before) if capture else None, ctx.reader)
         ctx.recheck()
         _save_finding(ctx, out, stamp, writer.schema, intent, result)
 
@@ -271,7 +271,7 @@ def _repair(ctx: _RepairContext, error, think, phase, hint):
     return out
 
 
-def _save_finding(ctx: _RepairContext, out, stamp: _FindingStamp, schema, intent, result):
+def _save_finding(ctx: _RepairContext, out, stamp: FindingStamp, schema, intent, result):
     conn_id, canvas_id = ctx.scope.connection_id, ctx.scope.canvas_id
     original_sql, dialect = ctx.original_sql, ctx.dialect
     domain, angle, question = intent

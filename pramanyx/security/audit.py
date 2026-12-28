@@ -125,6 +125,17 @@ def _connect() -> sqlite3.Connection:
             raise
 
 
+def safe_statement_traces(org: str, start: str, end: str, limit: int):
+    """Return only statement and trace IDs for spend reconciliation."""
+    with closing(_connect()) as db:
+        return db.execute(
+            """SELECT id, trace_id FROM audit_log
+               WHERE org_id=? AND ts>=? AND ts<? AND verdict='safe'
+               ORDER BY ts DESC, id DESC LIMIT ?""",
+            (org, start, end, limit),
+        ).fetchall()
+
+
 def _ensure_schema(c: sqlite3.Connection) -> None:
     c.executescript("""
         CREATE TABLE IF NOT EXISTS audit_log (
@@ -379,7 +390,7 @@ class AuditLogger:
             if value is not None and value != "":
                 where += " AND " + key
                 values.append(value)
-        order = ("a.duration_ms DESC," if slow else "") + "a.ts DESC,a.rowid DESC"
+        sort_sql = ("a.duration_ms DESC," if slow else "") + "a.ts DESC,a.rowid DESC"
         if after:
             # The cursor contains only a visible run ID. Keep the anchor in the same tenant.
             fields = ("duration_ms," if slow else "") + "ts,rowid"
@@ -412,7 +423,7 @@ class AuditLogger:
                 LEFT JOIN query_calculations q ON q.audit_id=p.audit_id
                 WHERE a.org_id=? AND a.actor=? AND a.connection_id=? AND p.workspace_id=? AND p.policy=?{where}
                   AND a.verdict IN ('safe','blocked') AND a.pii_redacted=0
-                ORDER BY {order}""", values)
+                ORDER BY {sort_sql}""", values)
             for r in rows:
                 state = "Blocked" if r["verdict"] != "safe" else ("Failed" if r["failed"] else "Finished")
                 if status and status != state:
