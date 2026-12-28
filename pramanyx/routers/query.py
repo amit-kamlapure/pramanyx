@@ -618,14 +618,28 @@ class PortableRun(Period):
     price_revision: int | None = Field(default=None, ge=0)
 
 
+async def run_report_query(
+    request: Request, response: Response, *, conn_id: str, schema_name: str, sql: str,
+    price_revision: int | None, limit: int = DEFAULT_QUERY_LIMIT, typed: bool = False,
+):
+    """Run a report on an admitted request through the same metered path as the workbench."""
+    command = _QueryRunRequest(
+        conn_id=conn_id, schema_name=schema_name, sql=sql, limit=limit,
+        price_revision=price_revision, source="query_workbench", use_cache=False,
+        format="typed" if typed else "legacy",
+    )
+    return await query_run(command, request, response)
+
+
 @router.post("/query/portable/{conn_id}", dependencies=[Depends(reserve)])
 async def query_portable(conn_id: str, body: PortableRun, request: Request, response: Response):
     from pramanyx.intake.portable import statement
 
     sql, schema = await asyncio.to_thread(statement, request, conn_id, body)
-    command = _QueryRunRequest(conn_id=conn_id, schema_name=schema, sql=sql, format="typed",
-                               source="query_workbench", price_revision=body.price_revision)
-    result = await query_run(command, request, response)
+    result = await run_report_query(
+        request, response, conn_id=conn_id, schema_name=schema, sql=sql,
+        price_revision=body.price_revision, typed=True,
+    )
     if (sql, schema) != await asyncio.to_thread(statement, request, conn_id, body, verify_fields=False):
         raise HTTPException(409, "Access changed during the run. Review the definition again.")
     if result.get("error"):

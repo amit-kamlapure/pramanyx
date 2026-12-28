@@ -1,4 +1,4 @@
-"""Price measured activity separately from provider invoices.
+"""Price measured activity separately from provider charges.
 
 The card is a planning model. The byte allowance is per logical run, shared by
 its attempts. Decimal inputs stay exact until the final cent. Missing rates

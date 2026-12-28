@@ -181,6 +181,8 @@ def test_review_requires_same_actor_registration_and_budget_before_query(monkeyp
 
     async def read(body, *_):
         assert not body.use_cache
+        assert body.source == "query_workbench" and body.price_revision == budget[0]
+        assert body.limit == 2 and body.format == "legacy"
         dispatched.append(body.conn_id)
         return DATA
 

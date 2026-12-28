@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from datetime import date, timedelta, datetime, timezone
 from decimal import Decimal, InvalidOperation
+from functools import cache
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -59,35 +61,30 @@ def subject(request, cid, write=False):
     return "retail:" + canonical_hash({"dest": dest}), actor.user_id
 
 
+@cache
+def _reference() -> PortableDefinition:
+    """The wheel embeds the same report that the source and pilot UI import."""
+    path = Path(__file__).with_name("portableExample.json")
+    if not path.is_file():
+        path = Path(__file__).resolve().parents[2] / "web" / "lib" / "portableExample.json"
+    return PortableDefinition.model_validate_json(path.read_bytes())
+
+
 def contract(d, layout):
-    """Require the exact arithmetic used in the breakdown, including posted dates."""
+    """Require the shipped arithmetic and date rules while allowing local labels and mappings."""
+    reference = _reference()
     require(
-        d.root == "orders"
-        and d.currency == "USD"
+        d.root == reference.root
+        and d.currency == reference.currency
         and not d.joins
-        and d.sources[d.root].grain == "order_id"
+        and d.sources[d.root].grain == reference.sources[reference.root].grain
         and layout.dashboard.metric == "net_sales"
     )
-    for key, op, field, day in [
-        ("gross_sales", "sum", "order_cents", "order_date"),
-        ("posted_refunds", "sum", "refund_cents", "refund_date"),
-        ("completed_orders", "count", "order_id", "order_date"),
-    ]:
-        require(key in d.metrics)
-        calc = d.metrics[key].calculation
+    for key in ("gross_sales", "posted_refunds", "completed_orders", "net_sales"):
         require(
-            calc.op == op
-            and calc.field == field
-            and calc.date_field == day
-            and calc.include == {"status": "completed"}
+            key in d.metrics
+            and d.metrics[key].calculation == reference.metrics[key].calculation
         )
-    require("net_sales" in d.metrics)
-    net = d.metrics["net_sales"].calculation
-    require(
-        net.op == "difference"
-        and net.left == "gross_sales"
-        and net.right == "posted_refunds"
-    )
 
 
 def restrictions(rules):
@@ -109,7 +106,7 @@ def restrictions(rules):
 
 def approved(request, cid, p):
     """Compare effective row and field restrictions, never just a role label."""
-    from pramanyx.db.connection import _row_policy_principal
+    from pramanyx.db.connection import row_policy_for_actor
     from pramanyx.ontology.security_sql import rules_for
     from pramanyx.rbac.row_policy import resolve_row_filters
     from pramanyx.semantic.report_routes import local_engine, Held
@@ -122,8 +119,8 @@ def approved(request, cid, p):
     d = PortableDefinition.model_validate_json(row["definition"])
     contract(d, layout)
     sql, _ = portable.statement(request, cid, p, verify_fields=False)
-    principal = _row_policy_principal()
-    require(principal and principal[:2] == (dest[0], actor.user_id))
+    principal = row_policy_for_actor(dest[0], actor.user_id)
+    require(principal is not None)
     try:
         engine = local_engine(cid)
         rules = rules_for(cid)
@@ -199,19 +196,18 @@ def observation(data):
 
 
 async def read(request, response, cid, p, price):
-    from pramanyx.routers.query import _QueryRunRequest, query_run
+    from pramanyx.routers.query import run_report_query
 
     sql, schema = await asyncio.to_thread(portable.statement, request, cid, p)
-    command = _QueryRunRequest(
+    result = await run_report_query(
+        request,
+        response,
         conn_id=cid,
         sql=sql,
         schema_name=schema,
-        format="legacy",
-        use_cache=False,
-        source="query_workbench",
         price_revision=price,
     )
-    return observation(await query_run(command, request, response))
+    return observation(result)
 
 
 def last(events, kind):

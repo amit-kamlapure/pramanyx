@@ -312,7 +312,7 @@ def spending(actor):
             item.pop("history_id")
             item.pop("receipt_id")
             recent.append(item)
-        invoices = c.execute(
+        bills = c.execute(
             """SELECT recorded,period_start,total,unallocated FROM sql_budget_bills
             WHERE org_id=? ORDER BY recorded DESC LIMIT 25""",
             (org,),
@@ -321,7 +321,7 @@ def spending(actor):
             "runs": recent,
             "bills": [
                 {k: r[k] for k in ("recorded", "period_start", "total", "unallocated")}
-                for r in invoices
+                for r in bills
             ],
         }
 
@@ -330,8 +330,8 @@ def record_bill(bill, *, author):
     """Explicit, immutable posting of a balanced normalized comparison.
 
     Line IDs must be stable and unique within an organization, including the
-    provider and invoice namespace. Only hashes, amounts and linked local
-    history IDs are retained. No invoice causes a second budget debit.
+    provider and bill namespace. Only hashes, amounts and linked local
+    history IDs are retained. No bill causes a second budget debit.
     """
     from pramanyx.obs.week import report
 

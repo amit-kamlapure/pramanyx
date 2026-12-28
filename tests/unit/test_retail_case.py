@@ -17,6 +17,18 @@ P = R.Period(
 )
 
 
+def test_row_policy_must_match_both_identities(monkeypatch):
+    from pramanyx.db import connection
+
+    principal = ("org", "reader", ["finance"])
+    monkeypatch.setattr(connection, "_row_policy_principal", lambda: principal)
+    assert connection.row_policy_for_actor("org", "reader") == principal
+    assert connection.row_policy_for_actor("org", "other") is None
+    assert connection.row_policy_for_actor("other", "reader") is None
+    monkeypatch.setattr(connection, "_row_policy_principal", lambda: None)
+    assert connection.row_policy_for_actor("org", "reader") is None
+
+
 def sample(receipt="sql-1", refund=0):
     return dict(
         columns=[
@@ -132,6 +144,15 @@ def test_approved_contract_and_calendar():
     )
     layout = SimpleNamespace(dashboard=SimpleNamespace(metric="net_sales"))
     R.contract(d, layout)
+    assert d.root == "orders" and d.currency == "USD"
+    d.metrics["gross_sales"].label = "Local gross"
+    R.contract(d, layout)
+    with pytest.raises(HTTPException):
+        R.contract(d.model_copy(update={"root": "other"}), layout)
+    swapped = d.model_copy(deep=True)
+    swapped.metrics["net_sales"].calculation.left = "posted_refunds"
+    with pytest.raises(HTTPException):
+        R.contract(swapped, layout)
     assert R.preceding(P).start == "2024-02-28"
     d.currency = "EUR"
     with pytest.raises(HTTPException):

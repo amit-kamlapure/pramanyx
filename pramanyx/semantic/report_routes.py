@@ -298,7 +298,7 @@ def checked_routes(request, conn, p):
 
 
 async def compare(request, response, conn, p: RouteChoice):
-    from pramanyx.routers.query import _QueryRunRequest, query_run
+    from pramanyx.routers.query import run_report_query
 
     dest, actor = await asyncio.to_thread(portable.destination, request, conn)
     period = Period.model_validate(p.model_dump(exclude={"choose", "review"}))
@@ -343,19 +343,14 @@ async def compare(request, response, conn, p: RouteChoice):
             ):
                 raise Held("Route eligibility changed. Compare again.")
             started = time.monotonic()
-            data = await query_run(
-                _QueryRunRequest(
-                    conn_id=cid,
-                    sql=path["sql"],
-                    schema_name=path["schema_name"],
-                    price_revision=price,
-                    source="query_workbench",
-                    format="legacy",
-                    use_cache=False,
-                    limit=2,
-                ),
+            data = await run_report_query(
                 request,
                 response,
+                conn_id=cid,
+                sql=path["sql"],
+                schema_name=path["schema_name"],
+                price_revision=price,
+                limit=2,
             )
             elapsed = round((time.monotonic() - started) * 1000, 2)
             candidate = evaluate(path, data, elapsed, not i, reference)

@@ -20,7 +20,7 @@ def _rank_key(row: dict) -> tuple:
 
 
 def rank_paths(paths: list[dict]) -> list[dict]:
-    """Annotate paths in caller order without selecting a route or reserving spend."""
+    """Annotate paths in the supplied sequence without selecting a route or reserving spend."""
     today = date.fromisoformat(now_iso()[:10])
     rows = []
     priced = []

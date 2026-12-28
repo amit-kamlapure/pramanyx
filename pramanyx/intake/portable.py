@@ -108,7 +108,7 @@ def live_fields(conn_id, b):
             for name, table in b.tables.items():
                 # Both identifiers are restricted to ASCII letters, digits and underscore.
                 sql = (
-                    "SELECT column_name, data_type FROM information_schema.columns "
+                    "SELECT column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
                     f"WHERE table_schema = '{b.schema_name}' AND table_name = '{table.table}' "
                     "AND table_catalog = current_database()"
                 )
