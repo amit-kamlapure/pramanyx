@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pramanyx.org.context import current_org_id
 from pramanyx.security import service_principals as services
-from pramanyx.security.authz import Principal
+from pramanyx.security.authz import Principal, check_owner
 from pramanyx.workspace.context import current_workspace_id
 
 
@@ -219,6 +219,9 @@ async def bind_catalog_access(request: Request, response: Response):
     try:
         if cid := request.path_params.get("conn_id"):
             from pramanyx.metastore.sync import require_visible
+            # This dependency runs before the router's ownership guard. Preserve
+            # its cross-org refusal even when the workspace also excludes the id.
+            await run_in_threadpool(check_owner, "connection", cid, reader.principal)
             await run_in_threadpool(require_visible, cid)
         yield
     finally:
