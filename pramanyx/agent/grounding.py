@@ -340,18 +340,26 @@ def hub_notes(connection_id: str) -> str:
 
 
 def question_frame(question: str, connection_id: str, *, schema_name: str = "", dialect: str = "duckdb") -> str:
+    return _frame_context(question, connection_id, schema_name=schema_name, dialect=dialect)[0]
+
+
+def _frame_context(question: str, connection_id: str, *, schema_name: str, dialect: str) -> tuple[str, dict]:
     """ON-10 — the question's business terms resolved against the DECLARED ontology (a promise, a lag, a rule, a stage's
     moment) with the SQL the object door compiles for each: the frame the deep investigation reads, given to the quick
     answer too. No model call — where the words fit several declared definitions the block lists them all and the SQL
     writer reads the one the question means. Data-gated: a question that reaches nothing declared renders nothing, so
     the prompt is byte-identical where nothing was declared."""
+    rules = {}
+
     def build() -> str:
         from pramanyx.agent.framing import resolve_frame
         from pramanyx.ontology.framing import render_frame_block
         frame = resolve_frame(question, connection_id, schema_name or None, dialect=dialect, choose=False)
+        if frame is not None and frame.defines:
+            rules.update(frame.model_dump(mode="json"))
         block = render_frame_block(frame) if frame is not None else ""
         return (block + "\n\n") if block else ""
-    return _safe(build, "grounding: question frame")
+    return _safe(build, "grounding: question frame"), rules
 
 
 def known_work(question: str, connection_id: str, schema_name: str = "") -> str:
@@ -449,7 +457,10 @@ _BLOCKS: list[tuple[str, str, Callable[..., str], bool]] = [
     ("hub_notes", "Context from people (ranked, provenance-stamped)",
      lambda q, c, **k: hub_notes(c), False),
     ("question_frame", "Question frame (declared definitions)",
-     lambda q, c, **k: question_frame(q, c, schema_name=k.get("eff_schema") or "", dialect=dialect_of(c, k.get("db"))),
+     # A conversation needs just the public prompt block. The SQL path
+     # also needs the rules from the very same resolution for its guard.
+     lambda q, c, **k: (_frame_context if k.get("db") is not None else question_frame)(
+         q, c, schema_name=k.get("eff_schema") or "", dialect=dialect_of(c, k.get("db"))),
      False),
     ("governed_metrics", "Governed-metric bindings",
      lambda q, c, **k: governed_metrics(q, c, db=k.get("db"), schema=k.get("schema", ""),
@@ -608,6 +619,11 @@ def build_grounding_context(
     extras: dict = {}
 
     def _split(key: str, out) -> tuple[str, str]:
+        if key == "question_frame" and isinstance(out, tuple):
+            text, rules = out
+            if rules:
+                extras["rule_frame"] = rules
+            return text, ""
         if key == "trusted":
             text, matches = out
             if (text or "").strip():
@@ -630,6 +646,10 @@ def build_grounding_context(
         # context per worker, so the record of what the answer is given (`trust.answer_inputs`) hears every note.
         from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
         from pramanyx.kernel.parallel_safety import fanout_region as _fanout_region
+        # The feedback package re-exports both verdicts and priors. Let one
+        # thread initialize it before two producers can take opposite import locks.
+        if any(key == "corrections" for key, *_ in wanted):
+            import pramanyx.feedback  # noqa: F401
         with _fanout_region("grounding.blocks"), ContextThreadPoolExecutor(
                 max_workers=8, thread_name_prefix="grounding") as pool:
             futs = [(key, title, pool.submit(producer, question, connection_id, **kw))

@@ -62,6 +62,10 @@ def _rows(con, sql: str) -> list[tuple]:
      "SELECT COUNT(*) FROM orders WHERE payment_method = 'crypto'"),
     ("How many orders were not shipped?",                                 # "not <verb>": its <verb>_at is empty
      "SELECT COUNT(*) FROM orders WHERE shipped_at IS NULL"),
+    ("How many orders where shipped_at is null?",
+     "SELECT COUNT(*) FROM orders WHERE shipped_at IS NULL"),
+    ("How many orders whose payment method is not null?",
+     "SELECT COUNT(*) FROM orders WHERE payment_method IS NOT NULL"),
     ("What is the average line total by product category?",              # an average, through a to-one link
      "SELECT p.category, AVG(oi.line_total) FROM order_items oi JOIN products p ON p.product_id = oi.product_id "
      "GROUP BY 1"),
@@ -73,6 +77,17 @@ def test_a_complete_reading_is_answered_by_the_platform_and_equals_its_reference
     assert r is not None and r.complete, (r and r.leftover)
     assert r.source == "object" and r.steps and r.caption
     assert _rows(warehouse, r.sql) == _rows(warehouse, reference)
+
+
+def test_null_predicate_leaves_compounds_and_unknown_properties_for_planning():
+    from types import SimpleNamespace
+
+    obj = SimpleNamespace(properties={"gate": SimpleNamespace(display_name="Departure gate")})
+    assert S._null_predicate("Count flights where departure gate is null", obj)[:2] == ("gate", "is_null")
+    assert S._null_predicate("Count flights where terminal is null", obj) is None
+    assert S._null_predicate("Count flights where gate is null or terminal is null", obj) is None
+    obj.properties["departure_gate"] = SimpleNamespace()
+    assert S._null_predicate("Count flights where departure gate is null", obj) is None
 
 
 def test_a_segment_said_is_the_segment(conn):
@@ -355,7 +370,7 @@ def test_an_analytic_word_that_names_a_property_is_data_not_a_why(conn, monkeypa
     returns = NS(id="Return", properties={"reason": None, "return_id": None})
     monkeypatch.setattr("pramanyx.agent.grounding.dialect_of", lambda c, db=None: "duckdb")
     monkeypatch.setattr("pramanyx.agent.structured_reading.read", lambda *a, **k: None)
-    monkeypatch.setattr("pramanyx.agent.typed_query.catalog_for", lambda *a, **k: ("Return\n  dimension: reason", [returns], None))
+    monkeypatch.setattr("pramanyx.agent.typed_query.prepare_catalog", lambda *a, **k: ("Return\n  dimension: reason", [returns], None, None))
     assert inv._property_words([returns]) >= {"reason", "return"}
     assert inv._read_completely(_req(question="For each return reason, what share of returns broke the refund promise?"),
                                 conn) is True
@@ -363,3 +378,17 @@ def test_an_analytic_word_that_names_a_property_is_data_not_a_why(conn, monkeypa
     assert inv._read_completely(_req(question="What is the reason returns rose?"), conn) is False, \
         "the same word asking why is still a why"
     assert inv._read_completely(_req(question="Why did returns rise?"), conn) is False
+
+
+def test_only_plain_counts_suggest_visible_object_dimensions(conn, monkeypatch):
+    monkeypatch.setattr("pramanyx.ontology.security.masked", lambda ent, name, *a, **kw: name == "status")
+    r = S.read("How many orders are there?", conn)
+    assert r and r.complete and r.count_followups
+    assert all("status" not in q and " by " in q for q in r.count_followups)
+    monkeypatch.setattr("pramanyx.ontology.security.masked", lambda *a, **kw: None)
+    assert not S.read("How many orders are there by status?", conn).count_followups
+    assert not S.read("How many crypto orders are there?", conn).count_followups
+
+
+def test_count_of_qualifying_groups_cannot_start_as_plain_row_count(conn):
+    assert S.read("How many customers with at least two orders?", conn) is None

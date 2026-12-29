@@ -876,11 +876,12 @@ def build_schema_context(
 
 # ── Canvas-scoped schema helpers ──────────────────────────────────────────────
 
-def measurement_context(full_schema: str, selected: list[str], cap: int = 6) -> str:
-    """Keep a transaction table up to two joins from the dimension a question names.
+def measurement_context(full_schema: str, selected: list[str], cap: int = 6, *, question: str = "") -> str:
+    """Ground a measurement in the selected tables and their short join paths.
 
-    Only expand inside the already policy-filtered schema. A short, curated source
-    fits as-is. For larger sources, preserve the selected order and bound fan-out.
+    Keep small, curated schemas intact. In larger schemas spend the remaining
+    budget first on calendars and bridges, then on nearby tables named by
+    the question. Never append an index of the rest of the warehouse.
     """
     available = parse_schema_tables(full_schema)
     if not available:
@@ -889,18 +890,53 @@ def measurement_context(full_schema: str, selected: list[str], cap: int = 6) -> 
         small = table_blocks(full_schema, list(available))
         if small and len(small) <= 12000:
             return small
-    first = fk_neighbor_expand(full_schema, selected, cap=cap)
-    linked = fk_neighbor_expand(full_schema, first, cap=cap)
-    blocks = table_blocks(full_schema, linked)
-    # A question may name only the dimension. Include a bounded column index
-    # for the rest, without sample values, before declaring evidence missing.
-    if len(available) <= 24:
-        extras = [f"TABLE: {t} [{', '.join(cols)}]" for t, cols in available.items()
-                  if t not in linked and cols]
-        index = "\n".join(extras)
-        if index and len(index) <= 4096:
-            return (blocks + "\n\n" + index).strip()
-    return blocks
+
+    by_name = {t.casefold(): t for t in available}
+    linked = []
+    for name in selected:
+        exact = by_name.get(name.casefold())
+        matches = [exact] if exact else [
+            t for t in available if bare(t) == bare(name) and ("." not in name or "." not in t)]
+        if len(matches) == 1 and matches[0] not in linked:
+            linked.append(matches[0])
+    if not linked:
+        return table_blocks(full_schema, selected)
+    if len(linked) >= cap:
+        return table_blocks(full_schema, linked)
+    for table in temporal_dimension_tables(full_schema, linked, question):
+        if len(linked) < cap:
+            linked.append(table)
+
+    # Build the join map once. An alphabetical expansion can fill the budget
+    # before the table joining two explicitly requested entities is seen.
+    adj = {t: set() for t in available}
+    for edge in _compute_join_map(available)["joins"]:
+        a, b = edge["t1"], edge["t2"]
+        adj[a].add(b)
+        adj[b].add(a)
+    seeds = set(linked)
+    direct = set().union(*(adj[t] for t in seeds)) - seeds
+    second = set().union(*(adj[t] for t in direct)) - seeds - direct
+
+    def words(text):
+        return {w.rstrip("s") for w in re.findall(r"[a-zA-Z]{3,}", text.casefold())}
+
+    terms = words(question) - {"the", "for", "with", "how", "many", "what", "from", "and", "are", "per"}
+
+    def priority(table):
+        hits = terms & words(" ".join([bare(table), *available[table]]))
+        return (-len(seeds & adj[table]), -len(hits), table)
+
+    for table in sorted(direct, key=priority):
+        if len(linked) >= cap:
+            break
+        linked.append(table)
+    for table in sorted(second, key=priority):
+        if len(linked) >= cap:
+            break
+        if adj[table].intersection(linked):
+            linked.append(table)
+    return table_blocks(full_schema, linked)
 
 
 def table_blocks(full_schema: str, tables: list[str]) -> str:

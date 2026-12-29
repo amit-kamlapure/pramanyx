@@ -424,10 +424,19 @@ def recent_sessions(*, org_id: Optional[str] = None, limit: int = 50,
     a summary that can disagree with its own event log is worse than no summary.
     """
     from pramanyx.kernel.ledger import Ledger
-    # Pushed to the query, not applied after the fold: a window the store can narrow is
-    # one the scan does not have to spend on rows the caller will discard.
+    # Model events can carry just the trace ID. A row-level connection
+    # predicate discarded their usage even for the requested connection.
+    # Keep the organisation and time bounds in the ledger query.
     rows = Ledger.default().session_events(org_id=org_id, limit=scan, since=since,
-                                           until=until, agent_id=agent_id, conn_id=conn_id)
+                                           until=until, agent_id=agent_id)
+    if conn_id:
+        selected = {(e.get("org_id"), e["trace_id"]) for e in rows if e.get("conn_id") == conn_id}
+        other = {(e.get("org_id"), e["trace_id"]) for e in rows
+                 if e.get("conn_id") and e["conn_id"] != conn_id}
+        unambiguous = selected - other
+        rows = [e for e in rows if e.get("conn_id") == conn_id or
+                (e["kind"] == LLM_CALL and not e.get("conn_id")
+                 and (e.get("org_id"), e["trace_id"]) in unambiguous)]
     runs: dict[str, dict] = {}
     for e in reversed(rows):  # oldest-first so `started`/question land correctly
         r = runs.setdefault(e["trace_id"], {
@@ -457,6 +466,11 @@ def recent_sessions(*, org_id: Optional[str] = None, limit: int = 50,
         if kind == USER_REQUEST:
             r["question"] = (e.get("payload") or {}).get("question", "")
         elif kind == TOOL_CALL:
+            # Time to the opening intake span, on the same clock as the
+            # waterfall. Prior-run comparisons need no prompt payload access.
+            if e.get("name") == "ada_intake" and r["question"] and "before_intake_ms" not in r:
+                from pramanyx.obs.trace_tree import elapsed_ms
+                r["before_intake_ms"] = elapsed_ms(r["started"], e["at"])
             payload = e.get("payload") or {}
             if (not e.get("span_id") and e.get("name") in ("ask.converse", "ask.analyst")
                     and isinstance(payload.get("tools"), list)):
@@ -467,6 +481,9 @@ def recent_sessions(*, org_id: Optional[str] = None, limit: int = 50,
             r["refused_calls"] += 1
         elif kind == LLM_CALL:
             r["llm_calls"] += 1
+            duration = e.get("duration_ms")
+            total = r.get("model_ms", 0)
+            r["model_ms"] = None if duration is None or total is None else total + duration
             if e.get("total_tokens") is None:
                 # Unknown, not zero — several backends omit usage entirely.
                 r["calls_without_usage"] += 1

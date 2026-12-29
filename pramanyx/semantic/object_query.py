@@ -2860,12 +2860,15 @@ def formula_problem(graph: Optional[OntologyGraph], object_type: str, formula: s
 
 # ── the catalog a caller chooses names from ─────────────────────────────────────────────
 
-def object_catalog(graph: OntologyGraph, overlay: Optional[list] = None) -> dict:
+def object_catalog(graph: OntologyGraph, overlay: Optional[list] = None, *,
+                   entity_ids: Optional[set[str]] = None) -> dict:
     """Every object type with its properties by role, its links (usable or why not), its verified
     segments and metrics — the names `compile_object_query` accepts, and nothing else."""
     from pramanyx.ontology.display import display_of
     types = []
-    for e in sorted(graph.entities.values(), key=lambda x: x.api_name):
+    # Project the descriptions only. Relations and derived properties need the intact scoped graph.
+    entities = (e for e in graph.entities.values() if entity_ids is None or e.id in entity_ids)
+    for e in sorted(entities, key=lambda x: x.api_name):
         roles: dict[str, list[str]] = {}
         for name, p in (e.properties or {}).items():
             roles.setdefault(p.semantic_type or "other", []).append(name)

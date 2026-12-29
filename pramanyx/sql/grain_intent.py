@@ -18,6 +18,14 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
+def tie_preference(prefix: str) -> bool:
+    """Whether the words before 'in/for ties' specify a secondary ordering."""
+    return bool(re.search(
+        r"\b(?:prefer(?:ring)?|choose|choosing|pick|picking|take|taking|use|using|put|putting|favor|favour)"
+        r"\s+(?:the\s+)?(?:earl(?:y|ier|iest)|later|latest|first|last|lower|lowest|higher|highest|"
+        r"smaller|smallest|larger|largest|alphabetical(?:ly)?)(?:\s+[\w-]+){0,4}\s*$", prefix, re.I))
+
+
 _NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,

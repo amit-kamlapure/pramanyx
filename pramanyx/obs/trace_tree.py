@@ -65,6 +65,14 @@ def _ms_between(a: Optional[datetime], b: Optional[datetime]) -> Optional[float]
     return round((b - a).total_seconds() * 1000.0, 3)
 
 
+def elapsed_ms(start: object, end: object) -> Optional[float]:
+    """Time between event timestamps, or unknown when the clocks cannot be compared."""
+    try:
+        return _ms_between(_parse(start), _parse(end))
+    except TypeError:  # older logs can mix local and timezone-aware timestamps
+        return None
+
+
 def _usage(row: dict) -> Optional[dict]:
     p, c, t = row.get("prompt_tokens"), row.get("completion_tokens"), row.get("total_tokens")
     if p is None and c is None and t is None:

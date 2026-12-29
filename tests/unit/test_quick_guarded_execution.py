@@ -365,3 +365,69 @@ def test_planner_45_through_the_actual_quick_door(plans, tmp_path):  # noqa: F81
                 assert cells(result.rows) == reference, (variant, name, result.sql)
         finally:
             db.close()
+
+
+def test_message_only_measurement_never_runs(quick):
+    quick.sql = "SELECT 'I cannot verify this.' AS message"
+    answer = quick.ask("What is the total amount of sales?")
+    assert answer.outcome == "abstained" and not quick.calls and not answer.rows
+
+
+def test_routed_count_has_one_read_no_catalog_resampling_or_model_calls(quick, monkeypatch):
+    from pramanyx.agent import grounding, structured_reading as sr
+    from pramanyx.tools import data_catalog
+
+    reading = sr.Reading(path=sr.COMPLETE, source="object", sql="SELECT COUNT(*) AS n FROM sales",
+                         caption="Sales count", steps=["Count sales"], chart_type="none",
+                         count_followups=("How many sales are there by region?",))
+    read = Mock(return_value=reading)
+    resample = Mock(return_value="")
+    model = Mock(model="private-test")
+    provider = Mock(return_value=model)
+    monkeypatch.setattr(grounding, "dialect_of", lambda c, db=None: "duckdb")
+    monkeypatch.setattr(sr, "read", read)
+    monkeypatch.setattr(data_catalog, "build_data_catalog", resample)
+    monkeypatch.setattr("pramanyx.llm.provider.get_provider", provider)
+    req = inv.AskRequest(question="How many sales are there?", connection_id=quick.cid)
+    assert inv._read_completely(req, quick.cid) is True
+    answer = inv._answer_core(req.question, quick.cid, [], emit=lambda *args: quick.frames.append(args),
+                              question_plan=req._question_plan, skip_clarify=True)
+    assert answer.outcome == "answered" and str(answer.rows[0][0]) == "3" and "3" in answer.headline
+    assert answer.followups == list(reading.count_followups)
+    read.assert_called_once()
+    resample.assert_not_called()
+    assert not model.method_calls
+
+
+def test_incomplete_bucket_never_streams_or_saves_false_trend(quick, monkeypatch):
+    from datetime import date
+    from pramanyx.sql.periods import last_period_in_progress
+
+    caveat = last_period_in_progress(["quarter", "n"], [["2025-Q4", 2], ["2026-Q1", 1]], date(2026, 1, 10))
+    real = quick.execute
+
+    def with_warning(*args, **kwargs):
+        result = real(*args, **kwargs)
+        result.caveats = [caveat]
+        return result
+
+    quick.execute = with_warning
+    quick.sql = "SELECT DATE_TRUNC('quarter', sold_at) AS quarter, COUNT(*) AS n FROM sales GROUP BY 1 ORDER BY 1"
+    quick.headline = "Sales dropped."
+    model = inv._PostAnswer(headline="Sales dropped to 1.", narrative="Sales fell. The current quarter is incomplete.",
+                            trend="down", anomalies=["A record low."])
+    from pramanyx.llm import provider
+    original = provider.get_provider
+
+    def narrate(**kwargs):
+        kwargs["on_text"]("Sales fell to a record low.")
+        return model
+
+    monkeypatch.setattr(provider, "get_provider", lambda role, *a, **kw: (
+        SimpleNamespace(complete_streaming=narrate) if role == "narrator" else original(role, *a, **kw)))
+    answer = quick.ask("Show sales by quarter")
+    assert answer.outcome == "answered" and caveat in answer.caveats
+    assert "dropped" not in answer.headline.lower()
+    assert not [k for k, _ in quick.frames if k in ("narrative_delta", "insight_delta")]
+    narrative = next(p for k, p in quick.frames if k == "narrative")
+    assert "fell" not in narrative["narrative"] and not narrative["anomalies"] and not narrative["trend"]

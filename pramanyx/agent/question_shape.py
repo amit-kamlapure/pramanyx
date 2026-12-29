@@ -215,6 +215,11 @@ _ASKS_CATALOG_RE = re.compile(
     rf")", re.I)
 
 
+def asks_for_figures(question: str) -> bool:
+    """Whether the question contains a cue for a measured answer."""
+    return bool(_ASKS_FOR_FIGURES_RE.search(question or ""))
+
+
 def asks_what_the_catalog_holds(question: str) -> bool:
     """Whether ``question`` asks which schemas or tables the connection holds — answered from the platform's catalog
     (`converse_tools.list_tables`), never by a statement: the pipeline wrote one of literals naming three tables of
@@ -243,7 +248,7 @@ def asks_what_a_term_means(question: str) -> bool:
     if not opener:
         return False
     rest = q[opener.end():]
-    if _ASKS_FOR_FIGURES_RE.search(rest):
+    if asks_for_figures(rest):
         return False
     term = re.sub(r"\b(a|an|the|our|mean|means|stand for|stands for|is|are)\b", " ", rest, flags=re.I)
     return 0 < len(re.findall(r"[A-Za-z0-9][\w'%-]*", term)) <= _TERM_WORDS

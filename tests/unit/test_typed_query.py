@@ -167,5 +167,176 @@ def test_a_superlative_preserves_joint_leaders_but_an_explicit_limit_stays_exact
         warehouse.execute("INSERT INTO orders (order_id, payment_method) VALUES (1, 'card'), (2, 'cash')")
         assert run("Which payment method has the most orders?") == [("card", 1), ("cash", 1)]
         assert run("Which single payment method has the most orders?") == [("card", 1)]
+        assert run("Which payment method has the most orders? Break ties by name.") == [("card", 1)]
+        assert run("Which payment method has the most orders? Use alphabetical order in ties.") == [("card", 1)]
+        assert run("Which payment method has the most orders? Include ties.") == [("card", 1), ("cash", 1)]
+        reverse = TQ.ask("Which payment method has the most orders? Break ties in reverse alphabetical order.",
+                         conn, provider=_Model({"query_json": json.dumps(query)}))
+        assert not reverse.compiled and "descending" in reverse.unanswerable
     finally:
         warehouse.execute("ROLLBACK")
+
+
+def test_repeated_invalid_plan_stops_before_third_call(conn):
+    bad = {"object_type": "order", "measures": [{"agg": "sum", "path": "unknown_property"}]}
+    model = _Model({"query_json": json.dumps(bad)}, {"query_json": json.dumps(dict(reversed(list(bad.items()))))})
+    got = TQ.ask("What is the total order amount?", conn, provider=model)
+    assert got.attempts == 2 and not got.compiled and "unknown_property" in got.refused
+
+
+def test_scalar_reply_can_be_repaired(conn):
+    good = {"object_type": "order", "measures": [{"agg": "count"}]}
+    model = _Model({"query_json": "null"}, {"query_json": json.dumps(good)})
+    got = TQ.ask("How many orders are there?", conn, provider=model)
+    assert got.compiled and got.attempts == 2
+
+
+def test_catalog_projection_keeps_graph_and_links(conn):
+    from pramanyx.semantic.object_query import object_catalog
+
+    _, _, graph = TQ.catalog_for("How many orders are there?", conn)
+    full = object_catalog(graph)["object_types"]
+    reduced = object_catalog(graph, entity_ids={"Order"})["object_types"]
+    assert reduced == [t for t in full if t["id"] == "Order"] and reduced
+    assert object_catalog(graph, entity_ids=set())["object_types"] == []
+    assert len(graph.entities) > 1
+
+
+def test_only_one_overlay_read_per_plan(conn, monkeypatch):
+    calls = []
+    monkeypatch.setattr("pramanyx.actions.overlay.accepted_object_edits", lambda cid: calls.append(cid) or [])
+    good = {"object_type": "order", "measures": [{"agg": "count"}]}
+    got = TQ.ask("How many orders are there?", conn, provider=_Model({"query_json": json.dumps(good)}))
+    assert got.compiled and calls == [conn]
+
+
+def test_multi_metric_request_never_takes_the_single_measure_reader(monkeypatch):
+    from types import SimpleNamespace
+
+    from pramanyx.agent import structured_reading
+
+    metrics = [SimpleNamespace(name=n, status="approved") for n in ("alpha", "beta")]
+    names = SimpleNamespace(named=metrics, ambiguous=False)
+    monkeypatch.setattr("pramanyx.semantic.metrics.resolve_metric_names", lambda *args: names)
+    assert structured_reading.read("Compare alpha with beta", "example") is None
+
+
+@pytest.mark.parametrize("bad", [
+    {"object_type": "order", "measures": [{"agg": "count"}], "having": "count > 5"},
+    {"object_type": "order", "measures": [{"agg": "count", "distinct": True}]},
+    {"object_type": "order", "measures": [{"agg": "count", "where": [
+        {"path": "status", "value": "new", "negate": True}]}]},
+])
+def test_unrepresented_clauses_never_disappear(bad):
+    from pramanyx.semantic.object_query import ObjectQueryRefused
+
+    with pytest.raises(ObjectQueryRefused, match="Unsupported clause"):
+        TQ._check_shape(bad)
+
+
+def test_related_row_filters_reach_the_typed_planner():
+    assert '"exists"|"not_exists"' in TQ.SYSTEM
+    TQ._check_shape({"object_type": "parent", "measures": [{"agg": "count"}],
+                     "filters": [{"path": "children", "op": "not_exists"}]})
+
+
+@pytest.mark.parametrize(("patch", "reason"), [
+    ({"filters": [{"path": "sensor", "value": 0, "values": [1]}]}, "only one"),
+    ({"filters": [{"path": "alarm", "value": False, "value_path": "signal"}]}, "only one"),
+    ({"filters": [{"path": "alarm", "op": "not_null", "value": "active"}]}, "no comparison"),
+    ({"measures": [{"where": [{"path": "pulses", "op": "exists", "value": 4}]}]}, "no comparison"),
+    ({"measures": [{"divide_by": {"metric": "exposure", "agg": "avg"}}]}, "approved metric"),
+    ({"measures": [{"agg": "count", "decimals": 14}]}, "decimals"),
+    ({"time": "detected_at"}, "grain"),
+    ({"descending": False}, "order_by"),
+])
+def test_incompatible_operands_are_refused_even_on_known_fields(patch, reason):
+    from pramanyx.semantic.object_query import ObjectQueryRefused
+
+    with pytest.raises(ObjectQueryRefused, match=reason):
+        TQ._check_shape({"object_type": "sensor", "measures": [{"agg": "count"}], **patch})
+
+
+def test_request_reuses_resolved_metrics_and_catalog_even_on_repair(conn, monkeypatch):
+    from types import SimpleNamespace
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Repeated a lookup already made by this request")
+
+    monkeypatch.setattr("pramanyx.semantic.metrics.metrics_named_in", unexpected)
+    metric = SimpleNamespace(name="captured", status="approved", label="Captured", entity="Order",
+                             sql="COUNT(*)", filters=["status = 'paid'"])
+    question = "How many orders were captured?"
+    prepared = TQ.prepare_catalog(question, conn, schema_scope=None, names=SimpleNamespace(named=[metric]))
+    assert "APPROVED METRIC captured" in prepared[0] and "status = 'paid'" in prepared[0]
+    monkeypatch.setattr(TQ, "prepare_catalog", unexpected)
+    model = _Model({"query_json": "?"}, {"unanswerable": "no corresponding period"})
+    got = TQ.ask(question, conn, prepared=prepared, provider=model)
+    assert got.attempts == 2 and all(prepared[0] in user for _, user in model.asked)
+
+
+@pytest.fixture
+def observatory(conn, monkeypatch):
+    from pramanyx.ontology.models import EntityProperty, OntologyEntity
+
+    fields = {"pulse_id": "key", "sensor_id": "identifier", "receiver_id": "key", "note": "dimension"}
+    pulse = OntologyEntity(id="Pulse", display_name="Pulse", source_tables=["pulses"],
+                           identity_key="pulse_id", grain_verified=True,
+                           properties={n: EntityProperty(name=n, semantic_type=role,
+                                       sample_values=["x" * 5000] if n == "note" else [])
+                                       for n, role in fields.items()})
+    graph = OntologyGraph(connection_id=conn, schema_fingerprint="demo", entities={pulse.id: pulse})
+    monkeypatch.setattr("pramanyx.routers.ontology.served_ontology_graph", lambda cid, s=None: graph)
+    return conn
+
+
+@pytest.mark.parametrize("wrong", [
+    {"agg": "count"}, {"agg": "count", "path": "sensor_id"}, {"agg": "count_distinct", "path": "pulse_id"},
+])
+def test_distinct_entity_is_counted_at_its_own_grain(observatory, wrong):
+    question = "How many distinct sensors are in the pulses?"
+    correct = {"agg": "count_distinct", "path": "sensor_id"}
+    model = _Model(*({"query_json": json.dumps({"object_type": "pulse", "measures": [m]})}
+                     for m in (wrong, correct)))
+    got = TQ.ask(question, observatory, provider=model)
+    assert got.compiled and got.attempts == 2
+    assert "count_distinct on sensor_id" in model.asked[1][1]
+    with duckdb.connect() as db:
+        db.execute("CREATE TABLE pulses AS SELECT * FROM (VALUES (1,5), (2,5), (3,8)) t(pulse_id,sensor_id)")
+        assert db.execute(got.sql).fetchall() == [(2,)]
+
+
+def test_catalog_holds_identifiers_and_omits_masked_or_oversized_values(observatory, monkeypatch):
+    monkeypatch.setattr("pramanyx.ontology.security.masked", lambda e, n: n == "receiver_id")
+    text = TQ.catalog_for("Count pulses by note", observatory)[0]
+    assert "sensor_id" in text and "pulse_id" in text and "note" in text
+    assert "receiver_id" not in text and "xxx" not in text
+
+
+def test_catalog_keeps_related_links_out_of_unrelated_questions(conn):
+    text, _, _ = TQ.catalog_for("How many customers?", conn)
+    assert "customer_to_review" not in text and "full_name [" not in text
+    text, _, _ = TQ.catalog_for("How many customers have reviews?", conn)
+    assert "customer_to_review" in text
+
+
+def test_partial_name_can_supply_a_second_subject_even_with_a_direct_match(conn):
+    graph = OntologyGraph.model_validate(json.loads(GRAPH.read_text()))
+    chosen = TQ._chosen("Count items by product category", graph, [])
+    assert {"OrderItem", "Product"} <= {e.id for e in chosen}
+
+
+def test_duplicated_filter_cannot_silently_drop_a_condition(observatory):
+    bad = {"query_json": '{"object_type":"pulse","measures":[{"agg":"count"}],'
+                         '"filters":[{"path":"sensor_id","value":1}],"filters":[]}'}
+    model = _Model(bad, {"unanswerable": "missing a filter"})
+    got = TQ.ask("Count pulses from sensor 1", observatory, provider=model)
+    assert not got.compiled and got.attempts == 2
+    assert "duplicate field 'filters'" in model.asked[1][1]
+
+
+def test_partial_plan_with_an_explicit_limitation_is_not_executed(observatory):
+    model = _Model({"query_json": '{"object_type":"pulse","measures":[{"agg":"count"}]}',
+                    "unanswerable": "missing the weekly running sum"})
+    got = TQ.ask("Give the weekly running sum of pulses", observatory, provider=model)
+    assert not got.compiled and "weekly running sum" in got.unanswerable

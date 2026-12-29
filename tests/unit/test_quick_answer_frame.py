@@ -79,3 +79,14 @@ def test_the_frame_compiles_in_the_dialect_the_writer_writes():
         dialect, writes_native_sql = "postgres", False
     assert (G.writer_dialect(Native()), G.writer_dialect(Translating()), G.writer_dialect(None)) == (
         "bigquery", "duckdb", "duckdb")
+
+
+def test_writer_and_rule_guard_share_one_frame(monkeypatch):
+    from unittest.mock import Mock
+    from pramanyx.agent import framing
+    resolve = Mock(wraps=framing.resolve_frame)
+    monkeypatch.setattr(framing, "resolve_frame", resolve)
+    ctx = G.build_grounding_context(DISPATCH, CONN, db=object(), eff_schema="ecommerce", keys=("question_frame",))
+    resolve.assert_called_once()
+    assert ctx.text("question_frame").startswith("QUESTION FRAME")
+    assert "dispatch_breach_rate" in str(ctx.extras["rule_frame"])

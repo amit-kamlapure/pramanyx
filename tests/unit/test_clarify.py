@@ -5,7 +5,15 @@ Two-source, deterministic: under-specification (the complexity ambiguous flag) +
 """
 from __future__ import annotations
 
-from pramanyx.agent.clarify import assess_clarification
+from pramanyx.agent.clarify import assess_clarification, qualifiers_in
+
+
+def test_recent_as_a_single_ranked_time_key_does_not_ask_for_a_window():
+    assert not assess_clarification("What was total revenue on the most recent trading date?").should_ask
+    assert qualifiers_in("Show the most recent settled quarter") == []
+    assert qualifiers_in("Show the most recent deliveries") == ["recent"]
+    assert qualifiers_in("Show recent refunds on the most recent closing date") == ["recent"]
+    assert qualifiers_in("Count urgent parcels on the most recent dispatch day") == ["urgent"]
 
 
 # ── Source A — under-specification ────────────────────────────────────────────

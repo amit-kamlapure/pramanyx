@@ -108,7 +108,7 @@ _INDIRECT_MEASURE = re.compile(r"(influenced|attributed|uplift|potential|indirec
 
 # question tokens that are NEVER an entity filter (time, measure, glue words).
 _STOP = {
-    "show", "me", "give", "get", "the", "a", "an", "of", "for", "in", "at", "by", "on", "to", "and",
+    "show", "me", "give", "get", "the", "a", "an", "of", "for", "in", "at", "by", "on", "to", "and", "or",
     "with", "per", "each", "wise", "month", "monthly", "year", "yearly", "annual", "week", "weekly",
     "day", "daily", "quarter", "quarterly", "date", "sales", "revenue", "numbers", "number", "data",
     "total", "amount", "trend", "over", "time", "breakdown", "across", "how", "many", "much", "what",
@@ -397,6 +397,11 @@ def _split_candidates(question: str) -> tuple[list[str], list[str]]:
     nouns, minus time/measure/glue words — conservative, and each may end as `not_found`.
     Calendar names: the weaker class (see `_CALENDAR_NAMES`) — never an abstention."""
     q = question or ""
+    # Field discovery names columns to inspect, not literal values to probe.
+    # Preserve unrelated filters ("for Nike") even in the same question.
+    field_mentions = [m.span() for m in re.finditer(
+        r"\b[\w-]+(?:\s+(?:or|and)\s+[\w-]+)?\s+(?:tags?|fields?|columns?|identifiers?|keys?)\b"
+        r"(?:\s+(?:in|from|on)\s+\w+_\w+)?", q, re.I)]
     cands: list[str] = []
     # after a preposition ("… for mytheresa", "of Nike")
     # The ampersand joins here too, and it MUST: this rule runs first, so on "revenue for
@@ -408,8 +413,13 @@ def _split_candidates(question: str) -> tuple[list[str], list[str]]:
     for m in re.finditer(
             r"\b(?:for|of|in|at|from)\s+([A-Za-z][\w'&-]*(?:\.[\w'&-]+)*(?:\s+(?:&\s+)?[A-Za-z][\w'&-]*(?:\.[\w'&-]+)*)?)", q):
         # "Check for ties" asks about a ranking. Preserve literal categories like "sales for ties".
-        if (m.group(1).lower().split()[0] in {"ties", "tie"}
-                and re.search(r"\b(?:check|checking|look|looking|test|account|allow)\s*$", q[:m.start()], re.I)):
+        if m.group(1).lower().split()[0] in {"ties", "tie"}:
+            from pramanyx.sql.grain_intent import tie_preference
+            before = q[:m.start()]
+            if (re.search(r"\b(?:check|checking|look|looking|test|account|allow)\s*$", before, re.I)
+                    or tie_preference(before)):
+                continue
+        if any(start <= m.start(1) < end for start, end in field_mentions):
             continue
         cands.append(m.group(1).strip())
     # Capitalised proper-noun PHRASES, not tokens: "First Class", "Same Day", "New York"
@@ -423,7 +433,8 @@ def _split_candidates(question: str) -> tuple[list[str], list[str]]:
     # also strictly cheaper: one candidate to resolve where there were two.
     for m in re.finditer(
             r"(?<!^)(?<![.?!]\s)\b([A-Z][a-zA-Z]{2,}(?:\s+(?:&\s+)?[A-Z][a-zA-Z]{2,})*)\b", q):
-        cands.append(m.group(1))
+        if not any(start <= m.start(1) < end for start, end in field_mentions):
+            cands.append(m.group(1))
     # Lowercase STATUS words are NOT collected here — see `_status_candidates`. They cannot
     # join this list because everything in it may end as `not_found`, an abstention.
     out, seen = [], set()
@@ -545,6 +556,44 @@ def _pick(matches: list, prefer_tables: set):
         if m[0] in prefer_tables:
             return m
     return matches[0] if matches else None
+
+
+def _qualified_value(token, question, domains, tables, value_samples):
+    """A value can modify its table noun, or be plural in a comparison.
+
+    Only use an exact, unique value from an in-scope domain. A literal
+    phrase or a stored full name must keep its original meaning.
+    """
+    if re.search(r"""["'‘“]\s*""" + re.escape(token) + r"""\s*["'’”]""", question, re.I):
+        return None
+    parts = token.split()
+    allowed = set(tables)
+    if len(parts) == 2 and parts[1].islower():
+        allowed = {t for t in tables if _norm_name(t.split(".")[-1].split("_")[-1]) == _norm_name(parts[1])}
+        target = parts[0].casefold()
+    elif (re.fullmatch(r"[A-Za-z]{4,}s", token) and not token.endswith(("ss", "us", "is"))
+          and re.search(r"\b(?:than|versus|vs\.?)\s+" + re.escape(token) + r"\b", question, re.I)):
+        target = token[:-1].casefold()
+    else:
+        return None
+    if not allowed:
+        return None
+    hits = set()
+    for table, col, values in domains:
+        for v in values:
+            if table in allowed and v.casefold() == target:
+                hits.add((table, col, v))
+    if value_samples:
+        for (t, col), values in value_samples.items():
+            owners = [table for table in tables if table == t or ("." not in t and table.split(".")[-1] == t)]
+            if len(owners) != 1:
+                continue
+            for v in values or []:
+                if str(v).casefold() == token.casefold():
+                    return None
+                if owners[0] in allowed and str(v).casefold() == target:
+                    hits.add((owners[0], col, str(v)))
+    return next(iter(hits)) if len(hits) == 1 else None
 
 
 _STR_TYPE = re.compile(r"(VARCHAR|TEXT|CHAR|STRING|NVARCHAR)", re.I)
@@ -704,31 +753,86 @@ def _db_find_value(db, schema: str, token: str, *, prefer_tables: Optional[set] 
             if m is not None:
                 return (table, col, m)
 
-    if not cols or db is None:
+    if not cols or db is None or not token:
         return None
     lit = token.replace("'", "''")  # SQL-literal escape; the read-only gate blocks non-SELECT
-    checked = 0
-    # Live sweep over EVERY candidate column (relevance-ordered; early-return on the first hit).
-    # A genuine "absent" therefore costs a full sweep — acceptable on the rare not-found path,
-    # where a correct "here's what IS present" beats a fast but wrong "not present".
-    for table, col in cols:
-        sql = (f"SELECT CAST({col} AS VARCHAR) FROM {table} "
-               f"WHERE lower(CAST({col} AS VARCHAR)) = lower('{lit}') LIMIT 1")
-        # Through `execute`, not the `rows` adapter: `rows` returns [] for an error as well as for no match, and
-        # every column the warehouse refused was counted as checked — a refused probe answered "absent", and
-        # the answer abstained on a value it never looked for (GM-4, measured on theLook 2026-09-29).
+    from itertools import groupby
+
+    def probe(sql):
         try:
-            res = db.execute("__resolve__", sql, sql_dialect="duckdb", internal=True)   # DuckDB's CAST; the door renders it
-            rows = None if getattr(res, "error", None) else list(getattr(res, "rows", None) or [])
-        except Exception:
-            rows = None          # couldn't probe this column — skip, don't count as "absent"
-        if rows is None:
+            result = db.execute("__resolve__", sql, sql_dialect="duckdb", internal=True)
+            if (getattr(result, "error", None) or getattr(result, "truncated", False)
+                    or getattr(result, "rows", None) is None):
+                return None
+            return list(result.rows)
+        except Exception:  # noqa: BLE001 - a failed read cannot prove absence
+            return None
+
+    def batch(pairs):
+        # Each derived table yields exactly one aggregate row, even for an
+        # empty relation. No source rows are joined. Preserve ranked order.
+        groups = {}
+        for i, (table, col) in enumerate(pairs):
+            # Connectors render SQL NULL as the string "NULL", which can
+            # also be a real label. Encode a miss before rows are rendered.
+            # An empty string cannot match the nonempty token checked above.
+            groups.setdefault(table, []).append(
+                f"coalesce(min(CASE WHEN lower(CAST({col} AS VARCHAR)) = lower('{lit}') "
+                f"THEN CAST({col} AS VARCHAR) END), '') AS hit_{i}")
+        scans = [f"(SELECT {', '.join(exprs)} FROM {table}) AS probe_{i}"
+                 for i, (table, exprs) in enumerate(groups.items())]
+        names = [f"hit_{i}" for i in range(len(pairs))]
+        rows = probe(f"SELECT {', '.join(names)} FROM " + " CROSS JOIN ".join(scans))
+        if not rows or len(rows) != 1:
+            return None
+        row = rows[0]
+        if isinstance(row, dict):
+            keyed = {str(k).lower(): v for k, v in row.items()}
+            if set(keyed) != set(names):
+                return None
+            return [keyed[name] for name in names]
+        return row if isinstance(row, (tuple, list)) and len(row) == len(pairs) else None
+
+    def ranked_batches():
+        # Keep the first, most likely table cheap. Bound subsequent round trips
+        # on a miss, falling back to one table at a time on refusal or bad shape.
+        groups = [list(g) for _, g in groupby(cols, key=lambda pair: pair[0])]
+        yield groups[0], None
+        for start in range(1, len(groups), 6):
+            chunk = groups[start:start + 6]
+            pairs = [pair for group in chunk for pair in group]
+            hits = batch(pairs) if len(chunk) > 1 else None
+            if hits is not None:
+                yield pairs, hits
+            else:
+                for group in chunk:
+                    yield group, None
+
+    checked = 0
+    for pairs, hits in ranked_batches():
+        if hits is None and len(pairs) > 1:
+            hits = batch(pairs)
+        if hits is not None:
+            for (table, col), value in zip(pairs, hits):
+                if value is not None and value != "":
+                    return table, col, str(value)
+            checked += len(pairs)
             continue
-        checked += 1
-        if rows:
-            val = rows[0][0] if not isinstance(rows[0], dict) else list(rows[0].values())[0]
-            return (table, col, str(val))
-    return "absent" if checked else None
+        # Single column, unsupported aggregate or refused batch. Keep the same database door.
+        for table, col in pairs:
+            rows = probe(f"SELECT CAST({col} AS VARCHAR) FROM {table} "
+                         f"WHERE lower(CAST({col} AS VARCHAR)) = lower('{lit}') LIMIT 1")
+            if rows is None:
+                continue
+            if not rows:
+                checked += 1
+                continue
+            row = rows[0]
+            if isinstance(row, dict):
+                row = list(row.values())
+            if isinstance(row, (tuple, list)) and len(row) == 1 and row[0] is not None:
+                return table, col, str(row[0])
+    return "absent" if checked == len(cols) else None
 
 
 def _available_grain(tables: dict, measure_tables: set, requested: str):
@@ -799,7 +903,7 @@ def _finer_grain_fallback(tables: dict, requested: str, measures: list[str],
 
 
 def resolve(question: str, *, schema: str = "", db=None, connection_id: str = "",
-            eff_schema: Optional[str] = None, prior_context: str = "") -> Resolution:
+            eff_schema: Optional[str] = None, prior_context: str = "", metric_names=None) -> Resolution:
     """The single ground-first verdict. Never raises; degrades to ``answerable``.
 
     Measure-first: resolve WHAT the question is about (the measure), then bind the
@@ -871,13 +975,14 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
         # nouns can anticipate the next warehouse's subject (shipments, claims, trips,
         # policies). The schema in front of us already knows its own nouns.
         schema_names = _relation_names(tables)
-        name_parts = _name_parts(tables)
+        name_parts = _name_parts(tables) if candidates else set()
         # …and a noun that NAMES one of this connection's governed metrics (its name, label or a word people call it)
         # is what the question asks for, not a value either (2026-11-26, LuxExperience's context evals: "What was
         # Session Conversion Rate over the last 30 days?" was refused `“Session Conversion Rate” is not present in this
         # data` on a connection that governs exactly that metric)
-        metric_names = _metric_names(question, connection_id, eff_schema)
-        own_names = _connection_names(connection_id, question) | _declared_words(question, connection_id, eff_schema)
+        metric_names = _metric_names(question, connection_id, eff_schema, metric_names) if candidates else set()
+        own_names = (_connection_names(connection_id, question) | _declared_words(question, connection_id, eff_schema)
+                     if candidates else set())
         for token in candidates:
             if _norm_name(token) in schema_names or _names_a_metric(token, metric_names) or _norm_name(token) in own_names:
                 continue
@@ -885,6 +990,10 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
             if matches:
                 t, c, v, conf = _pick(matches, mtables)
                 r.entity_bindings.append(EntityBinding(token, t, c, v, conf))
+                continue
+            qualified = _qualified_value(token, question, domains, tables, value_samples)
+            if qualified:
+                r.entity_bindings.append(EntityBinding(token, *qualified, 0.9))
                 continue
             probe = _db_find_value(db, schema, token, prefer_tables=mtables,
                                    value_samples=value_samples, question=question)
@@ -897,7 +1006,12 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
                 # Checked only here, after the annotations and the probe had their say, so a word
                 # that IS a value in the data ("Premium" beside a `premium_amount` column) still
                 # binds as one; this can only turn an abstention into an answer.
-                if _norm_name(token) in name_parts:
+                # A hyphenated or multi-word property may be embedded in a longer
+                # identifier. Require all words in one identifier, never a union of
+                # unrelated fields. An actual value match above still takes priority.
+                key = _norm_name(token)
+                if key in name_parts or ("_" in key and any(
+                        f"_{key}_" in f"_{identifier}_" for identifier in schema_names)):
                     continue
                 # A requested display currency can be spelled out ("in euros") while
                 # the schema uses its ISO code. Never infer conversion or discard an
@@ -983,7 +1097,7 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
     return r
 
 
-def _metric_names(question: str, connection_id: str, eff_schema=None) -> set:
+def _metric_names(question: str, connection_id: str, eff_schema=None, resolved=None) -> set:
     """The normalised names, labels and words-people-use of the governed metrics ``question`` names on this
     connection — nouns that are the question's subject. Empty when there is no connection, or they cannot be read."""
     if not connection_id:
@@ -991,7 +1105,7 @@ def _metric_names(question: str, connection_id: str, eff_schema=None) -> set:
     try:
         from pramanyx.ontology.vocabulary import metric_words
         from pramanyx.semantic.metrics import metrics_named_in
-        named = metrics_named_in(question, connection_id, eff_schema)
+        named = resolved.named if resolved is not None else metrics_named_in(question, connection_id, eff_schema)
         words = metric_words(connection_id) if named else {}
     except Exception as exc:  # noqa: BLE001 — unread, no noun is spared: the probe decides as before
         from pramanyx.kernel.errors import tolerate

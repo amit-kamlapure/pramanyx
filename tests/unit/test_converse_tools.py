@@ -581,6 +581,30 @@ def test_a_single_direct_lookup_the_pipeline_answered_is_the_turns_answer(monkey
     assert out.answer == "801 orders were cancelled." and [s.tool for s in steps] == ["answer_question"]
 
 
+def test_declined_lookup_is_not_executed_twice_in_one_turn(monkeypatch):
+    from pramanyx.agent import tool_loop
+
+    calls = []
+    question = "How many flights have a missing departure gate?"
+
+    def decline(conn, args, **kwargs):
+        calls.append(args["question"])
+        return {"outcome": "abstained", "headline": "internal reason"}
+
+    def loop(provider, system, q, tools, **kwargs):
+        assert "already abstained" in kwargs["preface"] and "internal reason" not in kwargs["preface"]
+        ask = next(t for t in tools if t.name == "answer_question")
+        assert "already abstained" in ask.run({"question": " " + question})["error"]
+        assert ask.run({"question": "Count flights"})["outcome"] == "abstained"
+
+    monkeypatch.setattr(ct, "answer_question", decline)
+    monkeypatch.setattr(ct, "converse_system_prompt", lambda *args, **kwargs: "")
+    monkeypatch.setattr(tool_loop, "run_tool_loop", loop)
+    for _ in range(2):
+        ct.converse("c1", question, shape="describe", provider=object())
+    assert calls == [question, "Count flights"] * 2
+
+
 def test_a_caption_is_not_an_answer_on_its_own():
     assert not ct._says_something("Order Count: 9,938")
     assert ct._says_something("9,938 orders were placed in the last 30 days.")
@@ -649,3 +673,28 @@ def test_a_turn_sends_its_tools_lean_and_adds_a_group_when_the_conversation_need
     from pramanyx.mcp import server
     coworker = set(server.mcp._tool_manager._tools) | {server.GROUNDING_TOOL}
     assert every_grouped - {"delegate_task"} <= {t.name for t in full} | coworker
+
+
+def test_primitive_measurement_cannot_be_a_message(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("A literal message must not open a connection")
+    monkeypatch.setattr(ct, "_connection", unexpected)
+    out = ct.run_sql("example", {"sql": "SELECT 'missing' AS result"}, user_question="How many meters?")
+    assert out.get("error") and "rows" not in out
+
+
+def test_partial_period_warning_follows_primitive_rows_into_receipt(monkeypatch):
+    from datetime import date
+    from unittest.mock import Mock
+    from pramanyx.sql.periods import last_period_in_progress
+
+    columns, rows = ["quarter", "count"], [["2023-Q1", 9], ["2023-Q2", 4]]
+    caveat = last_period_in_progress(columns, rows, today=date(2023, 5, 1))
+    result = _Result(columns=columns, rows=rows, row_count=2, caveats=[caveat])
+    receipt = Mock(return_value={})
+    monkeypatch.setattr("pramanyx.routers.investigations.write_answer_receipt", receipt)
+    frames = []
+    ct.surface_primitive_answer(lambda *args: frames.append(args), "example", "SELECT * FROM periods", result, [])
+    assert frames[0][0] == "sql"
+    assert [p["caveats"] for k, p in frames if k == "guard_receipt"] == [[caveat]]
+    assert receipt.call_args.kwargs["payload_extra"]["caveats"] == [caveat]
