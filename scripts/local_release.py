@@ -48,6 +48,7 @@ REQUIRED = PACKAGE_DATA | {
     "pramanyx/api.py",
     "pramanyx/db/migrate.py",
     "pramanyx/db/migrations.py",
+    "web/lib/portableExample.json",
     "web/package.json",
     "web/package-lock.json",
     "web/.next/BUILD_ID",
@@ -72,7 +73,6 @@ EXACT = REQUIRED | {
     "web/postcss.config.mjs",
     "web/next-env.d.ts",
     "web/pramanyx-v2/theme/tokens-v2.css",
-    "web/lib/portableExample.json",
     "web/lib/dashboards/premise.fixture.json",
     "web/components/brief/statedRanges.fixture.json",
     "web/public/geo/us-states.json",
@@ -94,7 +94,7 @@ ROOTS = (
     "web/.next",
 )
 MEDIA = {".svg", ".ico", ".png", ".jpeg", ".jpg", ".webp", ".woff", ".woff2", ".ttf"}
-SKIP = {"node_modules", "__pycache__", "cache", "uploads", "secrets", "credentials"}
+SKIP = {"route-cache", "node_modules", "__pycache__", "cache", "uploads", "secrets", "credentials"}
 
 
 def check(condition, message):

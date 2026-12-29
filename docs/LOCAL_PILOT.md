@@ -29,15 +29,27 @@ Set ROOT to a private absolute directory outside the release containing a mode 0
 "$PY" -IB scripts/local_doctor.py
 ```
 
-The API binds only 127.0.0.1 port 18381. The pilot uses a local HTTPS issuer, localhost port 3001 for the browser and local files. Start the matching prebuilt web payload from its web directory under the same network profile with NODE_PATH set to MODULES, PRAMANYX_API_BASE=http://127.0.0.1:18381, PRAMANYX_CHAT_ORIGIN=http://localhost:3001 and NEXT_TELEMETRY_DISABLED=1. Run node "$MODULES/next/dist/bin/next" start -H 127.0.0.1 -p 3001. Keep operator and service directories private. Scheduled activity and dotenv are disabled. No external integrations are enabled by this launcher. Anonymous diagnostics expose only fixed checks. Inactive backup scheduling is reported separately.
+The API binds only 127.0.0.1 port 18381. The pilot uses a local HTTPS issuer, localhost port 3001 for the browser and local files. Run the verified web launcher in another terminal with the same private environment and an external temporary directory. Next.js writes route caches into a disposable copy. Starting Next directly in the installation would alter the pinned file list.
 
-Stop web, API and workers. Keep both releases. Install the candidate under a new name and verify its manifest. Export a quiesced copy first. Upgrade migrates a copied SQLite pipeline journal, creates the owned table journal if missing and adds an actor index. Rollback swaps back the previous data and code. Any changes made since switching remain in the displaced copy and need manual reconciliation. Avoid new writes until checks pass. A failed migration blocks startup until rollback. Keep the original absolute data path for Iceberg. Recheck health, permissions, report and decision history after starting.
+```sh
+/usr/bin/sandbox-exec -f deploy/local-only.sb "$PY" -IB scripts/local_web.py --release "$NEW" --manifest-sha256 "$MANIFEST_PIN" --node-modules "$MODULES"
+```
+
+Keep operator and service directories private. Scheduled activity and dotenv are disabled. No external integrations are enabled by this launcher. Anonymous diagnostics expose only fixed checks. Inactive backup scheduling is reported separately.
+
+Stop web, API and workers. Keep both releases. Install the candidate under a new name and verify its manifest. Export a quiesced copy first. Upgrade migrates a copied SQLite pipeline journal, creates the owned table journal if missing and adds an actor index. An interrupted migration rolls back to the original data and code. After activation, rollback restores the prior release and pipeline journal while preserving current access records and other live data. Reconcile journal changes from the displaced copy before resuming work. Avoid new writes until checks pass. A failed migration blocks startup until rollback. Keep the original absolute data path for Iceberg. Recheck health, permissions, report and decision history after starting.
 
 ```sh
 "$PY" -IB scripts/local_upgrade.py upgrade --root "$ROOT" --release "$CANDIDATE"
 # Only on a failed check or interrupted change
 "$PY" -IB scripts/local_upgrade.py rollback --root "$ROOT"
 ```
+
+## Reopen after rolling back an activated release
+
+Use the current operator tools throughout recovery, including when running older code. With writers stopped and before rollback, use the active manifest pin and the same issuer and root settings as startup with an additional `--inventory-output` path in a separate private directory. Check that roster against current users and grants. Protect the inventory as private information.
+
+A completed rollback returns a new `review_generation` and blocks startup. A bound administrator must sign in again and supply a mode 0600 JSON review file in a separate private directory with `reviewer` (administrator email), `generation` (the returned value) and `current_access` (the checked inventory object). Run the current local_api.py with the rolled-back manifest pin, issuer, root and `--review` file. Supply the fresh administrator identity token via standard input. Keep the managed directory configured. If the roster differs, keep the service closed for reconciliation. Approval invalidates sessions and delegations. Verify fresh sign-in, offboarding and report history before allowing writes.
 
 ## Export before removal
 

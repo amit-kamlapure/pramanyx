@@ -46,6 +46,15 @@ def check_payload(release, pin):
             raise ValueError("Release file changed")
 
 
+def stage_package(release, stage):
+    """Use the same report resource as the wheel in the isolated runtime."""
+    package = stage / "pramanyx"
+    shutil.copytree(release / "pramanyx", package)
+    shutil.copyfile(
+        release / "web/lib/portableExample.json", package / "record/portableExample.json"
+    )
+
+
 def access_review(args, state):
     """Offline under exclusive lock. Compare against the administrator's current roster."""
     from pramanyx.cloud.recovery_gate import inventory
@@ -197,7 +206,7 @@ def main():
         # Keep package-relative and CWD-relative paths on one managed volume.
         stage = Path(runtime)
         (stage / "data").symlink_to(args.root / "data", target_is_directory=True)
-        shutil.copytree(release / "pramanyx", stage / "pramanyx")
+        stage_package(release, stage)
         sys.path.insert(0, str(stage))
         if args.review or args.inventory_output:
             from pramanyx.org.context import using_org
