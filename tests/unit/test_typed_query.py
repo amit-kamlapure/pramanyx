@@ -267,9 +267,9 @@ def test_request_reuses_resolved_metrics_and_catalog_even_on_repair(conn, monkey
     metric = SimpleNamespace(name="captured", status="approved", label="Captured", entity="Order",
                              sql="COUNT(*)", filters=["status = 'paid'"])
     question = "How many orders were captured?"
-    prepared = TQ._prepare(question, conn, schema_scope=None, names=SimpleNamespace(named=[metric]))
+    prepared = TQ.prepare_catalog(question, conn, schema_scope=None, names=SimpleNamespace(named=[metric]))
     assert "APPROVED METRIC captured" in prepared[0] and "status = 'paid'" in prepared[0]
-    monkeypatch.setattr(TQ, "_prepare", unexpected)
+    monkeypatch.setattr(TQ, "prepare_catalog", unexpected)
     model = _Model({"query_json": "?"}, {"unanswerable": "no corresponding period"})
     got = TQ.ask(question, conn, prepared=prepared, provider=model)
     assert got.attempts == 2 and all(prepared[0] in user for _, user in model.asked)

@@ -3004,10 +3004,10 @@ def _answer_core(
         _group_filter = needs_group_filter(question)
         if _reading is None and not _group_filter:
             try:
-                from pramanyx.agent.typed_query import ask as _ask_typed, _prepare
+                from pramanyx.agent.typed_query import ask as _ask_typed, prepare_catalog
                 if _plan is not None and _plan.prepared is None:
-                    _plan.prepared = _prepare(question, connection_id, schema_scope=canvas_scope_eff_schema,
-                                              names=_plan.names)
+                    _plan.prepared = prepare_catalog(
+                        question, connection_id, schema_scope=canvas_scope_eff_schema, names=_plan.names)
                 from pramanyx.kernel.clock import clock_line as _clock_line
                 # Resolve before planning. The object writer needs the same verified
                 # literal bindings as the completion and fallback writers.
@@ -6485,9 +6485,9 @@ def _read_completely(req, conn_id: str, *, require_plan: bool = False) -> bool |
             # typed query (`agent/typed_query`) — the conversation's loop re-sent its ~14,000-character prompt at every
             # step to do the same (2026-12-01: "total item revenue by sales channel", 53,000 characters)
             from pramanyx.agent.structured_reading import words as _w
-            from pramanyx.agent.typed_query import _prepare
+            from pramanyx.agent.typed_query import prepare_catalog
             if plan.prepared is None:
-                plan.prepared = _prepare(req.question, conn_id, schema_scope=req.schema_name, names=plan.names)
+                plan.prepared = prepare_catalog(req.question, conn_id, schema_scope=req.schema_name, names=plan.names)
             text, chosen, _, _ = plan.prepared
             if _analytic_words_asked(_w(req.question), chosen):
                 return False

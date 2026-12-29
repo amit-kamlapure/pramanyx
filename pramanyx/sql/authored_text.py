@@ -19,7 +19,7 @@ def _prose(text: str) -> bool:
     return len(words) >= 3 and len(str(text)) >= 15
 
 
-def _literal_text(node, aliases: dict, depth: int = 0) -> Optional[str]:
+def literal_text(node, aliases: dict, depth: int = 0) -> Optional[str]:
     """The string ``node`` spells out, "" for a bare NULL, None when it reads anything stored."""
     from sqlglot import exp
     while isinstance(node, (exp.Paren, exp.Cast, exp.TryCast, exp.Alias)):
@@ -29,12 +29,12 @@ def _literal_text(node, aliases: dict, depth: int = 0) -> Optional[str]:
     if isinstance(node, exp.Null):
         return ""
     if isinstance(node, exp.Concat) or isinstance(node, exp.DPipe):
-        parts = [_literal_text(p, aliases, depth) for p in (node.expressions or [node.this, node.expression])]
+        parts = [literal_text(p, aliases, depth) for p in (node.expressions or [node.this, node.expression])]
         return " ".join(p for p in parts if p) if all(p is not None for p in parts) else None
     if isinstance(node, exp.Column) and not node.table and depth < 3:
         inner = aliases.get(node.name.lower())
         if inner is not None:
-            return _literal_text(inner, aliases, depth + 1)
+            return literal_text(inner, aliases, depth + 1)
     return None
 
 
@@ -101,7 +101,7 @@ def authored_columns(sql: str, dialect: str = "") -> list[str]:
         if isinstance(first, exp.Star):
             return []
         name = first.alias_or_name
-        texts = [_literal_text(s.expressions[i], aliases) for s in selects]
+        texts = [literal_text(s.expressions[i], aliases) for s in selects]
         if name and all(t is not None for t in texts) and any(_prose(t) for t in texts):
             out.append(name)
     return out

@@ -469,11 +469,8 @@ def recent_sessions(*, org_id: Optional[str] = None, limit: int = 50,
             # Time to the opening intake span, on the same clock as the
             # waterfall. Prior-run comparisons need no prompt payload access.
             if e.get("name") == "ada_intake" and r["question"] and "before_intake_ms" not in r:
-                from pramanyx.obs.trace_tree import _ms_between, _parse
-                try:
-                    r["before_intake_ms"] = _ms_between(_parse(r["started"]), _parse(e["at"]))
-                except TypeError:  # older logs can mix local and timezone-aware timestamps
-                    r["before_intake_ms"] = None
+                from pramanyx.obs.trace_tree import elapsed_ms
+                r["before_intake_ms"] = elapsed_ms(r["started"], e["at"])
             payload = e.get("payload") or {}
             if (not e.get("span_id") and e.get("name") in ("ask.converse", "ask.analyst")
                     and isinstance(payload.get("tools"), list)):

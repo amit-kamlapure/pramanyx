@@ -5,8 +5,8 @@ import calendar
 import re
 from collections.abc import Iterable
 
-from pramanyx.agent.question_shape import _ASKS_FOR_FIGURES_RE
-from pramanyx.sql.authored_text import _literal_text
+from pramanyx.agent.question_shape import asks_for_figures
+from pramanyx.sql.authored_text import literal_text
 
 
 def fixed_text_answer(question: str, sql: str, dialect: str = "") -> bool:
@@ -17,7 +17,7 @@ def fixed_text_answer(question: str, sql: str, dialect: str = "") -> bool:
     """
     if not question or not sql or "'" not in sql:
         return False
-    if not (_ASKS_FOR_FIGURES_RE.search(question)
+    if not (asks_for_figures(question)
             or re.search(r"\b(?:calculate|compute|measure|mean|percentile|percentage|ratio|rate)\b", question, re.I)):
         return False
     if re.search(r"\b(?:literal|constant (?:text|string|value)|example SQL|sample SQL|greeting|say hello|"
@@ -35,7 +35,7 @@ def fixed_text_answer(question: str, sql: str, dialect: str = "") -> bool:
         return False
     if not isinstance(tree, exp.Select) or any(tree.args.get(k) for k in ("from_", "where", "having", "qualify")):
         return False
-    texts = [_literal_text(expr, {}) for expr in tree.expressions]
+    texts = [literal_text(expr, {}) for expr in tree.expressions]
     return None not in texts and any(texts)
 
 

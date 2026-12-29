@@ -753,7 +753,7 @@ def _db_find_value(db, schema: str, token: str, *, prefer_tables: Optional[set] 
             if m is not None:
                 return (table, col, m)
 
-    if not cols or db is None:
+    if not cols or db is None or not token:
         return None
     lit = token.replace("'", "''")  # SQL-literal escape; the read-only gate blocks non-SELECT
     from itertools import groupby
@@ -773,9 +773,12 @@ def _db_find_value(db, schema: str, token: str, *, prefer_tables: Optional[set] 
         # empty relation. No source rows are joined. Preserve ranked order.
         groups = {}
         for i, (table, col) in enumerate(pairs):
+            # Connectors render SQL NULL as the string "NULL", which can
+            # also be a real label. Encode a miss before rows are rendered.
+            # An empty string cannot match the nonempty token checked above.
             groups.setdefault(table, []).append(
-                f"min(CASE WHEN lower(CAST({col} AS VARCHAR)) = lower('{lit}') "
-                f"THEN CAST({col} AS VARCHAR) END) AS hit_{i}")
+                f"coalesce(min(CASE WHEN lower(CAST({col} AS VARCHAR)) = lower('{lit}') "
+                f"THEN CAST({col} AS VARCHAR) END), '') AS hit_{i}")
         scans = [f"(SELECT {', '.join(exprs)} FROM {table}) AS probe_{i}"
                  for i, (table, exprs) in enumerate(groups.items())]
         names = [f"hit_{i}" for i in range(len(pairs))]
@@ -811,7 +814,7 @@ def _db_find_value(db, schema: str, token: str, *, prefer_tables: Optional[set] 
             hits = batch(pairs)
         if hits is not None:
             for (table, col), value in zip(pairs, hits):
-                if value is not None:
+                if value is not None and value != "":
                     return table, col, str(value)
             checked += len(pairs)
             continue

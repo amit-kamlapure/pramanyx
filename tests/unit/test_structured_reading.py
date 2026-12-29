@@ -370,7 +370,7 @@ def test_an_analytic_word_that_names_a_property_is_data_not_a_why(conn, monkeypa
     returns = NS(id="Return", properties={"reason": None, "return_id": None})
     monkeypatch.setattr("pramanyx.agent.grounding.dialect_of", lambda c, db=None: "duckdb")
     monkeypatch.setattr("pramanyx.agent.structured_reading.read", lambda *a, **k: None)
-    monkeypatch.setattr("pramanyx.agent.typed_query._prepare", lambda *a, **k: ("Return\n  dimension: reason", [returns], None, None))
+    monkeypatch.setattr("pramanyx.agent.typed_query.prepare_catalog", lambda *a, **k: ("Return\n  dimension: reason", [returns], None, None))
     assert inv._property_words([returns]) >= {"reason", "return"}
     assert inv._read_completely(_req(question="For each return reason, what share of returns broke the refund promise?"),
                                 conn) is True

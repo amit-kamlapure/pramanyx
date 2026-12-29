@@ -846,3 +846,22 @@ def test_property_phrase_must_belong_to_one_field(monkeypatch):
     assert not R.resolve("Average wind speed", schema=schema, metric_names=metrics.MetricNames([])).not_found
     separate = schema.replace("total_wind_speed_kph", "wind_direction  VARCHAR\n  speed_kph")
     assert R.resolve("Average wind speed", schema=separate).not_found == ["wind speed"]
+
+
+def test_batch_distinguishes_missing_values_from_a_literal_null_label(tmp_path):
+    """Exercise the real connector, which renders SQL nulls as the text NULL."""
+    import duckdb
+    from pramanyx.db.connection import DuckDBConnection
+
+    path = tmp_path / "labels.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE labels (brand VARCHAR, city VARCHAR)")
+        con.execute("INSERT INTO labels VALUES (NULL, 'NULL'), (NULL, 'Porto')")
+    db = DuckDBConnection(path)
+    schema = "TABLE: labels\n  brand  VARCHAR\n  city  VARCHAR\n"
+    try:
+        assert R._db_find_value(db, schema, "elsewhere") == "absent"
+        assert R._db_find_value(db, schema, "porto") == ("labels", "city", "Porto")
+        assert R._db_find_value(db, schema, "null") == ("labels", "city", "NULL")
+    finally:
+        db.close()

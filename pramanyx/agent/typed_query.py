@@ -164,11 +164,11 @@ def _canvas_graph(graph: Any) -> Any:
 def catalog_for(question: str, connection_id: str, *, schema_scope: Optional[str] = None) -> tuple[str, list, Any]:
     """``(text, entities, graph)`` — the small catalog a model is shown for this question; ("", [], graph) when the
     question names no entity."""
-    text, chosen, graph, _ = _prepare(question, connection_id, schema_scope=schema_scope)
+    text, chosen, graph, _ = prepare_catalog(question, connection_id, schema_scope=schema_scope)
     return text, chosen, graph
 
 
-def _prepare(question: str, connection_id: str, *, schema_scope: Optional[str], names=None):
+def prepare_catalog(question: str, connection_id: str, *, schema_scope: Optional[str], names=None):
     """One request-local catalog. The compiler sees exactly the same accepted edits."""
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic.metrics import metrics_named_in
@@ -347,7 +347,7 @@ def ask(question: str, connection_id: str, *, dialect: str = "duckdb", schema_sc
     nothing the catalog holds. A ``TypedAnswer`` with no ``sql`` says why: the model's ``unanswerable``, or the
     compiler's last ``refused``. A prepared catalog is only valid within this same request and reader scope."""
     if prepared is None:
-        prepared = _prepare(question, connection_id, schema_scope=schema_scope)
+        prepared = prepare_catalog(question, connection_id, schema_scope=schema_scope)
     catalog, chosen, graph, overlay = prepared
     if not catalog:
         return None

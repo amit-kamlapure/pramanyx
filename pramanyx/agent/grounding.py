@@ -457,7 +457,10 @@ _BLOCKS: list[tuple[str, str, Callable[..., str], bool]] = [
     ("hub_notes", "Context from people (ranked, provenance-stamped)",
      lambda q, c, **k: hub_notes(c), False),
     ("question_frame", "Question frame (declared definitions)",
-     lambda q, c, **k: _frame_context(q, c, schema_name=k.get("eff_schema") or "", dialect=dialect_of(c, k.get("db"))),
+     # A conversation needs just the public prompt block. The SQL path
+     # also needs the rules from the very same resolution for its guard.
+     lambda q, c, **k: (_frame_context if k.get("db") is not None else question_frame)(
+         q, c, schema_name=k.get("eff_schema") or "", dialect=dialect_of(c, k.get("db"))),
      False),
     ("governed_metrics", "Governed-metric bindings",
      lambda q, c, **k: governed_metrics(q, c, db=k.get("db"), schema=k.get("schema", ""),

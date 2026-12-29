@@ -48,7 +48,7 @@ def test_router_shares_negative_reading_and_typed_catalog(monkeypatch):
     monkeypatch.setattr(metrics, "resolve_metric_names", resolve)
     monkeypatch.setattr(grounding, "dialect_of", lambda c: "duckdb")
     monkeypatch.setattr(structured_reading, "read", read)
-    monkeypatch.setattr(typed_query, "_prepare", catalog)
+    monkeypatch.setattr(typed_query, "prepare_catalog", catalog)
     req = inv.AskRequest(question="List items")
     assert inv._read_completely(req, "c", require_plan=True) is False
     assert inv._read_completely(req, "c") is True
