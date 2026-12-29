@@ -80,6 +80,7 @@ dependencies=["some_pkg>=1"]
             "pramanyx/private.json",
             "web/public/private.json",
             "web/.next/cache/x.js",
+            "web/.next/server/route-cache/page.html",
             "web/.next/dev/server/page.js",
             "web/.next/server/secret.json",
             "web/node_modules/x/index.js",
@@ -218,6 +219,23 @@ dependencies=["some_pkg>=1"]
         resource = Path("pramanyx/record/portableExample.json")
         self.assertEqual((stage / resource).read_bytes(), template.read_bytes())
         self.assertFalse((self.dest / resource).exists())
+
+    def test_web_cache_is_disposable_and_release_stays_pinned(self):
+        from scripts import local_web
+
+        sha = self.build()
+        release.verify(self.archive, sha, self.modules, self.dest)
+        manifest = self.dest / release.MANIFEST
+        pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        cache = Path(".next/server/route-cache/page.html")
+        with local_web.staged_web(self.dest, pin) as web:
+            put(web / cache, "temporary")
+        self.assertFalse(web.exists())
+        self.assertFalse((self.dest / "web" / cache).exists())
+        put(self.dest / "web" / cache, "unexpected")
+        with self.assertRaisesRegex(ValueError, "file list changed"):
+            with local_web.staged_web(self.dest, pin):
+                self.fail("Accepted a changed release")
 
     def test_optional_operator_files(self):
         names = {

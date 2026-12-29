@@ -29,7 +29,13 @@ Set ROOT to a private absolute directory outside the release containing a mode 0
 "$PY" -IB scripts/local_doctor.py
 ```
 
-The API binds only 127.0.0.1 port 18381. The pilot uses a local HTTPS issuer, localhost port 3001 for the browser and local files. Start the matching prebuilt web payload from its web directory under the same network profile with NODE_PATH set to MODULES, PRAMANYX_API_BASE=http://127.0.0.1:18381, PRAMANYX_CHAT_ORIGIN=http://localhost:3001 and NEXT_TELEMETRY_DISABLED=1. Run node "$MODULES/next/dist/bin/next" start -H 127.0.0.1 -p 3001. Keep operator and service directories private. Scheduled activity and dotenv are disabled. No external integrations are enabled by this launcher. Anonymous diagnostics expose only fixed checks. Inactive backup scheduling is reported separately.
+The API binds only 127.0.0.1 port 18381. The pilot uses a local HTTPS issuer, localhost port 3001 for the browser and local files. Run the verified web launcher in another terminal with the same private environment and an external temporary directory. Next.js writes route caches into a disposable copy. Starting Next directly in the installation would alter the pinned file list.
+
+```sh
+/usr/bin/sandbox-exec -f deploy/local-only.sb "$PY" -IB scripts/local_web.py --release "$NEW" --manifest-sha256 "$MANIFEST_PIN" --node-modules "$MODULES"
+```
+
+Keep operator and service directories private. Scheduled activity and dotenv are disabled. No external integrations are enabled by this launcher. Anonymous diagnostics expose only fixed checks. Inactive backup scheduling is reported separately.
 
 Stop web, API and workers. Keep both releases. Install the candidate under a new name and verify its manifest. Export a quiesced copy first. Upgrade migrates a copied SQLite pipeline journal, creates the owned table journal if missing and adds an actor index. An interrupted migration rolls back to the original data and code. After activation, rollback restores the prior release and pipeline journal while preserving current access records and other live data. Reconcile journal changes from the displaced copy before resuming work. Avoid new writes until checks pass. A failed migration blocks startup until rollback. Keep the original absolute data path for Iceberg. Recheck health, permissions, report and decision history after starting.
 

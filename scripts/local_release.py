@@ -94,7 +94,7 @@ ROOTS = (
     "web/.next",
 )
 MEDIA = {".svg", ".ico", ".png", ".jpeg", ".jpg", ".webp", ".woff", ".woff2", ".ttf"}
-SKIP = {"node_modules", "__pycache__", "cache", "uploads", "secrets", "credentials"}
+SKIP = {"route-cache", "node_modules", "__pycache__", "cache", "uploads", "secrets", "credentials"}
 
 
 def check(condition, message):
