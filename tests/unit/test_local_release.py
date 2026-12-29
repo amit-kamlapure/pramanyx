@@ -202,6 +202,23 @@ dependencies=["some_pkg>=1"]
                 release.main(args)
         self.assertTrue((self.dest / release.MANIFEST).is_file())
 
+    def test_pilot_stages_the_verified_report_template(self):
+        from scripts import local_api
+
+        template = self.src / "web/lib/portableExample.json"
+        template.unlink()
+        with self.assertRaisesRegex(ValueError, "portableExample"):
+            self.build()
+        put(template, {"id": "example"})
+        put(self.src / "pramanyx/record/__init__.py", "")
+        sha = self.build()
+        release.verify(self.archive, sha, self.modules, self.dest)
+        stage = self.dest.parent / "runtime"
+        local_api.stage_package(self.dest, stage)
+        resource = Path("pramanyx/record/portableExample.json")
+        self.assertEqual((stage / resource).read_bytes(), template.read_bytes())
+        self.assertFalse((self.dest / resource).exists())
+
     def test_optional_operator_files(self):
         names = {
             "deploy/local-only.sb",
