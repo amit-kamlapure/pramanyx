@@ -205,4 +205,11 @@ def qualifiers_in(question: str) -> list[str]:
     filter (:data:`_QUALIFIER_TERMS`), in the list's order. Read by the gate and by the quick answer, which is handed the
     documents when they define one (R7b)."""
     ql = (question or "").lower()
+    # A singular time key ordered by recency identifies a maximum, not
+    # a window of unspecified length. Leave other occurrences untouched.
+    ql = re.sub(
+        r"\bmost\s+recent\b(?=(?:\s+[\w-]+){0,3}\s+"
+        r"(?:date|timestamp|snapshot|day|week|month|quarter|year)\b)",
+        "latest", ql,
+    )
     return [t for t in _QUALIFIER_TERMS if re.search(rf"(?<![\w-]){re.escape(t)}(?![\w-])", ql)]

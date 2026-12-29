@@ -173,3 +173,45 @@ def test_an_unknown_status_is_refused_rather_than_ignored(monkeypatch):
     for good in ("ok", "error", "unfinished"):
         assert client.get("/traces", params={"status": good}).status_code == 200
     assert client.get("/traces").status_code == 200, "no status at all still means all runs"
+
+
+def test_scoped_index_counts_only_unambiguous_model_events(monkeypatch):
+    from types import SimpleNamespace
+    from pramanyx.kernel.ledger import Ledger
+
+    events = [
+        ("alpha", "a", "user_request"), ("alpha", None, "llm_call"),
+        ("beta", "b", "user_request"), ("beta", None, "llm_call"),
+        ("both", "a", "user_request"), ("both", "b", "tool_call"), ("both", None, "llm_call"),
+    ]
+    rows = [dict(trace_id=tid, conn_id=conn, kind=kind, at=f"2026-01-01T00:00:0{i}Z", org_id="org",
+                 total_tokens=37, payload={}) for i, (tid, conn, kind) in enumerate(events)]
+    rows.append(dict(rows[1], org_id="other", total_tokens=99))
+    ledger = SimpleNamespace(session_events=lambda **kw: [r for r in reversed(rows)
+                             if not kw.get("conn_id") or r["conn_id"] == kw["conn_id"]])
+    monkeypatch.setattr(Ledger, "default", staticmethod(lambda: ledger))
+    index = session_log.session_index(conn_id="a")
+    assert {r["trace_id"]: r["total_tokens"] for r in index["rows"]} == {"alpha": 37, "both": 0}
+
+
+def test_index_compares_intake_offsets_and_model_time_without_payloads(monkeypatch):
+    from types import SimpleNamespace
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.obs.trace_tree import build_timeline
+
+    rows = [
+        {"kind": "user_request", "payload": {"question": "Compare months"}},
+        {"kind": "tool_call", "name": "ada_intake", "span_id": "intake"},
+        {"kind": "tool_call_result", "name": "ada_intake", "span_id": "intake", "duration_ms": 1000},
+        {"kind": "llm_call", "duration_ms": 123},
+        {"kind": "llm_call", "duration_ms": 230},
+    ]
+    for i, r in enumerate(rows):
+        r.update(at=f"2026-01-01T00:00:0{i}Z", trace_id="abc", seq=i)
+    ledger = SimpleNamespace(session_events=lambda **kwargs: list(reversed(rows)))
+    monkeypatch.setattr(Ledger, "default", staticmethod(lambda: ledger))
+    run = session_log.recent_sessions()[0]
+    assert run["before_intake_ms"] == build_timeline(rows)["nodes"][1]["offset_ms"] == 1000
+    assert run["model_ms"] == 353
+    rows[3]["duration_ms"] = None
+    assert session_log.recent_sessions()[0]["model_ms"] is None

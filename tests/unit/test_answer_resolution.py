@@ -710,3 +710,139 @@ def test_plural_ids_in_a_count_are_not_filter_values():
 def test_check_for_ties_is_a_ranking_instruction():
     assert R._entity_candidates("Check for ties. List every ship country with the maximum order count.") == []
     assert R._entity_candidates("sales for ties") == ["ties"]
+    assert "ties" not in R._entity_candidates("Rank the regions, choosing the first name for ties")
+    assert "ties" not in R._entity_candidates("Show the busiest day, preferring the earliest date in ties")
+    assert "ties" in R._entity_candidates("Show the largest order for ties")
+
+
+def test_field_discovery_is_not_a_literal_filter():
+    question = ("Can we identify newsletter traffic from campaign or UTM tags in web_sessions "
+                "for 14–20 and 21–27 Dec 2026? Check the actual fields and values before comparing conversion.")
+    assert not R._entity_candidates(question)
+    assert "Nike" in R._entity_candidates("Sales for Nike or Adidas")
+    assert "First Class" in R._entity_candidates("Orders in First Class")
+
+
+def test_value_qualifying_the_subject_uses_only_its_verified_domain():
+    schema = """TABLE: main.rental_vehicles  (10 rows)
+  category  VARCHAR  -- [Van, Truck, Sedan]
+TABLE: main.parcels  (10 rows)
+  label  VARCHAR  -- [Van, Broken]
+"""
+    db = _FakeDB()
+    got = R.resolve("Show revenue for van vehicles", schema=schema, db=db)
+    assert [(b.table, b.value) for b in got.entity_bindings] == [("main.rental_vehicles", "Van")]
+    assert not db.seen
+    assert R.resolve("Show revenue for broken vehicles", schema=schema, db=db).not_found
+    assert R.resolve("Show revenue for van vehicles", schema=schema.replace("Van,", "Van vehicles,"),
+                     db=db).entity_bindings[0].value == "Van vehicles"
+
+
+def test_compared_plural_requires_unique_support_and_preserves_literal():
+    tables = {"main.members": ["kind", "role"]}
+    samples = {("members", "kind"): ["Gold", "Guest"]}
+    match = R._qualified_value
+    assert match("Guests", "more members than Guests", [], tables, samples) == ("main.members", "kind", "Guest")
+    assert match("Guests", "more members than 'Guests'", [], tables, samples) is None
+    assert match("Guests", "counts for Guests", [], tables, samples) is None
+    assert match("Guests", "more members than Guests", [], tables,
+                 {**samples, ("members", "role"): ["Guest"]}) is None
+    assert match("Guests", "more members than Guests", [], tables,
+                 {**samples, ("members", "role"): ["Guests"]}) is None
+
+
+def test_unchecked_column_does_not_prove_value_absent(monkeypatch):
+    from types import SimpleNamespace
+
+    class DB:
+        def execute(self, label, sql, **kwargs):
+            return SimpleNamespace(rows=[], error="unavailable" if "hidden_dim" in sql else None)
+
+    monkeypatch.setattr(R, "_string_dim_columns", lambda _: [("a", "brand"), ("hidden_dim", "name")])
+    assert R._db_find_value(DB(), "", "sample") is None
+
+
+def test_probe_batch_uses_ranked_columns_and_sql_literals(monkeypatch):
+    from types import SimpleNamespace
+
+    import duckdb
+
+    class DB:
+        def __init__(self, con):
+            self.con = con
+            self.reads = 0
+
+        def execute(self, label, sql, **kwargs):
+            self.reads += 1
+            return SimpleNamespace(rows=self.con.execute(sql).fetchall(), error=None)
+
+    monkeypatch.setattr(R, "_string_dim_columns", lambda _: [("a", "brand"), ("a", "city")])
+    with duckdb.connect(":memory:") as con:
+        con.execute("CREATE TABLE a(brand VARCHAR, city VARCHAR)")
+        con.execute("INSERT INTO a VALUES (?, ?)", ["O'NEILL", "O'Neill"])
+        db = DB(con)
+        assert R._db_find_value(db, "", "o'neill", question="city") == ("a", "city", "O'Neill")
+        assert db.reads == 1
+        assert R._db_find_value(db, "", "elsewhere") == "absent"
+        assert db.reads == 2
+
+
+def test_ranked_batch_keeps_priority_across_tables_and_empty_inputs(monkeypatch):
+    from types import SimpleNamespace
+
+    import duckdb
+
+    with duckdb.connect(":memory:") as con:
+        seen = []
+
+        def execute(label, sql, **kwargs):
+            seen.append(sql)
+            return SimpleNamespace(rows=con.execute(sql).fetchall())
+
+        db = SimpleNamespace(execute=execute)
+        cols = [(f"table_{i}", "region") for i in range(9)]
+        monkeypatch.setattr(R, "_string_dim_columns", lambda _: cols)
+        for table, _ in cols:
+            con.execute(f"CREATE TABLE {table} (region VARCHAR)")
+        con.execute("INSERT INTO table_4 VALUES ('East'), ('North')")
+        con.execute("INSERT INTO table_5 VALUES ('EAST')")
+        assert R._db_find_value(db, "", "east") == ("table_4", "region", "East")
+        assert len(seen) == 2
+        seen.clear()
+        assert R._db_find_value(db, "", "west") == "absent"
+        assert len(seen) == 3
+
+
+def test_partial_or_refused_sweep_never_proves_absence(monkeypatch):
+    from types import SimpleNamespace
+
+    def execute(label, sql, **kwargs):
+        if "CROSS JOIN" in sql:
+            return SimpleNamespace(rows=[(None, None)], truncated=True)
+        return SimpleNamespace(rows=[], error="unavailable" if "unreadable" in sql else None)
+
+    monkeypatch.setattr(R, "_string_dim_columns", lambda _: [(t, "city") for t in ("a", "b", "unreadable")])
+    assert R._db_find_value(SimpleNamespace(execute=execute), "", "Central") is None
+
+
+def test_refused_batch_can_still_find_a_value(monkeypatch):
+    from types import SimpleNamespace
+
+    class DB:
+        def execute(self, label, sql, **kwargs):
+            if "hit_0" in sql or "brand" in sql:
+                return SimpleNamespace(rows=[], error="unavailable")
+            return SimpleNamespace(rows=[["Found"]], error=None)
+
+    monkeypatch.setattr(R, "_string_dim_columns", lambda _: [("a", "brand"), ("a", "city")])
+    assert R._db_find_value(DB(), "", "found") == ("a", "city", "Found")
+
+
+def test_property_phrase_must_belong_to_one_field(monkeypatch):
+    from pramanyx.semantic import metrics
+    schema = "TABLE: production\n  total_wind_speed_kph  DOUBLE\n  sensor VARCHAR\n"
+    monkeypatch.setattr(R, "_entity_candidates", lambda _: ["wind speed"])
+    monkeypatch.setattr(R, "_db_find_value", lambda *a, **k: "absent")
+    assert not R.resolve("Average wind speed", schema=schema, metric_names=metrics.MetricNames([])).not_found
+    separate = schema.replace("total_wind_speed_kph", "wind_direction  VARCHAR\n  speed_kph")
+    assert R.resolve("Average wind speed", schema=separate).not_found == ["wind speed"]

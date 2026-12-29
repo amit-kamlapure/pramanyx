@@ -81,6 +81,7 @@ class Reading:
     metric: str = ""
     tables: list[str] = field(default_factory=list)
     reference: Any = None          # the governed metric reference, when the metric engine made it
+    count_followups: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -105,17 +106,22 @@ class Reading:
 
 
 def read(question: str, connection_id: str, *, schema_scope: Optional[str] = None, dialect: str = "duckdb",
-         clock: str = "") -> Optional[Reading]:
+         clock: str = "", names: Any = None) -> Optional[Reading]:
     """The question read into a governed metric or an object query — or None: nothing it names is one, a governed
     metric it names cannot be compiled, or the compiler refused what was read (a refusal is never guessed past)."""
     from pramanyx.semantic.metrics import ambiguous_dataset, resolve_metric_names
-    names = resolve_metric_names(question, connection_id, schema_scope)
+    if names is None:
+        names = resolve_metric_names(question, connection_id, schema_scope)
     named = [m for m in names.named if getattr(m, "status", "") == "approved"]
-    if names.ambiguous or ambiguous_dataset(named):
+    # This reader emits one metric. Preserve multi-measure intent for the typed planner.
+    if names.ambiguous or len(named) > 1 or ambiguous_dataset(named):
         return None
     if named:
         return _metric_reading(question, connection_id, named[0], schema_scope=schema_scope, dialect=dialect,
                                clock=clock, names=names)
+    from pramanyx.agent.question_plan import needs_group_filter
+    if needs_group_filter(question):
+        return None
     return _object_reading(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock)
 
 
@@ -294,6 +300,15 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
         used |= set(words(r.matched)) | set(words(r.about))
         steps.append(f"Keep only the declared rule {r.label}")
 
+    # A single explicit null test can be compiled without asking a writer
+    # to complete a partial count. A missing related row is a different test.
+    null_test = _null_predicate(q, ent)
+    if null_test is not None:
+        prop, op, matched = null_test
+        query["filters"].append({"path": prop, "op": op})
+        used.update(words(matched))
+        steps.append(f"Keep rows where {prop} is {'not ' if op == 'not_null' else ''}null")
+
     # 3. "not <verb>": its <verb>_at / <verb>_date is empty; a fiscal year on a fiscal_year column
     for mt in re.finditer(r"\bnot (?:been |yet |ever )?([a-z]+)", q, re.I):
         verb = mt.group(1).lower()
@@ -430,10 +445,39 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
     cut = ", ".join(x for x in (f"by {', '.join(p.split('.')[-1].replace('_', ' ') for p in query['by'])}"
                                 if query["by"] else "",
                                 f"from {query['start']} up to {query['end']}" if query.get("start") else "") if x)
+    # A plain whole-object count already has its sentence. Its next questions
+    # can come from readable dimensions on that same object, without a writer.
+    followups = ()
+    plain = re.fullmatch(r"how many ([\w -]+?)(?: are there)?[?.]?", q.strip(), re.I)
+    if (not leftover and plain and words(plain[1]) in names[ent.id] and measure.get("agg") == "count"
+            and not any(query.get(k) for k in ("by", "filters", "segment", "start", "limit", "grain"))):
+        from pramanyx.ontology.security import masked
+        dimensions = [key.replace("_", " ") for key, prop in ent.properties.items()
+                      if prop.semantic_type == "dimension" and key != "id" and not key.endswith("_id")
+                      and re.fullmatch(r"[\w ]+", key) and not masked(ent, key)]
+        followups = tuple(f"How many {plain[1]} are there by {dim}?" for dim in dimensions[:3])
     return Reading(path=PARTIAL if leftover else COMPLETE, source="object", sql=compiled.sql,
                    caption=label + (f" ({cut})" if cut else ""), steps=steps,
                    chart_type=_chart(query["by"], query.get("grain")), leftover=leftover, query=query,
-                   metric=getattr(metric, "name", "") or "", tables=list(getattr(ent, "source_tables", []) or []))
+                   metric=getattr(metric, "name", "") or "", tables=list(getattr(ent, "source_tables", []) or []),
+                   count_followups=followups)
+
+
+def _null_predicate(question: str, entity) -> Optional[tuple[str, str, str]]:
+    """Read an unambiguous, terminal field predicate on the measured object."""
+    if not re.search(r"\bnull\s*[?.]?\s*$", question, re.I) or re.search(
+            r"\b(?:and|or|except|excluding|without|unless|neither|nor)\b", question, re.I):
+        return None
+    match = re.search(r"\b(?:where|whose|with)\s+(?:the\s+)?([\w ]+?)\s+is\s+(not\s+)?null\s*[?.]?\s*$",
+                      question, re.I)
+    if not match:
+        return None
+    field = words(match.group(1))
+    candidates = [name for name, prop in (entity.properties or {}).items()
+                  if field in (words(name), words(getattr(prop, "display_name", "")))]
+    if len(candidates) != 1:
+        return None
+    return candidates[0], "not_null" if match.group(2) else "is_null", match.group()
 
 
 def _asked(question: str) -> str:

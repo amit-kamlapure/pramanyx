@@ -118,6 +118,10 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
     from pramanyx.ontology.actions import expand_for
     sql, _action_notes = expand_for(sql, connection_id)
 
+    from pramanyx.agent.answer_integrity import fixed_text_answer
+    if fixed_text_answer(user_question, sql):
+        return {"error": "The statement returns only a message. Query the underlying data or explain the missing evidence."}
+
     conn = _connection(connection_id, canvas_id=canvas_id, schema_scope=schema_scope)
     # A unit the question asserts ("stored in cents, divide by 100") is tested against the column's own values before
     # the statement runs (`sql/unit_scale`, 2026-12-08): disproved, the division is removed; either way it is said.
@@ -431,6 +435,11 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
     emit("sql", {"sql": sql})
     emit("columns", {"columns": list(result.columns or []), "doors": list(getattr(result, "doors", None) or [])})
     emit("rows", {"rows": list(result.rows or [])[:10000]})
+    from pramanyx.agent.answer_integrity import partial_period
+    warning = partial_period(getattr(result, "caveats", None))
+    if warning:
+        emit("guard_receipt", {"guard": "answer_caveats", "action": "caveated",
+                               "detail": warning, "caveats": [warning]})
     plan = next((r["semantic_plan"] for r in guard_receipts if isinstance(r, dict) and r.get("semantic_plan")), None)
     if plan:
         emit("guard_receipt", {"guard": "semantic_plan", "action": "passed", "detail": plan["why"], "semantic_plan": plan})
@@ -443,6 +452,8 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
                    f"guard:{r.get('guard', '?')}", str(r.get("detail") or ""))
                   for r in guard_receipts if isinstance(r, dict) and r.get("guard")]
         extra: dict = {"row_count": int(result.row_count or 0), "body": body}
+        if warning:
+            extra["caveats"] = [warning]
         if plan:
             extra["semantic_plan"] = plan
         written = write_answer_receipt(
@@ -853,7 +864,8 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                    user_question: str = "", agent: Any = None,
                    schema_scope: Optional[str] = None, sheet: str = "",
                    dashboard: Optional[tuple[str, ...]] = None, person: str = "",
-                   agent_call: bool = False, history: Optional[list] = None) -> list[ToolSpec]:
+                   agent_call: bool = False, history: Optional[list] = None,
+                   lookup_declined: bool = False) -> list[ToolSpec]:
     """The tool set for one connection.
 
     Bound to the connection by closure rather than taking it as a model-supplied
@@ -898,6 +910,15 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
     from pramanyx.dashboards.chat_change import change_tools, new_dashboard_tools
     from pramanyx.sheets.answer import sheet_tools
 
+    def ask_once(args: dict):
+        # A speculative lookup emits nothing on abstention. Repeating it in the
+        # same turn spends the whole budget again and can file a duplicate.
+        if lookup_declined and str(args.get("question") or "").strip() == user_question.strip():
+            return {"error": _LOOKUP_DECLINED}
+        return answer_question(connection_id, args, emit=emit, history=history,
+                               session_id=session_id, canvas_id=canvas_id,
+                               user_question=user_question, schema_scope=schema_scope)
+
     return [
         ToolSpec(
             name="answer_question",
@@ -911,9 +932,7 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                 "you want executed."
             ),
             parameters=_QUESTION_PARAMS,
-            run=lambda a: answer_question(connection_id, a, emit=emit, history=history,
-                                          session_id=session_id, canvas_id=canvas_id,
-                                          user_question=user_question, schema_scope=schema_scope),
+            run=ask_once,
         ),
         ToolSpec(
             name="run_sql",
@@ -1224,11 +1243,17 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
             if on_step is not None:
                 on_step(step)
             return LoopResult(answer=said[0], steps=[step], stop_reason="answered")
-    looked = _looked_up(question, shape, sheet=sheet, dashboard=dashboard, emit=tool_emit,
-                        run=lambda emit: answer_question(connection_id, {"question": question}, emit=emit,
-                                                         history=history, session_id=session_id,
-                                                         canvas_id=canvas_id, user_question=question,
-                                                         schema_scope=schema_scope))
+    lookup_declined = False
+
+    def lookup(emit):
+        nonlocal lookup_declined
+        result = answer_question(connection_id, {"question": question}, emit=emit,
+                                 history=history, session_id=session_id, canvas_id=canvas_id,
+                                 user_question=question, schema_scope=schema_scope)
+        lookup_declined = isinstance(result, dict) and result.get("outcome") == "abstained"
+        return result
+
+    looked = _looked_up(question, shape, sheet=sheet, dashboard=dashboard, emit=tool_emit, run=lookup)
     if looked is not None and not parts_of(question) and _says_something(str(looked.get("headline") or "")):
         step = LoopStep(tool="answer_question", arguments={"question": question}, ok=True,
                         detail="answered by the pipeline; the conversation added nothing to a direct lookup")
@@ -1241,14 +1266,14 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
     tools = lean_roster(converse_tools(connection_id, emit=tool_emit, session_id=session_id,
                                        canvas_id=canvas_id, user_question=question, agent=agent,
                                        schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
-                                       agent_call=agent_call, history=history), question)
+                                       agent_call=agent_call, history=history, lookup_declined=lookup_declined), question)
     return run_tool_loop(
         provider,
         converse_system_prompt(connection_id, extra_context, question=question, agent=agent, shape=shape,
                                canvas_id=canvas_id, schema_scope=schema_scope, session_id=session_id),
         question,
         tools,
-        preface=_lookup_preface(looked),
+        preface=_LOOKUP_DECLINED if lookup_declined else _lookup_preface(looked),
         max_steps=max_steps,
         on_step=on_step,
         conn_id=connection_id or "",
@@ -1368,6 +1393,12 @@ _SAYS = re.compile(r"\b(?:is|are|was|were|has|have|had|led|leads|lead|rose|fell|
 
 def _says_something(headline: str) -> bool:
     return bool(_SAYS.search(headline or ""))
+
+
+_LOOKUP_DECLINED = (
+    "answer_question already abstained on this exact question. Do not repeat it. "
+    "Use different evidence within the same scope and access rules, or ask for clarification."
+)
 
 
 def _lookup_preface(looked: Optional[dict]) -> str:
