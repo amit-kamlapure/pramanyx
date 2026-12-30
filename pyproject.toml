@@ -65,7 +65,7 @@ dependencies = [
     # says its pages were NOT tested and refuses to publish them, never passes them (`apps/test.py`).
     "playwright>=1.49",
     "coincurve>=21,<22",
-    "websockets>=15,<17",
+    "websockets>=15,<18",
 ]
 
 [project.optional-dependencies]
