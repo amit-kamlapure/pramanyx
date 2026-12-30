@@ -551,3 +551,53 @@ def test_plan_door_does_not_replay_or_complete_partial_tool_output(plan_door):
     assert "run_sql" in result.text and "stream_interrupted" in result.text
     assert "[DONE]" not in result.text and len(plan.sent) == 1
     assert not records[0]["ok"]
+
+
+def test_question_capture_is_exact_local_and_bounded(plan_backend, monkeypatch):
+    from pramanyx import telemetry
+    from pramanyx.obs import prompt_window as window, session_log
+    from pramanyx.org import context
+    actor = context.set_actor("test-admin")
+    exported = []
+    monkeypatch.setattr(telemetry, "log_generation", lambda *a, **kw: exported.append(kw["content"]))
+    monkeypatch.delenv("PRAMANYX_OBS_PROMPT_MAX_CHARS", raising=False)
+    try:
+        window.question_window(action="open", question="count", conn_id="warehouse", calls=4)
+        assert not window.active()
+        with telemetry.bind_trace("diagnostic-test"):
+            for q, db in [("count", "other"), ("unrelated", "warehouse")]:
+                window.track_question("diagnostic-test", question=q, conn_id=db)
+                assert not window.for_question()
+            session_log.emit(session_log.USER_REQUEST, payload={"question": "count"}, conn_id="warehouse")
+            assert window.for_question()
+            with telemetry.bind_trace("other-run"):
+                window.track_question("other-run", question="count", conn_id="warehouse")
+                assert not window.for_question()
+            second = context.set_actor("someone-else")
+            assert not window.for_question()
+            context.reset_actor(second)
+            plan_backend.answers.append(_tool_answer())
+            plan_backend.answers.append(_text_answer('{"city": "Tokyo", "population_millions": 14.2}'))
+            llm = P.LLMProvider("chatgpt", "coder", model="plan-model")
+            llm.complete_with_tools("Use the tool." * 500, "count", [
+                {"type": "function", "function": {"name": "run_sql", "parameters": {"type": "object"}}}])
+            llm.complete("Geography", "Largest city in Japan?", _City)
+            plan_backend.answers.append(_text_answer('{"city":"Berlin","population_millions":3.8}'))
+            llm.complete_streaming(system="Geography", user="Capital of Germany?", response_model=_City,
+                                   text_field="city", on_text=lambda text: None)
+            events = [e["payload"] for e in session_log.recover_session("diagnostic-test")
+                      if e["kind"] == session_log.LLM_CALL]
+            assert len(events) == 3
+            for payload, sent in zip(events, plan_backend.sent):
+                assert payload["capture_format"] == "responses"
+                assert dict(json.loads(payload["user_prompt"]), instructions=payload["system_prompt"]) == sent
+            assert "SELECT 1" in events[0]["response"]
+            assert json.loads(events[1]["response"])["content"] == '{"city": "Tokyo", "population_millions": 14.2}'
+            assert json.loads(events[2]["response"])["content"] == '{"city":"Berlin","population_millions":3.8}'
+            assert exported == [None, None, None]
+            assert window.question_window()["remaining"] == 1
+            session_log.emit(session_log.FINAL_RESPONSE)
+            assert not window.question_window()["active"]
+    finally:
+        window.question_window(action="close")
+        context.reset_actor(actor)

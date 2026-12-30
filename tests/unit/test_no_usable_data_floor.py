@@ -144,3 +144,10 @@ def test_the_default_is_the_phase_script_s_behaviour():
     phases = [{"phase_id": "intake", "findings": [INTAKE_SPEC]}]
     synth = _synth("HIGH")
     assert _apply_no_usable_data_floor(synth, phases, {"metric_label": "traffic"})
+
+
+def test_no_query_never_implies_that_the_source_was_empty():
+    synth = _synth()
+    assert _apply_no_usable_data_floor(synth, [{"findings": [INTAKE_SPEC]}], {})
+    assert "No query ran" in synth.executive_summary
+    assert not synth.closing_summary and not synth.data_gaps

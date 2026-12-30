@@ -188,6 +188,7 @@ export interface InvestigationFinding {
 }
 
 export interface InvestigationPhase {
+  _hidden?: boolean;
   phase_id: string;
   phase_name: string;
   phase_icon: string;
@@ -295,6 +296,11 @@ export interface OntologyFrame {
 }
 
 export interface AnswerReport {
+  stopped?: string;
+  evidence_status?: "not_queried" | "failed" | "incomplete" | "empty";
+  answered_early?: string;
+  scope_update?: { state:string; instruction:string };
+  rate_change?: import("@/components/charts/vega/rateChange").RateChange;
   headline: string;
   executive_summary: string;
   metric: string;

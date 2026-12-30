@@ -71,14 +71,14 @@ describe("the one answer view", () => {
     expect(screen.getByTestId("answer-figures").style.display).toBe("grid");
   });
 
-  it("folds the follow-ups, with what the answer can become under them", () => {
+  it("folds only questions under follow-ups", () => {
     const onFollowUp = vi.fn();
-    render(<AnswerView answer={ANSWER} onFollowUp={onFollowUp} onward={<span>Pin to dashboard</span>} />);
+    render(<AnswerView answer={ANSWER} onFollowUp={onFollowUp} />);
     expect(screen.queryByText("By region?")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Follow-ups · 1/ }));
     fireEvent.click(screen.getByText("By region?"));
     expect(onFollowUp).toHaveBeenCalledWith("By region?");
-    expect(screen.getByRole("group", { name: "What this answer can become" })).toHaveTextContent("Pin to dashboard");
+    expect(screen.queryByRole("group", { name: "What this answer can become" })).toBeNull();
   });
 
   it("respects table-only output while retaining source cautions, gaps and guards", () => {
@@ -127,4 +127,18 @@ describe("the one answer view", () => {
     expect(inOrder([screen.getByTestId("own-report"), screen.getByTestId("answer-caveats"), screen.getByTestId("answer-how"),
                     screen.getByTestId("answer-onward"), screen.getByTestId("foot")])).toBe(true);
   });
+});
+
+it("uses the same before/after table for a standalone automatic result and preserves its source", () => {
+  const grid = {columns:["cost_before_gbp","cost_after_gbp","cost_change_gbp"],rows:[[305,201,-104]]};
+  const answer = {...EMPTY_ENVELOPE,headline:"Cost declined",grid, provenance:{...EMPTY_ENVELOPE.provenance,sql:["SELECT ..."]}};
+  const show = vi.fn();
+  const {rerender} = render(<AnswerView answer={answer} onShowSource={show} />);
+  expect(screen.getByTestId("supporting-figures")).toHaveTextContent("Cost£305.00£201.00");
+  fireEvent.click(screen.getByText("Source data"));
+  expect(show).toHaveBeenCalledWith(expect.objectContaining({...grid,sql:"SELECT ..."}));
+  rerender(<AnswerView answer={{...answer,question:"Return the table only."}} />);
+  expect(screen.queryByTestId("supporting-figures")).toBeNull();
+  rerender(<AnswerView answer={{...answer,caveats:["Only available rows shown"]}} />);
+  expect(screen.queryByTestId("supporting-figures")).toBeNull();
 });

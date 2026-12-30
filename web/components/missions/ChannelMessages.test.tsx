@@ -194,3 +194,17 @@ it("saves, follows and edits by id, preserving previous versions and reader posi
     {action:"edit",post:"one",version:"v1",text:"Correction"},
   ]);
 });
+
+it("only offers a shared clarification to its designated reader", async () => {
+  const waiting: Post = {...response, sender:"agent:CRM", agent:"crm", analysis_state:"waiting",
+    text:"Which denominator?", clarification_for:"user:ana", needs_input:false};
+  const manage = vi.fn(async () => true);
+  const {rerender} = render(<ChannelMessages {...props} manage={manage} posts={[root, waiting]} />);
+  expect(screen.queryByText("Clarify in thread")).toBeNull();
+  expect(screen.getByText("Waiting for ana")).toBeVisible();
+  rerender(<ChannelMessages {...props} manage={manage} posts={[root, {...waiting,needs_input:true}]} />);
+  fireEvent.click(button("Clarify in thread"));
+  fireEvent.change(screen.getByLabelText("Shared clarification"), {target:{value:"Use deliveries."}});
+  await act(async () => { fireEvent.click(button("Post clarification")); });
+  expect(manage).toHaveBeenCalledExactlyOnceWith({action:"clarify", post:"two", text:"Use deliveries."});
+});

@@ -1000,3 +1000,36 @@ def test_a_run_nobody_answered_early_does_not_say_it_was(monkeypatch, traffic_db
     result = an.run_analyst("conn-t", "why did sessions rise?", persist=False, emit=lambda t, p: frames.append((t, p)))
     sent = next(p for t, p in frames if t == "answer_report")
     assert "answered_early" not in sent and "answered_early" not in sent["answer_report"] and result.answer == "the whole answer"
+
+
+def test_unavailable_comparison_does_not_explain_an_unmeasured_fall(monkeypatch, traffic_db, faux_llm):
+    def intake(state, conn):
+        return {"_ada_intake": {"comparison_unavailable": "There is no complete day to compare yet.",
+                                "comparison_followup": "Compare the two completed weeks."}}
+
+    _patch_seams(monkeypatch, traffic_db, intake=intake)
+    result = an.run_analyst("conn-t", "Why did conversion fall this week?", persist=False, shape="diagnose")
+    assert result.stop_reason == "comparison_unavailable" and result.report is None
+    assert result.answer == "There is no complete day to compare yet."
+    assert result.comparison_followup == "Compare the two completed weeks."
+    assert not faux_llm.calls()
+
+
+def test_prior_knowledge_does_not_disable_named_source_discovery(monkeypatch, traffic_db, faux_llm):
+    from unittest.mock import Mock
+
+    from pramanyx.agent import grounding, named_sources
+
+    _patch_seams(monkeypatch, traffic_db, intake=lambda state, conn=None: {
+        "_ada_intake": {}, "investigation_phases": []})
+    saved = Mock()
+    saved.prompt.return_value = "A prior run resolved these definitions."
+    monkeypatch.setattr(grounding, "build_grounding_context", lambda *a, **kw: saved)
+    discover = Mock(return_value={})
+    monkeypatch.setattr(named_sources, "named_columns", discover)
+    q = "Compare public.traffic and public.routes"
+    faux_llm.set_responses(["No prior period."] * 4)
+    an.run_analyst("conn-t", q, persist=False)
+    discover.assert_called_once_with(q, traffic_db.get_schema(), "conn-t")
+    an.run_analyst("conn-t", q, persist=False, extra_context="An explicit follow-up.")
+    assert discover.call_count == 1

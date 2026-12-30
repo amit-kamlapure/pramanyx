@@ -54,7 +54,10 @@ _CAUSAL_CONNECTIVE = (
     r"|stem(?:s|med)?\s+from")
 _CHANGE_VERB = (
     r"improv(?:e|es|ed|ing)|worsen(?:s|ed|ing)?|reduc(?:e|es|ed|ing)|increas(?:e|es|ed|ing)"
-    r"|decreas(?:e|es|ed|ing)|boost(?:s|ed|ing)?|hurt(?:s|ing)?|lower(?:s|ed|ing)?"
+    r"|decreas(?:e|es|ed|ing)|boost(?:s|ed|ing)?|hurt(?:s|ing)?|lower(?:s|ed|ing)"
+    # "Customers had lower costs" describes a level. "Discounts lower costs"
+    # and "Discounts had lowered costs" still make causal claims.
+    r"|(?<!\bhad )(?<!\bhave )(?<!\bhas )lower"
     r"|rais(?:e|es|ed|ing)|lift(?:s|ed|ing)?|cut(?:s|ting)?|inflat(?:e|es|ed|ing)"
     r"|depress(?:es|ed|ing)?|erod(?:e|es|ed|ing)|suppress(?:es|ed|ing)?")
 #: What may follow a change verb WITHOUT making it transitive: prepositions and comparatives
@@ -108,7 +111,22 @@ _VERBS_BY_TYPE = {
 #: denying. "not correlated with location" is the honest answer to a correlation question and
 #: must survive every gate below. Learned four times over in one day: a guard that reads a
 #: word without the three words before it convicts the prose that agrees with it.
+_DENIED_CAUSE = (
+    r"\b(?:not|never|cannot|can['’]t|(?:does|do|did)n['’]t)\s+"
+    r"(?:reveal|establish|identify|determine|prove|show|isolate)\s+"
+    r"(?:a|the|any)\s+(?:root\s+)?cause\b")
+# "Cannot decide where to increase spend" limits a decision, even when
+# the infinitive falls outside the ordinary negation window. Consume only
+# that infinitive, never the following object or a second predicate.
+_DENIED_DECISION = (
+    r"\b(?:not|never|cannot|can['’]t|(?:does|do|did)n['’]t)\s+(?:to\s+)?"
+    r"(?:decide|determine|choose|recommend|show|tell)\s+"
+    r"(?:where|whether|when|how(?:\s+much)?)\s+to\s+"
+    r"(?:increase|decrease|reduce|raise|lower|cut|boost|improve|lift)\b")
 _NEGATION_RE = re.compile(
+    # The general pattern consumes up to the space BEFORE a terminal noun.
+    # Consume the denied noun too, leaving any following positive claim intact.
+    _DENIED_DECISION + r"|" + _DENIED_CAUSE + r"|" +
     r"\b(?:not|no|never|neither|nor|nothing|none|without|isn'?t|aren'?t|does\s?n'?t|do\s?n'?t"
     r"|was\s?n'?t|were\s?n'?t|cannot|can'?t|hardly|barely|fail(?:s|ed)?\s+to"
     r"|little|minimal|negligible)\b(?:\s+\w+){0,4}\s+", re.I)

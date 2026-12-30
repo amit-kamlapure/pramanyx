@@ -1,0 +1,34 @@
+/* Keep the shell's remembered width and tabs. In a narrow conversation the
+   inspector floats at its right edge so opening a source cannot squeeze out Chat. */
+.workspace {
+  position: relative;
+  container: conversation / inline-size;
+}
+.workspace > :global(.aug-inspector) {
+  max-width: calc(100% - 340px);
+  border-left: 1px solid var(--divide);
+}
+.workspace > :global(.aug-inspector[data-full]) { max-width: 100%; }
+.workspace > :global(.aug-inspector) > :global(.aug-inspector-body):has(> .content) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.content {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
+}
+@container conversation (max-width: 719px) {
+  .workspace > :global(.aug-inspector):not([data-full]) {
+    position: absolute;
+    inset: 0 0 0 auto;
+    max-width: 100%;
+    z-index: 30;
+    box-shadow: var(--shadow-lg);
+  }
+}

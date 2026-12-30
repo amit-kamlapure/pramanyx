@@ -50,3 +50,27 @@ describe("reattaching to a run in flight", () => {
     expect(streams()).toEqual([]);
   });
 });
+
+describe("follow-up while the saved chat is opening", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not attach the old resume request to the new reply", async () => {
+    let resume!: (r: Response) => void;
+    const pending = new Promise<Response>((resolve) => { resume = resolve; });
+    const answer = (id: string) => new Response(
+      [{ type: "start", messageId: id }, { type: "text-start", id: "t" },
+        { type: "text-delta", id: "t", delta: "The result" }, { type: "text-end", id: "t" },
+        { type: "finish" }].map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n",
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+    const fetchSpy = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith("/stream") ? pending : answer("new-reply"));
+    vi.stubGlobal("fetch", fetchSpy);
+    const { result } = renderHook(() => usePramanyxChat({ connectionId: "c", sessionId: "restored" }));
+    await waitFor(() => expect(fetchSpy.mock.calls.some(([u]) => String(u).endsWith("/stream"))).toBe(true));
+    await act(async () => { await result.current.sendMessage({ text: "Which markets contributed?" }); });
+    await act(async () => { resume(answer("duplicate")); await pending; });
+    expect(result.current.messages.map(m => m.role)).toEqual(["user", "assistant"]);
+    expect(result.current.messages[1].id).toBe("new-reply");
+  });
+});

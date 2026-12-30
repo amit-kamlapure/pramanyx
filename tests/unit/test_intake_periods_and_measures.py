@@ -290,3 +290,26 @@ def test_columns_that_identify_people_are_not_offered_as_dimensions(monkeypatch)
     kept = SimpleNamespace(intake_notes="", dimensions=["events.is_mobile", "users.email_opt_in", "users.email_domain",
                                                         "users.phone_number", "users.mobile"])
     assert I._drop_identifying_dimensions(kept, "") == ["users.phone_number", "users.mobile"]
+
+
+@pytest.mark.parametrize("day", [28, 31])
+def test_this_week_diagnosis_corrects_sunday_against_monday(run, monkeypatch, day):
+    from datetime import date
+    from pramanyx.kernel import clock
+    monkeypatch.setattr(clock, "today_for", lambda *a, **k: date(2026, 12, day))
+    monkeypatch.setattr(I, "_measure_date_span", lambda *a, **k: ("2025-01-01", "2026-12-31"))
+    spec, rows = run("Why did newsletter conversion fall this week?",
+                     metric_label="Newsletter conversion", metric_sql="SUM(orders) / NULLIF(SUM(delivered), 0)",
+                     observation_start="2026-12-27", observation_end="2026-12-27", observation_label="Sunday",
+                     comparison_start="2026-12-21", comparison_end="2026-12-21", comparison_label="Prior Monday")
+    assert spec["question_shape"] == "diagnose"
+    assert spec["observation_start"] == "2026-12-28"
+    assert "Prior Monday" not in str(rows)
+    if day == 28:
+        assert "no complete day" in spec["comparison_unavailable"]
+        assert "2026-12-14 to 2026-12-20" in spec["comparison_followup"]
+        assert "2026-12-21 to 2026-12-27" in spec["comparison_followup"]
+        assert not spec["comparison_start"] and not spec["comparison_end"]
+    else:
+        assert spec["observation_end"] == "2026-12-30"
+        assert spec["comparison_start"] == "2026-12-21" and spec["comparison_end"] == "2026-12-23"

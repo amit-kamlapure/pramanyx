@@ -262,6 +262,32 @@ function Actions({ post, channel, saved, toggle, onReact }: {
   </div>;
 }
 
+function AnalysisProgress({ post, manage, busy }: {post: Post; manage?: Props["manage"]; busy?: boolean}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (!post.analysis_state) return null;
+  const labels = {
+    checking: "Checking the data…", interrupted: "Check interrupted", finished: "Check finished",
+    review: "Review needed", clarified: "Clarification recorded",
+    waiting: "Waiting for " + (post.needs_input ? "your clarification" : participantName(post.clarification_for || "the requester")),
+  };
+  return <div className={ui.trace}>
+    <span role="status">{labels[post.analysis_state]}</span>
+    {manage && post.needs_input && (draft === null ?
+      <Button size="xs" variant="ghost" disabled={busy} onClick={() => setDraft("")}>Clarify in thread</Button> :
+      <div style={{display:"grid", gap:6}}>
+        <Textarea aria-label="Shared clarification" maxLength={2000} disabled={busy}
+          value={draft} onChange={e => setDraft(e.target.value)} />
+        <span>Everyone in this thread can read your reply. It won’t start another analysis.</span>
+        <div>
+          <Button size="xs" disabled={busy || !draft.trim()} onClick={async () => {
+            if (await manage({action:"clarify", post:post.id, text:draft.trim()})) setDraft(null);
+          }}>Post clarification</Button>
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
+        </div>
+      </div>)}
+  </div>;
+}
+
 export function ChannelMessages(props: Props) {
   // Remount even on an in-place reader change. Never reuse private filters or bookmarks.
   const scope = "pramanyx.channel.saved." + JSON.stringify([props.reader, props.channel]);
@@ -419,10 +445,16 @@ function Messages({ room, manage, busy, correct, posts, reader, channel, by, lim
       </div>}
       {!!p.history?.length && <details className={ui.body}><summary>Edited · Previous versions</summary>
         {p.history.map((v,i)=><p key={i}>{v}</p>)}</details>}
+      {p.analysis_state && <AnalysisProgress key={p.id} post={p} manage={room?.writable === false ? undefined : manage} busy={busy} />}
       {p.evidence && <EvidenceTag data={p.evidence} />}
       {p.method && !p.failed && !p.unverified && <div className={ui.trace}>{p.method==="calculation"
         ? "Calculated from saved values" : p.method==="breakdown" ? "Live breakdown · Both days reconciled"
         : "Analyst assessment · Check evidence before attributing cause"}</div>}
+      {p.check && <div className={ui.trace}>
+        <strong>{p.check==="mix" ? "Campaign mix" : "Attribution coverage"}</strong>
+        {p.constraints && <span>{p.constraints}</span>}
+        {p.agent && <span>{p.failed || p.unverified ? "Unresolved" : "Independent finding"} · No combined conclusion</span>}
+      </div>}
       {p.text !== p.attachment?.name &&
         <div className={styles.text + " " + ui.body}>{richText(content.get(p.id)!, highlight)}</div>}
       {(p.agent || p.watch_event) && !!p.warnings?.length && <div className={ui.body}>{p.warnings.map(note => <p key={note}>{note}</p>)}</div>}

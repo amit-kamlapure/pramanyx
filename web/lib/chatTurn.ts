@@ -279,6 +279,7 @@ export interface ChatTurn {
   deepReport: AnswerReport | null;
   report: Record<string, unknown> | null;
   queryMode: string | null;
+  comparisonUnavailable?: boolean;
 
   // The answer's SQL came from the semantic compiler, adopted as written.
   compiled: CompiledFrame | null;
@@ -294,6 +295,8 @@ export interface ChatTurn {
   receiptId: string | null;
   publicReceiptId: string | null;
   /** The run behind this turn, known from the stream's first frame, while its report has not come yet. */
+  scopeControl?: string;
+  scopeClosed?: boolean;
   runHandle: string | null;
   /** What a report the person had answered early says of itself; null for one that ran its whole plan. */
   answeredEarly: string | null;
@@ -535,6 +538,14 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
   },
   mode: (t, d) => { t.queryMode = (d.query_mode as string) ?? null; },
   status: (t, d) => {
+    if (typeof d.scope_control === "string") {
+      if (d.scope_control) t.scopeControl = d.scope_control;
+      t.scopeClosed = !d.scope_control;
+    }
+    if (d.replacing_scope) {
+      Object.assign(t, EMPTY_TURN, { id: t.id, question: t.question, mode: t.mode, startedAt: t.startedAt,
+        scopeControl: t.scopeControl, scopeClosed: true });
+    }
     // Defensive: declared in the vocabulary though the native stream spells its
     // progress via phase frames — a payload that names its text still lands.
     const text = String(d.text ?? d.status ?? d.message ?? "");
@@ -617,6 +628,7 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
     t.errorDetail = toErrorDetail(d);
   },
   done: (t, d) => {
+    if (d.stop_reason === "comparison_unavailable") t.comparisonUnavailable = true;
     if (typeof d.team_run === "string" && /^[a-f0-9]{32}$/.test(d.team_run)) t.teamRun = d.team_run;
     if (typeof d.stored_report_id === "string" && d.stored_report_id) t.storedReportId = d.stored_report_id;
     if (d.has_receipt) t.receiptId = (d.inv_id as string) ?? t.receiptId;
@@ -837,6 +849,10 @@ export function projectTurn(
       continue;
     }
 
+    if (name === "status" && data?.replacing_scope) {
+      channelText.clear();
+      hops.clear();
+    }
     if (project) project(t, data);
   }
 
@@ -860,6 +876,51 @@ export function projectTurn(
     // Terminal safety net: a settled headline whose data part never arrived
     // (a dropped tail) still shows the words the user watched stream in.
     t.headline = headlineText;
+  }
+
+  // Older servers issued a stopped report even when the only "row" was the
+  // intake description. Keep measured results, never render that shell as an answer.
+  const report = t.deepReport;
+  const outcome = report?.evidence_status ?? (report?.headline?.startsWith("Data unavailable — ") &&
+    report.executive_summary?.includes("No statement ran.") ? "not_queried" : undefined);
+  if (outcome) {
+    t.error = {
+      not_queried: "Coworker stopped before querying the source. No data was checked.",
+      failed: "The queries failed. Coworker couldn’t verify the answer.",
+      incomplete: "Some queries failed and the others returned no rows. The result is inconclusive.",
+      empty: "No rows matched the selected scope. Check the filters and dates before drawing a conclusion.",
+    }[outcome];
+    t.status = "error";
+    t.deepReport = t.report = t.envelope = t.reportStream = null;
+    t.answeredEarly = t.receiptId = t.publicReceiptId = null;
+    t.phases = [];
+    t.followups = [];
+    t.scopeClosed = true;
+    return t;
+  }
+  const stopped = report?.stopped || (t.answeredEarly?.startsWith("Stopped before") ? t.answeredEarly : "");
+  const failure = [stopped, t.answeredEarly, t.error, opts.transportError].filter(Boolean).join(" ");
+  const componentFailure = /cannot import name ['"]|no module named ['"]|(?:ModuleNotFoundError|ImportError):|could not load a required component/i.test(failure);
+  if (stopped || componentFailure) {
+    const measured = report?.phases?.some(p => p.phase_id !== "intake" && !["skipped", "failed"].includes(p.status)
+      && p.findings?.some(f => !f.error && (f.rows?.length || f.row_count > 0)));
+    t.status = "error";
+    t.scopeClosed = true;
+    t.answeredEarly = null;
+    t.reportStream = null;
+    if (!measured && stopped) {
+      t.deepReport = null;
+      t.phases = [];
+      t.receiptId = null;
+    }
+    if (componentFailure) {
+      t.error = "Coworker could not load a required component." + (/\b0 queries\b/.test(failure) ? " No query ran." : "");
+      t.errorDetail = { reason: "component_unavailable", recovery: "retry", retryable: true,
+        hint: "Retry after the service is restarted." };
+      if (t.deepReport) t.deepReport = { ...t.deepReport, stopped: t.error, answered_early: undefined };
+    } else {
+      t.error = t.error || stopped;
+    }
   }
 
   // Lifecycle. An `error` part already set status terminally; a transport-level

@@ -72,6 +72,7 @@ describe("a question asked again, in the Ask panel beside what a reader chose", 
 
   it("Ask again goes through the same door, about the same subject", async () => {
     await inThePanel();
+    fireEvent.click(screen.getByRole("button", { name: "Answer actions" }));
     fireEvent.click(screen.getByText("↺ Ask again"));
     expect(regenerate).not.toHaveBeenCalled();
     expect(sent).toHaveLength(1);

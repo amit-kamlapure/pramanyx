@@ -205,3 +205,23 @@ def test_a_ranking_sentence_counts_its_rows_in_plain_english():
     assert said.endswith("of 2 categories."), said
     assert [_plural(w) for w in ("category", "day", "box", "status", "order_item")] == \
         ["categories", "days", "boxes", "status", "order items"]
+
+
+def test_period_labels_are_not_figures_and_empty_notes_are_not_measures():
+    from pramanyx.routers.investigations import _figure_sentence, _ground_headline, _narrated_title
+    columns = ["account_count", "q4_revenue", "data_note"]
+    rows = [[62, 4105.15, None]]
+    title = "62 accounts present in Q4 but absent in Q3 generated 4105.15 in Q4 revenue."
+    assert _ground_headline(title, columns, rows) == title
+    assert _narrated_title(title, columns, rows) == title
+    assert _ground_headline(title.replace("62", "63"), columns, rows) != title
+    assert _ground_headline(title.replace("4105.15", "4105.16"), columns, rows) != title
+    assert _figure_sentence("", columns, rows) == "Q4 revenue was 4,105.15."
+
+
+def test_money_cell_never_gets_both_its_currency_code_and_sign():
+    from pramanyx.routers.investigations import sign_money
+    assert sign_money("Sales reached EUR 1,450.70.", ["sales"], [["1450.70"]],
+                      {"sales": "currency:EUR"}) == "Sales reached €1,450.70."
+    assert sign_money("Sales reached GBP £54.", ["sales"], [["54"]],
+                      {"sales": "currency:GBP"}) == "Sales reached £54."

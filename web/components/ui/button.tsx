@@ -90,4 +90,11 @@ function Button({
   )
 }
 
+/** Same quiet, full-width rows as Coworker's account menu. Inline alignment
+ * selects the borderless row treatment above, including when nested in a trigger. */
+export const menuRowStyle = {
+  justifyContent: "flex-start", textAlign: "left", margin: 0, minHeight: 32, width: "100%",
+  paddingInline: 10, color: "var(--t1)",
+} satisfies React.CSSProperties
+
 export { Button }

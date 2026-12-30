@@ -288,6 +288,8 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
 
     # ── Resource delete / export (more specific than the write floor) ──
     ("DELETE", "/investigations"): P.RESOURCE_DELETE,
+    ("POST", "/investigations/{inv_id}/review"): P.ANALYSIS_RUN,
+    ("POST", "/investigations/{inv_id}/scope"): P.ANALYSIS_RUN,
     ("DELETE", "/investigations/{inv_id}"): P.RESOURCE_DELETE,
     ("GET", "/investigations/{inv_id}/export"): P.RESOURCE_EXPORT,
     ("HEAD", "/investigations/{inv_id}/export"): P.RESOURCE_EXPORT,

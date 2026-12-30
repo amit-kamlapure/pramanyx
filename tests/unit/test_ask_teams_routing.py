@@ -143,3 +143,16 @@ def test_no_join_stays_on_one_connection():
     assert not requested("Count orders without joining anything")
     assert requested("No platform join. Join Sales and Refunds by calendar month")
     assert requested("Without joining rows, compare on A.region = B.region")
+
+
+def test_join_cardinality_questions_stay_in_one_resolved_scope():
+    from pramanyx.agent import group_match
+
+    question = "Would a direct join to parts inflate the repair cost?"
+    scopes = [{"name": "Maintenance", "catalog": []}]
+    assert group_match.resolve(question, "", scopes) is None
+    for extra in (" Match fields.", " Join A and B.", " On A.id = B.id.", " Across two sources."):
+        with pytest.raises(group_match.Hold):
+            group_match.resolve(question + extra, "", scopes)
+    with pytest.raises(group_match.Hold):
+        group_match.resolve(question, "", [*scopes, {"name": "Parts", "catalog": []}])

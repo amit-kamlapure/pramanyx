@@ -1,7 +1,7 @@
 """Duplicate-collapse evidence rendering (Wave R3) — pay each blob's context cost once.
 
 One policy, **lossless by construction**: a result whose SQL exactly repeats an earlier
-one in the same block renders as a one-line pointer, because the identical table is
+one with matching evidence in the same block renders as a one-line pointer, because the identical table is
 already present. Nothing the narrator could cite disappears.
 
 (The stale-stub sibling — rendering an already-scored result as a row-capped stub — was
@@ -20,7 +20,17 @@ logger = logging.getLogger(__name__)
 def _fingerprint(result: Any) -> str:
     from pramanyx.agent.wandering import args_fingerprint
 
-    return args_fingerprint(getattr(result, "sql", "") or "")
+    import hashlib
+
+    query = args_fingerprint(getattr(result, "sql", "") or "")
+    if not query or getattr(result, "error", None):
+        return ""
+    # An identical query can yield new rows or warnings after a scope change.
+    fingerprint = hashlib.sha256(query.encode())
+    for field in ("connection_id", "revision", "columns", "row_count", "rows", "caveats",
+                  "annotations", "guidance", "stats", "doors"):
+        fingerprint.update(repr((field, getattr(result, field, None))).encode())
+    return fingerprint.hexdigest()
 
 
 def duplicate_pointer(result: Any, prior_step: str) -> str:

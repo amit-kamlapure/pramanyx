@@ -98,3 +98,21 @@ def test_phase_materiality_ranks_opportunity_highest():
     sig = {"findings": [_f(is_significant=True)]}
     plain = {"findings": [_f()]}
     assert _phase_materiality(opp) > _phase_materiality(sig) > _phase_materiality(plain)
+
+
+def test_declines_are_not_zero_or_saturated_rates():
+    from pramanyx.agent.investigate import _is_saturated
+    cols = ["cohort", "change_eur", "change_pct"]
+    rows = [["A", -120, -100.0], ["B", -30, -3.8], ["C", 80, None], ["Total", -70, -8.6]]
+    assert not _is_saturated(cols, rows)
+    assert _finding_earns_place({"columns": cols, "rows": rows})
+    assert _is_saturated(["group", "rate"], [["A", 0], ["B", 1], ["C", 0.0001]])
+
+
+def test_repeated_change_does_not_hide_a_period_audit():
+    audit = _f(columns=["quarter", "orders", "missing_ids", "order_change"],
+               rows=[["A", 320, 0, -20], ["B", 300, 0, -20]])
+    assert _finding_earns_place(audit)
+    assert not _is_zero_variance_ranking(audit)
+    audit["columns"][0] = "segment"
+    assert _is_zero_variance_ranking(audit)

@@ -15,19 +15,16 @@ import { Pending } from "@/components/ui/motion";
  */
 
 import React, { useState } from "react";
-import { Chart } from "@/components/Chart";
-import { ResultChartCard } from "@/components/charts/ResultChartCard";
+import { AnswerChartCard } from "@/components/answer/AnswerChartCard";
 import { chartCaption, repeatedCharts } from "@/components/charts/caption";
 import { FigureSources, FindingFigures, isOneRecord } from "@/components/FindingFigures";
 import { SqlResultTable } from "@/components/AugTable";
-import { type ExhibitFinding as InvestigationFinding, type PhaseKeyNumber, sourceLabel, splitStatNote } from "@/components/answer/AnswerExhibit";
+import { type ShowSource, type ExhibitFinding as InvestigationFinding, type PhaseKeyNumber, sourceLabel, splitStatNote } from "@/components/answer/AnswerExhibit";
+import { RateChangeView } from "@/components/charts/vega/RateChangeView";
 import { AnswerView, type AnswerViewProps } from "@/components/answer/AnswerView";
 import { EMPTY_ENVELOPE, type AnswerEnvelope } from "@/lib/answerEnvelope";
 import { AnswerProse } from "@/components/chat/AnswerProse";
 import { AnswerLead } from "@/components/chat/AnswerLead";
-/** Open the right-side Source-data drawer (data + SQL + Query Builder) for a finding. Typed inline
- *  (structurally = ChatMessage's SourcePanelData) to avoid a circular import with ChatMessage. */
-type ShowSource = (data: { columns: string[]; rows: unknown[][]; sql: string | null; title: string }) => void;
 import {
   Brief,
   BriefProse,
@@ -99,6 +96,7 @@ interface AnswerRecommendation {
 }
 
 export interface AnswerReport {
+  rate_change?: import("@/components/charts/vega/rateChange").RateChange;
   headline: string;
   executive_summary: string;
   metric: string;
@@ -230,7 +228,7 @@ function EvidenceBlock({ finding, onShowSource, answer = "", repeat = false }: {
         <BriefFigure caption={headline} subcaption={finding.subtitle?.trim() || undefined}>
           {/* Deep Analysis chart — renders clean; the hover pencil opens the side-panel
               viz editor (chart type / fields / transform / labels). */}
-          <ResultChartCard columns={finding.columns} rows={finding.rows as unknown[][]} title={headline} chartType={finding.chart_type} chartConfig={finding.chart_config} columnUnits={finding.column_units} exhibit={finding.exhibit} defaultShowLabels />
+          <AnswerChartCard target={finding.finding_id} columns={finding.columns} rows={finding.rows as unknown[][]} title={headline} chartType={finding.chart_type} chartConfig={finding.chart_config} columnUnits={finding.column_units} exhibit={finding.exhibit} defaultShowLabels />
         </BriefFigure>
       )}
 
@@ -248,7 +246,7 @@ function EvidenceBlock({ finding, onShowSource, answer = "", repeat = false }: {
       {hasData && onShowSource && (
         <Button
           variant="ghost" size="xs"
-          onClick={() => onShowSource({ columns: finding.columns, rows: finding.rows as unknown[][], sql: finding.sql || null, title: finding.title })}
+          onClick={() => onShowSource({ findingId: finding.finding_id, columns: finding.columns, rows: finding.rows as unknown[][], sql: finding.sql || null, title: finding.title })}
           className="self-end"
           title={`Data + SQL behind “${finding.title}”`}
         >
@@ -368,7 +366,7 @@ function RecommendationsList({ recs }: { recs: AnswerRecommendation[] }) {
         <li key={i} className="flex gap-2.5">
           <span className="shrink-0 aug-fs-ui text-zinc-500 mt-0.5">{i + 1}.</span>
           <div className="flex flex-col gap-0.5 min-w-0">
-            <span className="aug-text-ui text-zinc-200 leading-relaxed">{renderEmphasis(rec.action)}</span>
+            <span className="aug-text-ui text-zinc-200 leading-relaxed">{renderEmphasis(rec.action.replace(/\s*\[unproven\s*[—–-]\s*consider adding to playbook\]\s*$/i, ""))}</span>
             {(rec.expected_impact || rec.owner || rec.timeline) && (
               <span className="aug-fs-ui text-zinc-500 flex flex-wrap gap-x-3 gap-y-0.5">
                 {rec.expected_impact && <span>Impact: {rec.expected_impact}</span>}
@@ -426,7 +424,9 @@ function StreamingPhaseCard({ phase }: { phase: InvestigationPhase }) {
           <div key={f.finding_id} className="space-y-1.5 pl-2">
             {hasChart && (
               <div className="rounded-md overflow-hidden p-2" style={{ background: "var(--bg-2)" }}>
-                <Chart columns={f.columns} rows={f.rows as unknown[][]} title={f.title} chrome={false} columnUnits={f.column_units} exhibit={f.exhibit} showLabels />
+                <AnswerChartCard target={f.finding_id} columns={f.columns} rows={f.rows as unknown[][]} title={f.title}
+                  chartType={f.chart_type} chartConfig={f.chart_config} columnUnits={f.column_units}
+                  exhibit={f.exhibit} defaultShowLabels />
               </div>
             )}
             {f.key_numbers?.length > 0 && <KeyNumbersInline metrics={f.key_numbers} />}
@@ -448,15 +448,15 @@ function StreamingPhaseCard({ phase }: { phase: InvestigationPhase }) {
 //
 // The analyst named its own headline, answer and the results it cites. So the body is: the
 // headline · the figures it rests on · the period and the guards' caveats as chips · the answer ·
-// each cited result ONCE, numbered, captioned by its claim · the actions · the results it did not
+// each cited result ONCE, captioned by its claim · the actions · the results it did not
 // cite, named under Sources. Measured before this (2026-10-14, 88 stored answers): 58% of the
 // results drawn carried no words and 46 bodies tabulated rows a result below drew again.
 
 /** A concluded report (one that names its exhibits) as the one answer view's props: the report is the record, so the
  *  view reads its structure from it — the whole result behind each exhibit, the period, the next steps, the results it
  *  did not draw — as the envelope folds the same report for a door that is not this one (`answer/envelope.py`). */
-export function concludedAnswer(report: AnswerReport, opts: { frame?: OntologyFrame | null; onShowSource?: ShowSource } = {}):
-    Pick<AnswerViewProps, "answer" | "findings" | "resultsTotal" | "meta" | "evidence" | "how"> {
+export function concludedAnswer(report: AnswerReport, opts: { frame?: OntologyFrame | null; onShowSource?: ShowSource; sourcesInFoot?: boolean } = {}):
+    Pick<AnswerViewProps, "answer" | "findings" | "resultsTotal" | "meta" | "bodyNote" | "evidence" | "how"> {
   const { frame, onShowSource } = opts;
   const phases = report.phases.filter(p => p.phase_id !== "intake" && p.status !== "skipped" && !p._hidden);
   const findings = phases.flatMap(p => p.findings);
@@ -466,7 +466,7 @@ export function concludedAnswer(report: AnswerReport, opts: { frame?: OntologyFr
     .filter((x): x is { claim: string; finding: InvestigationFinding } => !!x.finding);
   const citedIds = new Set(cited.map(x => x.finding.finding_id));
   const results = findings.filter(f => (f.columns.length > 0 && f.rows.length > 0) || f.error);
-  const uncited = results.filter(f => !citedIds.has(f.finding_id));
+  const uncited = opts.sourcesInFoot ? [] : results.filter(f => !citedIds.has(f.finding_id));
   // the caveats of the phases whose results it cites — a note on a result it did not draw is not the answer's
   const caveats = Array.from(new Set([
     ...phases.filter(p => p.findings.some(f => citedIds.has(f.finding_id))).flatMap(p => p.caveats ?? []),
@@ -477,17 +477,30 @@ export function concludedAnswer(report: AnswerReport, opts: { frame?: OntologyFr
   // and no next step — a verdict, its counts, what was not checked. The chrome of an investigation
   // (the period chip, Next) stays off it even on a report that carries those fields.
   const isCheck = report.question_shape === "check";
-  const periodStr = isCheck || ((says(report.observation_period) || namesPeriod(answerText, report.observation_period ?? ""))
+  // A two-window answer can have the entire query range as observation_period.
+  // Do not compare that combined range to its own first week in the caption.
+  const comparison = report.comparison_basis?.replace(/\s*\(prior week\)\s*$/i, "") ?? "";
+  const alreadyCompared = !!comparison &&
+    namesPeriod(answerText, comparison) && namesPeriod(answerText, report.observation_period ?? "");
+  const periodStr = isCheck || alreadyCompared || ((says(report.observation_period) || namesPeriod(answerText, report.observation_period ?? ""))
     && (!report.comparison_basis || says(report.comparison_basis)))
     ? ""
     : [report.observation_period, report.comparison_basis ? `vs ${report.comparison_basis}` : ""].filter(Boolean).join(" ");
   const gaps = (report.gaps ?? "").trim();
+  // Older saved reports often put several comparisons in one paragraph. Leave authored
+  // formatting intact and only add breaks at sentence boundaries in long plain text.
+  const summary = report.executive_summary ?? "";
+  const body = summary.length > 380 && cited.length > 1 && typeof Intl.Segmenter === "function"
+    && !/[\n`*\[\]|]/.test(summary.replace(/`[^`\n.!?]*(?:\.[\w]+)*`/g, ""))
+    ? Array.from(new Intl.Segmenter("en", { granularity: "sentence" }).segment(summary),
+        part => part.segment.trim()).join("\n\n")
+    : summary;
   const answer: AnswerEnvelope = {
     ...EMPTY_ENVELOPE,
     headline: report.headline?.trim() ?? "",
-    body: report.executive_summary && !sameSentence(report.executive_summary, report.headline) ? report.executive_summary : "",
+    body: summary && !sameSentence(summary, report.headline) ? body : "",
     figures: (report.figures ?? []).filter(f => f.value?.trim()).map(f => ({ label: f.label, value: f.value, ...(f.note ? { note: f.note } : {}) })),
-    // each cited result once, numbered, captioned by its claim; its grid is the finding's own rows
+    // each cited result once, captioned by its claim; its grid is the finding's own rows
     exhibits: cited.map(x => ({ claim: x.claim, grid: { columns: x.finding.columns, rows: x.finding.rows as unknown[][] },
       chart: { chart_type: x.finding.chart_type, chart_config: x.finding.chart_config ?? {} }, caveats: [] })),
     caveats,
@@ -499,14 +512,16 @@ export function concludedAnswer(report: AnswerReport, opts: { frame?: OntologyFr
   return {
     answer,
     findings: cited.map(x => x.finding),
-    resultsTotal: results.length,
+    resultsTotal: opts.sourcesInFoot ? undefined : results.length,
+    bodyNote: report.rate_change && <RateChangeView change={report.rate_change}
+      showSummary={!report.executive_summary?.includes(report.rate_change.summary)} />,
     meta: periodStr ? <div style={ROW}><Chip>{periodStr}</Chip></div> : undefined,
     evidence: (report.rule_outs || hasNext || uncited.length > 0) ? (
       <>
         <RuleOutsSection ruleOuts={report.rule_outs} />
         {hasNext && (
           <BriefSection className="pt-4">
-            <Label>Next</Label>
+            <Label>{report.recommendations.some(r => /\[unproven\b/i.test(r.action)) ? "Suggested checks" : "Next"}</Label>
             <RecommendationsList recs={report.recommendations} />
           </BriefSection>
         )}
@@ -517,7 +532,7 @@ export function concludedAnswer(report: AnswerReport, opts: { frame?: OntologyFr
               <span>{uncited.length} not drawn:</span>
               {withUniqueKeys(uncited, f => f.finding_id).map(([key, f]) => onShowSource ? (
                 <Button key={key} variant="ghost" size="xs" title={`Data + SQL behind “${f.title}”`}
-                        onClick={() => onShowSource({ columns: f.columns, rows: f.rows as unknown[][], sql: f.sql || null, title: f.title })}>
+                        onClick={() => onShowSource({ findingId: f.finding_id, columns: f.columns, rows: f.rows as unknown[][], sql: f.sql || null, title: f.title })}>
                   {sourceLabel(f.title)} · {f.row_count || f.rows.length} rows
                 </Button>
               ) : <span key={key}>{sourceLabel(f.title)} · {f.row_count || f.rows.length} rows</span>)}
@@ -627,6 +642,8 @@ export function InvestigationReportView({
       {report.executive_summary && !sameSentence(report.executive_summary, report.headline)
         && <AnswerProse text={report.executive_summary} />}
 
+      {report.rate_change && <RateChangeView change={report.rate_change}
+        showSummary={!report.executive_summary?.includes(report.rate_change.summary)} />}
       <BriefMeta
         items={[
           report.total_change_label

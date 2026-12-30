@@ -6,6 +6,7 @@
  */
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import rates from "./charts/vega/rateChange.fixture.json";
 
 vi.mock("@/components/charts/ResultChartCard", () => ({
   ResultChartCard: ({ title }: { title: string }) => <div data-testid="chart">{title}</div>,
@@ -98,4 +99,26 @@ describe("a concluded answer is drawn as it said", () => {
     expect(screen.getAllByTestId("chart")).toHaveLength(2);
     expect(screen.queryByText("Exhibits")).not.toBeInTheDocument();
   });
+});
+
+it.each([true, false])("puts the driver breakdown in the answer without developer guidance, exhibits = %s", exhibits => {
+  const report = { ...(REPORT as object), headline: rates.initial.headline,
+    executive_summary: rates.initial.summary, rate_change: rates.initial,
+    ...(exhibits ? {} : { exhibits: [] }) } as never;
+  render(<ReportView report={report} />);
+  expect(screen.getAllByText(/35 of the 50 lost orders/)).toHaveLength(1);
+  expect(screen.getByRole("region", { name: "What changed" })).toBeInTheDocument();
+  expect(screen.queryByText(/Vega-Lite|Try Update this analysis/)).toBeNull();
+});
+
+it("keeps a suggested check without a playbook instruction or an overlapping period caption", () => {
+  const report = { ...(REPORT as object), observation_period: "14–27 Dec 2026",
+    comparison_basis: "14–20 December 2026 (prior week)",
+    executive_summary: "Sessions were checked between 14–20 Dec and 21–27 Dec 2026.",
+    recommendations: [{action:"Check the tags. [unproven — consider adding to playbook]"}],
+  } as never;
+  render(<ReportView report={report}/>);
+  expect(screen.getByText("Check the tags.")).toBeVisible();
+  expect(screen.getByText("Suggested checks")).toBeVisible();
+  expect(screen.queryByText(/adding to playbook|14–27 Dec 2026 vs/)).toBeNull();
 });

@@ -138,7 +138,7 @@ def prepare(req, request, connection):
         len(scopes) == 1
         and not named_canvas
         and not forced
-        and not matching
+        and (not matching or group_match.join_audit(req.question))
         and not ctx.get("identity")
         and not qualifies(req.question, ctx["catalog"])
     ):

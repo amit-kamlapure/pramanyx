@@ -178,7 +178,16 @@ def _run_one(target: dict, task: str, ctx: DelegationContext, *,
         f"{task}\n\n(Answer within schema '{target['schema_scope']}'.)")
 
     # The delegate streams under its OWN identity, not the caller's.
-    hop_emit = delegated_emit(emit, ctx=child, agent_id=agent_id, agent_name=name)
+    relay = delegated_emit(emit, ctx=child, agent_id=agent_id, agent_name=name)
+    receipt = None
+
+    def hop_emit(event, data):
+        nonlocal receipt
+        if event == "receipt_id":
+            # The parent's receipt must never be replaced by a agent's.
+            receipt = (data or {}).get("receipt_id")
+        elif relay:
+            relay(event, data)
 
     # VA-5 — the hop gets its OWN span, and this is what makes a run a graph rather than
     # a list. Without it a multi-target delegation is a single `delegate_task` tool call:
@@ -243,6 +252,9 @@ def _run_one(target: dict, task: str, ctx: DelegationContext, *,
     return {
         "agent_name": name,
         "agent_id": agent_id,
+        "receipt_id": receipt,
+        "outcome": (result or {}).get("outcome"),
+        "caveats": (result or {}).get("caveats") or [],
         # The real `answer_question` returns `headline` (its prose) and `outcome` (a
         # terminal-state CODE such as "answered"); it has never returned `answer`. Reading
         # `answer or outcome` meant every production hop relayed the code, and the tests
@@ -276,8 +288,20 @@ def delegate_task(args: dict, *, ctx: DelegationContext, answer: Callable[..., d
     # Names are what a model actually writes; accept either and resolve to the id.
     by_name = {t["name"].lower(): t for t in targets.values()}
 
+    # Validate the entire handoff before spending even the first hop. A
+    # agent can only read its resolved binding, never a caller-supplied path.
+    jobs = args.get("assignments")
+    if jobs is not None:
+        ids = [(targets.get(w) or by_name.get(w.lower()) or {}).get("id", w) for w in wanted]
+        if (not isinstance(jobs, list) or len(jobs) != len(wanted) or len(set(ids)) != len(ids)
+                or any(not isinstance(job, dict) or set(job) != set(_ASSIGNMENT)
+                       or job.get("target") != want or job.get("evidence") != "own_binding"
+                       or any(not isinstance(v, str) or not v.strip() or len(v) > 1500 for v in job.values())
+                       for job, want in zip(jobs, wanted))):
+            return [DelegationRefused("INVALID_ASSIGNMENT", "Give each agent one complete assignment "
+                                      "in roster order, using only its own binding.").as_result()]
     rows: list[dict] = []
-    for want in wanted:
+    for index, want in enumerate(wanted):
         target = targets.get(want) or by_name.get(want.lower())
         try:
             ctx.check(target["id"] if target else want,
@@ -285,11 +309,27 @@ def delegate_task(args: dict, *, ctx: DelegationContext, answer: Callable[..., d
         except DelegationRefused as exc:
             rows.append(exc.as_result(agent_name=(target or {}).get("name", want)))
             continue
-        rows.append(_run_one(target, task, ctx, answer=answer, emit=emit,
-                             session_id=session_id,
-                             caller_connection_id=caller_connection_id))
+        question = task
+        if jobs is not None:
+            job = jobs[index]
+            question = (f"{job['question']}\nConstraints: {job['constraints']}\n"
+                        f"Use only your registered source. Return: {job['expected_output']}\n"
+                        f"Stop when: {job['stop_condition']}")
+        row = _run_one(target, question, ctx, answer=answer, emit=emit, session_id=session_id,
+                       caller_connection_id=caller_connection_id)
+        if jobs is not None:
+            row["agent_id"] = target["id"]
+            if row.get("error") or not row.get("activated") or row.get("outcome") != "answered" or not row.get("receipt_id"):
+                row.update(verified=False, response="No verified finding. Leave this part unanswered.")
+            else:
+                row["verified"] = True
+        rows.append(row)
     return rows
 
+
+_ASSIGNMENT = {key: {"type": "string", "minLength": 1, "maxLength": 1500} for key in
+               ("target", "question", "constraints", "expected_output", "stop_condition")}
+_ASSIGNMENT["evidence"] = {"type": "string", "enum": ["own_binding"]}
 
 _DELEGATE_PARAMS = {
     "type": "object",
@@ -298,6 +338,11 @@ _DELEGATE_PARAMS = {
                  "description": "What the agent should do, stated as a complete question "
                                 "or instruction. The agent does not see this conversation, "
                                 "so include what it needs."},
+        "assignments": {"type": "array", "items": {"type": "object", "properties": _ASSIGNMENT,
+                          "additionalProperties": False, "required": list(_ASSIGNMENT)},
+                        "description": "For distinct agent checks give one job per target in order. "
+                                       "Return each finding with its agent id and receipt. State gaps and "
+                                       "conflicts separately. Never average differing definitions."},
         "target_agents": {"type": "array", "items": {"type": "string"},
                           "description": "Agent names or ids from the roster. More than "
                                          "one runs them all and returns every answer."},
@@ -324,7 +369,7 @@ def delegation_tools(connection_id: str, *, ctx: Optional[DelegationContext] = N
     return [ToolSpec(
         name="delegate_task",
         description=(
-            "Hand a task to one of this workspace's specialist agents and get its answer "
+            "Hand a task to one of this workspace's agent agents and get its answer "
             "back. Each agent has its own data binding and standing instructions, so it "
             "may see things you cannot. Name one or more agents from the roster in the "
             "system prompt. Returns one result per agent, always as a list. Do not "

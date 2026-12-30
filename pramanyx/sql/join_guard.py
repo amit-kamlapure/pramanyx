@@ -165,6 +165,34 @@ def _scope_sources(select) -> dict:
     return out
 
 
+def _visible_ctes(source) -> dict:
+    """Resolve names from the outermost WITH to the nearest one, in declaration order."""
+    clauses = []
+    parent = source.parent
+    while parent is not None:
+        clause = parent.args.get("with_") or parent.args.get("with")
+        if clause is not None:
+            clauses.append(clause)
+        parent = parent.parent
+    visible = {}
+    for clause in reversed(clauses):
+        for cte in clause.expressions:
+            name = cte.alias_or_name.lower()
+            visible.pop(name, None)
+            visible[name] = cte
+    return visible
+
+
+def _carry_ctes(probe, source):
+    """Keep column lists, quoting and materialization hints on the original definitions."""
+    import sqlglot.expressions as exp
+    ctes = _visible_ctes(source).values()
+    if ctes:
+        probe.set("with_", exp.With(expressions=[c.copy() for c in ctes],
+                                    recursive=any(c.parent.args.get("recursive") for c in ctes)))
+    return probe
+
+
 def _stored_origin(tree, source, column: str, depth: int = 0) -> "tuple[str, str] | None":
     """The stored ``(table, column)`` that ``column`` of ``source`` reads, followed through the
     statement's CTEs and subqueries — None when the column is computed, or the trail is lost
@@ -175,10 +203,11 @@ def _stored_origin(tree, source, column: str, depth: int = 0) -> "tuple[str, str
     if isinstance(source, exp.Table):
         cte = None
         if not source.db and not source.catalog:
-            name = (source.name or "").lower()
-            cte = next((c for c in tree.find_all(exp.CTE) if c.alias_or_name.lower() == name), None)
+            cte = _visible_ctes(source).get(source.name.lower())
         if cte is None:
             return _table_name(source).lower(), column.lower()
+        if cte.alias_column_names:
+            return None  # positional renaming needs a real probe
         select = cte.this
     elif isinstance(source, exp.Subquery):
         select = source.this
@@ -225,23 +254,7 @@ def _join_sides(tree, dialect: str | None) -> "tuple[list[tuple[_Side, _Side]], 
     = DATE_SUB(curr.period, INTERVAL 12 MONTH)`, the year-over-year shape) overlaps only partly BY DESIGN — probed,
     theLook's own YoY statement read as a 14% "different entities" mismatch."""
     import sqlglot.expressions as exp
-    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
-    by_alias: dict = {}
-    by_name: dict = {}
-    for tbl in tree.find_all(exp.Table):
-        full = _table_name(tbl)
-        is_cte = not tbl.db and not tbl.catalog and (tbl.name or "").lower() in ctes
-        entry = (tbl, "" if is_cte else full)
-        if tbl.alias:
-            by_alias.setdefault(tbl.alias.lower(), entry)
-        for key in (tbl.name, full):
-            if key:
-                by_name.setdefault(key.lower(), entry)
-    for sq in tree.find_all(exp.Subquery):
-        if sq.alias:
-            by_alias.setdefault(sq.alias.lower(), (sq, ""))
-
-    def side(node) -> "tuple[_Side | None, str]":
+    def side(node, sources) -> "tuple[_Side | None, str]":
         cols = list(node.find_all(exp.Column))
         if not cols:
             return None, ""
@@ -252,10 +265,13 @@ def _join_sides(tree, dialect: str | None) -> "tuple[list[tuple[_Side, _Side]], 
         if len(quals) > 1:
             return None, f"{written} mixes the columns of {len(quals)} tables"
         alias = quals.pop()
-        found = by_alias.get(alias) or by_name.get(alias)
-        if found is None:
+        source = sources.get(alias)
+        if source is None:
             return None, f"{written}: '{alias}' is not a table, CTE or subquery the guard can read"
-        return _Side(alias, node, found[0], found[1], dialect or ""), ""
+        stored = ""
+        if isinstance(source, exp.Table) and (source.db or source.catalog or source.name.lower() not in _visible_ctes(source)):
+            stored = _table_name(source)
+        return _Side(alias, node, source, stored, dialect or ""), ""
 
     pairs: dict = {}
     unreadable: list[str] = []
@@ -263,16 +279,20 @@ def _join_sides(tree, dialect: str | None) -> "tuple[list[tuple[_Side, _Side]], 
         on = join.args.get("on")
         if on is None:
             continue
+        # Qualifiers can be reused independently in separate SELECTs.
+        sources = _scope_sources(join.parent)
         for eq in on.find_all(exp.EQ):
-            a, why_a = side(eq.left)
-            b, why_b = side(eq.right)
+            if eq.find_ancestor(exp.Join) is not join:
+                continue
+            a, why_a = side(eq.left, sources)
+            b, why_b = side(eq.right, sources)
             if a is None or b is None:
                 if why_a or why_b:
                     unreadable.append(why_a or why_b)
                 continue
             if a.alias == b.alias or _same_source(a, b):
                 continue
-            pairs.setdefault((a.alias, a.expr.sql(), b.alias, b.expr.sql()), (a, b))
+            pairs.setdefault((id(a.source), a.expr.sql(), id(b.source), b.expr.sql()), (a, b))
     return list(pairs.values()), list(dict.fromkeys(unreadable))
 
 
@@ -356,22 +376,28 @@ SELECT
 _SIDE_CTE = "_pramanyx_side_a"
 
 
-def _derived_probe_sql(tree, a: _Side, b: _Side) -> str:
+def _derived_probe_sql(a: _Side, b: _Side, *, reservoir: bool) -> str:
     """The containment probe for a side the statement itself defines — a CTE, a subquery, an expression — in
-    the statement's own dialect: a sample of side A's values (the first `_SAMPLE_A` rows of the columns it
-    reads), each checked against every value of side B, with the statement's CTEs carried in so either side
+    the statement's own dialect: a sample of side A's values, each checked against every value of side B, with the statement's CTEs carried in so either side
     can name one. Each side keeps the statement's qualifier, so its expression reads exactly as written."""
     import sqlglot.expressions as exp
     text = exp.DataType.build("text")
 
     def from_(side: _Side):
         src = side.source.copy()
-        if not isinstance(src, exp.Subquery):
+        if not src.alias:
             src.set("alias", exp.TableAlias(this=exp.to_identifier(side.alias)))
         return src
 
-    read_a = list({c.name: exp.column(c.name, table=a.alias) for c in a.expr.find_all(exp.Column)}.values())
-    sample_a = exp.select(*read_a).from_(from_(a)).limit(_SAMPLE_A)
+    read_a = list({c.name: c.copy() for c in a.expr.find_all(exp.Column)}.values())
+    sample_a = exp.select(*read_a).from_(from_(a))
+    if reservoir:
+        # The first block of a date-sorted cohort can have entirely different
+        # key coverage. Sample across the input with bounded memory on DuckDB.
+        sample_a.set("sample", exp.TableSample(method=exp.Var(this="RESERVOIR"),
+                                               size=exp.Literal.number(1024), seed=exp.Literal.number(42)))
+    else:
+        sample_a = sample_a.limit(_SAMPLE_A)
     side_a = (exp.select(exp.alias_(exp.cast(a.expr.copy(), text), "v")).distinct()
               .from_(sample_a.subquery(a.alias)))
     values_b = exp.select(exp.cast(b.expr.copy(), text)).from_(from_(b))
@@ -379,20 +405,11 @@ def _derived_probe_sql(tree, a: _Side, b: _Side) -> str:
     matched = (exp.select(exp.Count(this=exp.Star())).from_(_SIDE_CTE)
                .where(exp.and_(exp.column("v").is_(exp.null()).not_(), exp.column("v").isin(query=values_b))))
     probe = exp.select(exp.alias_(total.subquery(), "total"), exp.alias_(matched.subquery(), "matched"))
-    carried = {}
-    for cte in tree.find_all(exp.CTE):
-        carried.setdefault(cte.alias_or_name.lower(), cte)
-    for cte in carried.values():
-        probe = probe.with_(cte.alias_or_name, as_=cte.this.copy())
-    probe = probe.with_(_SIDE_CTE, as_=side_a)
-    # sqlglot keeps a statement's WITH under "with_" (30.x); "with" was the key before it.
-    with_ = tree.args.get("with_") or tree.args.get("with")
-    if with_ is not None and with_.args.get("recursive"):
-        (probe.args.get("with_") or probe.args.get("with")).set("recursive", True)
+    probe = _carry_ctes(probe, a.source).with_(_SIDE_CTE, as_=side_a)
     return probe.sql(dialect=a.dialect or None)
 
 
-def _probe_overlap_derived(conn: "DatabaseConnection", tree, a: _Side, b: _Side,
+def _probe_overlap_derived(conn: "DatabaseConnection", sql: str, a: _Side,
                            why: list[str]) -> float | None:
     """Containment of side ``a``'s sampled values in side ``b``'s, when either side is one the statement defines.
 
@@ -402,7 +419,7 @@ def _probe_overlap_derived(conn: "DatabaseConnection", tree, a: _Side, b: _Side,
     over leaving these joins unchecked (2026-09-29). None on failure, with the reason appended to ``why``."""
     from pramanyx.sql.guard_run import why as _why
     try:
-        result = conn.execute("__domain_probe__", _derived_probe_sql(tree, a, b), internal=True)
+        result = conn.execute("__domain_probe__", sql, internal=True)
     except Exception as exc:
         why.append(f"the probe of {a.table}.{a.column} failed: {_why(exc)}")
         return None
@@ -723,10 +740,13 @@ def join_domain_check(
                     bump("guard.join_domain.one_domain")
                     continue
                 failed: list[str] = []
-                overlaps = [o for o in (
-                    _OVERLAPS.read(conn, ("derived", _derived_probe_sql(tree, a, b)), lambda: _probe_overlap_derived(conn, tree, a, b, failed)),
-                    _OVERLAPS.read(conn, ("derived", _derived_probe_sql(tree, b, a)), lambda: _probe_overlap_derived(conn, tree, b, a, failed)),
-                ) if o is not None]
+                overlaps = []
+                for left, right in ((a, b), (b, a)):
+                    probe = _derived_probe_sql(left, right, reservoir=getattr(conn, "dialect", "") == "duckdb")
+                    ratio = _OVERLAPS.read(conn, ("derived", probe),
+                                           lambda p=probe, side=left: _probe_overlap_derived(conn, p, side, failed))
+                    if ratio is not None:
+                        overlaps.append(ratio)
                 if not overlaps and failed:
                     run.unchecked.append(f"{_side_label(a.table, a.column)} ↔ {_side_label(b.table, b.column)}: "
                                          f"{failed[0]}")
@@ -1146,11 +1166,7 @@ def _probe(conn: "DatabaseConnection", label: str, src: "_Source | str", body: s
         if placeholder.name == _SRC_NAME:
             placeholder.replace(src.node.copy() if isinstance(src.node, exp.Subquery)
                                 else exp.Table(this=exp.to_identifier(src.name)))
-    carried: dict = {}
-    for cte in src.tree.find_all(exp.CTE):
-        carried.setdefault(cte.alias_or_name.lower(), cte)
-    for cte in carried.values():
-        probe = probe.with_(cte.alias_or_name, as_=cte.this.copy())
+    _carry_ctes(probe, src.node)
     return conn.execute(label, probe.sql(dialect=src.dialect or None), internal=True)
 
 

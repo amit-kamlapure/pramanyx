@@ -279,7 +279,17 @@ class DepartureVerdict:
         return receipt_line(self.receipt)
 
 
-def gate_departure(*, kind: str, org_id: str, conn_id: str, text: str,
+def gate_departure(**kwargs) -> DepartureVerdict:
+    """Evaluate and record an actual departure."""
+    return _evaluate_departure(preview_auth=None, **kwargs)
+
+
+def preview_departure(*, auth: dict, **kwargs) -> DepartureVerdict:
+    """Run the same guards without recording a departure or consuming a slot."""
+    return _evaluate_departure(preview_auth=auth or {}, **kwargs)
+
+
+def _evaluate_departure(*, preview_auth: Optional[dict], kind: str, org_id: str, conn_id: str, text: str,
                    automation_id: str = "", automation_name: str = "",
                    probation: bool = False, declared_by: str = "",
                    actor: str = "", target: str = "",
@@ -312,7 +322,9 @@ def gate_departure(*, kind: str, org_id: str, conn_id: str, text: str,
     found: dict[str, _Check] = {}
     conn = _LazyConnection(conn_id)
     try:
-        found["authority"] = _guarded("authority", lambda: _authority(org_id))
+        found["authority"] = _guarded("authority", lambda: (
+            _authority(org_id, preview_auth) if preview_auth is not None and origin != PERSON
+            else _authority(org_id)))
         found["trust"] = _guarded("trust", lambda: _trust(text))
         found["caveat"] = _guarded("caveat", lambda: _caveat(measurement))
         found["tie_out"] = _guarded("tie_out", lambda: _tie_out(text, conn_id, conn))
@@ -385,6 +397,9 @@ def gate_departure(*, kind: str, org_id: str, conn_id: str, text: str,
     as_of = str(found["freshness"].detail.get("as_of") or "")
     cited = list(found["definition"].detail.get("cited") or [])
 
+    if preview_auth is not None:
+        return DepartureVerdict(state=state, reasons=reasons, checks=checks, record_id="",
+                                guards=guards, receipt={}, addressed_to=addressed_to)
     record_id = uuid.uuid4().hex[:12]
     receipt = {
         "departure_id": record_id,
@@ -533,14 +548,14 @@ def job_authority_holds_delivery(org_id: str) -> bool:
     return _authority(org_id).outcome == HOLDS
 
 
-def _authority(org_id: str) -> _Check:
+def _authority(org_id: str, preview_auth: Optional[dict] = None) -> _Check:
     """Re-check the job in flight's recorded authority against the person's grants NOW.
 
     Fails CLOSED where it applies: under sign-in, a job whose authority cannot be read or
     resolved holds, unlike an accuracy guard whose infrastructure hiccup is recorded and
     passes — a send whose sender cannot be established is not a send."""
     from pramanyx.kernel.jobs import current_job_id
-    job_id = current_job_id()
+    job_id = current_job_id() if preview_auth is None else "scheduled preview"
     if not job_id:
         return _Check(NOT_APPLICABLE, "not sent from a job — the person who sent it passed the door's own check")
     from pramanyx.security.authz import Principal, require_identity_enabled
@@ -549,7 +564,9 @@ def _authority(org_id: str) -> _Check:
     try:
         from pramanyx.kernel.ledger import Ledger
         from pramanyx.kernel.job_auth import require_job_identity
-        auth = (Ledger.default().job_get(job_id) or {}).get("auth")
+        auth = preview_auth if preview_auth is not None else (Ledger.default().job_get(job_id) or {}).get("auth")
+        if preview_auth is not None and not auth.get("person"):
+            return _Check(HOLDS, "scheduled identity unavailable", "The scheduled identity is unavailable.")
         try:
             require_job_identity(auth, org_id)
         except PermissionError as exc:

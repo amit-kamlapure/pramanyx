@@ -63,6 +63,7 @@ _RISK: dict[str, ActionRisk] = {
     # to reuse, which is the same shape as `ontology.delete_override` above it.
     "metric.delete": ActionRisk.HIGH,
     # Reversible / additive
+    "collab.snapshot": ActionRisk.LOW,  # explicitly reviewed, workspace-only post
     "skill.save": ActionRisk.LOW,
     "metric.define": ActionRisk.LOW,
     "metric.propose": ActionRisk.LOW,

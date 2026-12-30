@@ -15,9 +15,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from pramanyx.agent.answer_integrity import fixed_text_answer, partial_period, period_safe_text
+from pramanyx.agent.answer_integrity import (
+    fixed_text_answer, partial_period, period_headline, period_safe_text, period_safe_turn,
+)
 from pramanyx.agent.answer_preferences import AnswerPreferences
+from pramanyx.agent.followups import FOLLOWUP_CLAUSE as _FOLLOWUP_CLAUSE
 from pramanyx.agent.question_plan import QuestionPlan, compiler_dialect, needs_group_filter
+from pramanyx.agent.analysis_update import ScopeChange
+from pramanyx.agent.answer_review import ReviewRequest
 from pramanyx.semantic.metric_engine import AmbiguousRole
 from pramanyx.answer import collab, disclosure
 from pramanyx.agent.chart_vocab import answer_chart_payload
@@ -207,7 +212,7 @@ def _figure_sentence(caption: str, columns: list, rows: list, question: str = ""
             return f"There were {n} {distinct}{_plural(thing)}{period}."
         if agg.lower() in _AGG_SAID and thing:
             return f"{_AGG_SAID[agg.lower()]} {thing}{period} was {n}."
-        what = what or str((columns or ["the figure"])[-1]).replace("_", " ")
+        what = what or (str(columns[_last]).replace("_", " ") if _last < len(columns) else "the figure")
         # A saved label may read as a plural or a singular name. Avoid guessing
         # agreement or implying that a measurement counts individual records.
         verb = "came to" if what.casefold().endswith("s") else "was"
@@ -342,14 +347,6 @@ def _narrated_title(title: str, columns, rows, sql: str = "") -> str:
         return ""
     return said
 
-
-_FOLLOWUP_CLAUSE = (
-    "suggest exactly 3 follow-up questions written AS THE USER would type them "
-    "(max 12 words each) — concrete operations on THIS result, using its real column "
-    "names: change the grouping, change the window, filter to a segment, or chase the "
-    "biggest mover. Never write about the user ('the user could…'); write what they "
-    "would say ('break this out by region')."
-)
 
 #: What each guard flag means, in the voice the narrator should explain it in. Only
 #: the flags that CHANGED or QUALIFIED the answer appear — a guard that ran and found
@@ -914,10 +911,12 @@ def _all_keys_grain_hint(question: str, sql: str, dialect: str = "duckdb") -> st
         import sqlglot
         from sqlglot import exp
         tree = sqlglot.parse_one(sql, read=dialect)
-        grp = tree.find(exp.Group)
+        # An inner GROUP BY can deduplicate orders or establish membership
+        # before the final total. Only the output grouping defines its grain.
+        grp = tree.args.get("group") if isinstance(tree, exp.Select) else None
         if not grp:
             return ""
-        select_exprs = tree.expressions if isinstance(tree, exp.Select) else []
+        select_exprs = tree.expressions
         gcols: list[str] = []
         for e in grp.expressions:
             if isinstance(e, exp.Column):
@@ -1456,7 +1455,7 @@ class _PostAnswer(_NarrativeResult):
     """Combined post-answer enrichment: the narrative + follow-up questions
     in ONE narrator call (was two separate narrator round-trips per answer).
     Inherits the narrative fields; adds the follow-up list with the same coercion guard."""
-    questions: list[str] = Field(default_factory=list, description="Exactly 3 concise follow-up data questions, max 12 words each.")
+    questions: list[str] = Field(default_factory=list, description="Up to 3 distinct follow-up data questions, max 12 words each.")
 
     @field_validator("questions", mode="before")
     @classmethod
@@ -1664,7 +1663,9 @@ def _ground_headline(headline, columns, rows, sql: str = ""):
 
     # a date the headline names ("from 2026-11-01 up to 2026-12-01") is not a figure the rows must hold: read as numbers
     # it was "refuted", and a caption that named its period was rewritten to "Count: 10,089" (2026-12-02)
-    unmatched = [n for n, d in _headline_numbers_with_precision(_ISO_DATE_RE.sub(" ", headline))
+    # Q1–Q4 name periods, not quantities. Keep standalone numbers in the check.
+    claims = re.sub(r"\bQ[1-4]\b", " ", _ISO_DATE_RE.sub(" ", headline), flags=re.I)
+    unmatched = [n for n, d in _headline_numbers_with_precision(claims)
                  if abs(n) >= floor and not (2000 <= n <= 2099 and n == int(n))
                  and not _grounded(n, d)]
     cat_idx = next((i for i in range(len(columns)) if not _col_is_numeric(rows, i)), None)
@@ -2244,7 +2245,11 @@ def _quick_reader() -> _QuickReader:
 
 
 def _quick_narrowed(result):
-    return any(d == "row-policy" or d.startswith("object-policy:") for d in result.doors)
+    return _restricted_doors(result.doors)
+
+
+def _restricted_doors(doors):
+    return any(d == "row-policy" or d.startswith("object-policy:") for d in doors)
 
 
 @dataclass
@@ -2468,8 +2473,8 @@ def _answer_core(
     ``persist_question`` labels the saved history row when the question the PIPELINE
     ran is not the question the USER asked — which is exactly the converse case: the
     model rephrases, and a row filed under the rephrasing is a turn its owner cannot
-    find again. It is a label only. Everything that decides the answer still reads
-    ``question``, so an unset ``persist_question`` leaves every caller byte-identical.
+    find again. For these tool calls the conversation saves the final text. A
+    successful SQL answer still files its own evidence and returns the row ID.
     """
     # A1 (2026-11-25): what this answer is given is recorded from here — every retriever below notes what it put in
     # front of the model, and the receipt carries it (`trust.answer_inputs`).
@@ -2482,6 +2487,9 @@ def _answer_core(
 
     #: What the saved turn is FILED under. Defaults to the question that was answered.
     _persist_q = persist_question or question
+    # Text-only steps return no saved ID. A conversation may retry them and
+    # will file its final answer once, even when that answer is a refusal.
+    save_text_here = not frame_only and not persist_question
 
     #: What the user has actually SEEN so far, recorded off the frames rather than
     #: gathered from locals at cancel time. The partial the user is looking at IS the
@@ -2754,7 +2762,7 @@ def _answer_core(
                         try:
                             # `frame_only` callers (an agent's evaluation, the SQL editor's /ask) never become a
                             # chat turn — the contract the framed return below states, kept on this path too.
-                            if not frame_only:
+                            if save_text_here:
                                 save_chat_turn(
                                     question=_persist_q, connection_id=connection_id,
                                     headline=_answer_text[:2000], sql="", session_id=session_id,
@@ -2899,7 +2907,7 @@ def _answer_core(
             _receipt({"guard": "canvas_scope", "action": "refused", "detail": message})
             emit("headline", {"headline": message})
             emit("done", {})
-            if not frame_only:
+            if save_text_here:
                 try:
                     save_chat_turn(question=_persist_q, connection_id=connection_id, headline=message,
                                    sql="", session_id=session_id, columns=[], rows=[], chart_type="none",
@@ -2921,7 +2929,7 @@ def _answer_core(
             emit("headline", {"headline": _abstain})
             emit("done", {})
             try:
-                if not frame_only:   # a framed call (an evaluation, the editor's /ask) is never a chat turn
+                if save_text_here:
                     save_chat_turn(
                         question=_persist_q, connection_id=connection_id, headline=_abstain[:2000],
                         sql="", session_id=session_id, columns=[], rows=[], chart_type="none",
@@ -3087,7 +3095,10 @@ def _answer_core(
                                          connection_id=connection_id)
             _lr_schema = measurement_context(_full_schema, _lr_tables, question=question)
             _repair_schema = _lr_schema or _repair_schema
+            from pramanyx.answer.scale import scale_rule
             _sql_system = _last_resort_system()
+            if not frame_only and (rule := scale_rule(_persist_q)):
+                _sql_system += " " + rule
             _sql_request = "\n\n".join(x for x in (
                 _clock_block(settle_days=_learned_settle(connection_id)), _window_hint, _dialect_block,
                 _steering,
@@ -3349,7 +3360,7 @@ def _answer_core(
             saved = ""
             # A conversation tool can still recover. Its outer turn owns the
             # final answer, and evaluation frames must never create history.
-            if not frame_only and not persist_question and session_id:
+            if save_text_here and session_id:
                 try:
                     saved = save_chat_turn(question=_persist_q, connection_id=connection_id,
                                            headline=message, sql="", session_id=session_id,
@@ -4226,7 +4237,7 @@ def _answer_core(
         _partial = partial_period(result.caveats)
         _grounded_headline = _ground_headline(answer.headline, result.columns, result.rows, final_sql)
         if _partial:
-            _grounded_headline = period_safe_text(_grounded_headline, _partial) or _partial
+            _grounded_headline = period_headline(_grounded_headline, _partial, result.columns, result.rows)
         if _not_as_asked is not None:
             # A headline is a finding, and there is none: the rows are not what was asked for. The answer says that
             # where the finding would be, and why beside it (the `inspect_warning` below).
@@ -4647,6 +4658,11 @@ def _answer_core(
             # the user meeting them only as a clause bolted onto the headline. The
             # guards are already visible as receipt frames (A4/B2); this is the other
             # half of P1 — the answering model sees them too.
+            from pramanyx.answer.scale import asks_unit_comparison
+            if _narrative_worth_it and not _partial and asks_unit_comparison(_persist_q):
+                _system += (" For a measured subgroup versus the entire eligible population, lead with the subgroup "
+                            "count and amount. In the narrative compare both per-entity values, stating who qualifies "
+                            "for the overall base and any material counting rule. Never imply causation from a gap.")
             if _partial:
                 _system += (" The final period is incomplete. State its value to date separately. "
                             "Limit comparisons to explicitly named completed periods. " + _partial)
@@ -4806,11 +4822,19 @@ def _answer_core(
                                  counter="chat.title_persist")
             if _pa is not None and _narrative_worth_it and _pa.narrative:
                 _pa.narrative = narrative_below(_pa.narrative, _grounded_headline)
-            if _pa is not None and _narrative_worth_it and _pa.narrative:
+            from pramanyx.answer.scale import scale_sentence
+            _scale = ""
+            if (not frame_only and not _partial and not _not_as_asked and not result.error
+                    and not _quick_narrowed(result) and reader == _quick_reader()):
+                _scale = scale_sentence(_persist_q, result.columns, result.rows,
+                                        _grounded_headline + " " + (_pa.narrative or "" if _pa else ""))
+            if _scale and _pa is None:
+                _pa = _PostAnswer(trend="", confidence="")
+            if _pa is not None and (_scale or (_narrative_worth_it and _pa.narrative)):
                 def _as_written(text: str) -> str:
                     return figures_as_written(text, result.columns or [], result.rows or [], _units, _cur_sym, _cur_codes)
                 _narrative_dict = {
-                    "narrative": _as_written(_pa.narrative),
+                    "narrative": " ".join(filter(None, [_as_written(_pa.narrative or ""), _scale])),
                     "anomalies": [_as_written(a) for a in stands_out(_pa.anomalies)[:3]],
                     "trend": _pa.trend,
                     "confidence": _pa.confidence,
@@ -5212,6 +5236,9 @@ async def _stream_converse(
                     if turn["results"]:
                         turn["results"][-1]["identity"] = (turn["inv_id"], turn["has_receipt"])
                 return
+            if _frame_type == "answer_parts":
+                # Mirrors EnvelopeFolder and the chat reducer: a later card replaces the first.
+                turn["parts"] = _frame_payload.get("parts") or []
             if _frame_type == "followups":
                 # A tool's next questions are about ITS question, so they are not streamed as they come; the last
                 # one's are kept, and offered under the turn's answer when the turn stood on that tool (below).
@@ -5230,7 +5257,7 @@ async def _stream_converse(
                 turn["results"].append({"sql": _frame_payload})
             if (_frame_type == "guard_receipt" and _frame_payload.get("semantic_plan") and turn["results"]):
                 turn["results"][-1]["plan_receipt"] = _frame_payload
-            if _frame_type in ("columns", "rows", "chart_type", "receipt_id") and turn["results"]:
+            if _frame_type in ("columns", "rows", "chart_type", "receipt_id", "narrative") and turn["results"]:
                 turn["results"][-1][_frame_type] = _frame_payload
             if _frame_type == "rows":
                 turn["rows"].extend(_frame_payload.get("rows") or [])
@@ -5490,6 +5517,40 @@ async def _stream_converse(
             emit("mode", {"query_mode": "final_text"})
         # every figure written as an answer writes it: "at 37574" → "at 37,574" (theLook's follow-up, 2026-11-30)
         answer = written_figures(answer)
+        # A follow-up query can replace the displayed result after the first
+        # tool already streamed a narrative. Keep prose with its own rows.
+        results = turn["results"]
+        envelope = _TURN_ENVELOPE.get()
+        if _shown >= 0:
+            last = next((r for r in reversed(results) if "narrative" in r), None)
+            settled = results[_shown].get("narrative") or {
+                "narrative": "", "anomalies": [], "confidence": "", "trend": "",
+            }
+            if settled.get("narrative"):
+                # The conversation's closing headline can differ from the
+                # tool headline its supporting sentences were checked against.
+                settled = dict(settled, narrative=narrative_below(settled["narrative"], answer))
+            if last is not None and last["narrative"] != settled:
+                emit("narrative", settled)
+                emit("insight", settled)
+                if envelope is not None:
+                    envelope.settled_insight = settled
+        # Only the final receipt is a conversation reply. Don't collapse
+        # repeated questions or touch earlier turns in the same session.
+        if envelope is not None:
+            envelope.tool_rows = tuple(r["identity"][0] for r in results
+                                       if "identity" in r and r["identity"][0] != turn["inv_id"])
+        # A receipt proves execution, not that the tool wrote a narrative.
+        # Only enrich the displayed result, once, after grounding the prose.
+        if _shown >= 0 and not _ground_receipt and answer and answer != disclosure.refusal_text():
+            from pramanyx.answer.scale import scale_sentence
+            shown = turn["results"][_shown]
+            cols = shown.get("columns") or {}
+            if not shown.get("open_period") and not shown.get("narrative") and not _restricted_doors(cols.get("doors") or []):
+                context = scale_sentence(question, cols.get("columns"), (shown.get("rows") or {}).get("rows"),
+                                         answer, parts=turn.get("parts"))
+                if context:
+                    answer += "\n\n" + context
         emit("headline", {"headline": answer})
         # The next questions under the answer (2026-11-23: the Ask panel's and a Data Canvas's answers offered none,
         # the coworker's did — the conversation dropped every tool's `followups`). The tool's own when the turn read
@@ -5592,7 +5653,9 @@ async def _stream_analyst(
     subject_prose: str = "",
     reader_note: str = "",
     ask: Any = None,
+    allow_update: bool = False,
     run_id: str = "",
+    setup_timings: Optional[dict] = None,
 ) -> AsyncGenerator[str, None]:
     """Serve one deep `/ask` turn as the ANALYST (CA-3) — the phase library as tools,
     the sequence as the model's, under the deep step budget. Arc FA-2 — ``subject_prose`` is
@@ -5606,9 +5669,12 @@ async def _stream_analyst(
     renderer draws all of it with no frontend change — the user watches the analyst
     slice, and the report is the summary of what they watched.
     """
+    from time import monotonic
     loop = asyncio.get_running_loop()
+    queued = monotonic()
 
     def _run(emit, cancelled):
+        started = monotonic()
         from pramanyx.agent.analyst import run_analyst
         from pramanyx.agent.progress import clear_progress_sink, set_progress_sink
         from pramanyx.obs import session_log
@@ -5668,17 +5734,20 @@ async def _stream_analyst(
         from pramanyx.util.stream_events import clear_chain_sink, set_chain_sink
         chain_token = set_chain_sink(loop, _SinkShim())
         try:
-            _memory = (build_history_section(history)
-                       + build_prior_answers_section(
-                           resolve_prior_answers(question, connection_id, session_id)))
+            # The shared grounding builder already resolves earlier answers
+            # under the reader's permissions. Only carry this conversation here.
+            _memory = build_history_section(history)
             if subject_prose:
                 _memory = subject_prose + "\n\n" + _memory if _memory else subject_prose
+            setup = {**(setup_timings or {}), "worker_wait_s": round(started - queued, 3),
+                     "history_s": round(monotonic() - started, 3)}
             result = run_analyst(
                 connection_id, question,
                 origin_finding=origin_finding,
                 extra_context=_memory or None, reader_note=reader_note,
                 session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope,
                 emit=_forward, on_step=_on_step, purpose=purpose, shape=shape, ask=ask, run_id=run_id,
+                allow_update=allow_update,
             )
         finally:
             clear_progress_sink(token)
@@ -5701,6 +5770,8 @@ async def _stream_analyst(
             )
             emit("report", {"report": {"headline": answer}, "query_mode": "direct",
                             "investigation_id": result.investigation_id or None})
+        if getattr(result, "comparison_followup", ""):
+            emit("followups", {"questions": [result.comparison_followup]})
         if not getattr(result, "setup_error", ""):
             emit("done", {"body": "analyst", "stop_reason": result.stop_reason,
                           "steps": len(result.steps)})
@@ -5714,7 +5785,8 @@ async def _stream_analyst(
                      "reinjection_ratio": round(result.reinjection_ratio, 2),
                      # The work before intake nothing recorded — schema, linking and
                      # catalog, in seconds (`analyst.build_analyst_context`).
-                     "context_s": result.context_timings},
+                     "checked_comparison": getattr(result, "checked_comparison", False),
+                     "context_s": {**setup, **result.context_timings}},
         )
         return result
 
@@ -7242,6 +7314,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     lacks DEEP_ANALYSIS — and the legacy escalation and dossier-drill flags still reach
     the deep body through this one door.
     """
+    from time import monotonic
+    _began_setup = monotonic()
     from pramanyx.agent.ask_router import decide_ask_route
     from pramanyx.licensing import has_capability
 
@@ -7271,6 +7345,7 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             message = "The metric refers to a missing table or schema. Check this connection in Catalog."
         yield _sse("error", _error_event(message=message))
         return
+    _checked_metric = monotonic()
     if exact is not None and exact is not _AGENT_METRIC:
         for frame in exact:
             yield frame
@@ -7377,15 +7452,40 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     # A fully compiled governed figure already has an execution plan. A
     # classifier must not turn it into an open-ended investigation. Retain
     # explicit depth, clarification, page focus and agent bindings.
+    _checked_scope = monotonic()
     planned = (req.depth == "auto" and not req.escalate and not req.seed_context
                and not req.clarify_reading and not req.brief_period
                and await asyncio.to_thread(_read_completely, req, conn_id, require_plan=True))
+    _checked_plan = monotonic()
     if isinstance(planned, AmbiguousRole):
         yield _relationship_choice(req, planned)
         yield _sse("done", {"has_receipt": False})
         return
-    if planned:
-        from pramanyx.agent.ask_router import AskRoute
+    # Both quick and deep wording can describe the same two-period task.
+    # Send a candidate to one analyst, who verifies its meaning before SQL.
+    from pramanyx.agent.period_analysis import periods
+    from pramanyx.agent.ask_router import AskRoute
+    from pramanyx.semantic.metrics import list_metrics
+    _client_history = bool(req.history)
+    req.history = resolve_history(req.history, req.session_id)
+    period_read = False
+    if (not planned and has_deep and req.depth == "auto" and not req.escalate and not req.mode
+            and not req.history and not req.insight_id and not getattr(req, "focus", None) and not req.canvas_id
+            and not req.agent_id and not req.keep_going and not req.seed_context and not req.seed_sql
+            and not req.clarify_reading and not req.brief_period and not req.work_context
+            and not _sheet_ref(req) and periods(req.question)):
+        try:
+            named = await asyncio.to_thread(list_metrics, connection_id=conn_id, schema_name=req.schema_name)
+            period_read = any(m.status == "approved" for m in named)
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "could not retrieve metric candidates", counter="ask.comparison")
+    if period_read:
+        from pramanyx.agent.question_shape import question_shape
+        route = AskRoute(depth="deep", mode="investigate", tier="simple", score=0, confidence=1,
+                         ambiguous=False, shape=question_shape(req.question, default="describe"),
+                         why="Checking the periods against the approved measures.")
+    elif planned:
         route = AskRoute(depth="quick", mode="direct", tier="simple", score=0, confidence=1,
                          ambiguous=False, why="An approved metric answers this question in full.")
     else:
@@ -7425,9 +7525,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     # session store so a reload / another device / the MCP server / a scheduled task all
     # get the memory the session already holds. Every downstream body reads req.history,
     # so replacing it at this seam covers quick, converse, and deep at once.
-    _client_history = bool(req.history)
-    req.history = resolve_history(req.history, req.session_id)
     _route_ev = route.to_event()
+    _routed_at = monotonic()
     if req.purpose:
         _route_ev["purpose"] = req.purpose   # R13/R10 — starter provenance on the receipt
     if _use_converse:
@@ -7502,6 +7601,11 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         from pramanyx.agent import one_run as _one_run_mod
         _analyst_body = _stream_analyst(
             req.question, conn_id, req.history,
+            setup_timings={"metric_read_s": round(_checked_metric - _began_setup, 3),
+                           "scope_checks_s": round(_checked_scope - _checked_metric, 3),
+                           "plan_lookup_s": round(_checked_plan - _checked_scope, 3),
+                           "routing_s": round(_routed_at - _checked_plan, 3),
+                           "subject_and_claim_s": round(monotonic() - _routed_at, 3)},
             session_id=req.session_id, canvas_id=req.canvas_id,
             schema_scope=req.schema_name, origin_finding=_origin,
             purpose=req.purpose,
@@ -7511,6 +7615,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             # an agent's plain ask: its spec is claimed once the intake resolves it, and a rewording is handed the run
             ask=_one_run_mod.Ask(connection_id=conn_id, canvas_id=req.canvas_id or "", schema=req.schema_name or "",
                                  claim=_claim) if _claim is not None else None,
+            allow_update=bool(request is not None and req.session_id and not _agent_call
+                              and not req.principal_ref and not req.agent_id and req.surface != collab.SURFACE),
             run_id=_run_id,      # the row its door made as it claimed: the run's own from the first moment
         )
         # FL-1b — the analyst runs through the same K1 bridge as the graph path:
@@ -7672,6 +7778,8 @@ class _TurnEnvelope:
     #: The envelope the job filed on the run's row — handed, as filed, to a reader still on the stream (a second fold
     #: would differ from it, by its time at least).
     filed: Optional[dict] = None
+    tool_rows: tuple[str, ...] = ()
+    settled_insight: Optional[dict] = None
     #: How long the run took, read once at its end: what the row keeps and what the stream says are one number.
     took_ms: int = 0
 
@@ -7707,7 +7815,8 @@ async def _file_envelope(turn: _TurnEnvelope, payload: dict, inv_id: str) -> Non
         from pramanyx.db.history import attach_envelope
         took_ms = turn.took()
         if await asyncio.to_thread(attach_envelope, inv_id, payload, said=turn.folder.said, asked=turn.question,
-                                   took_ms=took_ms, steps=turn.folder.steps):
+                                   took_ms=took_ms, steps=turn.folder.steps, tool_rows=turn.tool_rows,
+                                   settled_insight=turn.settled_insight):
             _remember_answer(inv_id)
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
@@ -8280,6 +8389,70 @@ def cancel_investigation_route(inv_id: str):
         raise HTTPException(status_code=404, detail="No kernel job found for this investigation")
     cancelled = kernel().cancel(job_id, reason="cancelled on request")
     return {"investigation_id": inv_id, "job_id": job_id, "cancelled": cancelled}
+
+
+def _update_access(inv_id: str, request: Request, response: Response):
+    from pramanyx.agent import analysis_update
+    from pramanyx.metastore import accessible_catalog_ids
+    from pramanyx.rbac import Permission
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.rbac.deps import require_permission
+    from pramanyx.workspace.context import current_workspace_id
+
+    response.headers["Cache-Control"] = "private, no-store"
+    if is_agent_request(request):
+        raise HTTPException(403, "Only the person who started this analysis can update it.")
+    for permission in (Permission.RESOURCE_READ, Permission.ANALYSIS_RUN):
+        require_permission(permission)(request)
+    row = analysis_update.owned(inv_id)
+    data = row["payload"]
+    inv = get_investigation(inv_id)
+    visible = accessible_catalog_ids(current_workspace_id())
+    if (not inv or not inv.get("session_id") or inv.get("asked_by") != data["author"]
+            or inv["connection_id"] != data["connection"]
+            or (visible is not None and data["connection"] not in visible)):
+        raise HTTPException(404, "This analysis is unavailable.")
+    _seen_or_404(inv["session_id"])
+    if inv["status"] != "running" and data["state"] in {"open", "queued", "checking"}:
+        return {**row, "payload": {**data, "state": "interrupted"}}
+    return row
+
+
+@router.get("/investigations/{inv_id}/scope")
+def analysis_scope(inv_id: str, request: Request, response: Response):
+    from pramanyx.agent.analysis_update import view
+    return view(_update_access(inv_id, request, response))
+
+
+@router.post("/investigations/{inv_id}/scope")
+def update_analysis_scope(inv_id: str, body: ScopeChange, request: Request, response: Response):
+    from pramanyx.agent.analysis_update import submit
+    if _update_access(inv_id, request, response)["payload"]["state"] == "interrupted":
+        raise HTTPException(409, "The analysis stopped. Ask a follow-up.")
+    return submit(inv_id, body)
+
+
+@router.post("/investigations/{inv_id}/review")
+def review_answer(inv_id: str, body: ReviewRequest, request: Request, response: Response):
+    from pramanyx.agent.answer_review import review
+    from pramanyx.rbac import Permission
+    from pramanyx.rbac.deps import require_permission
+    from pramanyx.routers.record import channel_session
+
+    def load():
+        row = _update_access(inv_id, request, response)
+        if body.action in ("share", "draft"):
+            require_permission(Permission.RESOURCE_WRITE)(request)
+        if body.action in ("share", "preview"):
+            require_permission(Permission.RESOURCE_EXPORT)(request)
+        room = channel_session(row["payload"]["connection"], request, response)[2]
+        return room, row, get_investigation(inv_id)
+
+    def authorize(scope, actor):
+        from pramanyx.govern import actions
+        actions.guard("collab.snapshot", scope, actor=actor)
+
+    return review(inv_id, body, load, authorize)
 
 
 @router.post("/investigations/{inv_id}/answer-now")
@@ -8881,7 +9054,7 @@ def get_chat_session_turns(session_id: str):
     turns = get_session_turns(session_id)
     if not turns:
         raise HTTPException(status_code=404, detail="Session not found")
-    return turns
+    return [period_safe_turn(t) for t in turns]
 
 
 def _staged_proposal_parts(trace_id: str) -> list[dict]:
@@ -8946,7 +9119,11 @@ def sign_money(text: str, columns: list, rows: list, units: Optional[dict]) -> s
         except ValueError:
             return m.group(0)
         return f"{sym}{m.group(1)}" if v in cells else m.group(0)
-    return _BARE_FIGURE.sub(put, text)
+    signed = _BARE_FIGURE.sub(put, text)
+    # A writer may put the ISO code before the value. Once a verified
+    # cell carries its own sign, keep just one currency indicator.
+    code = next(iter(money.values()))
+    return re.sub(rf"\b{re.escape(code)}\s+(?={re.escape(sym)}\d)", "", signed)
 
 
 # `written_figures` lives with the answer (`pramanyx.answer.written`): the deep report is written by it too.
@@ -8969,8 +9146,10 @@ _ATTEMPTS_DUMP = re.compile(r"(?:<failed_attempts>.*?</failed_attempts>\s*)?<las
 def _stop_words(error: object) -> str:
     """Why a run stopped, in one line: a provider library's retry transcript stored before 2026-12-10 is read down to its
     cause (`kernel.errors.legible`) where it stands in the sentence, the words around it kept."""
-    from pramanyx.kernel.errors import legible
+    from pramanyx.kernel.errors import COMPONENT_UNAVAILABLE, component_failure, legible
     text = str(error or "")
+    if component_failure(text):
+        return COMPONENT_UNAVAILABLE
     text = _ATTEMPTS_DUMP.sub(lambda m: legible(m.group(0)), text)
     return " ".join(text.split())
 
@@ -9014,6 +9193,7 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
     """
     from pramanyx.kernel.jobs import UNCERTAIN_RESULT
 
+    t = period_safe_turn(t)
     # the answer's public receipt, as the stream sent it: its sources and "Why this number" are drawn from it
     receipt = [{"type": "data-receipt_id", "data": {"receipt_id": t["receipt_id"]}}] if t.get("receipt_id") else []
     # the answer object, as filed — LAST, where the live stream sends it (`stream_with_envelope`): a reopened thread draws
@@ -9031,6 +9211,18 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
         # as its error alone ("no report was written" over six statements that had returned rows).
         if not t.get("deep_report") and status in ("failed", "cancelled", "timed_out") and t.get("stopped_stages"):
             t = {**t, "deep_report": _stopped_report_of(t)}
+        old = t.get("deep_report") or {}
+        if old.get("stopped"):
+            # Old runs counted the intake specification as measured results.
+            from pramanyx.kernel.errors import component_failure
+            why = str(old["stopped"])
+            if component_failure(why) or not any(p.get("phase_id") != "intake" for p in old.get("phases") or []):
+                sanitized = _stopped_report_of({**t, "error": why, "stopped_stages": old.get("phases")})
+                t = {**t, "deep_report": sanitized, "error": _stop_words(why)}
+                if not sanitized:
+                    status = "failed"
+                    envelope = []
+                    receipt = []
         if t.get("deep_report"):
             parts.append({"type": "data-answer_report", "data": {
                 "answer_report": t["deep_report"],

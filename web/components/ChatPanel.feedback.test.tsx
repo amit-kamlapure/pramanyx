@@ -33,6 +33,10 @@ vi.mock("@/lib/usePramanyxChat", () => ({
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  getReceiptSources: vi.fn(async () => ({
+    connection_id: "c1", objects: [], definitions: ["Conversion"], metrics: [],
+    documents: [{ id: "doc1", name: "Campaign brief" }],
+  })),
   getConnections: vi.fn(async () => []),
   getSystemFlags: vi.fn(async () => ({})),
   listUserAgents: vi.fn(async () => []),
@@ -86,4 +90,34 @@ describe("a finished quick answer", () => {
     expect(pairs()).toBe(1);
     expect(glyphs(container)).toBe(1);
   });
+});
+
+it("keeps a query, document and definition beside the same Coworker conversation", async () => {
+  const parts: unknown[] = MESSAGES[1].parts;
+  const before = parts.slice();
+  try {
+    parts.splice(-1, 0, { type: "data-receipt_id", data: { receipt_id: "proof" } });
+    render(<ChatPanel connectionId="c1" coworkerSubmit beside />);
+    const box = await screen.findByLabelText("Your question");
+    fireEvent.change(box, {target: {value:"Keep this draft"}});
+    fireEvent.click(screen.getByTestId("answer-foot-source"));
+    const result = screen.getByRole("tab").textContent!;
+    fireEvent.click(await screen.findByText("Campaign brief"));
+    expect(screen.getByTitle("Campaign brief")).toHaveAttribute("src", "/documents/doc1?name=Campaign%20brief");
+    fireEvent.click(screen.getByRole("tab", { name: result }));
+    fireEvent.click(await screen.findByText("Conversion"));
+    expect(screen.getByRole("tab", { name: "Conversion" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Hide the side panel" }));
+    fireEvent.click(screen.getByRole("button", { name: /Show the side panel.*3 open/ }));
+    expect(screen.getByRole("tab", { name: "Conversion" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByTestId("answer-foot-source"));
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Close Campaign brief" }));
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(box).toHaveValue("Keep this draft");
+    fireEvent.click(screen.getByRole("button", { name: "Close every tab" }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+  } finally {
+    parts.splice(0, parts.length, ...before);
+  }
 });

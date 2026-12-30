@@ -311,7 +311,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
       await askCollab(connectionId, workspace, {
         destination: team ? "team" : privateConn ? "private" : "mission", subject: mission, audience,
         channel: active, target: target.id, text: message, reply_to: root || "",
-        ...(resumePost?.point && {point:resumePost.point}),
+        ...(resumePost?.point && {point:resumePost.point, check:resumePost.check}),
         request_id: id,
       });
       retry.current = null;
@@ -325,7 +325,7 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
         "Couldn’t reach this agent. Check the thread before retrying.");
     } finally { setAsking(""); setPending(false); reload(); }
   }
-  const runPoint: PointAnalysisActions["run"] = async (root, point, message, targets) => {
+  const runPoint: PointAnalysisActions["run"] = async (root, point, message, targets, checks) => {
     if (pending || !connectionId || !current || !canWrite || workspace !== getActiveWorkspace()) return false;
     const parent = posts.find(p => p.id === root && !p.reply_to);
     if (!parent || (!team && !direct)) return false;
@@ -339,8 +339,11 @@ function Thread({ m, mission, data, loading, reload, channelInfo, creating, chil
     } else {
       setPending(true); setError(""); setAsking(selected.map(a=>a?.name).join(" and "));
       try {
-        const results = await Promise.allSettled(targets.map(target=>{
-          const body = {...base, destination: team ? "team" : "private", subject:mission, audience,target};
+        const results = await Promise.allSettled(targets.map((target,index)=>{
+          const contract = checks ? index === 0
+            ? {check:"mix", text:"How much of the rate change came from campaign mix and how much from performance within groups?"}
+            : {check:"coverage", text:"Were the same eligible sessions measured in both periods?"} : {};
+          const body = {...base, ...contract, destination: team ? "team" : "private", subject:mission, audience,target};
           const key = JSON.stringify(body);
           const id = pointRetries.current.get(key) || crypto.randomUUID().replaceAll("-","");
           pointRetries.current.set(key,id);

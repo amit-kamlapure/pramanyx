@@ -151,3 +151,84 @@ def status() -> dict[str, Any]:
         "opened_by": row.get("opened_by", ""),
         "reason": row.get("reason", ""),
     }
+
+
+# A one-question diagnostic has its own entry in the same ledger. It must never
+# activate the global window, replay collection or the external telemetry export.
+def _scope_key() -> str:
+    from pramanyx.org.context import current_actor, current_org_id, current_user_id
+    import json
+    actor = current_actor() or current_user_id()
+    return "question:" + json.dumps([current_org_id(), actor]) if actor else ""
+
+
+def _match(question: str, conn_id: str) -> str:
+    import hashlib
+    return hashlib.sha256((conn_id + "\0" + question.strip()).encode()).hexdigest()
+
+
+def question_window(*, action: str = "status", question: str = "", conn_id: str = "",
+                    calls: int = DEFAULT_CALLS, minutes: int = DEFAULT_MINUTES,
+                    reason: str = "") -> dict:
+    key = _scope_key()
+    if not key:
+        raise ValueError("Sign in to capture a run.")
+    ledger = _ledger()
+    prior = ledger.kv_get(_STORE, key, None)
+    if action == "open":
+        if not question.strip() or not conn_id:
+            raise ValueError("Select a question with a connection.")
+        if _live(prior):
+            raise ValueError("A capture is already active.")
+        count = max(1, min(calls, DEFAULT_CALLS))
+        row = {"match": _match(question, conn_id), "trace_id": "", "remaining": count,
+               "granted": count, "reason": reason[:280],
+               "expires_at": time.time() + 60 * max(1, min(minutes, DEFAULT_MINUTES))}
+        wrote = (ledger.kv_replace_if(_STORE, key, prior, row) if prior is not None
+                 else ledger.kv_put_if_absent(_STORE, key, row))
+        if not wrote:
+            raise ValueError("Capture changed. Refresh to see its status.")
+    elif action == "close" and prior:
+        ledger.kv_delete_if(_STORE, key, prior)
+    row = _live(ledger.kv_get(_STORE, key, None)) or {}
+    return {"scope": "question", "active": bool(row), "trace_id": row.get("trace_id", ""),
+            "remaining": row.get("remaining", 0), "granted": row.get("granted", 0),
+            "expires_in_seconds": max(0, int(row.get("expires_at", 0) - time.time()))}
+
+
+def track_question(trace_id: str, *, question: str = "", conn_id: str = "", finished: bool = False) -> None:
+    """Bind the first matching request atomically. A late finish cannot close a newer window."""
+    try:
+        key = _scope_key()
+        if not key or not trace_id:
+            return
+        ledger = _ledger()
+        row = _live(ledger.kv_get(_STORE, key, None))
+        if row and finished and row["trace_id"] == trace_id:
+            ledger.kv_delete_if(_STORE, key, row)
+        elif row and not finished and not row["trace_id"] and row["match"] == _match(question, conn_id):
+            ledger.kv_replace_if(_STORE, key, row, {**row, "trace_id": trace_id})
+    except Exception:
+        logger.debug("question capture unavailable", exc_info=True)
+
+
+def for_question(*, spend: bool = False) -> bool:
+    from pramanyx.telemetry import current_trace_id
+    try:
+        key, tid = _scope_key(), current_trace_id()
+        if not key or not tid:
+            return False
+        ledger = _ledger()
+        for _ in range(DEFAULT_CALLS):
+            row = _live(ledger.kv_get(_STORE, key, None))
+            if not row or row["trace_id"] != tid:
+                return False
+            if not spend:
+                return True
+            if row["remaining"] == 1:
+                return ledger.kv_delete_if(_STORE, key, row)
+            if ledger.kv_replace_if(_STORE, key, row, {**row, "remaining": row["remaining"] - 1}):
+                return True
+    except Exception:
+        logger.debug("question capture unavailable", exc_info=True)
+    return False

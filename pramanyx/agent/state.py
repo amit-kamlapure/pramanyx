@@ -488,6 +488,7 @@ class AgentState(TypedDict):
     #: `answer`, `exhibits` (the result ids the answer cites, each with its claim), `figures`,
     #: `gaps`. Absent when the loop ended in prose.
     _analyst_conclude: NotRequired[Optional[dict]]
+    _comparison_draft: NotRequired[Optional[dict]]
     #: P4 — True on an analyst turn (`analyst._base_state`): the intake then declares no five-phase
     #: plan for it, since the analyst chooses its own slices and a plan nobody follows was being
     #: reconciled as "skipped" on 87 of 88 stored reports. Absent on the phase script.

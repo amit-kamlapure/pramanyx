@@ -739,7 +739,9 @@ class _Asks:
 
 def _asks(words: list[str], tokens: list[str]) -> _Asks:
     on_time = {i + 1 for i in range(len(tokens) - 1) if tokens[i] == "on" and tokens[i + 1] == stem("time")}
-    late_at = [i for i, t in enumerate(tokens) if t in _LATE] + sorted(on_time)
+    # Stemming collapses “missing” (absent data) and “missed” (a deadline).
+    # A stated SLA or deadline still supplies its own independent signal.
+    late_at = [i for i, t in enumerate(tokens) if t in _LATE and words[i].casefold() != "missing"] + sorted(on_time)
     delay_at = [i for i, t in enumerate(tokens) if t in _DELAY]
     duration = any(t in _DURATION for i, t in enumerate(tokens) if i not in on_time)
     said = sorted(late_at + delay_at)

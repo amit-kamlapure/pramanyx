@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { downloadInvestigationExport, type ExportFormat } from "@/lib/api";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Button } from "@/components/ui/button";
+import { Button, menuRowStyle } from "@/components/ui/button";
 
 const FORMATS: { fmt: ExportFormat; label: string; icon: IconName }[] = [
   { fmt: "pdf", label: "PDF document", icon: "brief" },
@@ -20,7 +20,7 @@ const FORMATS: { fmt: ExportFormat; label: string; icon: IconName }[] = [
   { fmt: "docx", label: "Word (.docx)", icon: "brief" },
 ];
 
-export function ExportButton({ invId }: { invId: string }) {
+export function ExportButton({ invId, inline }: { invId: string; inline?: boolean }) {
   const [open, setOpen] = useState(false);
   const [narrate, setNarrate] = useState(false);
   const [busy, setBusy] = useState<null | ExportFormat>(null);
@@ -61,26 +61,28 @@ export function ExportButton({ invId }: { invId: string }) {
       <Button variant="plain" size="xs"
         onClick={() => setOpen(v => !v)}
         title="Download this analysis as PDF, PowerPoint, Excel or Word"
-        style={{
+        aria-expanded={open}
+        style={inline ? menuRowStyle : {
           display: "inline-flex", alignItems: "center", gap: 6,
           padding: "4px 10px", borderRadius: "var(--r2)", fontSize: 12,
           background: "var(--gray-a3)",
           color: "var(--t2)", cursor: "pointer", transition: "background-color .1s, color .1s",
         }}
-        onMouseEnter={e => { e.currentTarget.style.color = "var(--t1)"; e.currentTarget.style.background = "var(--gray-a4)"; }}
-        onMouseLeave={e => { e.currentTarget.style.color = "var(--t2)"; e.currentTarget.style.background = "var(--gray-a3)"; }}
+        onMouseEnter={inline ? undefined : e => { e.currentTarget.style.color = "var(--t1)"; e.currentTarget.style.background = "var(--gray-a4)"; }}
+        onMouseLeave={inline ? undefined : e => { e.currentTarget.style.color = "var(--t2)"; e.currentTarget.style.background = "var(--gray-a3)"; }}
       >
-        <Icon name="download" size={13} />
+        {!inline && <Icon name="download" size={13} />}
         Export
-        <span style={{ fontSize: 11, opacity: 0.6 }}>▾</span>
+        {inline ? <span style={{ marginLeft: "auto" }}><Icon name={open ? "chevd" : "chevr"} size={14} /></span>
+          : <span style={{ fontSize: 11, opacity: 0.6 }}>▾</span>}
       </Button>
 
       {open && (
         <div style={{
-          position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 50,
-          width: 230, padding: 6, borderRadius: "var(--r2)",
-          background: "var(--bg-1)", border: "1px solid var(--b2)",
-          boxShadow: "var(--shadow-lg)",
+          position: inline ? "static" : "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 50,
+          width: inline ? "100%" : 230, padding: 6, borderRadius: "var(--r2)",
+          background: "var(--bg-1)", border: inline ? "none" : "1px solid var(--b2)",
+          boxShadow: inline ? "none" : "var(--shadow-lg)",
         }}>
           {failed && <p role="alert" className="aug-fs-sm">Export failed. Check your access and try again.</p>}
           {FORMATS.map(f => (

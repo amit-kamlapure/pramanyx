@@ -218,6 +218,10 @@ chargeback amount; else a margin (revenue minus cost); else the value of reverse
 because a bare spend total answers only a question about spend. A quantity the question names (a \
 delay, a duration, an amount) is measured as the quantity, not as a 0/1 flag that marks it: the \
 flag answers "how often", the question asked "how much".
+For a derived measure across tables, give the component aggregates at their own grain. \
+Keep the full join, window and calculation requirements in intake_notes for the SQL step. \
+A parsed metric_sql is a single aggregate over source columns without a SELECT, nested \
+aggregates or products of aggregates. Leave governed formulas intact.
 
 OBSERVATION PERIOD — the period the question names, as ISO dates; none when it names none, and \
 the answer then covers all the data. A question about a change that names no period takes the \
@@ -688,10 +692,9 @@ quoted from its TOTAL line; a result with none gets no total.
 - If the evidence does not explain WHY, say "the data analysed does not reveal the \
 cause" and name what to check next. A negligible spread is negligible — say so; never \
 present a tiny sub-segment reversal as the driver.
-- Significance of a CHANGE is the evidence's "Tested as a change" sentence — its statistic, \
-p-value and effect size, in its words. A z-score of one period against older ones, or "σ above \
-a segment mean", is how unusual a LEVEL is: never call it the change's significance. With no \
-test of the change in the evidence, say the change was not tested.
+- Only a recorded "Tested as a change" result can support significance of a change. \
+A level z-score cannot. If asked, give the recorded statistic, p-value and effect size or \
+say the change was not tested. Preserve uncertainty even when omitting test notation.
 - Signs: losses/declines NEGATIVE, gains POSITIVE, the same quantity never flips sign \
 anywhere.
 - confidence: HIGH = phases converge, attribution ~complete · MEDIUM = cause found, \
@@ -923,7 +926,9 @@ class AnswerRecommendationModel(BaseModel):
 # ride into the schema the narrator is asked for.)
 class ADASynthesisModel(BaseModel):
     headline: str
-    executive_summary: str
+    executive_summary: str = Field(description=(
+        "Answer each question once. Separate distinct findings with a blank line. "
+        "Use numbers selectively and keep the key limitation next to the finding it affects."))
     closing_summary: str = Field(
         default="",
         description="A 1-2 sentence BOTTOM LINE that CLOSES the report — the single most "
@@ -972,11 +977,10 @@ def widen_synthesis(asked) -> ADASynthesisModel:
 # inline in sentences, entities named by their identifiers, causes hedged
 # honestly. Always appended to the synthesis system prompt.
 ARGUMENT_STYLE_ADDENDUM = """WRITING STYLE — argue like an analyst, not a dashboard:
-- Every figure that matters appears inline in a sentence ("operates at 74.5% capacity vs 77.2% on short-haul"). Never assume the UI will surface a number for you.
-- Name entities by their identifier exactly as they appear in the data (route GVA-DEL, customer CU0036204). When ranking, list at most three as compact bullets: "GVA-DEL: 65.2% load factor (168K per flight)". Figures carry the currency the evidence carries, or none — never a currency it does not.
-- executive_summary: the verdict sentence FIRST, then one sentence per major claim, each carrying its own number. 3-5 sentences total — length discipline is credibility.
-- recommendations: each one is an object whose action is one line — imperative verb + the lever; quantify expected_impact when the evidence supports a number, otherwise omit the number rather than invent one.
-- Causes are hypotheses until proven: hedge honestly ("likely", "consistent with", "operationally impossible → points to a data-quality issue"). Never present a hypothesis as a finding."""
+- The decisive figure appears inline in a sentence with its basis. Preserve each identifier and currency exactly.
+- executive_summary: the verdict sentence FIRST. Answer in reading order, with one idea per paragraph. Preserve the difference between matched windows and full periods.
+- recommendations: if useful, give one precise next check and what it would distinguish. Leave owner, timeline and expected impact empty without direct evidence. Never assign work.
+- For causal uncertainty hedge honestly. Never present a hypothesis as a finding."""
 
 
 #: The waterfall's own rule — in the system prompt only on a call that asks for one (P4).

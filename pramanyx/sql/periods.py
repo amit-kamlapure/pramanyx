@@ -107,9 +107,8 @@ def last_period_in_progress(columns: list, rows: list, today: Optional[date] = N
         if start <= today <= end:                         # today itself is not over
             # Said to the reader as well as to the model (it rides the result's caveats into the answer), so it states
             # the fact, never an instruction (theLook, 2026-11-30: "Say its figures are so far…" was shown to a person).
-            return (f"The last {grain} in these rows, {said}, is still in progress (it runs to {end.isoformat()}; "
-                    f"today is {today.isoformat()}): its figures are so far, not a whole {grain}'s, so they are no "
-                    f"fall or rise against a whole {grain}.")
+            return (f"The last {grain} in these rows, {said}, is still in progress as of {today.isoformat()}. "
+                    f"It ends on {end.isoformat()}. Figures so far aren't directly comparable with a full {grain}.")
     return None
 
 

@@ -2,6 +2,7 @@
 
 import { useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { AppSwitcher } from "@/components/shell/AppSwitcher";
 import { AccountMenu } from "./AccountMenu";
@@ -19,6 +20,8 @@ import { useSearchVisibility } from "@/lib/searchVisibility";
 import { WorkspaceViews } from "./WorkspaceViews";
 import { Start } from "./Start";
 import styles from "./Coworker.module.css";
+
+const AnswerChecks = dynamic(() => import("./AnswerChecks"));
 
 const navigationPreference = "pramanyx.coworker.compact";
 
@@ -76,14 +79,15 @@ function CoworkerSession({ scope, slack, wanted, requested, selected, setView }:
   const [active, select] = useState<string | null>(null);
   const [thread, open] = useState<Thread>({ key: 0 });
   const links = destinations.filter(([, , tool]) => allows(tool));
-  const view = links.some(([name]) => name === selected) ? selected : "Chat";
+  const view = selected === "Answer checks" && allows("evals") && allows("agentic-ops") && allows("query")
+    ? selected : links.some(([name]) => name === selected) ? selected : "Chat";
 
   function navigate(name: string) {
     if (name !== "Discover") {
       position.current = undefined;
       restore(undefined);
     }
-    if (name === "Collab" || view === "Collab") {
+    if (name === "Collab" || view === "Collab" || view === "Answer checks") {
       const url = new URL(window.location.href);
       if (name === "Collab") {
         url.searchParams.set("view", "channels");
@@ -193,6 +197,8 @@ function CoworkerSession({ scope, slack, wanted, requested, selected, setView }:
         if (initial) {
           if (new URLSearchParams(location.search).get("view") === "channels") {
             setView("Collab");
+          } else if (new URLSearchParams(location.search).get("view") === "checks") {
+            setView("Answer checks");
           } else if (saved && saved.connection === initial.id && saved.scope === scope) {
             restore(saved.position);
             setView(saved.destination);
@@ -269,7 +275,7 @@ function CoworkerSession({ scope, slack, wanted, requested, selected, setView }:
             onSession={select} onNew={() => change()} />
         </section>
         {view !== "Chat" && <section className={styles.view} key={view === "Collab" ? JSON.stringify([view, conn, scope]) : view + conn} aria-label={view}>
-          {view === "Library" ? <ThreadsRail page coworker connectionId={conn} activeSessionId={active}
+          {view === "Answer checks" ? <AnswerChecks conn={conn} /> : view === "Library" ? <ThreadsRail page coworker connectionId={conn} activeSessionId={active}
             onSelect={id => change(id)} onNew={() => change()} /> :
             <DiscoverPositionContext.Provider value={{ initial: resume, changed: next => { position.current = next; } }}>
               <WorkspaceViews conn={conn} connections={choices} view={view}

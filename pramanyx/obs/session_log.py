@@ -160,7 +160,8 @@ def _cap_text(value: Any, cap: int) -> tuple[str, bool]:
     return text, False
 
 
-def capture_prompt(system: Any = None, user: Any = None, output: Any = None) -> dict:
+def capture_prompt(system: Any = None, user: Any = None, output: Any = None,
+                   *, exchange: Optional[tuple] = None) -> dict:
     """The prompt/response fields for an ``llm_call`` payload, or ``{}`` when no
     capture window is open.
 
@@ -180,12 +181,23 @@ def capture_prompt(system: Any = None, user: Any = None, output: Any = None) -> 
         return {}
     try:
         from pramanyx.obs import prompt_window
-        if not prompt_window.consume():
+        local = prompt_window.for_question(spend=True)
+        if not local and not prompt_window.consume():
             return {}
     except Exception:
         return {}
     cap = _prompt_cap()
     out: dict[str, Any] = {}
+    if local:
+        out["local_capture"] = True
+        if "PRAMANYX_OBS_PROMPT_MAX_CHARS" not in os.environ:
+            cap = 256_000
+        if exchange:
+            system, user, output, usage = exchange
+            out["capture_format"] = "responses"
+            if usage:
+                out["cached_tokens"] = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+                out["reasoning_tokens"] = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
     for key, value in (("system_prompt", system), ("user_prompt", user),
                        ("response", output)):
         if value is None:
@@ -363,6 +375,10 @@ def emit(
         except Exception:
             job_id, charter_id = "", ""
         _payload = payload or {}
+        if kind in (USER_REQUEST, FINAL_RESPONSE):
+            from pramanyx.obs import prompt_window
+            prompt_window.track_question(tid, question=_payload.get("question") or "",
+                                         conn_id=conn_id or "", finished=kind == FINAL_RESPONSE)
         from pramanyx.kernel.ledger import Ledger
         from pramanyx.org.context import current_org_id
         Ledger.default().session_event_insert({

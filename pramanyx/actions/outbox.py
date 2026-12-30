@@ -325,7 +325,7 @@ def deliver(send: Send, was: str) -> Send:
         if found == "cannot_say":
             return _settle(send, "dead", cause="unknown",
                            last_error="no answer came back, and the action's check cannot say whether it landed — a "
-                                      "person decides: Retry sends it again, Dismiss leaves it")
+                                      "person decides: Retry checks it again, Dismiss leaves it")
         send = send.model_copy(update={"attempts": send.attempts + 1})        # not visible: sent again, counted
         with _LOCK:
             c = _conn()
@@ -418,20 +418,28 @@ def work_once(worker: str, *, limit: int = 20, now: Optional[datetime] = None) -
 # ── a person's hand ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 def retry(send_id: str, *, by: str) -> Optional[Send]:
-    """A person sends a call that waits for them again, now — a call whose fate was unknown is sent without a check:
-    the person decided."""
+    """Never convert an uncertain outcome into an unchecked delivery.
+
+    Compare and set the same version the reviewer read. A repeated click must
+    not take a call back from a worker or reopen a delivered send.
+    """
     send = get(send_id)
     if send is None or send.status not in ("dead", "unknown"):
         return send
+    uncertain = send.status == "unknown" or send.cause == "unknown"
     with _LOCK:
         c = _conn()
         try:
-            _update(c, send_id, status="queued", next_at=_now(), resolved_by=by,
-                    reconciled=(f"sent again by {by}" if send.status == "dead" else f"sent again by {by}, unchecked"))
+            changed = c.execute("""
+                UPDATE action_outbox SET status = ?, next_at = ?, resolved_by = ?, reconciled = ?
+                WHERE id = ? AND status = ? AND attempts = ? AND updated_at = ?
+            """, ("unknown" if uncertain else "queued", _now(), by,
+                  f"recheck requested by {by}" if uncertain else f"sent again by {by}",
+                  send_id, send.status, send.attempts, send.updated_at)).rowcount
             c.commit()
         finally:
             c.close()
-    return send_now(send_id, worker=f"person:{by}")
+    return send_now(send_id, worker=f"person:{by}") if changed else get(send_id)
 
 
 def dismiss(send_id: str, *, by: str, note: str = "") -> Optional[Send]:

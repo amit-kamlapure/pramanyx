@@ -189,7 +189,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane, connections,
     const o = r.open;
     if (r.source === "outcome_review" && r.resolve.href?.startsWith("?tab=record&")) {
       openInApp("/" + r.resolve.href);
-    } else if (r.source === "collab_mention" && r.resolve.href?.startsWith("coworker?")) {
+    } else if ((r.source === "collab_mention" || r.source === "collab_clarification") && r.resolve.href?.startsWith("coworker?")) {
       window.open("/" + r.resolve.href, "_blank", "noopener,noreferrer");
     } else if (r.source === "mention" && o && o.kind === "definition") {
       inspector.inspect(definitionSubject({ connection: o.connection_id, term: o.term, area: o.area }, false));

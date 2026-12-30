@@ -248,14 +248,29 @@ class ChannelLog:
                 entry = by_post.setdefault(emoji, dict(emoji=emoji, count=0, mine=False))
                 entry["count"] += 1
                 entry["mine"] |= reaction["by"] == self.who
-        answered = {p["answer_to"] for p in posts if p.get("answer_to")}
+        answered = {p["answer_to"]: p for p in posts if p.get("answer_to")}
+        resolved = {p["clarifies"] for p in posts if p.get("clarifies")}
+        by_id = {p["id"]: p for p in posts}
         for post in posts:
             # Only the original sender can resume an interrupted question.
             retry = post.pop("request_id", None)
-            if retry and post["by"] == self.who and post["id"] not in answered:
-                key = source_fingerprint([self.who, retry])
-                if not self.ledger.claim_active(self.answer_scope(key)):
+            if retry and post["id"] not in answered:
+                key = source_fingerprint([post["by"], retry])
+                active = self.ledger.claim_active(self.answer_scope(key))
+                post["analysis_state"] = "checking" if active else "interrupted"
+                if not active and post["by"] == self.who:
                     post["retry_id"] = retry
+            if post.get("clarification_for"):
+                original = by_id.get(post.get("answer_to"))
+                if (original and post.get("agent") and post.get("clarifying")
+                        and original["by"] == post["clarification_for"] == post["by"]):
+                    done = post["id"] in resolved or self.ledger.artifact_latest(
+                        self._prefix("mission_post") + "clarified-" + post["id"])
+                    post["analysis_state"] = "clarified" if done else "waiting"
+                    post["needs_input"] = not done and post["by"] == self.who
+            elif post.get("answer_to") and post.get("agent"):
+                post["analysis_state"] = ("interrupted" if post.get("failed") else
+                                          "review" if post.get("unverified") else "finished")
             if post["id"] in pinned:
                 post["pinned"] = True
             if items := totals.get(post["id"]):
@@ -476,6 +491,8 @@ def activity(posts, who):
             flags.append("Sent")
         if mention.search(re.sub(r"```[\s\S]*?```|`[^`]*`|https?://\S+", "", post["text"])):
             flags.append("Mentions")
+        if post.get("needs_input"):
+            flags.append("Needs input")
         if flags:
             last = replies[-1] if replies else post
             result.append(dict(id=post["id"], flags=flags, at=last["at"], sender=post["sender"],

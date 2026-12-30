@@ -13,20 +13,23 @@
  * caution under the headline (`alert`), a period beside the figures (`meta`), a report's own body where the envelope
  * maps none of it (`drawn` — an exploration, a dossier, an overview, the phase script), what a report adds after its
  * exhibits (`evidence` — rule-outs, next steps, the results it did not draw), what is known of how it was answered
- * (`how`), what the answer can become (`onward`, inside the folded follow-ups) and the foot. Every organ it draws is one
+ * (`how`), and the foot. Every organ it draws is one
  * the answers already used: AnswerLead / AnswerProse, ResultFigure, FindingFigures, the exhibit, the clarity kit.
  */
 import { type ReactNode, useState } from "react";
 
-import { Exhibit, caveatChip, type ExhibitFinding, type ShowSource } from "@/components/answer/AnswerExhibit";
+import { Exhibit, planExhibits, type ExhibitFinding, type ShowSource } from "@/components/answer/AnswerExhibit";
 import { FigureSkeleton, HeadlineSkeleton, ResultFigure } from "@/components/answer/ResultFigure";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { Brief, BriefBullets, BriefHeadline, BriefProse, BriefSection } from "@/components/brief/Brief";
 import { AnswerLead } from "@/components/chat/AnswerLead";
 import { AnswerProse, readsAsProse } from "@/components/chat/AnswerProse";
-import { Chip, Figure, Figures, Label, ROW, Tally } from "@/components/clarity/kit";
+import { Figure, Figures, Label, ROW, Tally } from "@/components/clarity/kit";
 import { figureWords, FindingFigures, isOneRecord } from "@/components/FindingFigures";
 import { measureUnits, unitsOf } from "@/lib/columnUnits";
+import { visibleResults, withoutTextCharts } from "@/lib/answerCharts";
+import { supportingFigures } from "@/lib/supportingFigures";
+import { SupportingFigures } from "./SupportingFigures";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { type AnswerEnvelope, unsaidCaveats } from "@/lib/answerEnvelope";
@@ -68,8 +71,6 @@ export interface AnswerViewProps {
   evidence?: ReactNode;
   /** Under "How it was answered": the sources it stood on, the frame it read the question through, where it came from. */
   how?: ReactNode;
-  /** What the answer can become, inside the folded follow-ups. */
-  onward?: ReactNode;
   /** The answer's foot: thumbs, copy, its PDF, its source. */
   foot?: ReactNode;
   sourceInFooter?: boolean;
@@ -85,7 +86,7 @@ export interface AnswerViewProps {
 
 /** The headline, its cautions and the rest of it (`AnswerLead`), or what of it has streamed, or its scaffold. */
 function Lead({ answer, live, animate }: Pick<AnswerViewProps, "answer" | "live" | "animate">) {
-  if (answer.headline) return <AnswerLead text={answer.headline} animate={animate} />;
+  if (answer.headline) return <AnswerLead report={answer.exhibits.length > 0} text={answer.headline} animate={animate} />;
   const streaming = live?.headline;
   if (streaming != null && streaming !== "") {
     return readsAsProse(streaming)
@@ -111,13 +112,32 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEd
   answer: AnswerEnvelope; pending: boolean; said: string; connectionId?: string; onShowSource?: ShowSource; note: string[];
   chartEdit?: (() => void) | null; chartSettings?: VizConfig | null;
 }) {
-  const grid = answer.grid;
+  const grid = answer.grid && withoutTextCharts(answer.grid);
   if (!grid || !grid.columns.length) return pending ? <FigureSkeleton /> : null;
+  const sql = answer.provenance.sql[answer.provenance.sql.length - 1] ?? null;
+  const config = answer.chart?.chart_config;
+  // Automatic single-result comparisons can arrive without an exhibit.
+  // Respect authored parts, table requests and an explicit chart choice.
+  if (!pending && !answer.error && !answer.caveats.length && !answer.parts?.length && !note.length
+      && grid.rows.length === 1 && !chartSettings && !config?.x && !config?.y
+      && (!answer.chart?.chart_type || answer.chart.chart_type === "auto")
+      && !asksForTableOnly(answer.question) && !/\b(?:as a table|in tabular form)\b/i.test(answer.question)) {
+    const support = supportingFigures({ ...grid, row_count: 1, column_units: unitsOf(config) });
+    if (support) return (
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <SupportingFigures tables={support} />
+        {onShowSource && !sourceInFooter && (
+          <Button variant="ghost" size="xs" className="self-end" onClick={() => onShowSource({
+            columns: grid.columns, rows: grid.rows, sql, title: grid.caption || answer.headline,
+          })}>Source data</Button>
+        )}
+      </div>
+    );
+  }
   if (!pending && !asksForTableOnly(answer.question) && isOneRecord(grid.columns, grid.rows)) {
     return <FindingFigures columns={grid.columns} row={grid.rows[0] ?? []} answer={said}
                            units={measureUnits(grid.columns, unitsOf(answer.chart?.chart_config))} />;
   }
-  const sql = answer.provenance.sql[answer.provenance.sql.length - 1] ?? null;
   return (
     <div data-testid="answer-exhibit" className="flex flex-col gap-1.5" style={{ minWidth: 0 }}>
       <ResultFigure sourceInFooter={sourceInFooter} question={answer.question} columns={grid.columns} rows={grid.rows} sql={sql}
@@ -143,10 +163,9 @@ function findingOf(ex: AnswerEnvelope["exhibits"][number], i: number): ExhibitFi
   };
 }
 
-/** Follow-ups, folded until opened (the user, 2026-11-20: "Lets follow-ups be default collapsed"): the questions to ask
- *  next, and under them what this answer can become. */
-export function AnswerOnward({ followups, onFollowUp, children }: {
-  followups: string[]; onFollowUp?: (q: string) => void; children?: ReactNode;
+/** Follow-ups, folded until opened (the user, 2026-11-20: "Lets follow-ups be default collapsed"): questions only. */
+export function AnswerOnward({ followups, onFollowUp }: {
+  followups: string[]; onFollowUp?: (q: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -170,7 +189,6 @@ export function AnswerOnward({ followups, onFollowUp, children }: {
               ))}
             </div>
           )}
-          {children && <div role="group" aria-label="What this answer can become" className="flex flex-col gap-2">{children}</div>}
         </>
       )}
     </div>
@@ -185,20 +203,24 @@ function asksForTableOnly(question: string) {
 
 export function AnswerView({
   answer, layout = "compact", live, animate = false, findings, resultsTotal, standsOut = [], showGrid = true, gridNote = [],
-  alert, bodyNote, meta, drawn, evidence, how, onward, foot, sourceInFooter, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
+  alert, bodyNote, meta, drawn, evidence, how, foot, sourceInFooter, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
 }: AnswerViewProps) {
   const pending = !!live?.pending;
   const bodyStreaming = !answer.body && live?.body != null && live.body !== "";
-  const body = answer.body || (bodyStreaming ? live!.body! : "");
+  const body = (answer.body || (bodyStreaming ? live!.body! : "")).replace(/\s*\(adhoc_\d+_\d+\)/g, "");
   const said = [answer.headline, answer.body].filter(Boolean).join(" ");
   const tableOnly = showGrid && !drawn && !answer.error && !answer.exhibits.length &&
     !!answer.grid?.columns.length && !!answer.grid.rows.length && asksForTableOnly(answer.question);
-  const caveats = pending ? [] : unsaidCaveats(tableOnly ? { ...answer, headline: "", body: "" } : answer);
+  const caveats = pending ? [] : unsaidCaveats({
+    ...answer, headline: tableOnly ? "" : answer.headline, body: [tableOnly ? "" : answer.body, answer.gaps].join(" "),
+  }).filter(c => !/^not independently challenged[.]?$/i.test(c.trim()));
   const gaps = answer.gaps.trim();
   const figures = answer.figures.filter(f => f.value.trim()).slice(0, 4);
   const FigureRow = layout === "compact" ? Tally : Figures;
   // the results a figure may be read from, each with its units: a bare "65723.02" is written as its column is
   const cited = answer.exhibits.map((ex, i) => findings?.[i] ?? findingOf(ex, i));
+  const visible = visibleResults(cited);
+  const plans = planExhibits(visible.map(({ grid, index }) => ({ grid, claim: answer.exhibits[index].claim })));
   const figureResults = [
     ...cited.map(f => ({ columns: f.columns, rows: f.rows as unknown[][], units: measureUnits(f.columns, f.column_units) })),
     ...(answer.grid ? [{ columns: answer.grid.columns, rows: answer.grid.rows,
@@ -235,12 +257,13 @@ export function AnswerView({
             )}
 
             {/* 4 · the exhibits — each result it cites, with its claim — or the one grid */}
-            {answer.exhibits.length > 0 ? (
+            {visible.length > 0 ? (
               <BriefSection>
-                <Label right={resultsTotal != null ? `${answer.exhibits.length} of ${resultsTotal} results drawn` : undefined}>Exhibits</Label>
-                {withUniqueKeys(answer.exhibits.map((ex, i) => ({ ex, i, f: cited[i] })), x => x.f.finding_id)
-                  .map(([key, x]) => (
-                    <Exhibit key={key} n={x.i + 1} finding={x.f} claim={x.ex.claim} answer={said} onShowSource={onShowSource} />
+                <Label right={resultsTotal != null ? `${visible.length} of ${resultsTotal} results drawn` : undefined}>Exhibits</Label>
+                {withUniqueKeys(visible.map(({ grid, index }) => ({ ex: answer.exhibits[index], f: grid, original: cited[index] })), x => x.f.finding_id)
+                  .map(([key, x], i) => (
+                    <Exhibit key={key} plan={plans[i]} finding={x.f} original={x.original} claim={x.ex.claim} answer={said} onShowSource={onShowSource}
+                             multiple={visible.length > 1} />
                   ))}
               </BriefSection>
             ) : showGrid && (
@@ -253,13 +276,12 @@ export function AnswerView({
 
         {/* 5 · what qualifies it, and what it could not see */}
         {caveats.length > 0 && (
-          <div data-testid="answer-caveats" style={ROW}>
-            {caveats.map(c => <Chip key={c} tone="amber" title={c}>⚠ {caveatChip(c)}</Chip>)}
+          <div data-testid="answer-caveats" className="flex flex-col gap-1">
+            {caveats.map(c => <BriefProse key={c} text={c} muted />)}
           </div>
         )}
         {!pending && gaps && (
           <div data-testid="answer-gaps">
-            <Label tone="amber">What it couldn&apos;t see</Label>
             <BriefProse text={gaps} muted />
           </div>
         )}
@@ -273,9 +295,9 @@ export function AnswerView({
           </div>
         )}
 
-        {/* 7 · the follow-ups, folded, with what the answer can become */}
-        {!pending && (answer.follow_ups.length > 0 || onward) && (
-          <AnswerOnward followups={answer.follow_ups} onFollowUp={onFollowUp}>{onward}</AnswerOnward>
+        {/* 7 · the follow-ups, folded */}
+        {!pending && answer.follow_ups.length > 0 && (
+          <AnswerOnward followups={answer.follow_ups} onFollowUp={onFollowUp} />
         )}
 
         {/* 8 · the foot */}

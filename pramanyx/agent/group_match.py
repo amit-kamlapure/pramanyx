@@ -52,12 +52,26 @@ def requested(text):
     return bool(_INTENT.search(_NEGATED_JOIN.sub(" ", text)))
 
 
+def join_audit(text: str) -> bool:
+    """A join mentioned as a risk to a measure, only for one resolved scope."""
+    intents = list(_INTENT.finditer(_NEGATED_JOIN.sub(" ", text)))
+    if len(intents) != 1 or intents[0][0].casefold() != "join":
+        return False
+    return bool(
+        re.search(r"\b(?:a|the|this|an)\s+(?:[\w-]+\s+){0,2}join\b", text, re.I)
+        and re.search(r"\b(?:distort|inflat|overstat|overcount|duplicat|double[- ]?count|fan[- ]?out)\w*", text, re.I)
+        and not re.search(r"\b(?:sources?|canvases|connections?|warehouses?|cross[- ]source)\b", text, re.I)
+    )
+
+
 def resolve(question, previous, scopes, *, lookup=None):
     """Parse a single qualified equality against already authorized names, never inferred aliases."""
     turns = [*previous.split("\nThen: "), question]
     if not any(requested(turn) for turn in turns):
         return None
     if len(scopes) != 2:
+        if len(scopes) == 1 and not previous and join_audit(question):
+            return None
         if len(scopes) == 1 and not re.search(
             r"\bjoin\b|\.\w+\s*=|match fields|shared (?:business )?identit|\bmatch\b.*\bwith\b",
             question,

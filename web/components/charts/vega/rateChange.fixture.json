@@ -1,0 +1,146 @@
+{
+  "initial": {
+    "headline": "Newsletter conversion fell from 5% to 2.5%",
+    "summary": "Lifecycle accounted for 35 of the 50 lost orders (70% of the net change). Lifecycle went from 8% to 1% on 500 deliveries in each period. Both deliveries and the campaign type mix held steady.",
+    "dimension": "campaign type",
+    "numerator": "orders",
+    "denominator": "delivered",
+    "periods": [
+      "2026-12-07",
+      "2026-12-13",
+      "2026-12-14",
+      "2026-12-20"
+    ],
+    "before": 5.0,
+    "after": 2.5,
+    "drivers": [
+      {
+        "segment": "Lifecycle",
+        "before": 8.0,
+        "after": 1.0,
+        "previousCount": 40,
+        "currentCount": 5,
+        "previousBase": 500,
+        "currentBase": 500,
+        "rateEffect": -1.75,
+        "mixEffect": 0.0,
+        "contribution": -1.75
+      },
+      {
+        "segment": "Editorial",
+        "before": 4.0,
+        "after": 3.2,
+        "previousCount": 40,
+        "currentCount": 32,
+        "previousBase": 1000,
+        "currentBase": 1000,
+        "rateEffect": -0.4,
+        "mixEffect": 0.0,
+        "contribution": -0.4
+      },
+      {
+        "segment": "Promo",
+        "before": 4.0,
+        "after": 2.6,
+        "previousCount": 20,
+        "currentCount": 13,
+        "previousBase": 500,
+        "currentBase": 500,
+        "rateEffect": -0.35,
+        "mixEffect": 0.0,
+        "contribution": -0.35
+      }
+    ],
+    "mix": 0.0,
+    "within": -2.5,
+    "change": -2.5
+  },
+  "revised": {
+    "headline": "Newsletter conversion fell from 4% to 3%",
+    "summary": "Editorial accounted for 8 of the 15 lost orders (53.33% of the net change). Editorial went from 4% to 3.2% on 1,000 deliveries in each period. Both deliveries and the campaign type mix held steady.",
+    "dimension": "campaign type",
+    "numerator": "orders",
+    "denominator": "delivered",
+    "periods": [
+      "2026-12-07",
+      "2026-12-13",
+      "2026-12-14",
+      "2026-12-20"
+    ],
+    "before": 4.0,
+    "after": 3.0,
+    "drivers": [
+      {
+        "segment": "Editorial",
+        "before": 4.0,
+        "after": 3.2,
+        "previousCount": 40,
+        "currentCount": 32,
+        "previousBase": 1000,
+        "currentBase": 1000,
+        "rateEffect": -0.5333333333333333,
+        "mixEffect": 0.0,
+        "contribution": -0.5333333333333333
+      },
+      {
+        "segment": "Promo",
+        "before": 4.0,
+        "after": 2.6,
+        "previousCount": 20,
+        "currentCount": 13,
+        "previousBase": 500,
+        "currentBase": 500,
+        "rateEffect": -0.4666666666666667,
+        "mixEffect": 0.0,
+        "contribution": -0.4666666666666667
+      }
+    ],
+    "mix": 0.0,
+    "within": -1.0,
+    "change": -1.0
+  },
+  "mix": {
+    "headline": "Newsletter conversion fell from 5% to 3.5%",
+    "summary": "The shift in campaign type mix explains the full change. Every group’s rate held steady. Campaign A converted at 8% in both periods. Its share of the total went from 50% to 25%.",
+    "dimension": "campaign type",
+    "numerator": "orders",
+    "denominator": "delivered",
+    "periods": [
+      "2026-12-07",
+      "2026-12-13",
+      "2026-12-14",
+      "2026-12-20"
+    ],
+    "before": 5.0,
+    "after": 3.5,
+    "drivers": [
+      {
+        "segment": "Campaign A",
+        "before": 8.0,
+        "after": 8.0,
+        "previousCount": 8,
+        "currentCount": 4,
+        "previousBase": 100,
+        "currentBase": 50,
+        "rateEffect": 0.0,
+        "mixEffect": -2.0,
+        "contribution": -2.0
+      },
+      {
+        "segment": "Campaign B",
+        "before": 2.0,
+        "after": 2.0,
+        "previousCount": 2,
+        "currentCount": 3,
+        "previousBase": 100,
+        "currentBase": 150,
+        "rateEffect": 0.0,
+        "mixEffect": 0.5,
+        "contribution": 0.5
+      }
+    ],
+    "mix": -1.5,
+    "within": 0.0,
+    "change": -1.5
+  }
+}

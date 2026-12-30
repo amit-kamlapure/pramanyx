@@ -37,7 +37,7 @@ export {
   buildColumnFormatter,
 } from "./formatCell";
 
-import { effectiveDateFormat, effectiveTimezone } from "./orgSettings";
+import { currencyFromColumn, effectiveDateFormat, effectiveTimezone } from "./orgSettings";
 
 // ── Column types ─────────────────────────────────────────────────────────────
 
@@ -455,7 +455,7 @@ export function cleanLabel(s: string): string {
     .replace(/([a-z])([A-Z][a-z])/g, "$1 $2")
     .replace(/_/g, " ")
     .replace(/\b\w+/g, (w) =>
-      ABBREVS.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
+      ABBREVS.test(w) || (w.length === 3 && currencyFromColumn(w)) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
     );
 }
 
@@ -519,6 +519,14 @@ export function normDateStr(v: string): string {
   return s;
 }
 
+// SQL calendar buckets carry a date, even when the driver serializes midnight
+// as a timestamp. Parsing that midnight in the browser can change the quarter.
+export function calendarBucket(v: string): Date {
+  const iso = normDateStr(v).replace(/T(\d\d:\d\d:\d\d)\+00$/, "T$1Z");
+  if (Number.isNaN(Date.parse(iso))) return new Date(NaN);
+  return new Date(iso.slice(0, 10) + "T00:00:00Z");
+}
+
 export function granFromName(col: string): Gran | null {
   const n = (col || "").toLowerCase();
   if (/\bminute\b|_minute|per_minute/.test(n)) return "minute";
@@ -554,7 +562,7 @@ export function detectGranularity(col: string, values: unknown[]): Gran {
   const ts = Array.from(
     new Set(values.map((v) => String(v ?? "")).filter((s) => /^\d{4}-\d{2}(-\d{2})?/.test(s)))
   )
-    .map((s) => new Date(normDateStr(s)).getTime())
+    .map((s) => calendarBucket(s).getTime())
     .filter((t) => !isNaN(t))
     .sort((a, b) => a - b);
   if (ts.length >= 2) {
@@ -635,7 +643,12 @@ export function monthsAsDates(rows: unknown[][]): unknown[][] {
  *  "September 2025" as "2025-09". */
 function datesNamed(text: string): Set<string> {
   const out = new Set<string>();
-  let rest = text;
+  // In "14–20 Dec and 21–27 Dec 2026", the year belongs to both
+  // ranges. Expand only explicit day ranges, leaving ordinary numbers alone.
+  let rest = text.replace(new RegExp(
+    `\\b(\\d{1,2})[–-](\\d{1,2})\\s+${MONTH_WORD}\\s+(?:and|vs\\.?|versus)\\s+(\\d{1,2})[–-](\\d{1,2})\\s+${MONTH_WORD}\\s+(\\d{4})\\b`, "gi"),
+    (match, a, b, month, c, d, other, year) => monthNo(month) === monthNo(other)
+      ? `${a} ${month} ${year}, ${b} ${month} ${year}, ${c} ${other} ${year}, ${d} ${other} ${year}` : match);
   const take = (re: RegExp, key: (g: string[]) => string) => {
     rest = rest.replace(re, (_whole: string, ...g: string[]) => { out.add(key(g)); return " "; });
   };
@@ -692,7 +705,7 @@ function applyUserDateFormat(dateStr: string, pref: string): string {
  */
 export function fmtDate(v: string, gran: Gran): string {
   if (!/^\d{4}-\d{2}(-\d{2})?/.test(v)) return v;
-  const d = new Date(normDateStr(v));
+  const d = gran === "minute" || gran === "hour" ? new Date(normDateStr(v)) : calendarBucket(v);
   if (isNaN(d.getTime())) return v;
   // Org timezone applies ONLY to time-bearing grains (minute/hour) — shifting a date-only
   // bucket (day/month/…) across midnight would be wrong. Empty = the viewer's local zone.
@@ -707,7 +720,7 @@ export function fmtDate(v: string, gran: Gran): string {
     case "week": {
       const pref = effectiveDateFormat();
       if (pref) return applyUserDateFormat(v, pref);
-      return d.toLocaleString("default", { day: "numeric", month: "short", year: "numeric" });
+      return d.toLocaleString("default", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
     }
     case "quarter":
       return `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`;
@@ -717,7 +730,7 @@ export function fmtDate(v: string, gran: Gran): string {
     default:
       // The chart axes' own month names (d3's `%b`): the viewer's locale wrote "Sept 2025" under a
       // change chart beside a trend whose axis read "Sep 2025" (2026-10-03).
-      return `${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+      return `${MONTHS_SHORT[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   }
 }
 
@@ -915,8 +928,9 @@ export function formatDateAs(v: unknown, fmt: DateFormat): string | null {
   if (v === null || v === undefined || v === "") return null;
   const s = String(v);
   if (!/^\d{4}-\d{2}(-\d{2})?/.test(s)) return null;
-  const d = new Date(/^\d{4}-\d{2}$/.test(s) ? `${s}-01T00:00:00Z` : /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00Z`
-    : s.replace(" ", "T").replace(/\+00(:00)?$/, "Z"));
+  // Keep explicit instants in UTC. A zone-less SQL timestamp has no offset to apply.
+  const d = /[T ].*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(s)
+    ? new Date(normDateStr(s).replace(/\+00(:00)?$/, "Z")) : calendarBucket(s);
   if (Number.isNaN(d.getTime())) return null;
   const y = String(d.getUTCFullYear());
   const m = d.getUTCMonth();

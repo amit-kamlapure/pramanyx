@@ -4,10 +4,11 @@
  * table otherwise. Moved out of `ChatMessage` so the answer view (`answer/AnswerView.tsx`) draws the grid an answer rests on
  * with the same organ the chat always used; `ChatMessage` re-exports what it exported before.
  */
+import { comparisonChart, pairedHint } from "@/lib/answerCharts";
 import { unitsOf } from "@/lib/columnUnits";
 import { SqlResultTable } from "@/components/AugTable";
 import { BriefFigure, BriefMetrics, type BriefMetric } from "@/components/brief/Brief";
-import { ResultChartCard } from "@/components/charts/ResultChartCard";
+import { AnswerChartCard } from "@/components/answer/AnswerChartCard";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { mapHintFor } from "@/components/charts/chartTypeInference";
 import { DATE_COL, ORDINAL_COL, SHARE_COL, classifyColumns, firstNonNull, isIdLike, isNumeric } from "@/components/charts/columnRoles";
@@ -208,11 +209,27 @@ export function ResultFigure({
     return <BriefMetrics metrics={columnsToMetrics(columns, rows)} />;
   }
 
+  const grid = { columns, rows, column_units: unitsOf(chartConfig) };
+  // A generated bar hint can name the stacked family but explicitly disable stacking.
+  const sideBySide = (chartConfig?.layout === "grouped" || chartConfig?.stacked === false) &&
+    (!explicitChart || askedChart === "grouped_bar" || askedChart === "bar" || (askedChart === "stacked_bar" && chartConfig.stacked === false));
+  const comparison = streaming || tableFirst || chartSettings ? null
+    : chartConfig && (askedChart === "scatter" || sideBySide)
+      ? pairedHint(grid, chartConfig, question)
+    : !explicitChart && !chartConfig?.x && !chartConfig?.y && !chartConfig?.filter ? comparisonChart(grid) : null;
+  if (comparison) return (
+    <div className="flex flex-col gap-1.5">
+      <AnswerChartCard target="grid" {...comparison} title={sourceTitle} defaultShowLabels />
+      <SqlResultTable columns={columns} rows={rows} maxHeight={320} columnUnits={unitsOf(chartConfig)} />
+      {onShowSource && !sourceInFooter && <Button variant="ghost" size="xs" onClick={handleSourceClick}>Source data</Button>}
+    </div>
+  );
+
   if (showChart) {
     return (
       <div className="flex flex-col gap-1.5">
         <BriefFigure source={source} className="aug-hover-frame">
-          <ResultChartCard answerCaption liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
+          <AnswerChartCard target="grid" answerCaption liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
             pencil={chartEdit !== null} onEdit={chartEdit ?? undefined} config={chartSettings ?? (tableFirst ? {view:"table"} : undefined)} />
         </BriefFigure>
         {onShowSource && !sourceInFooter && (

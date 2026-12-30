@@ -23,6 +23,7 @@ from pramanyx.agent.state import (
     PhaseKeyNumber,
 )
 from pramanyx.tools.executor import format_result_for_llm
+from pramanyx.agent import deep_exhibits
 from pramanyx.agent.progress import emit_phase_progress
 from pramanyx.agent.question_shape import is_diagnostic_question, question_shape
 from pramanyx.agent.sql_context import window_filter
@@ -1765,7 +1766,12 @@ def _execute_safe(conn: "DatabaseConnection", phase_id: str, sql: str, schema: O
     # evidence with its verdict computable and the narrator would never be told.
     from pramanyx.semantic.enforcement import rules_for_statement
     from pramanyx.tools.executor import attach_stats
-    return drop_degenerate_per_record(attach_stats(execute_guarded(
+    from pramanyx.control_plane.contracts.execution import QueryResult
+
+    if deep_exhibits.text_chart_sql(sql):
+        return QueryResult(hypothesis_id=phase_id, sql=sql, columns=[], rows=[], row_count=0,
+                           error=deep_exhibits.NUMERIC_OUTPUT)
+    result = execute_guarded(
         conn,
         sql,
         query_id=phase_id,
@@ -1775,7 +1781,11 @@ def _execute_safe(conn: "DatabaseConnection", phase_id: str, sql: str, schema: O
         sql_dialect=sql_dialect,
         metric_rules=rules_for_statement(getattr(conn, "_connection_id", ""),
                                          dialect=getattr(conn, "dialect", "") or "duckdb"),
-    )))
+    )
+    if deep_exhibits.text_chart_rows(result.rows or []):
+        return QueryResult(hypothesis_id=phase_id, sql=result.sql, columns=[], rows=[], row_count=0,
+                           error=deep_exhibits.NUMERIC_OUTPUT)
+    return drop_degenerate_per_record(attach_stats(result))
 
 
 def _parallel_execute_safe(
@@ -2637,11 +2647,19 @@ def _apply_no_usable_data_floor(synth, phases: list, intake_data: dict,
     # nothing a model wrote about the measure is kept: not its summary, not its bottom line, not its size of change.
     tried = [f for f in all_f if f.get("sql")]
     failed = [f for f in tried if f.get("error")]
+    if not tried:
+        synth.headline = NO_DATA_HEADLINE_PREFIX + "the analysis stopped before querying the source"
+        synth.executive_summary = "No query ran. The requested comparison remains unverified."
+        synth.confidence_justification = synth.executive_summary
+        synth.closing_summary = ""
+        synth.total_change_label = ""
+        synth.data_gaps = []
+        return True
     synth.executive_summary = (
         "Every diagnostic query failed or returned zero rows, so no cause can be "
         "attributed and no recommendation can be made."
         + (f" {len(tried)} statement{'s' if len(tried) != 1 else ''} ran: {len(failed)} failed and "
-           f"{len(tried) - len(failed)} returned no rows." if tried else " No statement ran."))
+           f"{len(tried) - len(failed)} returned no rows."))
     for _field, _said in (("closing_summary", "Nothing was measured, so nothing is concluded — not a cause, and not "
                                               "that nothing changed."), ("total_change_label", "")):
         try:
@@ -3358,12 +3376,17 @@ _OBS_COL_RE = re.compile(r"(^obs_|_obs$|^observation_|_observation$|^current_|^t
 _COMP_COL_RE = re.compile(r"(^comp_|_comp$|^comparison_|_comparison$|^prior_|^previous_|^prev_|^baseline_)", re.I)
 
 
+# The difference between a total and its parts is a control, not a period
+# change. A successful reconciliation is expected to be zero.
+_RECONCILIATION_COL = re.compile(r"(?:^|[ _])(?:recon|reconciliation|reconcile|residual)(?:[ _]|$)", re.I)
+
+
 def _measure_col_index(cols: list) -> Optional[int]:
     for i, c in enumerate(cols):
-        if _CHANGE_COL_RE.search(str(c)):
+        if _CHANGE_COL_RE.search(str(c)) and not _RECONCILIATION_COL.search(str(c)):
             return i
     for i, c in enumerate(cols):
-        if _MEASURE_COL_RE.search(str(c)):
+        if _MEASURE_COL_RE.search(str(c)) and not _RECONCILIATION_COL.search(str(c)):
             return i
     return None
 
@@ -3388,11 +3411,12 @@ def _is_self_comparison_finding(f: dict) -> bool:
         pairs = [(a, b) for a, b in pairs if a is not None and b is not None]
         if pairs and all(abs(a - b) < 1e-9 for a, b in pairs):
             return True
-    chg_idx = [i for i, c in enumerate(cols) if _CHANGE_COL_RE.search(c)]
+    chg_idx = [i for i, c in enumerate(cols)
+               if _CHANGE_COL_RE.search(c) and not _RECONCILIATION_COL.search(c)]
     if chg_idx and len(rows) >= 2:
         vals = [_as_float(r[chg_idx[0]]) for r in rows if chg_idx[0] < len(r)]
         vals = [v for v in vals if v is not None]
-        if vals and all(abs(v) < 1e-9 for v in vals):
+        if len(vals) == len(rows) and all(abs(v) < 1e-9 for v in vals):
             return True
     return False
 
@@ -3417,12 +3441,77 @@ def _is_zero_variance_ranking(f: dict) -> bool:
         return False
     vals = [_as_float(r[idx]) for r in rows if idx < len(r)]
     vals = [v for v in vals if v is not None]
-    return len(vals) >= 2 and (max(vals) - min(vals)) < 1e-9
+    if len(vals) < 2 or max(vals) - min(vals) >= 1e-9:
+        return False
+    # A period table can repeat a single overall change on both rows.
+    # The varying period totals and quality counts are still evidence.
+    cols = f["columns"]
+    if _CHANGE_COL_RE.search(str(cols[idx])) and abs(vals[0]) >= 1e-9:
+        periods = [i for i, c in enumerate(cols) if str(c).lower() in
+                   {"period", "day", "week", "month", "quarter", "year"}]
+        if any(len({str(r[i]) for r in rows if i < len(r) and r[i] is not None}) > 1 for i in periods):
+            for i in range(len(cols)):
+                if i != idx and i not in periods:
+                    numbers = {_as_float(r[i]) for r in rows if i < len(r)}
+                    if len(numbers - {None}) > 1:
+                        return False
+    return True
 
 
 def _has_opportunity_number(f: dict) -> bool:
     return any((k.get("label", "") or "").startswith("Opportunity")
                for k in (f.get("key_numbers") or []))
+
+
+def _ranking_evidence(f: dict) -> dict:
+    """Exclude a proven sum-of-parts control from ranking tests only.
+
+    Some queries call the difference between buckets and their population a
+    "change". Require the equation in SQL and independently check the visible
+    operands on every row. The original grid remains intact for verification.
+    """
+    cols = [str(c).lower() for c in f.get("columns") or []]
+    rows = f.get("rows") or []
+    idx = _measure_col_index(cols)
+    if (idx is None or not _CHANGE_COL_RE.search(cols[idx]) or not f.get("sql")
+            or len(rows) < 2 or len(set(cols)) != len(cols)
+            or any(len(r) != len(cols) or _as_float(r[idx]) != 0 for r in rows)
+            or not any(_MEASURE_COL_RE.search(c) and not _CHANGE_COL_RE.search(c) for c in cols)):
+        return f
+    from sqlglot import exp, parse_one
+    from sqlglot.errors import SqlglotError
+    try:
+        tree = parse_one(f["sql"])
+    except (SqlglotError, ValueError, RecursionError):
+        return f
+    expressions = [a.this for a in tree.find_all(exp.Alias) if a.alias.lower() == cols[idx]]
+    if len(expressions) != 1 or not isinstance(expressions[0], exp.Sub):
+        return f
+    left, right = expressions[0].this, expressions[0].expression
+    if isinstance(right, exp.Add):
+        left, right = right, left
+    if not isinstance(left, exp.Add) or not isinstance(right, exp.Column):
+        return f
+    terms = [*left.flatten(), right]
+    if any(not isinstance(t, exp.Column) or t.name.lower() not in cols for t in terms):
+        return f
+    operands = [cols.index(t.name.lower()) for t in terms]
+    if idx in operands or len(set(operands)) != len(terms):
+        return f
+    from decimal import Decimal, InvalidOperation
+    try:
+        for row in rows:
+            *parts, whole = [Decimal(str(row[i])) for i in operands]
+            if not whole.is_finite() or sum(parts) != whole:
+                return f
+    except InvalidOperation:
+        return f
+    # Single-row audit values cannot be a ranking either.
+    return {**f, "columns": [
+        "reconciliation" if i == idx or (_CHANGE_COL_RE.search(c) and
+            sum(_as_float(r[i]) is not None for r in rows) < 2) else c
+        for i, c in enumerate(cols)
+    ]}
 
 
 def _finding_earns_place(f: dict) -> bool:
@@ -3449,9 +3538,10 @@ def _finding_earns_place(f: dict) -> bool:
     if (interp.startswith("inconclusive") or "no peer range" in interp
             or "cannot be validated or refuted" in interp) and not _has_opportunity_number(f):
         return False
-    if _is_zero_variance_ranking(f):
+    ranking = _ranking_evidence(f)
+    if _is_zero_variance_ranking(ranking):
         return False
-    if _is_self_comparison_finding(f):
+    if _is_self_comparison_finding(ranking):
         return False
     return True
 
@@ -3784,6 +3874,22 @@ def money_column_units(columns, sql: str, confirmed_code: str = "") -> dict[str,
         for name in tagged["columns"]:
             if name not in units and _is_money_name(name):
                 units[name] = f"currency:{confirmed_code}"
+    # COUNT(amount) counts records. Its alias can name both the entity
+    # and the measured field. Carry an explicit count unit so renderers
+    # don't infer currency again from the alias. Leave ratios untouched.
+    if units and re.search(r"\bcount\s*\(", sql or "", re.I):
+        from sqlglot import exp, parse_one
+        from sqlglot.errors import SqlglotError
+        try:
+            tree = parse_one(sql)
+        except (SqlglotError, ValueError, RecursionError):
+            return units
+        for projection in getattr(tree, "selects", []):
+            expression = projection.unalias()
+            if isinstance(expression, exp.Filter):
+                expression = expression.this
+            if isinstance(expression, exp.Count) and projection.alias in units:
+                units[projection.alias] = "count"
     return units
 
 
@@ -4192,6 +4298,24 @@ def _is_suppressed_finding(f: dict) -> bool:
             and ("could not be computed reliably" in interp
                  or "computation artifact" in interp or "fan-out artifact" in interp
                  or "see the note above" in interp))
+
+
+def _reconciled_counts(phases: list, cited_ids: list[str]) -> frozenset[tuple[str, str]]:
+    """Verification only. Keep the writer's cited evidence and its arithmetic operands intact."""
+    if not cited_ids:
+        return frozenset()
+    try:
+        from pramanyx.agent.reconciled_counts import reconciled_counts
+        findings = (f for p in phases if not p.get("_hidden") and not p.get("superseded_by")
+                    and p.get("status") == "complete" and p.get("phase_id") != "intake"
+                    for f in p.get("findings") or [] if not _is_suppressed_finding(f))
+        return frozenset(reconciled_counts(findings, set(cited_ids)))
+    except Exception as exc:
+        # An unsupported query must never bypass the regular grounding check.
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "could not confirm a grouped count, retaining the ordinary evidence checks",
+                 counter="deep_analysis.reconciled_counts_failed")
+        return frozenset()
 
 
 #: The most of one finding's SQL the narrator's evidence carries.
@@ -4871,6 +4995,43 @@ def _last_n_start(question: str, end: str) -> str:
         return (after - timedelta(days=n * (7 if unit == "week" else 1))).isoformat()
     y, mo = divmod(after.year * 12 + after.month - 1 - n * {"month": 1, "quarter": 3, "year": 12}[unit], 12)
     return date(y, mo + 1, min(after.day, calendar.monthrange(y, mo + 1)[1])).isoformat()
+
+
+def _align_diagnostic_week(intake, question, dmin, dmax, *, now=None):
+    """Override the model's dates only for an implicit this-week diagnosis."""
+    from datetime import timedelta
+    from pramanyx.kernel.clock import matched_week, person_clock
+
+    window = matched_week(question, person_clock(), now)
+    if not window or intake.cross_sectional:
+        return None
+    start, end, prior, prior_end = window
+    day = timedelta(days=1)
+    intake.observation_start = start.isoformat()
+    intake.observation_end = max(start, end - day).isoformat()
+    intake.comparison_start = prior.isoformat()
+    intake.comparison_end = max(prior, prior_end - day).isoformat()
+    intake.observation_label = _window_label(intake.observation_start, intake.observation_end)
+    intake.comparison_label = _window_label(intake.comparison_start, intake.comparison_end)
+    intake.yoy_start = intake.yoy_end = None
+    intake.no_prior_period = intake.period_without_rows = False
+    if end == start:
+        reason = (f"I can’t verify a change in {intake.metric_label} yet. This week started today, "
+                  f"{start:%A %d %B}. There is no complete day to compare yet. "
+                  f"Tomorrow, compare today with {prior:%A %d %B}.")
+    elif dmax and dmax[:10] < intake.observation_end:
+        reason = (f"The available data ends on {dmax[:10]}. It does not cover the requested week through "
+                  f"{intake.observation_end}, so the week-to-date change cannot be verified.")
+        intake.period_without_rows = dmax[:10] < intake.observation_start
+    elif dmin and dmin[:10] > intake.comparison_start:
+        reason = (f"The available data starts on {dmin[:10]}. The comparison needs matching weekdays "
+                  f"starting {intake.comparison_start}.")
+        intake.no_prior_period = True
+    else:
+        return ""
+    intake.comparison_start = intake.comparison_end = intake.comparison_label = ""
+    intake.comparison_asked = False
+    return reason
 
 
 def _clamp_intake_to_coverage(intake, dmin, dmax, question: str = "", today: str = "",
@@ -6511,8 +6672,36 @@ def _detect_metric_clarify(intake, connection_id: str, schema_text: str, conn, q
     }
 
 
+def prepare_phase_context(state: AgentState, conn, intake_dict: dict) -> str:
+    """Bind definitions and trusted patterns once, before any phase planner runs."""
+    try:
+        from pramanyx.agent.explore import build_analysis_ledger
+        analysis_ledger = build_analysis_ledger(state, sql_context=intake_dict.get("sql_context", ""))
+    except Exception:
+        analysis_ledger = ""
+
+    try:
+        from pramanyx.semantic.data_understanding import build_data_understanding
+        _phase_schema = _with_ledger({"analysis_ledger": analysis_ledger}, intake_dict["filtered_schema"])
+        _du = build_data_understanding(
+            conn, connection_id=state.get("connection_id", ""),
+            schema=_phase_schema, question=state["question"],
+        )
+        intake_dict["data_understanding_block"] = _du.grounding_block()
+        # Wave S2 — carry WHICH trusted patterns went into the prompt, not just the rendered
+        # text. Without this the deep receipt has no provenance to report: the chat path
+        # records the same thing, and a deep answer that reused a verified pattern could not
+        # say so while a quick one could.
+        intake_dict["trusted_used"] = _du.trusted_used
+    except Exception as _exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(_exc, "shared data-understanding grounding is advisory; phases build it "
+                       "per-phase when the shared block is absent", counter="deep_analysis.plan_grounding")
+    return analysis_ledger
+
+
 @_telemetry.node_span("ada_intake")
-def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
+def ada_intake(state: AgentState, conn: "DatabaseConnection" = None, *, resolved_comparison=None) -> dict:
     """
     Phase 1 — Question Intake.
     Parses the question into: metric SQL, observation period, comparison period,
@@ -6565,9 +6754,11 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
     except Exception:
         _capable = False
     from pramanyx.agent.prompts_investigate import intake_prompt
+    from pramanyx.agent import contribution
+    amount_request = state.get("analyst_turn") and resolved_comparison is not None
     prompt = intake_prompt(_capable).format(
         question=question,
-        schema=schema,
+        schema=contribution.intake_context(schema, question) if amount_request else schema,
         scan_context=scan,
         scan_section=f"PROFILE CONTEXT (date ranges, row counts, key columns):\n{scan}\n\n" if scan.strip() else "",
         sql_context=_sql_context(conn, settle_days=_settle_days),
@@ -6602,7 +6793,10 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
     _frame = None
     try:
         from pramanyx.agent.framing import frame_from_state
-        _frame = frame_from_state(state, dialect=getattr(conn, "dialect", "") or "duckdb")
+        # The scoped comparison classifier already resolved the ontology.
+        # Do not re-interpret an incidental match after choosing the metric.
+        if not amount_request or state.get("ontology_frame") or _pack_block or state.get("origin_finding"):
+            _frame = frame_from_state(state, dialect=getattr(conn, "dialect", "") or "duckdb")
     except Exception as _frame_exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(_frame_exc, "framing the question is best-effort; the intake reads the question as written",
@@ -6623,12 +6817,31 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
     _loss_sig = detect_loss_signals(question, schema)
     if _loss_sig:
         prompt = directive_from_signals(_loss_sig) + "\n" + prompt
+    # A single approved measure can supply the typed intake directly. Never
+    # override a frame, loss signal, pack or inherited scope. The ordinary
+    # validators, metric pin, calendar coverage and SQL guards still apply.
+    intake = (resolved_comparison if amount_request and not
+              (_frame_block or _pack_block or _loss_sig or state.get("origin_finding")) else None)
+    component_intake = None
+    allocation_scope = {}
+    if (state.get("standalone_analyst") and _capable and not
+            (amount_request or _frame_block or _pack_block or _loss_sig or scan or origin_finding_section)):
+        from pramanyx.agent.scoped_intake import read_components
+        try:
+            component_intake = read_components(question, schema, state.get("connection_id") or "",
+                                               getattr(conn, "dialect", ""), lambda: _provider("coder"), events=events,
+                                               allocation_scope=allocation_scope)
+            intake = component_intake
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Could not resolve component measures. Using full question intake.",
+                     counter="deep_analysis.component_intake")
     intake_error = ""
     setup_error = ""
     # One more ask on an empty reply. The provider returned no content in 0.6 s twice in
     # five runs (2026-09-29), and an intake with nothing in it stops the run, or — worse —
     # leaves the analyst to anchor on CURRENT_DATE and report a month still filling.
-    for _attempt in (1, 2):
+    for _attempt in (() if intake is not None else (1, 2)):
         try:
             # `IntakeAsk` is `IntakeOutput` minus the fields code overwrites on the next
             # lines (`descriptive_only`, `no_prior_period`, `named_dimensions`, …). The model
@@ -6793,8 +7006,12 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         # origin, destination and haul — every dimension except route. A question that
         # says which cut it wants is not the model's to overrule.
         try:
-            _named = _question_named_dimensions(
+            _named = [] if intake is resolved_comparison else _question_named_dimensions(
                 question, state.get("schema_context", "") or "", intake.metric_table or "")
+            if intake is component_intake:
+                # A single bound category must not pull in identically named
+                # columns on unrelated tables or reintroduce a removed ID.
+                _named = [d for d in _named if d in intake.dimensions]
             if _named:
                 intake.dimensions = _named + [d for d in (intake.dimensions or [])
                                               if d not in _named]
@@ -6814,7 +7031,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         # A populated comparison_segment_sql means intake recognised a DRIVER question —
         # force cross-sectional so it routes to the group comparison, never a blind trend.
         has_segment = bool((getattr(intake, "comparison_segment_sql", "") or "").strip())
-        if is_diagnostic_question(question) or no_time or has_segment:
+        if (intake is not resolved_comparison and is_diagnostic_question(question)) or no_time or has_segment:
             intake.cross_sectional = True
 
         # F1 — temporal-change premise OVERRIDES the cross-sectional flag. "What drove the CHANGE /
@@ -7041,7 +7258,10 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         # Every path, cross-sectional included: the window reaches the SQL prompts either way.
         # Item 4: the periods the question asked for, and no others — decided before the clamp,
         # which reads `comparison_asked` and would otherwise supply a preceding window.
-        intake.period_named, intake.comparison_asked = periods_asked(question, _shape)
+        # A semantic comparison already supplied and validated two windows.
+        # A second word scan here used to silently discard the earlier month.
+        intake.period_named, intake.comparison_asked = (
+            (True, True) if intake is resolved_comparison else periods_asked(question, _shape))
         if not intake.comparison_asked:
             intake.comparison_start = intake.comparison_end = intake.comparison_label = ""
             intake.yoy_start = intake.yoy_end = None
@@ -7050,8 +7270,11 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         _smin, _smax = _extract_data_date_range(scan, intake.metric_table or "")
         _cmin = min([d for d in (_smin, _cov_min) if d], default="")
         _cmax = max([d for d in (_smax, _cov_max) if d], default="")
-        _cov_note = _clamp_intake_to_coverage(intake, _cmin, _cmax, question=state.get("question", ""),
-                                              settle_days=_settle_days, settle_clause=_settle_clause)
+        weekly = (_align_diagnostic_week(intake, question, _cmin, _cmax)
+                  if _shape == "diagnose" else None)
+        _cov_note = weekly or _clamp_intake_to_coverage(
+            intake, _cmin, _cmax, question=state.get("question", ""),
+            settle_days=_settle_days, settle_clause=_settle_clause)
         if _cov_note and intake.cross_sectional:
             _record_intake_note(
                 intake, "coverage", _cov_note.replace(_POP_MISMATCH_SIGNATURE, _POP_MISMATCH_SIGNATURE.lower()),
@@ -7233,6 +7456,17 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
     if _frame_block:
         filtered_schema = f"{filtered_schema}\n\n{_frame_block}"
     intake_dict = intake.model_dump()
+    if allocation_scope and intake is component_intake:
+        intake_dict["comparison_plan" if "kind" in allocation_scope else "allocation_scope"] = allocation_scope
+    if weekly:
+        intake_dict["comparison_unavailable"] = weekly
+        if not intake.no_prior_period and not intake.period_without_rows:
+            from datetime import date as _date, timedelta as _delta
+            monday = _date.fromisoformat(intake.observation_start)
+            if monday.weekday() == 0 and intake.observation_start == intake.observation_end:
+                intake_dict["comparison_followup"] = (
+                    f"How did {intake.metric_label} change from {monday - _delta(days=14)} to {monday - _delta(days=8)} "
+                    f"versus {monday - _delta(days=7)} to {monday - _delta(days=1)}, and what explains the change?")
     intake_dict["filtered_schema"] = filtered_schema
     if _frame_block and _frame is not None:
         intake_dict["ontology_frame"] = _frame.model_dump(mode="json")
@@ -7258,7 +7492,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         intake_dict["data_coverage_start"] = _cov_min
         intake_dict["data_coverage_end"] = _cov_max
         intake_dict["data_coverage_label"] = f"{_cov_min} → {_cov_max}"
-        if _observation_window_is_wrong(intake.observation_start, intake.observation_end, _cov_min, _cov_max):
+        if weekly is None and _observation_window_is_wrong(intake.observation_start, intake.observation_end, _cov_min, _cov_max):
             intake_dict["observation_start"] = _cov_min
             intake_dict["observation_end"] = _cov_max
             if intake.cross_sectional or not (intake.observation_label or "").strip():
@@ -7291,39 +7525,23 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         tolerate(_exc, "ontology entity enrichment is best-effort; intake proceeds without "
                        "lifecycle context", counter="deep_analysis.intake_ontology")
 
-    # Pin canonical entity/metric definitions once so every phase uses the same
-    # identifiers/expressions (prevents figures drifting between phases).
-    try:
-        from pramanyx.agent.explore import build_analysis_ledger
-        analysis_ledger = build_analysis_ledger(state, sql_context=intake_dict.get("sql_context", ""))
-    except Exception:
+    # The phase planners consume the ledger. A single-table signed breakdown
+    # already has its entire binding, including the exact approved formula.
+    amounts = (contribution.comparison(intake_dict, schema, question)
+               if amount_request and intake is resolved_comparison else None)
+    if amounts:
+        intake_dict["amount_comparison"] = amounts
+        if intake is resolved_comparison:
+            intake_dict["bound_comparison"] = True
+        analysis_ledger = (f"METRICS: {intake.metric_label} = {intake.metric_sql} on {amounts['table']} "
+                           f"by {amounts['day']}. SEGMENTS: {amounts['dim']}.")
+    elif state.get("analyst_turn"):
+        # The guarded SQL and conclude tools never consume planner prompts.
+        # Only build them if the analyst actually chooses a phase tool.
+        intake_dict["_phase_context_pending"] = True
         analysis_ledger = ""
-
-    # R3 — build the phase-planner grounding block ONCE, here, for the whole run.
-    # baseline / decompose / dimensional / behavioral all ground from the SAME
-    # (connection, ledger+filtered_schema, question); building it per phase re-ran
-    # measure-grain probing + trusted-query retrieval ~4× for a byte-identical result
-    # (build_data_understanding has no internal cache). Compute it against the EXACT
-    # schema the phases pass (_with_ledger over filtered_schema) and stash it on
-    # _ada_intake; run_analysis_phase reuses it verbatim. No-op safe — on failure the
-    # key is absent and each phase falls back to building it itself (prior behavior).
-    try:
-        from pramanyx.semantic.data_understanding import build_data_understanding
-        _phase_schema = _with_ledger({"analysis_ledger": analysis_ledger}, filtered_schema)
-        _du = build_data_understanding(
-            conn, connection_id=state.get("connection_id", ""),
-            schema=_phase_schema, question=question,
-        )
-        intake_dict["data_understanding_block"] = _du.grounding_block()
-        # Wave S2 — carry WHICH trusted patterns went into the prompt, not just the rendered
-        # text. Without this the deep receipt has no provenance to report: the chat path
-        # records the same thing, and a deep answer that reused a verified pattern could not
-        # say so while a quick one could.
-        intake_dict["trusted_used"] = _du.trusted_used
-    except Exception as _exc:
-        from pramanyx.kernel.errors import tolerate
-        tolerate(_exc, "shared data-understanding grounding is advisory; phases build it "
-                       "per-phase when the shared block is absent", counter="deep_analysis.plan_grounding")
+    else:
+        analysis_ledger = prepare_phase_context(state, conn, intake_dict)
 
     # Orchestrator: declare the phase path the deterministic routers will execute, so the
     # Analyst's autonomy is legible (a plan of record, not emergent gate-by-gate routing).
@@ -7505,7 +7723,7 @@ def run_analysis_phase(
     # The engine and the clock, on every phase by construction: the intake's block when the
     # caller passes it (it knows the data's last day), the connection's own when not.
     from pramanyx.agent.sql_context import sql_context as _sql_context
-    plan_system_eff = f"{plan_system_eff}\n\n{sql_context or _sql_context(conn)}"
+    plan_system_eff = f"{plan_system_eff}\n\n{sql_context or _sql_context(conn)}\n\n{deep_exhibits.NUMERIC_OUTPUT}"
 
     # Step 1 — plan (or reuse a preplanned, grain-correct query).
     _preplanned = bool(preplanned is not None and getattr(preplanned, "queries", None))
@@ -9003,7 +9221,9 @@ def _is_saturated(columns: list, rows: list) -> bool:
             return False
 
         def _boundary(v):
-            return v <= 0.001 or abs(v - 1.0) <= 0.001 or abs(v - 100.0) <= 0.05
+            # Signed changes can all be negative. Only values close to zero
+            # are on the lower boundary, regardless of their sign.
+            return abs(v) <= 0.001 or abs(v - 1.0) <= 0.001 or abs(v - 100.0) <= 0.05
         # saturated only if EVERY value sits at a boundary (all-0 / all-100 / a 0∪1 mix = tautology)
         return all(_boundary(v) for v in vals)
     except Exception:
@@ -9944,6 +10164,7 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
     # Budget-aware: phases are kept verbatim (exact numbers, for grounding) up to the budget; any
     # overflow is folded into a number-preserving digest (tree-reduce) instead of being truncated away.
     evidence_log = _phases_evidence_budgeted(narr_phases)
+    _counts = _reconciled_counts(phases, _cited_ids)
 
     # ── Cross-phase contradiction detection (typed) ───────────────────────────
     # Before synthesis, deterministically check phase summaries for contradictions.
@@ -10028,6 +10249,20 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
     # Item 3: a describe question is answered in the analyst's own words (no writer call),
     # so the writer's context — playbook, uploaded documents, org insights — is not gathered.
     _as_written = _conclusion_as_answer(state, intake_data, question)
+    # A checked, reconciled breakdown can use the analyst's words. Keep the
+    # regular writer and repair path if a check fails or there is a reader brief.
+    if intake_data.get("amount_comparison") and _as_written is not None:
+        from pramanyx.agent.report_checks import run_report_checks
+        if reader_note or intake_data.get("amount_result") not in _cited_ids:
+            _as_written = None
+        else:
+            try:
+                if run_report_checks(_as_written, question, evidence_log, phases,
+                                     _recorded_claim_licence(intake_data, phases), reconciled_counts=_counts):
+                    _as_written = None
+            except Exception:
+                _lens_logger.warning("Could not validate the direct answer; using the writer", exc_info=True)
+                _as_written = None
     playbook_section = external_context_section = org_intelligence_section = ""
     if _as_written is None:
         # Build playbook section — match playbook entries against this investigation's context
@@ -10096,6 +10331,23 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
         tolerate(_exc, "agent brief is advisory; synthesis proceeds without it",
                  counter="deep_analysis.synth_context")
 
+    # A verified calculation can have a complete report already. Additional
+    # context and any failed checks still go through the writer and repair path.
+    comparison = (intake_data.get("comparison_plan") or {}).get("kind")
+    draft = state.get("_comparison_draft") if comparison else (
+        state.get("_allocation_draft") if intake_data.get("cross_sectional") else None)
+    if (_as_written is None and draft
+            and not (reader_note or _agent_brief or metric_targets_section or external_context_section
+                     or org_intelligence_section or playbook_section or early_stop or _suppressed
+                     or contradiction_report.has_contradictions or uncited_results)):
+        from pramanyx.agent.checked_summary import checked_summary
+        try:
+            _as_written = checked_summary(draft, _concluded, phases, question, evidence_log,
+                                          _recorded_claim_licence(intake_data, phases), _counts,
+                                          comparison=comparison)
+        except Exception:
+            _lens_logger.warning("Could not verify the allocation summary. Using the writer.", exc_info=True)
+
     # CA-3 — the analyst loop's own closing statement rides as evidence: the model
     # that CHOSE the slices says what it concluded, and the narrator writes the
     # report from the same evidence log plus that conclusion. Claims are still
@@ -10151,7 +10403,9 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
     _ask_waterfall = (not _licence) or (_licence_at_least(_licence, "causal")
                                         and not intake_data.get("cross_sectional"))
     _ask_model = synthesis_ask_model(_ask_waterfall)
-    _synth_system = synthesis_system_prompt(waterfall=_ask_waterfall)
+    from pramanyx.agent.report_narrative import reader_contract, supported_assignments
+    _synth_system = synthesis_system_prompt(waterfall=_ask_waterfall) + "\n\n" + reader_contract(
+        question, cited=bool(_cited_ids))
     # R6 — stream the report prose (executive_summary) to the client as the narrator
     # writes it, so a multi-minute deep run isn't silent between phase_complete and the
     # final report. Capture the sink emitter HERE (node body, sink visible) so the closure
@@ -10209,7 +10463,8 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
             _licence = _recorded_claim_licence(intake_data, phases)
             from pramanyx.stats import stats as _stl
             _stl.inc(f"deep_analysis.report_check_licence.{_licence or 'none'}")
-            _violations = run_report_checks(synth, question, evidence_log, phases, _licence)
+            _violations = run_report_checks(synth, question, evidence_log, phases, _licence,
+                                            reconciled_counts=_counts)
             # The one repair is the writer's; an answer in the analyst's own words has no
             # writer, so what fails is withheld or disclosed below without a model call.
             if _violations and _as_written is None:
@@ -10225,7 +10480,8 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
                         response_model=_ask_model))
                     if _retry is not None:
                         synth = _retry
-                        _violations = run_report_checks(synth, question, evidence_log, phases, _licence)
+                        _violations = run_report_checks(synth, question, evidence_log, phases, _licence,
+                                                        reconciled_counts=_counts)
                 except Exception as _exc:
                     from pramanyx.kernel.errors import tolerate
                     tolerate(_exc, "report-check retry is best-effort; the first draft "
@@ -10267,8 +10523,9 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
     # A run that gathered no usable data can never be HIGH/MEDIUM confidence,
     # regardless of what the synthesis LLM claimed. (Extracted to _apply_no_usable_data_floor
     # in CA-0 so the zero-row shape is a unit test, not a production discovery.)
+    no_evidence = False
     if synth:
-        _apply_no_usable_data_floor(synth, phases, intake_data,
+        no_evidence = _apply_no_usable_data_floor(synth, phases, intake_data,
                                     state.get("_analyst_evidence_rows") or 0)
 
     # Trust-advisory floor (report-quality wiring gap #2) — cap HIGH → MEDIUM when an advisory fired.
@@ -10472,15 +10729,12 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
             )
             for w in synth.attribution_waterfall
         ]
-        recommendations = [
-            AnswerRecommendation(
-                action=r.action,
-                expected_impact=r.expected_impact,
-                owner=r.owner,
-                timeline=r.timeline,
-            )
-            for r in synth.recommendations
-        ]
+        recommendations = []
+        for r in synth.recommendations:
+            owner, timeline = supported_assignments(r.action, r.owner, r.timeline, question, narr_phases)
+            recommendations.append(AnswerRecommendation(
+                action=r.action, expected_impact=r.expected_impact, owner=owner, timeline=timeline,
+            ))
         # A cross-sectional weakness scan has NO temporal comparison — it ranks across a dimension.
         # Don't stamp it with a fabricated MoM/YoY ("vs December 2021") or a "total change" label;
         # those fields belong only to the temporal baseline path.
@@ -10522,6 +10776,7 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
     # "86.5%" in a shipped report. Deep, so no reader-facing field is missed by
     # hand-listing keys, and `phases` were already stripped above.
     answer_report = _strip_emphasis_deep(answer_report)
+    deep_exhibits.clean_report(answer_report)
     _hedges_to_caveats(answer_report)
 
     # The prose read against the report's own tables (the 2026-12-10 audit: "Search +$100.1K" over rows that add up to
@@ -10536,8 +10791,16 @@ def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
         tolerate(_exc, "the prose-against-tables pass is a check; the report stands without it",
                  counter="deep_analysis.prose_against_tables")
 
-    # K4b — the agent may propose declared actions from the finished answer (flag-gated, staged).
-    _attach_kinetic_proposals(answer_report, state.get("connection_id", ""))
+    if no_evidence:
+        attempted = [f for p in phases for f in p.get("findings", []) if f.get("sql")]
+        outcome = ("not_queried" if not attempted else
+                   "failed" if all(f.get("error") for f in attempted) else
+                   "incomplete" if any(f.get("error") for f in attempted) else "empty")
+        answer_report["evidence_status"] = outcome
+        answer_report["closing_summary"] = ""
+        answer_report["data_gaps"] = []
+    elif not (intake_data.get("amount_comparison") and _as_written is not None):
+        _attach_kinetic_proposals(answer_report, state.get("connection_id", ""))
 
     # IP-1 — the Verifier lists the known ways the reported move can be the data rather than the business.
     _attach_rule_outs(answer_report, state)

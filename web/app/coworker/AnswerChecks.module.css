@@ -1,0 +1,15 @@
+.page { padding: 8px clamp(14px,3vw,38px) 40px; line-height:1.5; color:var(--t1); font-variant-numeric:tabular-nums; }
+.page header,.stats {display:flex;flex-wrap:wrap;gap:16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--divide)}
+.page header strong {margin-right:auto}
+.stats {justify-content:space-between; color:var(--t2); font-size:13px}
+.stats strong {display:block;font-weight:600;font-size:20px;color:var(--t1)}
+.page p, .page pre { margin:12px 0; color:var(--t2);overflow-wrap:anywhere;white-space:pre-wrap}
+.page pre {font-size:12px}
+.page textarea {display:block;background:var(--bg-0);padding:10px; width:100%;margin:10px 0}
+.page table {width:100%;text-align:right;font-size:13px;margin-top:12px;table-layout:fixed}
+.page td,.page th {padding:9px 4px;vertical-align:top;border-bottom:1px solid var(--divide)}
+.page td:first-child,.page th:first-child {text-align:left;width:53%}
+.page summary {cursor:pointer;overflow-wrap:anywhere}
+.page th {color:var(--t2);font-weight:500}
+.page input {margin:12px 0}
+@media(max-width:720px){.page td:first-child,.page th:first-child {width:42%}.page td,.page th{font-size:12px;overflow-wrap:anywhere}}

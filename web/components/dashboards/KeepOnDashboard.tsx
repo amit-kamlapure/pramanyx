@@ -11,13 +11,14 @@
 import { useEffect, useState } from "react";
 
 import { QuestionComposer } from "@/components/dashboards/QuestionComposer";
-import { Button } from "@/components/ui/button";
+import { Button, menuRowStyle } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 import { getDashboard, keepDashboard, listDashboards, setAutomationEnabled, standingDashboards, type QuestionRhythm } from "@/lib/api";
 import { placeQuestion } from "@/lib/dashboards/edit";
 import { requestTab } from "@/lib/navigate";
 
-export function KeepOnDashboard({ connectionId, schema, question, runId, fromCollab }: {
+export function KeepOnDashboard({ connectionId, schema, question, runId, fromCollab, menuRow }: {
+  menuRow?: boolean;
   fromCollab?: boolean;
   connectionId: string;
   schema?: string;
@@ -67,7 +68,7 @@ export function KeepOnDashboard({ connectionId, schema, question, runId, fromCol
         <Button variant="ghost" size="xs" data-testid="keep-on-dashboard" onClick={() => { setOpen(true); setSaid(""); }}
           title={fromCollab ? "Review the question and dashboard audience before saving" :
             "Keep this question on one of your dashboards: the agent answers it again on a rhythm, as it did here"}
-          className="h-auto px-2.5 py-1 aug-fs-xs font-normal">
+          style={menuRow ? menuRowStyle : undefined} className={menuRow ? undefined : "h-auto px-2.5 py-1 aug-fs-xs font-normal"}>
           {fromCollab ? "Save question to dashboard" : "Keep on a dashboard"}
         </Button>
       )}

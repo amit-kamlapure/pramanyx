@@ -490,3 +490,60 @@ def test_margin_method_does_not_follow_the_revenue_answer():
     answer, = thread_for_reader([old])
     assert answer["warnings"] == answer["evidence"]["warnings"] == ["Incomplete data"]
     assert old["warnings"][0] == method
+
+
+def test_shared_clarification_belongs_to_requester(channel, monkeypatch):
+    from pramanyx.record import collab_hub as hub
+    from pramanyx.record.mission_review import activity
+
+    room, send, _, _ = channel
+
+    async def clarify(*args):
+        return dict(clarifying=True, unverified=True, text="Which denominator?", metric_binding={"private": True})
+
+    monkeypatch.setattr(agents, "answer", clarify)
+    send()
+    reply = room.discussion()["posts"][-1]
+    assert reply["needs_input"] and "metric_binding" not in reply
+    assert "Needs input" in activity([reply], room.who)[0]["flags"]
+    req = Request({"type": "http", "headers": []})
+    body = hub.Change(destination="team", subject=room.subject, audience=room.audience,
+                      action="clarify", post=reply["id"], text="Use deliveries.")
+    other = team("bo", conn=room.connection)
+    assert other.scope == room.scope
+    assert not other.discussion()["posts"][-1]["needs_input"]
+    monkeypatch.setattr(record, "channel_session", lambda *a: (None, None, other))
+    with pytest.raises(HTTPException):
+        hub.manage(room.connection, body.model_copy(update={"audience": other.audience}), req, Response())
+    monkeypatch.setattr(record, "channel_session", lambda *a: (None, None, room))
+    assert hub.manage(room.connection, body, req, Response())["changed"]
+    with pytest.raises(HTTPException):
+        hub.manage(room.connection, body, req, Response())
+    posts = room.discussion()["posts"]
+    assert len(posts) == 3 and posts[1]["analysis_state"] == "clarified"
+    assert posts[2]["clarifies"] == reply["id"] and posts[2]["sender"] == room.who
+    assert all("Needs input" not in x["flags"] for x in activity(posts, room.who))
+
+
+def test_distinct_agent_checks_require_receipts_and_preserve_failure(channel, monkeypatch):
+    room, send, seen, roster = channel
+    roster.append(OTHER)
+    root = _reviewed(room)
+    point = dict(source=root, column=1, row=1, baseline=0)
+
+    async def answer(req, request, org):
+        seen.append(req)
+        if req.agent_id == "sales":
+            raise RuntimeError("unavailable")
+        return dict(text="Verified counts", receipt="receipt-a")
+
+    monkeypatch.setattr(agents, "answer", answer)
+    for check, target in [("coverage", "ret"), ("mix", "sales")]:
+        send(reply_to=root, target=target, point=point, text="What changed?", check=check)
+    assert "non-converters" in seen[0].question and "weighted effects" in seen[1].question
+    assert seen[0].history == seen[1].history
+    replies = {p["agent"]: p for p in room.discussion()["posts"] if p.get("agent")}
+    assert replies["ret"]["receipt"] == "receipt-a"
+    assert replies["sales"]["failed"]
+    with pytest.raises(HTTPException):
+        send(reply_to=root, point=point, text="Verify", check="mix")

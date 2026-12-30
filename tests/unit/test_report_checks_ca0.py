@@ -18,6 +18,7 @@ from pramanyx.agent.report_checks import (
     check_claim_type,
     check_grounding,
     reader_disclosure,
+    reconcile_with_tables,
     run_report_checks,
 )
 
@@ -28,6 +29,85 @@ EVIDENCE = (
 )
 SUMMARY = ("Traffic in the 'Direkteingabe' channel reached 37,925 visits in July 2026, "
            "representing a 26.8% increase compared to the 29,903 visits recorded in June 2026.")
+
+
+def test_exact_padded_decimal_is_evidence_but_a_neighbour_is_not():
+    evidence = "cap | orders\n2023.769000 | 100"
+    assert not check_grounding("The cap was €2,023.769.", evidence)
+    assert check_grounding("The cap was €2,023.768.", evidence)
+
+
+def test_rounding_residual_requires_quoted_total_and_both_operands_in_one_row():
+    evidence = "15.87 | 7.23 | 23.11"
+    text = "Together they reconcile to €23.11 before rounding, with displayed effects €0.01 below."
+    assert not check_grounding(text, evidence)
+    assert not check_grounding("The gap is €23.11. Before rounding the displayed sum is €0.01 below.", evidence)
+    assert check_grounding(text.replace("0.01", "0.02"), evidence)
+    assert check_grounding(text.replace("before rounding", "in sales"), evidence)
+    assert check_grounding(text, "15.87 | 7.23\n23.11")
+
+
+def test_lower_as_an_adjective_is_descriptive():
+    assert not check_claim_type("descriptive", "These accounts had lower fees.")
+    assert check_claim_type("descriptive", "Discounts lower fees.")
+    assert check_claim_type("descriptive", "Discounts had lowered fees.")
+
+
+def test_a_named_effect_is_not_the_reference_groups_unit_price():
+    baseline = {"columns": ["segment", "unit_price_eur", "unit_margin_eur"],
+                "rows": [["Retail", 48, -47], ["Partner", 71, 30]]}
+    effects = {"columns": ["volume_effect_eur", "unit_price_effect_eur"], "rows": [[45, 72]]}
+
+    def reconcile(text, other=effects):
+        report = {"phases": [{"findings": [baseline, other]}], "executive_summary": text}
+        fixes = reconcile_with_tables(report)
+        return report["executive_summary"], fixes
+
+    text = ("Changing volume first at the Retail unit price accounts for +€45.00; "
+            "changing unit price next at Partner volume accounts for +€72.00.")
+    assert reconcile(text) == (text, [])
+    text = ("The volume difference at Retail price accounts for +€45.00. "
+            "The unit-price difference at Partner volume accounts for +€72.00.")
+    assert reconcile(text) == (text, [])
+    for wrong in ("Retail unit price was €45.00.", "Retail volume effect was +€46.00.",
+                  "Retail discount effect was €45.00.", "Retail volume effect was -€45.00."):
+        assert reconcile(wrong)[1], wrong
+    assert reconcile(text, {**effects, "error": "failed"})[1]
+
+
+def test_share_of_gap_has_to_match_the_preceding_component():
+    findings = [
+        {"columns": ["segment", "price", "orders"], "rows": [["Retail", 48, 82], ["Partner", 71, 18]]},
+        {"columns": ["size_effect", "size_pct_of_gap"], "rows": [[45, 65]]},
+    ]
+    text = "Increasing order size at Retail volume adds €45.00, or 65% of the gap."
+    report = {"phases": [{"findings": findings}], "executive_summary": text}
+    assert not reconcile_with_tables(report)
+    report["executive_summary"] = "Retail accounts for 65% of the gap."
+    assert reconcile_with_tables(report)
+
+
+def test_a_driver_or_reconciled_decomposition_supports_a_contribution():
+    effects = {"columns": ["volume_effect", "price_effect", "observed_gap"], "rows": [[45, 72, 117]]}
+    prices = {"columns": ["group", "price"], "rows": [["Retail", 48], ["Partner", 71]]}
+    text = ("Moving to Partner volume at the Retail price accounts for +$45.00. "
+            "A larger ticket at Partner volume accounts for +$72.00.")
+    report = {"phases": [{"findings": [prices, effects]}], "executive_summary": text}
+    assert reconcile_with_tables(report) == []
+    effects["rows"][0][2] = 119
+    assert [fix["was"] for fix in reconcile_with_tables(report)] == ["+$72.00"]
+
+
+def test_component_table_must_reconcile_each_step_to_override_a_baseline():
+    steps = {"columns": ["cost_before_usd", "cost_after_usd", "cost_change_usd"],
+             "rows": [[100, 145, 45], [145, 217, 72]]}
+    prices = {"columns": ["group", "price"], "rows": [["Retail", 48], ["Partner", 71]]}
+    text = ("Applying Retail volume first accounts for +$45.00. "
+            "Applying Partner prices next accounts for +$72.00.")
+    report = {"phases": [{"findings": [prices, steps]}], "executive_summary": text}
+    assert not reconcile_with_tables(report)
+    steps["rows"][1][1] = 218
+    assert [fix["was"] for fix in reconcile_with_tables(report)] == ["+$72.00"]
 
 
 class _Synth:

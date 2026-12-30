@@ -426,6 +426,8 @@ def ensure_once(conn: Any, ensure: Callable[[Any], None]) -> bool:
 #: every one replayed its store's whole `CREATE TABLE IF NOT EXISTS` block and migration check.
 _FILE_DONE: dict[tuple[str, str], tuple[int, int, int, int]] = {}
 _FILE_LOCK = threading.Lock()
+# Hold a strong reference only while a caller is initialising or waiting.
+_FILE_INIT: weakref.WeakValueDictionary[str, threading.RLock] = weakref.WeakValueDictionary()
 
 
 def _file_fingerprint(conn: Any) -> Optional[tuple[str, tuple[int, int, int, int]]]:
@@ -457,20 +459,34 @@ def _ensure_once_per_file(conn: Any, key: str, ensure: Callable[[Any], None]) ->
     """A SQLite store's DDL, run once per process per file — and again whenever the file's
     fingerprint (`_file_fingerprint`) moved since it ran. True when ``ensure`` ran."""
     seen = _file_fingerprint(conn)
-    if seen is not None:
+    if seen is None:
+        _count("ran")
+        ensure(conn)
+        return True
+    path, fingerprint = seen
+    with _FILE_LOCK:
+        if _FILE_DONE.get((path, key)) == fingerprint:
+            _count("skipped")
+            return False
+        gate = _FILE_INIT.get(path)
+        if gate is None:
+            gate = _FILE_INIT[path] = threading.RLock()
+    # Two cold reads can both see the pre-migration schema. Serialize only
+    # this file, then re-read its version after any preceding migration.
+    with gate:
+        current = _file_fingerprint(conn)
         with _FILE_LOCK:
-            if _FILE_DONE.get((seen[0], key)) == seen[1]:
+            if current is not None and _FILE_DONE.get((path, key)) == current[1]:
                 _count("skipped")
                 return False
-    _count("ran")
-    ensure(conn)
-    # Read AFTER the DDL: it may itself have created tables (schema_version moves) or stamped a
-    # migration (user_version moves). Kept only on success, like the connection memo above.
-    after = _file_fingerprint(conn)
-    if after is not None:
-        with _FILE_LOCK:
-            _FILE_DONE[(after[0], key)] = after[1]
-    return True
+        _count("ran")
+        ensure(conn)
+        # Only successful initialisation can publish the new fingerprint.
+        after = _file_fingerprint(conn)
+        if after is not None:
+            with _FILE_LOCK:
+                _FILE_DONE[(after[0], key)] = after[1]
+        return True
 
 
 def forget_files() -> None:

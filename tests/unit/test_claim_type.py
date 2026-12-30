@@ -76,6 +76,13 @@ def test_the_same_sentence_passes_when_the_design_earned_it():
     assert overreaching_sentences(_RUN3_HEADLINE, "causal") == []
 
 
+def test_denied_cause_does_not_trigger_repair_or_hide_a_second_claim():
+    assert not check_claim_type("descriptive", "The data analysed does not reveal the cause; check order counts.")
+    assert not check_claim_type("descriptive", "We cannot establish a cause.")
+    assert check_claim_type("descriptive", "The data does not reveal the cause, but price cuts drove sales.")
+    assert check_claim_type("descriptive", "The campaign was the cause of the increase.")
+
+
 @pytest.mark.parametrize("sentence", [
     "Shipping delays are not correlated with customer location across any geographic dimension.",
     "Location does not drive shipping delay.",
@@ -256,3 +263,30 @@ def test_a_change_across_a_period_is_descriptive_and_a_change_to_a_thing_is_not(
     assert overreaching_sentences("Revenue increased within the quarter.", "descriptive") == []
     assert overreaching_sentences("The promotion increased throughput across every centre.", "descriptive") \
         == [("The promotion increased throughput across every centre.", "increased throughput")]
+
+
+@pytest.mark.parametrize("limit", [
+    "Use the comparison to see which rankings depend on the rule, not to decide where to increase spend.",
+    "These results cannot determine whether to cut inventory.",
+    "A snapshot can't show how much to raise prices.",
+    "Never use this ranking to prescribe budgets. It cannot tell when to reduce staffing.",
+])
+def test_a_denied_decision_is_not_a_causal_claim(limit):
+    from pramanyx.agent.claim_type import sentence_claims
+
+    assert not check_claim_type("associational", limit)
+    assert all(kind != "causal" for _, kind, _ in sentence_claims(limit))
+
+
+@pytest.mark.parametrize("text", [
+    "Use these findings to decide where to increase spend.",
+    "We cannot determine whether to cut inventory, but discounts increased sales.",
+    "The campaign drove sales, not to decide where to increase spend.",
+    "This is not to decide when to raise prices and boost revenue.",
+    "This cannot show where to increase spend because discounts drove sales.",
+])
+def test_denied_decision_preserves_other_predicates(text):
+    from pramanyx.agent.claim_type import sentence_claims
+
+    assert check_claim_type("associational", text)
+    assert any(kind == "causal" for _, kind, _ in sentence_claims(text))

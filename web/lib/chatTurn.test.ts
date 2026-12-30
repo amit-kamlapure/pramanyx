@@ -606,3 +606,57 @@ describe("a deep analysis still running", () => {
     expect(projectTurn("q", message).answeredEarly).toBe("Answered now.");
   });
 });
+
+it("clears the previous evidence and text when a server correction supersedes it", async () => {
+  const msg = await messageFrom([
+    { event: "status", data: { scope_control: "i1" } },
+    { event: "phase_complete", data: { phase: { phase_id: "previous" } } },
+    { event: "report_delta", data: { executive_summary: "Old figure" } },
+    { event: "status", data: { replacing_scope: true, text: "Checking" } },
+    { event: "phase_complete", data: { phase: { phase_id: "current" } } },
+  ]);
+  const turn = projectTurn("question", msg, { streaming: true });
+  expect(turn.phases.map(p => p.phase_id)).toEqual(["current"]);
+  expect(turn.reportStream).toBeFalsy();
+  expect(turn.scopeControl).toBe("i1");
+  expect(turn.scopeClosed).toBe(true);
+});
+
+it.each([true, false])("recognises a stopped report and keeps only measured work, measured = %s", async measured => {
+  const why = "Stopped before answering (2 model calls, 0 queries): cannot import name 'HOLD_MESSAGE' from 'module' (/Users/local/code.py)";
+  const phase = { phase_id: "intake", status: "complete", findings: [{ rows: [["spec"]] }] };
+  const msg = await messageFrom([
+    { event: "answer_report", data: { answer_report: {
+      stopped: why, answered_early: "Stopped before it finished: " + why,
+      phases: measured ? [phase, { ...phase, phase_id: "adhoc_1" }] : [phase],
+    } } },
+    { event: "done", data: {} },
+  ]);
+  const turn = projectTurn("why?", msg);
+  expect(turn.status).toBe("error");
+  expect(!!turn.deepReport).toBe(measured);
+  expect(turn.error).toContain("required component");
+  expect(turn.answeredEarly).toBeNull();
+  expect(JSON.stringify(turn)).not.toMatch(/HOLD_MESSAGE|\/Users\/local/);
+});
+
+it.each([undefined, "not_queried", "failed", "incomplete", "empty"])("does not turn an unmeasured run into a report (%s)", async evidence_status => {
+  const msg = await messageFrom([
+    {event: "answer_report", data: {answer_report: {headline: "Data unavailable — conversion",
+      executive_summary: "No statement ran.", evidence_status, phases: []}}},
+    {event:"done",data:{}},
+  ]);
+  const turn = projectTurn("Verify attribution",msg);
+  expect(turn.status).toBe("error");
+  expect(turn.deepReport).toBeNull();
+  expect(turn.error).toBeTruthy();
+});
+
+it("preserves a calendar stop even without a receipt", async () => {
+  const turn = projectTurn("Why this week?", await messageFrom([
+    { event: "route", data: { body: "converse" } },
+    { event: "report", data: { query_mode: "direct", report: { headline: "No complete day yet." } } },
+    { event: "done", data: { body: "analyst", stop_reason: "comparison_unavailable", steps: 0 } },
+  ]));
+  expect(turn.comparisonUnavailable).toBe(true);
+});

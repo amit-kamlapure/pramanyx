@@ -33,15 +33,16 @@ export function CautionLine({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function AnswerLead({ text, animate = false }: {
+export function AnswerLead({ text, animate = false, report = false }: {
   text: string;
+  report?: boolean;
   /** Type the title in as it lands (live turns only). */
   animate?: boolean;
 }) {
   const { title, cautions, rest } = titleOf(text);
   return (
     <>
-      {title && <BriefHeadline conversational animate={animate && !title.includes("`")}>{titleWords(title)}</BriefHeadline>}
+      {title && <BriefHeadline conversational={!report} animate={animate && !title.includes("`")}>{titleWords(title)}</BriefHeadline>}
       {cautions.length > 0 && <CautionLine>{cautions.join(" ")}</CautionLine>}
       {rest && <AnswerProse text={rest} />}
     </>

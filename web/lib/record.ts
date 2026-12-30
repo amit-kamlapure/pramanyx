@@ -1074,7 +1074,7 @@ export interface MissionDiscussion {
     slack_root?: boolean;
     watch_event?:number; watch_source?:string; watch_agent?:string;
     point?: SelectedPoint; evidence?: PointAnalysisEvidence; method?:"calculation"|"analysis"|"breakdown";
-    shared?: SharedAnalysis;
+    shared?: SharedAnalysis; check?:"mix"|"coverage"; constraints?:string;
     origin?: {source:string; at:string; revision?:number; question:string; connection:string; schema:string;
       reads?:{metric:string;version?:number;run_id?:string;start:string;stop:string;grain:string;paths:string[]}[];
       filters?:Record<string,string>; period?:string[]; comparison?:string[];
@@ -1082,6 +1082,8 @@ export interface MissionDiscussion {
       chart?:{chart_type:string; chart_config?:Record<string, unknown>} | null; drill?:string; focus?:string;
       breakdown?:{label:string;value:string;previous:string;change:string}[]};
     addressed?: string; retry_id?: string;
+    analysis_state?: "checking" | "interrupted" | "waiting" | "clarified" | "review" | "finished";
+    needs_input?: boolean; clarification_for?: string; clarifies?: string;
     agent?: string; routed?: boolean; unverified?: boolean; models?: string[]; receipt?: string; failed?: boolean; target?: string; ask_connection?: string;
     pinned?: boolean; attachment?: { name: string; size: number }; reactions?: { emoji: string; count: number; mine: boolean }[] })[];
   comparisons: OutcomeComparison[];

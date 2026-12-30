@@ -153,7 +153,8 @@ async def _lifespan(app: "FastAPI"):
     # run that opens these stores while we serve can say so at the moment it happens.
     # Two processes mapped into one WAL index is the SIGBUS precondition (db/serving.py).
     if not os.environ.get("VERCEL"):
-        from pramanyx.db.serving import claim
+        from pramanyx.db.serving import claim, ensure_file_capacity
+        ensure_file_capacity()
         claim()
     # Said at boot as well as per request: an API that is up and refuses everything looks
     # healthy from a process list, and the first 503 should not be where an operator learns why.

@@ -35,7 +35,9 @@ from dataclasses import dataclass
 from typing import Callable, Literal, Optional
 
 from pramanyx.agent.complexity import ComplexityVerdict, assess_complexity
-from pramanyx.agent.question_shape import body_for, is_open, is_wide, question_shape, shape_for_body, shape_reading
+from pramanyx.agent.question_shape import (
+    asks_for_decomposition, body_for, is_open, is_wide, question_shape, shape_for_body, shape_reading,
+)
 
 Depth = Literal["quick", "deep"]
 
@@ -197,6 +199,8 @@ def decide_ask_route(
         return _route("quick", "direct", shape_reading("check"))
     if shape == "diagnose":
         return _route("deep", "investigate", shape_reading("diagnose"))
+    if shape == "describe" and asks_for_decomposition(question):
+        return _route("deep", "investigate", "checking the components against the overall change")
 
     # 2c) A describe is quick — unless the complexity assessment reads a multi-step question,
     #     which takes the analyst's budget and keeps its frame (depth, not kind). An

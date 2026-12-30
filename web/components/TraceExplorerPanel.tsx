@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { StatusChip } from "@/components/brief/StatusChip";
 import { ResizableSplit } from "@/components/ResizableSplit";
+import { TracePrompts } from "@/components/agentops/TracePrompts";
 import { TraceFlow } from "@/components/agentops/TraceFlow";
 import { originOf } from "@/components/agentops/RunNodes";
 import { TraceWaterfall } from "@/components/agentops/TraceWaterfall";
@@ -390,7 +391,7 @@ export function TraceView({ traceId, answer = "" }: {
     baseline={baseline} setBaseline={setBaseline} />;
 }
 
-type TraceTab = "flow" | "timeline" | "events" | "logs" | "feedback" | "checks" | "evaluate";
+type TraceTab = "prompts" | "flow" | "timeline" | "events" | "logs" | "feedback" | "checks" | "evaluate";
 
 function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }: {
   selected: string | null; runAnswer: string; tab: TraceTab; setTab: (tab: TraceTab) => void;
@@ -581,7 +582,7 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
               <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 2, alignSelf: "flex-start",
                 borderRadius: "var(--r-chip)",
                 background: "var(--bg-1)" }}>
-                {([["flow", "Flow"], ["evaluate", "Evaluate"], ["timeline", "Waterfall"], ["events", "Events"],
+                {([["flow", "Flow"], ["prompts", "Prompts"], ["evaluate", "Evaluate"], ["timeline", "Waterfall"], ["events", "Events"],
                    ["logs", "Logs"], ["checks", "Checks"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
                   <Button key={key} variant={tab === key ? "secondary" : "ghost"} aria-pressed={tab === key} size="xs"
                     onClick={() => setTab(key)}>{label}</Button>
@@ -589,7 +590,9 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
               </div>
             </div>
 
-            {tab === "evaluate" ? (
+            {tab === "prompts" ? (
+              <TracePrompts run={detail} />
+            ) : tab === "evaluate" ? (
               <TraceEvaluation key={detail.trace_id} traceId={detail.trace_id} selected={baseline} onSelect={setBaseline} />
             ) : tab === "checks" ? (
               <TraceChecks events={detail.events} />

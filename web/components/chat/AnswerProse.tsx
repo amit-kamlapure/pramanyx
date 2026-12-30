@@ -21,6 +21,7 @@
  * tinted as figures (SP-10's receipt line).
  */
 
+import { chartFreeProse } from "@/lib/answerCharts";
 import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -175,7 +176,8 @@ export function AnswerProse({ text, className = "", caret = false }: {
   /** Trail the streaming caret while the text is still arriving. */
   caret?: boolean;
 }) {
-  if (!text) return null;
+  const prose = chartFreeProse(text);
+  if (!prose) return null;
   return (
     <div className={`flex flex-col ${className}`}>
       <ReactMarkdown
@@ -185,7 +187,7 @@ export function AnswerProse({ text, className = "", caret = false }: {
         unwrapDisallowed
         components={COMPONENTS}
       >
-        {monthsInTables(text)}
+        {monthsInTables(prose)}
       </ReactMarkdown>
       {caret && <span className="aug-caret" aria-hidden="true" />}
     </div>

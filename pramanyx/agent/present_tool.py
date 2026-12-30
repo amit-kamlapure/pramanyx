@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 
+from pramanyx.agent.deep_exhibits import NUMERIC_OUTPUT, drawn_series
 from pramanyx.agent.tool_loop import ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,9 @@ def _validate_part(i: int, part: dict) -> tuple[dict, list[str]]:
                 if not label or not value:
                     problems.append(f"part {i}: fact {j} needs both label and value")
                     continue
+                if drawn_series(value):
+                    problems.append(NUMERIC_OUTPUT)
+                    continue
                 row = {"label": label, "value": value}
                 tone = str(f.get("status") or "")
                 if tone:
@@ -121,6 +125,8 @@ def _validate_part(i: int, part: dict) -> tuple[dict, list[str]]:
         clean["title"] = _text(part.get("title"), _MAX_LABEL)
         clean["body"] = _text(part.get("body"), _MAX_BODY)
         clean["collapsed"] = bool(part.get("collapsed"))
+        if drawn_series(clean["body"]):
+            problems.append(NUMERIC_OUTPUT)
         if not clean["title"] or not clean["body"]:
             problems.append(f"part {i}: section needs a title and a body")
 
@@ -236,7 +242,8 @@ def present_tools(*, emit) -> list[ToolSpec]:
             "live approval card. Use it whenever the answer is facts, states or next "
             "steps a reader would otherwise have to parse out of prose; then write "
             "only the prose the parts do not carry. Rendering only — nothing is "
-            "stored, staged or executed, and a refusal lists exactly what to fix."
+            "stored, staged or executed, and a refusal lists exactly what to fix. "
+            "Never put text charts in a section or fact. Viz draws the numeric result."
         ),
         parameters=_PRESENT_PARAMS,
         run=lambda a: present(a, emit=emit),

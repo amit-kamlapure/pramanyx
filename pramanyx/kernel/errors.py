@@ -72,6 +72,14 @@ _ATTEMPT_DUMP_RE = re.compile(r"<(?:last_)?exception>\s*(.*?)\s*</(?:last_)?exce
                               re.DOTALL | re.IGNORECASE)
 
 
+COMPONENT_UNAVAILABLE = "Coworker could not load a required component. Retry after the service is restarted."
+
+
+def component_failure(text: str) -> bool:
+    """Also recognise a server import failure inside the stop sentence of an older run."""
+    return bool(re.search(r"cannot import name ['\"]|No module named ['\"]|(?:ModuleNotFoundError|ImportError):", text, re.I))
+
+
 def legible(text: str) -> str:
     """The human-readable cause inside a provider/library wrapper dump.
 
@@ -87,6 +95,8 @@ def legible(text: str) -> str:
     whole ``<failed_attempts>`` transcript of four 429s as its reason.
     """
     raw = (text or "").strip()
+    if component_failure(raw):
+        return COMPONENT_UNAVAILABLE
     if "<failed_attempts>" not in raw and "<last_exception>" not in raw:
         return raw
     seen: list[str] = []

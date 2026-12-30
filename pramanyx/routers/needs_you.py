@@ -80,10 +80,13 @@ def _collab(request, scope):
             continue
         for channel in channels:
             for post in channel.get("activity", ()):
-                if "Mentions" not in post["flags"]:
+                waiting = "Needs input" in post["flags"]
+                if not waiting and "Mentions" not in post["flags"]:
                     continue
                 mid = channel["id"] + "." + post["id"]
-                item = row("collab_mention", mid, "You were mentioned in Collab", tab="coworker",
+                item = row("collab_clarification" if waiting else "collab_mention", mid,
+                           "Coworker needs your clarification" if waiting else "You were mentioned in Collab",
+                           tab="coworker",
                            connection_id=cid, since=post["at"], detail="Open the original message")
                 item["resolve"]["href"] = "coworker?" + urlencode(dict(view="channels", conn=cid,
                     missionChannel=channel["id"], missionMessage=mid))

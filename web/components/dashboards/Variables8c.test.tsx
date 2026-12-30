@@ -58,9 +58,9 @@ const card = (sql = TOP, id = "q-top") => ({
   render: { shown: { as: "table" }, columns: [{ name: "country", type: "VARCHAR" }, { name: "n", type: "BIGINT" }] },
   refresh: { cadence: "brief_cycle", last_run: "", last_value: null, prev_value: null, history: [] },
 }) as unknown as DashboardCard;
-const tableRun = (rows: unknown[][]): CardRunResult => ({ columns: ["country", "n"], rows, row_count: rows.length, caveats: [], error: null,
+const tableRun = (rows: CardRunResult["rows"]): CardRunResult => ({ columns: ["country", "n"], rows, row_count: rows.length, caveats: [], error: null,
   value: null, duration_ms: 400, refresh: { cadence: "brief_cycle", last_run: "", last_value: null, prev_value: null, history: [] },
-  shown: { as: "table", columns: ["country", "n"], rows, said: [] } } as unknown as CardRunResult);
+  shown: { as: "table", columns: [{ name: "country", type: "VARCHAR" }, { name: "n", type: "BIGINT" }], rows, more: false, said: [] } });
 
 const listing = (b: { entity: string }) => ({
   path: "listed", object_type: b.entity, type_id: "Order", key: "id", title: "", segment_said: "",

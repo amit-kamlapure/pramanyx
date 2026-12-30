@@ -84,6 +84,17 @@ def test_the_chat_path_asks_it_where_a_repair_is_re_checked():
         "top product categories by revenue", "SELECT product_id, SUM(x) FROM t GROUP BY product_id")
 
 
+def test_internal_deduplication_does_not_set_the_final_grouping():
+    from pramanyx.routers import investigations as I
+    q = "How much did buyers using multiple brands spend across all regions?"
+    inner = "SELECT buyer_id, COUNT(DISTINCT brand) AS n, SUM(amount) AS spend FROM sales GROUP BY buyer_id"
+    for sql in (f"WITH buyers AS ({inner}) SELECT COUNT(*), SUM(spend) FROM buyers WHERE n > 1",
+                f"SELECT AVG(spend) FROM ({inner}) b"):
+        assert I._breakdown_grain_hint(q, sql) == ""
+    assert I._breakdown_grain_hint("Top brands by sales", f"WITH buyers AS ({inner}) "
+                                   "SELECT buyer_id, SUM(spend) FROM buyers GROUP BY buyer_id")
+
+
 def test_a_repair_is_asked_every_check_not_only_the_ones_that_asked_for_it():
     """Receipt 2026-11-14 (LuxExperience): the first query was right — `GROUP BY status`, 3 rows. A repair asked for
     by another check regrouped it by order_id and status (146,621 rows) and was adopted: grain had not fired on the

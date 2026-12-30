@@ -82,3 +82,44 @@ def test_monthly_series():
     assert period_safe_text("February peaked at 8. January had 5.", warning) == "January had 5."
     earlier = "Sales rose from December to January."
     assert period_safe_text(earlier, warning) == earlier
+
+
+def test_reopen_keeps_evidence_but_drops_comparison_with_partial_quarter():
+    from copy import deepcopy
+
+    from pramanyx.agent.answer_integrity import period_safe_turn
+    from pramanyx.routers.investigations import _turn_to_ui_messages
+
+    columns = ["period", "distinct_orders"]
+    rows = [[f"2026-{m:02}-01 00:00:00", v] for m, v in [(1, "4885"), (4, "4067"), (7, "3626"), (10, "3759")]]
+    warning = last_period_in_progress(columns, rows, date(2026, 12, 29))
+    headline = "Distinct orders peaked at 4,885 in the first quarter of 2026."
+    unsafe = "Distinct orders rose from **3,626** in the third quarter to **3,759** in the fourth."
+    earlier = "Orders fell from Q1 to Q2."
+    original = {
+        "id": "saved", "headline": headline, "columns": columns, "rows": rows,
+        "insight": {"narrative": unsafe, "anomalies": [unsafe, earlier], "trend": "Q4 is up on Q3."},
+        "envelope": {"headline": headline, "body": unsafe, "caveats": [warning],
+                     "grid": {"columns": columns, "rows": rows}, "provenance": {"receipt_id": "source"}},
+    }
+    archived = deepcopy(original)
+    projected = period_safe_turn(original)
+    assert projected["headline"] == "Q4 2026 so far — 3,759 distinct orders."
+    assert projected["insight"] == {"narrative": "", "trend": "", "anomalies": [earlier]}
+    assert period_safe_turn(projected) == projected
+    parts = _turn_to_ui_messages(original)[1]["parts"]
+    wire = {p["type"]: p["data"] for p in parts if "data" in p}
+    assert wire["data-headline"]["headline"] == projected["headline"]
+    assert wire["data-narrative"] == projected["insight"]
+    assert wire["data-envelope"]["envelope"] == {**original["envelope"], "headline": projected["headline"], "body": ""}
+    assert original == archived
+
+
+def test_only_unique_counts_are_used_as_partial_period_fallback(partial):
+    from pramanyx.agent.answer_integrity import period_headline
+    columns = ["quarter", "count_orders"]
+    rows = [["2021-Q3", "3"], ["2021-Q2", "9"]]
+    assert period_headline("Orders fell.", partial, columns, rows) == "Q3 2021 so far — 3 orders."
+    assert period_headline("Orders fell.", partial, columns, rows + rows) == partial
+    assert period_headline("GMV fell.", partial, ["quarter", "gmv"], rows) == partial
+    assert period_safe_text("Orders fell from Q1 to Q2 and recovered in the third quarter.", partial) == ""
