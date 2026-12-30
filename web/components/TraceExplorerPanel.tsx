@@ -1,5 +1,7 @@
 "use client";
 
+import { traceForRun, traceRunId } from "@/lib/api";
+
 /**
  * CR1 — the trace waterfall: pick a run, see everything it did.
  *
@@ -11,7 +13,7 @@
  * evidence of a hang or cancel is the point of the log.
  *
  * The feedback tab closes the existing loop — `POST /verify/verdict` keyed by
- * the trace's investigation id — and then READS THE VERDICT BACK from
+ * the trace's run ID — and then READS THE VERDICT BACK from
  * /verify/verdicts (the CR1 gate: recorded, not just POSTed).
  */
 import type { TraceFilters } from "@/lib/api";
@@ -86,7 +88,7 @@ export function TraceExplorerPanel({ focusAnalysisId, focusTraceId }: {
     const request = ++requestId.current;
     setListBusy(true);
     getTraces({
-      ...(focusAnalysisId ? { investigation_id: focusAnalysisId } : {}),
+      ...(focusAnalysisId ? traceForRun(focusAnalysisId) : {}),
       ...filters,
       limit: pageSize,
       offset,
@@ -432,7 +434,7 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
   }, [selected]);
   useEffect(() => { loadDetail(); }, [loadDetail]);
 
-  const invId = detail?.measured ? detail.investigation_id : null;
+  const invId = detail?.measured ? traceRunId(detail) : null;
   // MI-3 — the SQL a verdict on this run is ABOUT. `tool_call` events carry the executed
   // statement as `payload.input`; MI-1's `audit_log.trace_id` is the durable twin of this,
   // but the events are already loaded here so no round trip is needed.
@@ -870,9 +872,9 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
                         </StatusChip>
                         <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
                           textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {v.headline || v.note || v.investigation_id}
+                          {v.headline || v.note || traceRunId(v)}
                         </span>
-                        {v.investigation_id === invId && (
+                        {traceRunId(v) === invId && (
                           <StatusChip hue="info" strength="soft">this run</StatusChip>
                         )}
                         <span className="aug-fs-xs" style={{ color: "var(--t2)" }}>{relTime(v.created_at)}</span>

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { getTraces, type TraceDetail, type TraceSummary } from "@/lib/api";
+import { getTraces, traceRunId, type TraceDetail, type TraceSummary } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 
 import { evidence } from "./answerEvidence";
@@ -20,7 +20,7 @@ export function AnswerComparison({ run }: { run: TraceDetail }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const user = run.events.find(e => e.user_id)?.user_id;
-  if (!run.ok || !run.investigation_id || !run.conn_id || !run.question) return null;
+  if (!run.ok || !traceRunId(run) || !run.conn_id || !run.question) return null;
 
   async function choose() {
     setBusy(true);
@@ -40,12 +40,12 @@ export function AnswerComparison({ run }: { run: TraceDetail }) {
     setBusy(true);
     setError("");
     try {
-      const ref = await evidence(run.investigation_id);
+      const ref = await evidence(traceRunId(run));
       const picks = choices.filter(t => selected.includes(t.trace_id)).reverse();
       setResults(await Promise.all(picks.map(async t => {
         if (!t.ok) return { run: t, message: t.ok === false ? "Failed" : "Unfinished" };
         try {
-          const other = await evidence(t.investigation_id);
+          const other = await evidence(traceRunId(t));
           const match = JSON.stringify(ref.tables) === JSON.stringify(other.tables);
           return { run: t, match, message: match ? `${ref.cells}/${ref.cells} cells` : "Differs" };
         } catch (e) { return { run: t, message: (e as Error).message }; }

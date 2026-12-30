@@ -6,7 +6,7 @@ from datetime import timedelta
 from itertools import permutations
 
 from pramanyx.agent.adjusted_amounts import (
-    _FIELDS, _NAME, _date, calculation_tool, supports_breakdown, validate_components,
+    COMPONENT_FIELDS, IDENTIFIER, parse_day, calculation_tool, supports_breakdown, validate_components,
 )
 from pramanyx.agent.tool_loop import ToolSpec
 
@@ -29,10 +29,10 @@ _DESCRIPTION = (
     "pairs only, signed net change, incoming/outgoing/net record counts per category, eligible and moved counts, shares and controls. "
     "Requires one assignment per included key. Use run_sql for extra filters or incomplete pairs."
 )
-_BINDINGS = {k: v for k, v in _FIELDS.items() if k not in ('group_by', 'split')}
+_BINDINGS = {k: v for k, v in COMPONENT_FIELDS.items() if k not in ('group_by', 'split')}
 _BINDINGS.update(assignments="Qualified table with both category columns and the same parent key",
                  origin="Original category column", destination="New category column")
-_CONTROLS = [f"{name}_reconciliation_delta" for name in ("original", "new", "incoming", "outgoing", "net")]
+REASSIGNMENT_CONTROLS = [f"{name}_reconciliation_delta" for name in ("original", "new", "incoming", "outgoing", "net")]
 
 
 def _compatible(sources, facts, deductions, assignments):
@@ -80,16 +80,16 @@ def compile_sql(sources: dict, spec: dict, *, averages: bool = False) -> str:
             or type(spec["days"]) is not int or not 0 <= spec["days"] <= 3660):
         raise ValueError("Invalid assignment specification")
     facts, events, labels = (spec[k] for k in ("facts", "deductions", "assignments"))
-    if not _compatible(sources, facts, events, labels) or not all(_NAME.fullmatch(p) for p in labels.split(".")):
+    if not _compatible(sources, facts, events, labels) or not all(IDENTIFIER.fullmatch(p) for p in labels.split(".")):
         raise ValueError("Expected three scoped tables with a shared key and two category columns")
     unit = validate_components({t: sources[t] for t in (facts, events)}, spec, ())
     key, origin, dest = (spec[k] for k in ("key", "origin", "destination"))
     cols = dict(sources[labels])
     if (len({key, origin, dest}) != 3 or cols.get(key) != dict(sources[facts])[key]
-            or any(not _NAME.fullmatch(n) or cols.get(n, "").upper() != "VARCHAR" for n in (origin, dest))):
+            or any(not IDENTIFIER.fullmatch(n) or cols.get(n, "").upper() != "VARCHAR" for n in (origin, dest))):
         raise ValueError("Expected distinct visible category columns and a matching key")
     dimension, before, after, entity = _allocation_labels(origin, dest, key)
-    start, end, days = _date(spec["start"]), _date(spec["end"]), spec["days"]
+    start, end, days = parse_day(spec["start"]), parse_day(spec["end"]), spec["days"]
     if start > end:
         raise ValueError("Invalid period boundaries")
     last = end + timedelta(days=days)
@@ -171,13 +171,13 @@ def breakdown_tool(sources: dict, dialect: str, run_sql, *, question: str = "") 
     from pramanyx.answer.scale import requests_allocation_notes
     averages = requests_allocation_notes(question) or bool(re.search(r"\b(?:averages?|avg|mean|aov)\b", question, re.I))
     description = _DESCRIPTION
-    controls = _CONTROLS
+    controls = REASSIGNMENT_CONTROLS
     if averages:
         description += (
             " The Total row also gives separate switched and unchanged average retained values, "
             "the amount share minus count share in percentage points, unchanged count and value, "
             "gross, deductions and reconciliation. Use these directly for the requested comparison."
         )
-        controls = [*_CONTROLS, "retention_reconciliation_delta"]
+        controls = [*REASSIGNMENT_CONTROLS, "retention_reconciliation_delta"]
     return calculation_tool("reassign_amounts", description, props, list(props),
                             lambda spec: compile_sql(sources, spec, averages=averages), lambda _: controls, run_sql)

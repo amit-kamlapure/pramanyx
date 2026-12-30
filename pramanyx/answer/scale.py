@@ -28,17 +28,17 @@ SCALE_RULE = (
     "Respect requested output limits and exact columns. Never widen access, add a "
     "separate query for context, or guess missing figures."
 )
-_LIMIT = re.compile(r"\b(?:just (?:the |a )?(?:answer|number|figure|table|sql)|"
+LENGTH_LIMIT = re.compile(r"\b(?:just (?:the |a )?(?:answer|number|figure|table|sql)|"
                     r"(?:table|numbers?|figures?|sql|answer|rows?|json|csv) only|"
                     r"(?:no|without) (?:context|explanation|commentary|prose|percentages?|shares?)|"
                     r"one (?:word|sentence|line)|only (?:return|show|give))\b", re.I)
 _NONADDITIVE = re.compile(r"\b(?:avg|average|median|rate|ratio|pct|percent|percentage|share|"
                          r"margin|growth|change|delta|rank|per|id|key|index|score|date|year|p\d+)\b")
-_CODES = {"usd", "eur", "gbp", "inr", "jpy", "cad", "aud", "chf"}
+CURRENCY_CODES = {"usd", "eur", "gbp", "inr", "jpy", "cad", "aud", "chf"}
 
 
 def scale_rule(question: str) -> str:
-    if _LIMIT.search(question or ""):
+    if LENGTH_LIMIT.search(question or ""):
         return ""
     if asks_unit_comparison(question):
         return SCALE_RULE + (
@@ -63,7 +63,7 @@ def asks_unit_comparison(question):
                               q, re.I))
 
 
-def _number(value, *, signed=False):
+def finite_amount(value, *, signed=False):
     try:
         n = Decimal(str(value))
     except (ValueError, InvalidOperation):
@@ -73,7 +73,7 @@ def _number(value, *, signed=False):
 
 def _label(metric: str) -> str:
     words = metric.split("_")
-    if words[-1] in _CODES:
+    if words[-1] in CURRENCY_CODES:
         words.pop()
     if words and words[-1] == "count" and len(words) > 1:
         words.pop()
@@ -112,20 +112,20 @@ def comparison_card(question, columns, rows, headline, narrative):
     agreement between both unit values and their underlying pairs. A partial
     result, a different denominator or a caption still needs the conversation.
     """
-    if (not asks_unit_comparison(question) or _LIMIT.search(question) or not narrative
+    if (not asks_unit_comparison(question) or LENGTH_LIMIT.search(question) or not narrative
             or len(rows) != 1 or len(columns) != len(rows[0]) or not all(isinstance(c, str) for c in columns)):
         return None
     values = dict(zip((c.lower() for c in columns), rows[0]))
     requires_key_check = re.search(r"\bonce per\b|\bdeduplicat\w*", question, re.I)
     conflicts = values.get("conflicting_keys", None if requires_key_check else 0)
-    if len(values) != len(columns) or _number(conflicts) != 0:
+    if len(values) != len(columns) or finite_amount(conflicts) != 0:
         return None
     values.pop("conflicting_keys", None)
     if str(values.pop("result_status", "ok")).strip().lower() != "ok":
         return None
     counts = [k[7:-1] for k in values if k.startswith("subset_") and k.endswith("s") and k[7:-1] in _ENTITIES]
     amounts = [k[7:] for k in values if k.startswith("subset_") and k[7:-4] in _AMOUNTS
-               and k[-4] == "_" and k[-3:] in _CODES]
+               and k[-4] == "_" and k[-3:] in CURRENCY_CODES]
     if len(values) != 6 or len(counts) != 1 or len(amounts) != 1:
         return None
     entity, amount = counts[0], amounts[0]
@@ -133,7 +133,7 @@ def comparison_card(question, columns, rows, headline, narrative):
     if not re.search(rf"\bper\s+{entity}\b", question, re.I):
         return None
     keys = (entity + "s", amount, f"{measure}_per_{entity}_{code}")
-    cells = [_number(values.get(prefix + k)) for k in keys for prefix in ("subset_", "total_")]
+    cells = [finite_amount(values.get(prefix + k)) for k in keys for prefix in ("subset_", "total_")]
     if not all(cells):
         return None
     n, total, value, whole, avg, overall = cells
@@ -142,7 +142,7 @@ def comparison_card(question, columns, rows, headline, narrative):
         return None
     # Match complete displayed values, not a substring of another amount or a percentage.
     def figures(text):
-        return {_number(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?!\w|\.\d|\s*%)",
+        return {finite_amount(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?!\w|\.\d|\s*%)",
                                                text.replace(",", "").replace("*", ""))}
 
     lead = figures(headline)
@@ -157,7 +157,7 @@ def comparison_card(question, columns, rows, headline, narrative):
     if whole not in visible:
         facts.append({"label": f"Total {label}", "value": written_figures(f"{whole:,.2f} {code.upper()}")})
     gap = (value * total / (whole * n) - 1) * 100
-    if avg != overall and abs(gap) >= Decimal("0.005") and not _already_said(abs(gap), headline + " " + narrative):
+    if avg != overall and abs(gap) >= Decimal("0.005") and not already_said(abs(gap), headline + " " + narrative):
         direction = "higher" if gap > 0 else "lower"
         facts.append({"label": f"{label} per {entity} vs. overall", "value": f"{abs(gap):,.2f}% {direction}"})
     return {"kind": "fact_set", "title": "Overall figures include this group", "facts": facts} if facts else None
@@ -167,7 +167,7 @@ def _per_entity(pairs, said, facts):
     if len(pairs) != 2:
         return ""
     counts = [(m, a, b) for m, a, b in pairs if m.endswith("s") and m[:-1] in _ENTITIES]
-    amounts = [(m, a, b) for m, a, b in pairs if m.rsplit("_", 1)[0] in _AMOUNTS and m.split("_")[-1] in _CODES]
+    amounts = [(m, a, b) for m, a, b in pairs if m.rsplit("_", 1)[0] in _AMOUNTS and m.split("_")[-1] in CURRENCY_CODES]
     if len(counts) != 1 or len(amounts) != 1:
         return ""
     noun, n, total = counts[0]
@@ -193,7 +193,7 @@ def _offset(names, rows, said):
     """Compare opposing contributions only when a labelled overall row reconciles."""
     changes = []
     for i, name in enumerate(names):
-        tokens = [t for t in name.split("_") if t not in _CODES]
+        tokens = [t for t in name.split("_") if t not in CURRENCY_CODES]
         if "change" not in tokens and "delta" not in tokens:
             continue
         metric = "_".join(t for t in tokens if t not in ("change", "delta"))
@@ -210,7 +210,7 @@ def _offset(names, rows, said):
     totals = [i for i, k in enumerate(keys) if re.fullmatch(r"(?:grand )?total|overall|all(?: [a-z ]+)?", k)]
     if len(totals) != 1 or len(set(keys)) != len(keys):
         return ""
-    values = [_number(row[changes[0]], signed=True) for row in rows]
+    values = [finite_amount(row[changes[0]], signed=True) for row in rows]
     if None in values:
         return ""
     net = values.pop(totals[0])
@@ -219,13 +219,13 @@ def _offset(names, rows, said):
     up = sum(v for v in values if v > 0)
     down = up - net
     pct = 100 * min(up, down) / max(up, down)
-    if not Decimal("0.05") < pct < Decimal("99.95") or _already_said(pct, said):
+    if not Decimal("0.05") < pct < Decimal("99.95") or already_said(pct, said):
         return ""
     return (f"Gains offset {pct:.1f}% of the losses." if net < 0 else
             f"Losses absorbed {pct:.1f}% of the gains.")
 
 
-def _already_said(pct, said):
+def already_said(pct, said):
     return any(abs(Decimal(v) - pct) <= Decimal("0.051") for v in re.findall(r"(\d+(?:\.\d+)?)\s*%", said))
 
 
@@ -242,7 +242,7 @@ def _allocation_context(names, rows, said):
         return ""
     count = re.fullmatch(r"eligible_([a-z_]+)_count", names[6])
     code = names[3].rsplit("_", 1)[-1]
-    if not count or code not in _CODES or not all(c.endswith("_retained_" + code) for c in names[1:3]):
+    if not count or code not in CURRENCY_CODES or not all(c.endswith("_retained_" + code) for c in names[1:3]):
         return ""
     entity = count[1]
     if names[3:10] != [f"incoming_retained_{code}", f"outgoing_retained_{code}", f"net_change_{code}",
@@ -251,7 +251,7 @@ def _allocation_context(names, rows, said):
         return ""
     if names[10:15] != [f"{m}_reconciliation_delta" for m in ("original", "new", "incoming", "outgoing", "net")]:
         return ""
-    total = [_number(v) for v in rows[-1][1:15]]
+    total = [finite_amount(v) for v in rows[-1][1:15]]
     if None in total or any(total[9:]):
         return ""
     whole, new, moved, outgoing, delta, n, k, value_pct, count_pct = total[:9]
@@ -263,7 +263,7 @@ def _allocation_context(names, rows, said):
     labels = [r[0] for r in rows]
     if not all(isinstance(x, str) and x.strip() for x in labels) or len(set(labels)) != len(labels):
         return ""
-    flows = [[_number(v, signed=True) for v in r[1:6]] for r in rows[:-1]]
+    flows = [[finite_amount(v, signed=True) for v in r[1:6]] for r in rows[:-1]]
     if any(None in r or r[1]-r[0] != r[4] or r[2]-r[3] != r[4] for r in flows):
         return ""
     if [sum(col) for col in zip(*flows)] != total[:5]:
@@ -278,7 +278,7 @@ def _allocation_context(names, rows, said):
                           f"unchanged_{entity}_count", f"unchanged_retained_{code}", "share_gap_pp",
                           f"total_gross_{code}", f"total_deductions_{code}", "retention_reconciliation_delta"]:
             return ""
-        extra = [_number(v, signed=True) for v in rows[-1][15:]]
+        extra = [finite_amount(v, signed=True) for v in rows[-1][15:]]
         if None in extra:
             return ""
         avg, other, unchanged, remaining, gap, gross, deducted, check = extra
@@ -357,7 +357,7 @@ def allocation_notes(question, columns, rows, said=""):
         f"{moved:,.2f} {unit} across {k:,} {entity}s, leaving zero net change in value and count."
     )
     visible = said.replace(",", "")
-    if any(_already_said(v, visible) for v in (count_pct, value_pct)):
+    if any(already_said(v, visible) for v in (count_pct, value_pct)):
         comparison = ""
     if f"{total:.2f}" in visible:
         check = ""
@@ -396,10 +396,10 @@ def scale_sentence(question, columns, rows, said="", *, parts=()) -> str:
             continue
         visible = said + " " + _metric_mentions(facts, label)
         j = names.index("total_" + metric)
-        total = _number(rows[0][j])
-        if not total or any(_number(row[j]) != total for row in rows):
+        total = finite_amount(rows[0][j])
+        if not total or any(finite_amount(row[j]) != total for row in rows):
             continue
-        values = [_number(row[i]) for row in rows]
+        values = [finite_amount(row[i]) for row in rows]
         if any(v is None or v > total for v in values):
             continue
         if metric.removesuffix("_count").removesuffix("s") in _ENTITIES and any(
@@ -427,7 +427,7 @@ def scale_sentence(question, columns, rows, said="", *, parts=()) -> str:
         pct = part * 100 / total
         if not Decimal("0.05") < pct < Decimal("99.95"):
             continue
-        if _already_said(pct, visible):
+        if already_said(pct, visible):
             continue
         shares.append(f"{pct:.1f}% of {label}")
     # The complement is a different denominator, even if the writer
@@ -483,9 +483,9 @@ def summary_with_scale(question: str, report: dict) -> str | None:
     columns = finding["columns"]
     if "moved_amount_share_pct" in columns and len(columns) in (15, 18, 23, 26):
         pos = columns.index("moved_amount_share_pct")
-        shares = [_number(v) for v in finding["rows"][-1][pos:pos+2]]
+        shares = [finite_amount(v) for v in finding["rows"][-1][pos:pos+2]]
         for i, paragraph in enumerate(paragraphs):
-            if paragraph.count("%") >= 2 and all(v is not None and _already_said(v, paragraph) for v in shares):
+            if paragraph.count("%") >= 2 and all(v is not None and already_said(v, paragraph) for v in shares):
                 target = i
                 break
     paragraphs[target] = (paragraphs[target].rstrip() + " " + line).strip()

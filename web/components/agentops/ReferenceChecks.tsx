@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatCount } from "@/lib/format";
-import { getTraces, type TraceDetail, type TraceSummary } from "@/lib/api";
+import { getTraces, traceRunId, type TraceDetail, type TraceSummary } from "@/lib/api";
 import { evidence } from "./answerEvidence";
 
 type Reference = { baseline?: string; label: string; columns: string[]; rows: unknown[][] };
@@ -76,7 +76,7 @@ export function ReferenceChecks({ run }: {run: TraceDetail}) {
         let outcome = t.ok === false ? "Failed" : "Incomplete";
         if (t.ok) {
           try {
-            const data = await evidence(t.investigation_id);
+            const data = await evidence(traceRunId(t));
             matched = checkReference(data.tables, reference);
             outcome = matched ? reference.rows.length * reference.columns.length + " cells ✓" : "Differs";
           } catch (e) { outcome = (e as Error).message; }

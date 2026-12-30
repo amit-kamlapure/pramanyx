@@ -542,7 +542,7 @@ def restate_chat_turn(inv_id: str, headline: str) -> bool:
 
 def attach_envelope(inv_id: str, envelope: dict | None, *, said: str = "", asked: str = "", took_ms: int = 0,
                     steps: list | None = None, tool_rows: tuple[str, ...] = (),
-                    settled_insight: dict | None = None) -> bool:
+                    settled_narrative: dict | None = None) -> bool:
     """CP-4 — merge the folded answer envelope into a turn's ``report_json``, any kind.
 
     Written once, when the ask stream ends — the only moment every field exists (the
@@ -592,8 +592,8 @@ def attach_envelope(inv_id: str, envelope: dict | None, *, said: str = "", asked
             return False
     report = json.loads(row["report_json"] or "{}")
     report["envelope"] = envelope
-    if settled_insight is not None:
-        report["insight"] = settled_insight
+    if settled_narrative is not None:
+        report["insight"] = settled_narrative
     # What the reader saw, kept for a reload (2026-11-19): a conversation's answer arrives whole as its headline, many
     # lines long, while the row a tool filed holds that tool's headline, or the envelope's first sentence. And the
     # question in the person's own words, where the row was filed under a tool's (a deep analysis the conversation ran

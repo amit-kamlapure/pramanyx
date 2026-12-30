@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { render, fireEvent, screen, waitFor } from "@/lib/testing";
-import type { TraceDetail } from "@/lib/api";
+import { traceForRun, type TraceDetail } from "@/lib/api";
 import { TracePrompts } from "./TracePrompts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -90,11 +90,11 @@ it("shows real elapsed time and zero usage only for a verified query without mod
 });
 
 it("checks cited cells across wordings, including failures and missing counts, within the same scope", async () => {
-  const reference = { ...run, ok: true, investigation_id: "original" };
+  const reference = { ...run, ok: true, ...traceForRun("original") };
   const summary = { question: "Other wording", conn_id: run.conn_id, ok: true, llm_calls: 1,
     prompt_tokens: 220, completion_tokens: 16, total_tokens: 236, duration_ms: 8500 };
   const traces = ["same", "changed", "partial", "failed", "foreign"].map(id => ({ ...summary,
-    trace_id: id, investigation_id: id, user_id: id === "foreign" ? "other" : null, ok: id !== "failed",
+    trace_id: id, ...traceForRun(id), user_id: id === "foreign" ? "other" : null, ok: id !== "failed",
     calls_without_usage: id === "partial" ? 1 : 0, duration_ms: id === "changed" ? 10000 : summary.duration_ms }));
   const fetched: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -117,11 +117,11 @@ it("checks cited cells across wordings, including failures and missing counts, w
 });
 
 it("pairs each question with its earlier wording and excludes later and off-connection traces", async () => {
-  const reference = { ...run, ok: true, investigation_id: "ref" };
+  const reference = { ...run, ok: true, ...traceForRun("ref") };
   const summary = { conn_id: run.conn_id, ok: true, llm_calls: 1,
     prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, duration_ms: 1050 };
   const picks = Array.from({ length: 5 }, (_, i) => ({ ...summary, started: "2026-12-04",
-    question: "Variant " + i, trace_id: "trace" + i, investigation_id: "row" + i }));
+    question: "Variant " + i, trace_id: "trace" + i, ...traceForRun("row" + i) }));
   const prior = picks.map(t => ({ ...t, started: "2026-11-09", trace_id: "prior-" + t.trace_id, total_tokens: 900 }));
   const traces = [...picks, { ...prior[0], started: "2026-12-05", trace_id: "later" },
     { ...prior[1], conn_id: "another", trace_id: "elsewhere" }, ...prior];

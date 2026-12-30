@@ -1328,13 +1328,13 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
         # visible comparison against this lookup's own totals before deciding
         # whether to ask the model to explore and query the data again.
         from pramanyx.agent.present_tool import present
-        from pramanyx.routers.investigations import _restricted_doors
+        from pramanyx.routers.investigations import restricted_doors
         complete = False
         shown = results[-1]
         cols = shown.get("columns") or {}
         supporting = (shown.get("narrative") or {}).get("narrative") or ""
-        if (not looked.get("caveats") and not _restricted_doors(cols.get("doors") or [])
-                and not _restricted_doors(looked.get("doors") or [])
+        if (not looked.get("caveats") and not restricted_doors(cols.get("doors") or [])
+                and not restricted_doors(looked.get("doors") or [])
                 and "answer_parts" not in shown and "inspect_warning" not in shown
                 and (shown.get("receipt_id") or {}).get("receipt_id")
                 and not _not_yet(headline) and _says_something(supporting)):
@@ -1511,12 +1511,12 @@ def _reserve_closing_turn() -> bool:
 
 def _comparison_context(looked: dict, shown: dict) -> dict:
     """Reuse small, complete, receipted comparison grids already streamed by the pipeline."""
-    from pramanyx.routers.investigations import _restricted_doors
+    from pramanyx.routers.investigations import restricted_doors
     source = shown.get("columns") or {}
     cols = source.get("columns") or []
     rows = (shown.get("rows") or {}).get("rows") or []
     if (not (shown.get("receipt_id") or {}).get("receipt_id") or "inspect_warning" in shown
-            or _restricted_doors(source.get("doors") or []) or _restricted_doors(looked.get("doors") or [])
+            or restricted_doors(source.get("doors") or []) or restricted_doors(looked.get("doors") or [])
             or looked.get("error") or not cols or cols != looked.get("columns")
             or not 2 <= len(rows) <= _MAX_PREVIEW_ROWS or len(rows) != looked.get("row_count")
             or any(len(row) != len(cols) for row in rows)):

@@ -1399,6 +1399,11 @@ _DATE_NAME_RE = re.compile(r"(_ts$|_at$|_date$|date|timestamp|created|updated|or
 _KEYISH_RE = re.compile(r"(_id|_key|_sk|_code|_num|_no)$", re.I)
 
 
+def typed_columns(schema: str) -> dict:
+    """Read declared column types for scoped analysis, excluding sample values."""
+    return _typed_columns(schema)
+
+
 def _typed_columns(schema: str) -> dict:
     """Parse a schema into {qualified_table: [(col, type), ...]}. Handles BOTH the
     TABLE: format and the Data Catalog markdown (## headers, `| col | type |` rows).
@@ -6706,7 +6711,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None, *, resolved
     Phase 1 — Question Intake.
     Parses the question into: metric SQL, observation period, comparison period,
     date column, metric table, available dimensions.
-    Returns updated state with ada_intake stored in investigation_phases[0].
+    Returns the intake as the first phase in the updated state.
 
     `conn` (bound in the graph) lets the deterministic temporal-axis recovery below probe the
     live DB for a join-reachable population date; it is optional and the recovery fails open
@@ -7038,7 +7043,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None, *, resolved
         # why did X drop" asks about movement over time, not which segment is structurally weakest.
         # When a usable time axis exists, force the temporal baseline path so the actual change is
         # measured (it decomposes a real change, or honestly reports "no material change"). With no
-        # time axis we keep the cross-sectional fallback, and ada_synthesize reframes honestly (F2).
+        # time axis we keep the cross-sectional fallback, and synthesis reframes the comparison (F2).
         if _is_temporal_change_question(question) and not no_time:
             intake.cross_sectional = False
             # G3 — make the displayed spec self-consistent with the route we forced: lead with an
@@ -7650,7 +7655,7 @@ def _phase_grounding(
     and never raises."""
     from pramanyx.stats import stats as _s
     if grounding_block is not None:
-        # Reused the block ada_intake built once — the R3 dedupe working. Counting it
+        # Reuse the grounding block prepared during intake. Counting it
         # makes the optimization observable on real runs: reused ≫ built per phase means
         # the shared block is threading through; a spike in "built" means it isn't.
         _s.inc("deep_analysis.grounding_reused")
@@ -7712,7 +7717,7 @@ def run_analysis_phase(
     # drifts across modes. Grain prevents SUM-at-wrong-grain by construction; trusted patterns
     # let the planner reuse known-correct join/aggregation shapes instead of re-deriving them
     # (and re-risking the fan-outs the library already solved). The block is built ONCE in
-    # ada_intake and threaded in via grounding_block (R3) — baseline/decompose/dimensional/
+    # intake and threaded in via grounding_block (R3) — baseline/decompose/dimensional/
     # behavioral share identical grounding, so each phase no longer re-runs grain probing +
     # trusted retrieval for the same result. No-op safe — an empty bundle leaves the prompt as-is.
     plan_system_eff = plan_system
@@ -7723,7 +7728,7 @@ def run_analysis_phase(
     # The engine and the clock, on every phase by construction: the intake's block when the
     # caller passes it (it knows the data's last day), the connection's own when not.
     from pramanyx.agent.sql_context import sql_context as _sql_context
-    plan_system_eff = f"{plan_system_eff}\n\n{sql_context or _sql_context(conn)}\n\n{deep_exhibits.NUMERIC_OUTPUT}"
+    plan_system_eff = f"{plan_system_eff}\n\n{deep_exhibits.NUMERIC_OUTPUT}\n\n{sql_context or _sql_context(conn)}"
 
     # Step 1 — plan (or reuse a preplanned, grain-correct query).
     _preplanned = bool(preplanned is not None and getattr(preplanned, "queries", None))
@@ -9139,10 +9144,10 @@ def ada_cross_section(state: AgentState, conn: "DatabaseConnection", *,
 # A cross-sectional "why is X high/low" question has independent investigative angles: WHERE it
 # concentrates (segment/product dimensions) and the MECHANISM behind it (reason/condition/logistics
 # dimensions). The single bundled scan interprets all dimensions at once — shallow per-angle. This
-# runs one focused cross_section lens PER angle CONCURRENTLY (each reuses the full ada_cross_section
+# runs one focused cross_section lens PER angle CONCURRENTLY (each reuses the full cross-section analysis
 # scan + its guards on its own make_reader clone), so a "why" question gets a deeper, multi-angle
 # answer at ~flat wall-clock. In-process ContextThreadPoolExecutor (metering/budget propagate);
-# ada_synthesize already reasons over every phase in investigation_phases, so the extra lens is
+# Synthesis already reads every recorded phase, so the extra lens is
 # picked up automatically. Off by default → the single scan above. See docs/PARALLEL_MULTIAGENT_GROUNDWORK.md.
 
 import logging as _logging

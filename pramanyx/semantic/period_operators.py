@@ -13,6 +13,8 @@ from sqlglot.errors import ParseError
 
 from sqlglot import exp, parse_one
 
+from pramanyx.kernel.errors import tolerate
+
 _name = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 
 
@@ -166,7 +168,10 @@ def compile_options(metrics, graph, scope, cols, cal):
     for m in metrics:
         try:
             parts = _approved(m, scope, cols, edges)
-        except (ValueError, TypeError, AttributeError, ParseError):
+        except (ValueError, TypeError, AttributeError, ParseError) as exc:
+            # Parser errors may include parts of the source expression.
+            tolerate(ValueError(type(exc).__name__), "Skipping unsupported period expression",
+                     counter="period_operators.unsupported")
             continue
         if parts and set(parts[2].values()) <= ids.keys():
             bound.append((m, *parts))

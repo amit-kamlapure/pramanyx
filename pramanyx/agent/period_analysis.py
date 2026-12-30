@@ -78,7 +78,7 @@ def choose(question, options, scope, provider=None, *, alternatives=()):
 
 def plan(question, connection_id, scope, schema, dialect):
     from pramanyx.agent.framing import served_graph, resolve_frame
-    from pramanyx.agent.investigate import _typed_columns
+    from pramanyx.agent.investigate import typed_columns
     from pramanyx.semantic.metrics import list_metrics
 
     cal = periods(question)
@@ -100,7 +100,7 @@ def plan(question, connection_id, scope, schema, dialect):
     required = {c.label for c in frame.candidates() if c.kind == "metric"}
     cols = {
         t.split(".")[-1]: {c for c, _ in columns}
-        for t, columns in _typed_columns(schema).items()
+        for t, columns in typed_columns(schema).items()
         if "." not in t or t.rsplit(".", 1)[0] == scope
     }
     metrics = list_metrics(connection_id=connection_id, schema_name=scope)

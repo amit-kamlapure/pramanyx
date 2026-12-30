@@ -193,10 +193,19 @@ export function toErrorDetail(p: Record<string, unknown>): ErrorDetail | null {
   };
 }
 
+export const DEEP_MODE = "investigate" as const;
+type ChatMode = "ask" | typeof DEEP_MODE;
+
+function applyReportIdentity(t: ChatTurn, d: Record<string, unknown>) {
+  t.queryMode = (d.query_mode as string) ?? DEEP_MODE;
+  t.statusText = null;
+  t.investigationId = (d.investigation_id as string) ?? t.investigationId;
+}
+
 export interface ChatTurn {
   id: string;
   question: string;
-  mode: "ask" | "investigate";
+  mode: ChatMode;
   status: "loading" | "done" | "error";
   guardReceipts: GuardReceipt[];
   /** VA-2 — delegated hops, in first-seen order. Empty for an undelegated turn. */
@@ -417,10 +426,8 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
       } } : {}),
       ...(d.decided_by === "conversation" ? { conversationDecided: true } : {}),
     };
-    // The router decided the depth — set the turn's effective mode so the
-    // existing renderers (quick vs investigate) work unchanged.
-    // A team returns a checked grid, not an investigation report.
-    t.mode = t.route.depth === "deep" && t.route.engine !== "team" && t.route.engine !== "metric_agent" ? "investigate" : "ask";
+    // Team and metric agents return a checked grid even at deep routing depth.
+    t.mode = t.route.depth === "deep" && t.route.engine !== "team" && t.route.engine !== "metric_agent" ? DEEP_MODE : "ask";
   },
   agent: (t, d) => {
     t.agent = {
@@ -591,21 +598,18 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
   },
   overview_report: (t, d) => {
     // Leave `mode` untouched (route set it to "ask" for an overview depth) so the
-    // turn renders via the dedicated overview branch, not the investigate registry.
+    // dedicated overview view handles this turn.
     t.overviewReport = d.overview_report as OverviewReport;
     t.queryMode = "overview";
     t.statusText = null;
   },
   report: (t, d) => {
-    const qMode = (d.query_mode as string) ?? "investigate";
     projectCacheMeta(t, d);
     t.report = d.report as Record<string, unknown>;
-    t.queryMode = qMode;
-    t.statusText = null;
-    t.investigationId = (d.investigation_id as string) ?? t.investigationId;
+    applyReportIdentity(t, d);
     // For direct-routed agentic queries, surface the first query's SQL + results
     // so the turn renders like Quick mode (chart/table + SQL).
-    if (qMode === "direct" && Array.isArray(d.query_history) && (d.query_history as unknown[]).length > 0) {
+    if (t.queryMode === "direct" && Array.isArray(d.query_history) && (d.query_history as unknown[]).length > 0) {
       const q = (d.query_history as { sql: string; columns: string[]; rows: unknown[][] }[])[0];
       if (q.sql) t.sql = q.sql;
       if (q.columns?.length) t.columns = q.columns;
@@ -642,9 +646,7 @@ function projectDeepReport(t: ChatTurn, d: Payload) {
   const kept = (t.deepReport as { answered_early?: unknown } | null)?.answered_early;
   if (typeof kept === "string") t.answeredEarly = kept;
   t.reportStream = null;
-  t.queryMode = (d.query_mode as string) ?? "investigate";
-  t.statusText = null;
-  t.investigationId = (d.investigation_id as string) ?? t.investigationId;
+  applyReportIdentity(t, d);
 }
 
 function projectCacheMeta(t: ChatTurn, d: Payload) {
@@ -668,7 +670,7 @@ export interface ProjectTurnOptions {
   id?: string;
   /** The mode the client asked with — the reducer's ASK action carried it. A
    *  `route` part overrides it, exactly as the ROUTE action did. */
-  initialMode?: "ask" | "investigate";
+  initialMode?: ChatMode;
   /** True while this turn's assistant message is still streaming in. */
   streaming?: boolean;
   /** A transport-level failure for THIS turn (the SDK surfaces it as chat.error,
@@ -745,7 +747,7 @@ export function projectThread(
       assistantMsg,
       turn: projectTurn(question, assistantMsg, {
         id: userMsg.id,
-        initialMode: (userMsg.metadata as { mode?: "ask" | "investigate" } | undefined)?.mode ?? "ask",
+        initialMode: (userMsg.metadata as { mode?: ChatMode } | undefined)?.mode ?? "ask",
         streaming: last ? opts.streaming : false,
         transportError: last ? opts.transportError : null,
         timing: opts.timingFor?.(userMsg.id),

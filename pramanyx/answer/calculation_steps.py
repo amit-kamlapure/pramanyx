@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from pramanyx.answer.scale import _CODES, _LIMIT, _number
+from pramanyx.answer.scale import CURRENCY_CODES, LENGTH_LIMIT, finite_amount
 from pramanyx.answer.written import written_figures
 
 _SHORT = re.compile(
@@ -14,7 +14,7 @@ _TITLE = "How the numbers add up"
 
 
 def wants_steps(question, said):
-    return not (_LIMIT.search(question or "") or _SHORT.search(question or "") or _TITLE in said
+    return not (LENGTH_LIMIT.search(question or "") or _SHORT.search(question or "") or _TITLE in said
                 or re.search(r"(?m)^\s*(?:1[.)]|step 1\b).*\n\s*(?:2[.)]|step 2\b)", said, re.I))
 
 
@@ -61,14 +61,14 @@ def swing_steps(question, grids, said):
         return ""
     code = columns[5].split("_")[-1]
     quarters = [column.split("_")[0] for column in columns[1:3]]
-    if (code not in _CODES or not all(re.fullmatch(r"q[1-4]", q) for q in quarters)
+    if (code not in CURRENCY_CODES or not all(re.fullmatch(r"q[1-4]", q) for q in quarters)
             or quarters[0] >= quarters[1]
             or columns[1:] != [f"{q}_net_credit_{code}" for q in quarters] + [
                 f"incoming_change_{code}", f"outgoing_change_{code}", f"net_credit_swing_{code}",
                 "reconciliation_delta"]):
         return ""
     rows = [r for r in swing["rows"] if r[0] != "Total"]
-    if not rows or any(_number(r[5], signed=True) is None for r in rows):
+    if not rows or any(finite_amount(r[5], signed=True) is None for r in rows):
         return ""
     biggest = max(abs(Decimal(str(r[5]))) for r in rows)
     leaders = [r for r in rows if abs(Decimal(str(r[5]))) == biggest]
@@ -86,15 +86,15 @@ def swing_steps(question, grids, said):
         cell = next((r for r in grid["rows"] if r[0] == row[0]), None)
         if cell is None:
             return ""
-        inc, out, net = [_number(n, signed=True) for n in cell[3:6]]
-        if None in (inc, out, net) or inc-out != net or net != _number(expected, signed=True):
+        inc, out, net = [finite_amount(n, signed=True) for n in cell[3:6]]
+        if None in (inc, out, net) or inc-out != net or net != finite_amount(expected, signed=True):
             return ""
         operation = (f"For {name}, subtract outgoing credit from incoming credit on switched assignments."
                      if not items else "Repeat for the later quarter.")
         items.append(f"**{q.upper()}** · {operation} {difference(inc, out, code)}.")
-    first, last, incoming, outgoing, change = [_number(n, signed=True) for n in row[1:6]]
+    first, last, incoming, outgoing, change = [finite_amount(n, signed=True) for n in row[1:6]]
     if (None in (first, last, incoming, outgoing, change) or last-first != change
-            or incoming-outgoing != change or _number(row[6]) != 0):
+            or incoming-outgoing != change or finite_amount(row[6]) != 0):
         return ""
     items.append(f"**Change in net credit** · Subtract {quarters[0].upper()} from {quarters[1].upper()}. "
                  f"{difference(last, first, code)}.")

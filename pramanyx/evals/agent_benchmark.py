@@ -151,7 +151,7 @@ def _sample(obs):
             "sample": [[None if v is None else str(v)[:120] for v in row[:8]] for row in obs.rows[:5]]}
 
 
-def _values(obs):
+def normalized_values(obs):
     # Use the golden scorer's numeric and temporal normalization, without its
     # 50-row cap or subset tolerance. Preserve row multiplicity and NULLs.
     from pramanyx.custom_agents.quality import normalize_rows
@@ -209,7 +209,7 @@ def _attempt(conn, agent, case, text, expected, *, allow_sql=None, allow_result=
                     out["reason"] = "Incomplete result returned"
                 else:
                     stage = "Comparison"
-                    values = _values(got)
+                    values = normalized_values(got)
                     out["result"] = hashlib.sha256(json.dumps(values).encode()).hexdigest()
                     same = values == expected
                     out.update(status="pass" if same else "fail",
@@ -241,7 +241,7 @@ def stream(conn, agent, groups, total, iterations):
             evidence = _sample(ref)
             problem = ref.error or ("Incomplete reference" if ref.row_count != len(ref.rows) else
                                     "Reference returned no rows" if not ref.rows else "")
-            expected = _values(ref) if not problem else []
+            expected = normalized_values(ref) if not problem else []
             if not problem:
                 evidence["fingerprint"] = hashlib.sha256(json.dumps(expected).encode()).hexdigest()
         except Exception as exc:

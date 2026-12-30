@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pramanyx.agent import rate_change
 from pramanyx.db.history import person_now
+from pramanyx.kernel.errors import tolerate
 from pramanyx.kernel.ledger import ArtifactChanged, Ledger
 from pramanyx.workspace.context import current_workspace_id
 
@@ -166,8 +167,9 @@ def claim_or_finish(run):
         try:
             _move(run, row, state="checking" if state == "queued" else "closed")
             return current(run) if state == "queued" else None
-        except ArtifactChanged:
-            continue
+        except ArtifactChanged as exc:
+            tolerate(exc, "Concurrent analysis update, retrying against the latest revision",
+                     counter="analysis_update.retry")
     raise RuntimeError("Analysis changed while finishing")
 
 
@@ -179,8 +181,9 @@ def interrupt(run):
         try:
             _move(run, row, state="interrupted")
             return
-        except ArtifactChanged:
-            continue
+        except ArtifactChanged as exc:
+            tolerate(exc, "Concurrent analysis update, retrying against the latest revision",
+                     counter="analysis_update.retry")
 
 
 def comparison(metric, data):
@@ -234,8 +237,8 @@ def checked_rows(result):
     try:
         if [r[0] for r in kept] == [1, 2] and all(r[1] > 0 and Decimal(str(r[2])).is_finite() for r in kept):
             return kept, ""
-    except (InvalidOperation, ValueError, TypeError):
-        pass
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        tolerate(exc, "Revised metric has no usable numeric value", counter="analysis_update.invalid_value")
     return [], "Both periods need eligible rows and a defined metric value."
 
 
@@ -260,12 +263,14 @@ def check_access(run, metric, schema, intake, auth):
 
 
 def revise(run, row, metric, turn, schema, canvas, question, auth):
-    from pramanyx.agent.analyst import _record_evidence, _refused_for_a_rule
+    from pramanyx.agent.analyst import record_evidence, refusal_for_rule
     from pramanyx.agent.converse_tools import run_sql
 
     data = row["payload"]
     label = f"Exclude {data['value']} from {data['dimension']} in both periods"
-    turn.emit("status", {"text": "Checking the revised comparison…", "replacing_scope": True})
+    # This callback updates the live chat stream. It does not write to the event ledger.
+    send_progress = turn.emit
+    send_progress("status", {"text": "Checking the revised comparison…", "replacing_scope": True})
     # No phase, conclusion, partial report or narrative from the previous
     # scope is eligible for a new answer, including on cancellation.
     previous = turn.state.get("investigation_phases") or []
@@ -278,7 +283,7 @@ def revise(run, row, metric, turn, schema, canvas, question, auth):
     turn.windows_measured.clear()
     check_access(run, metric, schema, turn.intake, auth)
     args = {"sql": comparison(metric, data)}
-    result = _refused_for_a_rule(turn, args) or run_sql(
+    result = refusal_for_rule(turn, args) or run_sql(
         data["connection"], args, user_question=question, canvas_id=canvas, schema_scope=schema)
     check_access(run, metric, schema, turn.intake, auth)
     change = None
@@ -292,7 +297,7 @@ def revise(run, row, metric, turn, schema, canvas, question, auth):
         if change:
             result = {**result, "rows": [r for r in result["rows"] if str(r[2]) == "0"]}
             result["row_count"] = len(result["rows"])
-        _record_evidence(turn, args, result)
+        record_evidence(turn, args, result)
         if not turn.state["investigation_phases"]:
             reason = "The comparison could not be recorded."
     a, b, c, d = data["periods"]
@@ -322,7 +327,7 @@ def revise(run, row, metric, turn, schema, canvas, question, auth):
 
 
 def initial_breakdown(run, metric, turn, schema, canvas, question, auth):
-    from pramanyx.agent.analyst import _record_evidence, _refused_for_a_rule, _by_code
+    from pramanyx.agent.analyst import record_evidence, refusal_for_rule, record_measured_results
     from pramanyx.agent.converse_tools import run_sql
     import json
 
@@ -338,7 +343,7 @@ def initial_breakdown(run, metric, turn, schema, canvas, question, auth):
     check_access(run, metric, schema, turn.intake, auth)
     data = {**data, "dimension": (named or data["dimensions"])[0]}
     args = {"sql": comparison(metric, data)}
-    result = _refused_for_a_rule(turn, args) or run_sql(
+    result = refusal_for_rule(turn, args) or run_sql(
         data["connection"], args, user_question=question, canvas_id=canvas, schema_scope=schema)
     check_access(run, metric, schema, turn.intake, auth)
     if result.get("sql") and not equivalent(args["sql"], result["sql"]):
@@ -347,10 +352,10 @@ def initial_breakdown(run, metric, turn, schema, canvas, question, auth):
     if reason:
         return None
     before = len(turn.state.get("investigation_phases") or [])
-    _record_evidence(turn, args, result)
+    record_evidence(turn, args, result)
     if len(turn.state.get("investigation_phases") or []) <= before:
         return None
-    _by_code(turn, before)
+    record_measured_results(turn, before)
     turn.state["investigation_phases"][-1]["findings"][0].update(chart_type="none", title="Segment counts")
     turn.measured_by_code.append((args["sql"], json.dumps(change, ensure_ascii=False)))
     return change

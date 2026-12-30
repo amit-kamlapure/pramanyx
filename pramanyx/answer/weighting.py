@@ -5,7 +5,7 @@ import re
 from decimal import Decimal
 
 from pramanyx.answer.calculation_steps import category, difference, money, numbered, wants_steps
-from pramanyx.answer.scale import _CODES, _already_said, _number
+from pramanyx.answer.scale import CURRENCY_CODES, already_said, finite_amount
 
 
 def _explain(row, entity, code, said, *, offset, worked):
@@ -25,7 +25,7 @@ def _explain(row, entity, code, said, *, offset, worked):
                       if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", s, re.I))
     # One rounded percentage cannot establish both sides of a small change.
     shares = set(re.findall(r"\d+(?:\.\d+)?\s*%", nearby))
-    both = len(shares) >= 2 and _already_said(own, nearby) and _already_said(pooled, nearby)
+    both = len(shares) >= 2 and already_said(own, nearby) and already_said(pooled, nearby)
     if both and rate in nearby and contribution in nearby and (not worked or "×" in nearby):
         return ""
     verb = "rises" if pooled > own else "falls"
@@ -83,7 +83,7 @@ def weighting_note(question, columns, rows, said="", *, groups=None):
         return ""
     dim, count, _, _, _, amount, group, _, _ = columns
     code = amount.rsplit("_", 1)[-1]
-    if (code not in _CODES or not re.fullmatch(r"[a-z][a-z_0-9]*", dim)
+    if (code not in CURRENCY_CODES or not re.fullmatch(r"[a-z][a-z_0-9]*", dim)
             or not re.fullmatch(r"[a-z][a-z_]*_count", count)
             or list(columns[2:6]) != ["pooled_share_pct", f"{group}_share_pct", f"{dim}_mean_{code}",
                                       f"mix_adjustment_{code}"]
@@ -91,13 +91,13 @@ def weighting_note(question, columns, rows, said="", *, groups=None):
         return ""
     entity = count.removesuffix("_count").replace("_", " ")
     owner = category(rows[0][6])
-    net = _number(rows[0][7], signed=True)
+    net = finite_amount(rows[0][7], signed=True)
     if not owner or net is None or abs(net) < Decimal("0.005"):
         return ""
     parts = []
     for row in rows:
-        values = tuple(_number(v, signed=True) for v in row[2:6])
-        if (row[6] != rows[0][6] or _number(row[7], signed=True) != net or _number(row[8]) != 0
+        values = tuple(finite_amount(v, signed=True) for v in row[2:6])
+        if (row[6] != rows[0][6] or finite_amount(row[7], signed=True) != net or finite_amount(row[8]) != 0
                 or not category(row[0]) or any(v is None for v in values)):
             return ""
         parts.append((row[0], row[1], *values))
@@ -132,7 +132,7 @@ def weighting_note(question, columns, rows, said="", *, groups=None):
         top = next((r for r in groups["rows"] if r[0] == rows[0][6]), None)
         if top is None:
             return ""
-        n, observed, adjusted, change = [_number(x, signed=True) for x in top[1:5]]
+        n, observed, adjusted, change = [finite_amount(x, signed=True) for x in top[1:5]]
         if None in (n, observed, adjusted, change) or n <= 0 or change != net:
             return ""
         if not explanations:

@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 
 from pramanyx.agent.tool_loop import ToolSpec
 
-_FIELDS = {
+COMPONENT_FIELDS = {
     "facts": "Qualified parent table, one row per entity",
     "key": "Unique parent ID, also the foreign key of the same name on deductions",
     "day": "Parent DATE column",
@@ -48,11 +48,11 @@ _DESCRIPTION = (
     "cutoffs, loss per entity, total loss and weighted reconciliation. Includes a total. "
     "Use run_sql for additional filters, cohorts, other formulas, other grains or ambiguous bindings."
 )
-_NAME = re.compile(r"[A-Za-z_]\w*")
+IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 _MONEY = re.compile(r"DECIMAL\(\d+,\s*2\)", re.I)
 
 
-def _date(value: str) -> date:
+def parse_day(value: str) -> date:
     day = date.fromisoformat(value)
     if day.isoformat() != value:
         raise ValueError("Expected ISO date")
@@ -64,14 +64,14 @@ def validate_components(sources: dict, spec: dict, groups: tuple[str, ...]) -> s
     facts, deductions = spec["facts"], spec["deductions"]
     if facts == deductions or {facts, deductions} != set(sources):
         raise ValueError("Expected two scoped tables")
-    if any(not _NAME.fullmatch(part) for t in sources for part in t.split(".")):
+    if any(not IDENTIFIER.fullmatch(part) for t in sources for part in t.split(".")):
         raise ValueError("Invalid relation")
     parent, child = dict(sources[facts]), dict(sources[deductions])
     key, day, gross = (spec[k] for k in ("key", "day", "gross"))
     parent_fields = (key, day, gross) + groups
     event, when, amount = (spec[k] for k in ("event_key", "event_day", "amount"))
     for cols, names in ((parent, parent_fields), (child, (key, event, when, amount))):
-        if len(set(names)) != len(names) or any(not _NAME.fullmatch(n) or n not in cols for n in names):
+        if len(set(names)) != len(names) or any(not IDENTIFIER.fullmatch(n) or n not in cols for n in names):
             raise ValueError("Use distinct visible column names")
     if (parent[key] != child[key] or parent[day].upper() != "DATE" or child[when].upper() != "DATE"
             or not _MONEY.fullmatch(parent[gross]) or not _MONEY.fullmatch(child[amount])):
@@ -83,11 +83,11 @@ def validate_components(sources: dict, spec: dict, groups: tuple[str, ...]) -> s
 
 
 def compile_sql(sources: dict, spec: dict) -> str:
-    if (set(spec) - {"earlier_days"} != set(_FIELDS) | {"days"} or any(not isinstance(spec[k], str) for k in _FIELDS)
+    if (set(spec) - {"earlier_days"} != set(COMPONENT_FIELDS) | {"days"} or any(not isinstance(spec[k], str) for k in COMPONENT_FIELDS)
             or type(spec["days"]) is not int or not 0 <= spec["days"] <= 3660):
         raise ValueError("Incomplete or invalid breakdown")
-    start, end = _date(spec["start"]), _date(spec["end"])
-    split = _date(spec["split"]) if spec["split"] else None
+    start, end = parse_day(spec["start"]), parse_day(spec["end"])
+    split = parse_day(spec["split"]) if spec["split"] else None
     if start > end or (split and not start < split <= end):
         raise ValueError("Invalid period boundaries")
     days = spec["days"]
@@ -234,7 +234,7 @@ FROM combined WHERE (SELECT MAX(denom) FROM terms)>0
 ORDER BY is_total, ABS(t1-t0) DESC,category"""
 
 
-def _checked_result(result: dict, controls: list[str]) -> bool:
+def checked_result(result: dict, controls: list[str]) -> bool:
     """Only suggest reuse for complete, unwarned grids with zero control differences."""
     rows = result.get("rows") or []
     if (result.get("error") or result.get("caveats") or result.get("truncated")
@@ -267,7 +267,7 @@ def breakdown_tool(sources: dict, dialect: str, run_sql) -> ToolSpec | None:
     if not supports_breakdown(sources, dialect):
         return None
 
-    properties = {k: {"type": "string", "description": v} for k, v in _FIELDS.items()}
+    properties = {k: {"type": "string", "description": v} for k, v in COMPONENT_FIELDS.items()}
     properties["days"] = {"type": "integer", "description": "Inclusive last day after the parent date"}
     required = list(properties)
     properties["earlier_days"] = {"type": "integer", "description": (
@@ -294,7 +294,7 @@ def calculation_tool(name, description, properties, required, compile_query, con
         if isinstance(result, dict) and not result.get("rows") and not result.get("error"):
             return {"error": "No verified breakdown. Check scope, keys, missing amounts, "
                     "group count and period coverage with run_sql before answering.", "next_tool": "run_sql"}
-        if isinstance(result, dict) and _checked_result(result, controls(spec)):
+        if isinstance(result, dict) and checked_result(result, controls(spec)):
             result["calculation_check"] = (
                 "Complete grid. Total controls are zero. Check bindings, scope and coverage against the request. "
                 "If fully answered, cite this result and conclude now. Use these rows for the chart. "

@@ -2245,10 +2245,10 @@ def _quick_reader() -> _QuickReader:
 
 
 def _quick_narrowed(result):
-    return _restricted_doors(result.doors)
+    return restricted_doors(result.doors)
 
 
-def _restricted_doors(doors):
+def restricted_doors(doors):
     return any(d == "row-policy" or d.startswith("object-policy:") for d in doors)
 
 
@@ -5534,7 +5534,7 @@ async def _stream_converse(
                 emit("narrative", settled)
                 emit("insight", settled)
                 if envelope is not None:
-                    envelope.settled_insight = settled
+                    envelope.settled_narrative = settled
         # Only the final receipt is a conversation reply. Don't collapse
         # repeated questions or touch earlier turns in the same session.
         if envelope is not None:
@@ -5546,7 +5546,7 @@ async def _stream_converse(
             from pramanyx.answer.scale import scale_sentence
             shown = turn["results"][_shown]
             cols = shown.get("columns") or {}
-            if not shown.get("open_period") and not shown.get("narrative") and not _restricted_doors(cols.get("doors") or []):
+            if not shown.get("open_period") and not shown.get("narrative") and not restricted_doors(cols.get("doors") or []):
                 context = scale_sentence(question, cols.get("columns"), (shown.get("rows") or {}).get("rows"),
                                          answer, parts=turn.get("parts"))
                 if context:
@@ -7779,7 +7779,7 @@ class _TurnEnvelope:
     #: would differ from it, by its time at least).
     filed: Optional[dict] = None
     tool_rows: tuple[str, ...] = ()
-    settled_insight: Optional[dict] = None
+    settled_narrative: Optional[dict] = None
     #: How long the run took, read once at its end: what the row keeps and what the stream says are one number.
     took_ms: int = 0
 
@@ -7816,7 +7816,7 @@ async def _file_envelope(turn: _TurnEnvelope, payload: dict, inv_id: str) -> Non
         took_ms = turn.took()
         if await asyncio.to_thread(attach_envelope, inv_id, payload, said=turn.folder.said, asked=turn.question,
                                    took_ms=took_ms, steps=turn.folder.steps, tool_rows=turn.tool_rows,
-                                   settled_insight=turn.settled_insight):
+                                   settled_narrative=turn.settled_narrative):
             _remember_answer(inv_id)
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate

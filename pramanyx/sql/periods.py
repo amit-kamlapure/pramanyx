@@ -64,7 +64,7 @@ def _grain(name: str, values: list) -> Optional[str]:
     return "day"
 
 
-def _period(grain: str, value: Any) -> Optional[tuple[date, date, str]]:
+def parse_period(grain: str, value: Any) -> Optional[tuple[date, date, str]]:
     """(first day, last day, how to say it) of the period ``value`` falls in."""
     if grain == "quarter" and isinstance(value, str) and _YQ.match(value.strip()):
         m = _YQ.match(value.strip())
@@ -100,7 +100,7 @@ def last_period_in_progress(columns: list, rows: list, today: Optional[date] = N
         grain = _grain(str(name), values)
         if grain is None:
             continue
-        periods = [p for p in (_period(grain, v) for v in values) if p]
+        periods = [p for p in (parse_period(grain, v) for v in values) if p]
         if len(periods) < 2:
             continue
         start, end, said = max(periods, key=lambda p: p[0])
@@ -159,7 +159,7 @@ def open_cohort_windows(columns: list, rows: list, sql: str, today: Optional[dat
         grain = _grain(str(name), values) if len(values) >= 2 else ("month" if _as_date(values[0]) else None)
         if grain is None:
             continue
-        periods = sorted({p for p in (_period(grain, v) for v in values) if p})
+        periods = sorted({p for p in (parse_period(grain, v) for v in values) if p})
         if not periods:
             continue
         open_ = [(s, e, said) for s, e, said in periods if e + timedelta(days=window) > today]

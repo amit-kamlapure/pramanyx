@@ -306,12 +306,12 @@ def recognize(question: str, plan: Candidate, provider=None) -> str | None:
 def bind(question: str, schema: str, plan: Candidate, group: str | None):
     """Check the chosen dimension and dates against the scoped physical schema."""
     from calendar import monthrange
-    from pramanyx.agent.investigate import _typed_columns
+    from pramanyx.agent.investigate import typed_columns
     from pramanyx.agent.prompts_investigate import IntakeOutput
     if not group or group not in plan.dimensions:
         return None
     scope, bare, months = plan.scope, plan.table, plan.months
-    available = _typed_columns(schema)
+    available = typed_columns(schema)
     matches = [t for t in available if t == bare or (scope and t == f"{scope}.{bare}")]
     if len(matches) != 1:
         return None

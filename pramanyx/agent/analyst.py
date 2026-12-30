@@ -731,7 +731,7 @@ def _text_chart_error() -> dict:
             "kind": "text_chart", "next_tool": "run_sql", "instruction": deep_exhibits.NUMERIC_OUTPUT}
 
 
-def _refused_for_a_rule(turn: "AnalystTurn", args: dict) -> Optional[dict]:
+def refusal_for_rule(turn: "AnalystTurn", args: dict) -> Optional[dict]:
     """A statement that misreads a declared rule does not run: its rows would become the answer."""
     sql = str((args or {}).get("sql") or "")
     if deep_exhibits.text_chart_sql(sql):
@@ -739,6 +739,11 @@ def _refused_for_a_rule(turn: "AnalystTurn", args: dict) -> Optional[dict]:
     why = _rule_misread(turn, sql)
     return {"error": why, "retryable": True, "kind": "declared_rule", "next_tool": "run_sql",
             "instruction": why} if why else None
+
+
+def record_evidence(turn: "AnalystTurn", args: dict, result: Any) -> Any:
+    """Use the analyst turn's evidence checks and result IDs for revised analyses."""
+    return _record_evidence(turn, args, result)
 
 
 def _record_evidence(turn: "AnalystTurn", args: dict, result: Any) -> Any:
@@ -1755,7 +1760,7 @@ def analyst_tools(turn: AnalystTurn, *, emit: Optional[Emit] = None,
             parameters={"type": "object", "properties": {
                 "sql": {"type": "string", "description": "One SELECT statement."},
             }, "required": ["sql"]},
-            run=lambda a: _refused_for_a_rule(turn, a) or _record_evidence(
+            run=lambda a: refusal_for_rule(turn, a) or _record_evidence(
                 turn, a, run_sql(cid, a, emit=emit, user_question=user_question,
                                  canvas_id=canvas_id)),
         ),
@@ -1911,7 +1916,7 @@ def _measure_declared(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], 
         result = run_sql_tool({"sql": sql})
         phases = turn.state.get("investigation_phases") or []
         rows = result.get("rows") if isinstance(result, dict) else None
-        _by_code(turn, before)
+        record_measured_results(turn, before)
         if rows and rows[0] and len(phases) > before:
             definition["measured"] = {"result": phases[-1].get("phase_id"), "value": str(rows[0][0])}
             turn.measured_by_code.append((sql, json.dumps(result, default=str)))
@@ -2105,7 +2110,7 @@ def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], sh
     for k, sql in enumerate(_change_sqls(intake, dims)):
         before = len(turn.state.get("investigation_phases") or [])
         result = run_sql_tool({"sql": sql})
-        _by_code(turn, before)
+        record_measured_results(turn, before)
         rows = result.get("rows") if isinstance(result, dict) else None
         if rows and len(turn.state.get("investigation_phases") or []) > before:
             payload = json.dumps(result, default=str)
@@ -2118,7 +2123,7 @@ def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], sh
             turn.measured_by_code.append((sql, payload))
 
 
-def _by_code(turn: "AnalystTurn", before: int) -> None:
+def record_measured_results(turn: "AnalystTurn", before: int) -> None:
     """Mark the phases a code measurement just recorded as measured by code: the turn's evidence whether or not the
     conclusion cites them (`investigate._phases_cited`), as the open question's landscape phases are. Unmarked, a why's
     volume × value split was cut from what the narrator reads, and every door said "the cited query rows are missing

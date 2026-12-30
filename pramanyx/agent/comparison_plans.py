@@ -7,18 +7,18 @@ import json
 import re
 
 from pramanyx.agent import reassignment
-from pramanyx.agent.adjusted_amounts import _checked_result, _date, validate_components
+from pramanyx.agent.adjusted_amounts import checked_result, parse_day, validate_components
 
 
 def swing_queries(sources, current, earlier):
     """Retain both period receipts. Join by category, never position or rank."""
-    if _date(earlier["end"]) >= _date(current["start"]):
+    if parse_day(earlier["end"]) >= parse_day(current["start"]):
         raise ValueError("Expected distinct, chronological periods")
     left, right = [reassignment.compile_sql(sources, spec)
                    for spec in (dict(current, **earlier), current)]
     dim = reassignment._allocation_labels(current["origin"], current["destination"], current["key"])[0]
     unit = current["gross"].rsplit("_", 1)[-1].lower()
-    q0, q1 = (1 + (_date(spec["start"]).month - 1) // 3 for spec in (earlier, current))
+    q0, q1 = (1 + (parse_day(spec["start"]).month - 1) // 3 for spec in (earlier, current))
     if q0 == q1:
         raise ValueError("Expected different quarters")
     sql = f"""
@@ -45,7 +45,7 @@ def mix_queries(sources, spec):
     parent, child = spec["facts"], spec["deductions"]
     if any(dict(sources[parent])[col].upper() != "VARCHAR" for col in (group, stratum)):
         raise ValueError("Expected two categorical fields")
-    start, end, days = _date(spec["start"]), _date(spec["end"]), spec["days"]
+    start, end, days = parse_day(spec["start"]), parse_day(spec["end"]), spec["days"]
     if start > end or type(days) is not int or not 0 <= days <= 3660:
         raise ValueError("Invalid observation window")
     key, day, gross, event_id, when, amount = (spec[k] for k in
@@ -130,7 +130,7 @@ def _money(value):
 
 def verify_swing(results):
     swing, a, b = map(_values, results)
-    if (not all(_checked_result(g, reassignment._CONTROLS) for g in results[1:])
+    if (not all(checked_result(g, reassignment.REASSIGNMENT_CONTROLS) for g in results[1:])
             or swing.keys() != a.keys() | b.keys() or "Total" not in swing):
         return False
     for label, row in swing.items():

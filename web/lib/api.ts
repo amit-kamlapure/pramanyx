@@ -12503,6 +12503,15 @@ export type TraceList = {
 /** Everything the trace index can be narrowed by. Applied server-side, over the whole
  *  scan window — narrowing a page in the browser looks the same to a reader and answers
  *  a different question. */
+/** Keep the persisted run identifier at the trace API boundary. */
+export function traceRunId(row: Pick<TraceSummary, "investigation_id">) {
+  return row.investigation_id;
+}
+
+export function traceForRun(id: string) {
+  return { investigation_id: id };
+}
+
 export interface TraceFilters {
   limit?: number;
   offset?: number;

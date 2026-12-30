@@ -151,13 +151,13 @@ def test_explicit_schema_and_months_bind_approved_metric(monkeypatch):
     assert resolve() is None
 
 
-@pytest.mark.parametrize("personalized,question", [
+@pytest.mark.parametrize("with_preferences,question", [
     (False, "Rank the territories behind the March to April 2026 sales swing. Give both totals and dollar deltas."),
     (False, "How much did each territory add to or take away from sales between March and April 2026?"),
     (False, "Show sales by territory in 2026-03 and 2026-04 with the biggest contributor and dollar deltas."),
     (True, "What part of the March to April 2026 sales swing came from each territory?"),
 ])
-def test_calls_from_intake_to_checked_answer(monkeypatch, tmp_path, faux_llm, personalized, question):
+def test_calls_from_intake_to_checked_answer(monkeypatch, tmp_path, faux_llm, with_preferences, question):
     """Exercise the full loop and synthesis with scripted model replies and real SQL."""
     import json
     from pramanyx.agent import analyst
@@ -177,7 +177,7 @@ def test_calls_from_intake_to_checked_answer(monkeypatch, tmp_path, faux_llm, pe
     monkeypatch.setattr("pramanyx.routers._shared.get_schema_cached", lambda *a, **kw: SCHEMA)
     monkeypatch.setattr("pramanyx.tools.data_catalog.build_data_catalog",
                         lambda *a, **kw: pytest.fail("catalogue fetched for a complete binding"))
-    if personalized:
+    if with_preferences:
         monkeypatch.setattr("pramanyx.agent.grounding.person_memory", lambda: "Use short sentences.")
     else:
         monkeypatch.setattr("pramanyx.feedback.priors._graph_prior_section",
@@ -206,7 +206,7 @@ def test_calls_from_intake_to_checked_answer(monkeypatch, tmp_path, faux_llm, pe
         assert answer.stop_reason == "concluded"
         assert answer.report and "East" in answer.report["headline"]
         assert "87.52%" in answer.report["executive_summary"]
-        if not personalized:
+        if not with_preferences:
             assert answer.checked_comparison and len(faux_llm.calls()) == 1
             assert "region" in faux_llm.calls()[0].user and "SUM(" not in faux_llm.calls()[0].user
             assert "$200.57" in answer.answer and "$240.70" in answer.answer and "$40.13" in answer.answer
@@ -214,7 +214,7 @@ def test_calls_from_intake_to_checked_answer(monkeypatch, tmp_path, faux_llm, pe
             return
         assert not answer.checked_comparison
         assert len(faux_llm.calls()) == 2
-        if personalized:
+        if with_preferences:
             assert "Use short sentences." in faux_llm.calls()[-1].system
         last = faux_llm.calls()[-1]
         assert "WITH amounts AS" not in last.user

@@ -213,3 +213,26 @@ def test_chronological_flows_do_not_read_as_subtractions_or_swings(reverse):
     assert reconcile_with_tables(report) == []
     report["executive_summary"] = "North incoming rose from $1,580 to $1,290."
     assert [x["now"] for x in reconcile_with_tables(report)] == ["$1,290", "$1,580"]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_verified_subtraction_survives_unstructured_lead_in(reverse):
+    text = "North recomputed with the measured amounts: $1,580.00 − $1,290.00 = +$290.00."
+    report = _paired_tables(text)
+    findings = report["phases"][0]["findings"]
+    findings[0]["columns"].extend(["incoming_change_usd", "outgoing_change_usd"])
+    findings[0]["rows"][0].extend([290, -590])
+    findings[0]["rows"][1].extend([-590, 290])
+    if reverse:
+        findings.reverse()
+    assert reconcile_with_tables(report) == []
+    assert report["executive_summary"] == text
+    # The general correction heuristic can abstain. Check the proof
+    # itself so an abstention cannot masquerade as verified arithmetic.
+    from pramanyx.agent.report_checks import _FIG_RE, _tables_of, _verified_flow_terms
+    anchored = [(t, t.selections("North")) for t in _tables_of(report)]
+    for sample, expected in [(text, True), (text.replace("$1,290.00", "$1,300.00").replace("$290.00", "$280.00"), False),
+                             (text.replace("+$290.00", "−$290.00"), False), (text.replace("$", "€"), False)]:
+        operands = [m for m in _FIG_RE.finditer(sample) if m.group("cur")]
+        assert len(operands) == 3
+        assert all(_verified_flow_terms(sample, anchored, anchored[0], m) is expected for m in operands[:2])

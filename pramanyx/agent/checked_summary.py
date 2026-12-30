@@ -7,9 +7,9 @@ from pramanyx.answer.allocation import balanced_counts
 from pramanyx.answer.scale import allocation_notes
 from pramanyx.answer.written import written_figures
 
-from pramanyx.agent.adjusted_amounts import _checked_result
+from pramanyx.agent.adjusted_amounts import checked_result
 from pramanyx.agent.prompts_investigate import ADASynthesisModel, AnswerRecommendationModel
-from pramanyx.agent.reassignment import _CONTROLS
+from pramanyx.agent.reassignment import REASSIGNMENT_CONTROLS
 from pramanyx.agent.report_checks import run_report_checks
 from pramanyx.agent.tool_loop import ToolSpec
 
@@ -198,10 +198,10 @@ def checked_summary(detail, conclusion, phases, question, evidence, licence, cou
             return None
         finding = findings[0]
         columns = finding.get("columns") or []
-        controls = _CONTROLS + (["retention_reconciliation_delta"] if len(columns) == 26 else [])
+        controls = REASSIGNMENT_CONTROLS + (["retention_reconciliation_delta"] if len(columns) == 26 else [])
         if (not exhibit.get("finding_id") or finding.get("finding_id") != exhibit["finding_id"]
                 or finding.get("trust_caveat") or not balanced_counts(columns, finding.get("rows"))
-                or not _checked_result(dict(finding, result_id=exhibit["finding_id"]), controls)):
+                or not checked_result(dict(finding, result_id=exhibit["finding_id"]), controls)):
             return None
     next_check = detail["next_check"].strip()
     draft = ADASynthesisModel(

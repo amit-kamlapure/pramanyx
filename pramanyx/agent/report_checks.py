@@ -1217,13 +1217,74 @@ def _reported_effect(tables: list[_Table], clause: str, after: str, value: float
     return False
 
 
+def _verified_flow_terms(text, anchored, selected, figure):
+    """Protect a complete subtraction only when its operands and signed
+    result match the same category, currency and direction across exhibits.
+
+    This is independent of how the writer introduces the equation. A minus
+    before the second operand is not evidence for a negative net balance.
+    """
+    symbol = figure.group("cur")
+    code = _FLOW_CURRENCY.get(symbol)
+    if not code:
+        return False
+    amount = re.escape(symbol) + r"\s*(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})(?!\d)"
+    pattern = rf"{amount}\s*[-−–]\s*{amount}\s*=\s*([+−–-]?)\s*{amount}"
+    start = max(0, figure.start() - 64)
+    for eq in re.finditer(pattern, text[start:figure.end() + 80]):
+        if not (start + eq.start() <= figure.start("cur") < start + eq.end()):
+            continue
+        left, right, sign, result = eq.groups()
+        a, b, change = (float(n.replace(",", "")) for n in (left, right, result))
+        if sign in ("-", "−", "–"):
+            change = -change
+        if abs(a - b - change) > 0.011:
+            return False
+        table, picks = selected
+        rows, name, gap = picks[0]
+        if len(rows) != 1 or not name:
+            return False
+        facts = list(_flow_rows(anchored, table, name, gap))
+        for direction in ("incoming", "outgoing"):
+            deltas = {c[f"{direction}_change_{code}"] for c in facts if f"{direction}_change_{code}" in c}
+            if len(deltas) != 1:
+                continue
+            delta = deltas.pop()
+            values = [pair[direction] for c in facts if (pair := _balanced_flow(c, code))]
+            if len(values) == 2 and abs(change - delta) <= 0.00500001 and any(
+                abs(x - y - delta) < 1e-6 and abs(x - a) <= 0.00500001 and abs(y - b) <= 0.00500001
+                for x, y in (values, values[::-1])
+            ):
+                return True
+    return False
+
+
+_FLOW_CURRENCY = {"€": "eur", "$": "usd", "£": "gbp", "₹": "inr", "¥": "jpy"}
+
+
+def _flow_rows(anchored, table, name, gap):
+    for candidate, options in anchored:
+        idx, label, distance = options[0]
+        if (distance != gap or len(idx) != 1 or label != name or candidate.columns[0] != table.columns[0]
+                or 0 not in candidate.text or candidate.text[0][idx[0]] != _norm_label(name)):
+            continue
+        yield {candidate.columns[i]: vals[idx[0]] for i, vals in candidate.num.items() if vals[idx[0]] is not None}
+
+
+def _balanced_flow(cells, code):
+    incoming, outgoing, net = (cells.get(f"{k}_{code}") for k in
+                               ("incoming_retained", "outgoing_retained", "net_change"))
+    if None not in (incoming, outgoing, net) and abs(incoming - outgoing - net) < 1e-6:
+        return dict(incoming=incoming, outgoing=outgoing, net=net)
+
+
 def _quarter_flow_value(anchored, selected, clause, after, currency):
     """Resolve a period's incoming/outgoing amount against its own credit table.
 
     A summary and both detail tables can have the same leading dimension.
     Bind a quarter via its measured net, never the position of the exhibit.
     """
-    code = {"€": "eur", "$": "usd", "£": "gbp", "₹": "inr", "¥": "jpy"}.get(currency)
+    code = _FLOW_CURRENCY.get(currency)
     if not code or len(anchored) < 2:
         return None
     # In "Q3 minus Q1 incoming credit was $x − $y = $z", each
@@ -1258,22 +1319,15 @@ def _quarter_flow_value(anchored, selected, clause, after, currency):
         return None
     balances = {f"{q}_net_credit_{code}": set() for q in quarters}
     candidates, changes = [], set()
-    for candidate, options in anchored:
-        idx, label, distance = options[0]
-        if (distance != gap or len(idx) != 1 or label != name or candidate.columns[0] != table.columns[0]
-                or 0 not in candidate.text or candidate.text[0][idx[0]] != _norm_label(name)):
-            continue
-        cells = {candidate.columns[i]: vals[idx[0]] for i, vals in candidate.num.items() if vals[idx[0]] is not None}
+    for cells in _flow_rows(anchored, table, name, gap):
         change = cells.get(f"{direction}_change_{code}")
         if change is not None:
             changes.add(change)
         for key in balances:
             if key in cells:
                 balances[key].add(cells[key])
-        incoming, outgoing, net = (cells.get(f"{k}_{code}") for k in
-                                   ("incoming_retained", "outgoing_retained", "net_change"))
-        if None not in (incoming, outgoing, net) and abs(incoming - outgoing - net) < 1e-6:
-            candidates.append((net, incoming if direction == "incoming" else outgoing))
+        if pair := _balanced_flow(cells, code):
+            candidates.append((pair["net"], pair[direction]))
     if not quarters:
         # When the prose omits the quarter names, only the measured
         # directional change can identify the order of subtraction.
@@ -1391,6 +1445,8 @@ def _check_text(text: str, tables: list[_Table]) -> tuple[str, list[dict]]:
             if verdict:
                 break
         if verdict is None or _reported_effect(tables, clause, after, value, tol, percent):
+            continue
+        if money and len(anchored) > 1 and _verified_flow_terms(text, anchored, (t, picks), m):
             continue
         exp, why = verdict
         written = _written_like(m, exp)

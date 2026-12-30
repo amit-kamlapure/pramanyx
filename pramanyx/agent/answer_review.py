@@ -58,14 +58,14 @@ def evidence(run, row, inv, room):
 
 def method(data, rate, receipt):
     from pramanyx.cloud_workers import studio
-    from pramanyx.evals.agent_benchmark import _values
+    from pramanyx.evals.agent_benchmark import normalized_values
     from pramanyx.evals.evaluator import EvalObservation
 
     expected = [[rate["before"], rate["after"]]]
     counts = [[sum(x[t + field] for x in rate["drivers"]) for field in ("Count", "Base")]
               for t in ("previous", "current")]
     observed = [[float(100 * Decimal(n) / d) for n, d in counts]]
-    if _values(EvalObservation(rows=expected)) != _values(EvalObservation(rows=observed)) or expected != observed:
+    if normalized_values(EvalObservation(rows=expected)) != normalized_values(EvalObservation(rows=observed)) or expected != observed:
         raise HTTPException(409, "The example no longer reproduces the saved result.")
     # Studio supports a numeric threshold, not arbitrary warehouse queries.
     rule = studio.plan("latest below 0")

@@ -116,14 +116,14 @@ def period_headline(text: str, caveat: str, columns: list, rows: list) -> str:
         return safe
     grain, label = match.groups()
     if len(columns) == 2 and re.fullmatch(r"(?:distinct|count)_[a-z_]+", str(columns[1])):
-        from pramanyx.sql.periods import _period
+        from pramanyx.sql.periods import parse_period
         values = []
         for row in rows:
             if isinstance(row, dict):
                 row = [row.get(c) for c in columns]
             if not isinstance(row, (list, tuple)) or len(row) != 2:
                 continue
-            period = _period(grain, row[0])
+            period = parse_period(grain, row[0])
             if period and period[2] == label:
                 values.append(str(row[1]))
         if len(values) == 1 and re.fullmatch(r"\d{1,20}", values[0]):
@@ -153,14 +153,14 @@ def period_safe_turn(turn: dict) -> dict:
             part["headline"] = period_headline(part["headline"], warning, columns, rows)
     if env.get("body"):
         result["envelope"]["body"] = period_safe_text(env["body"], warning)
-    insight = turn.get("insight")
-    if isinstance(insight, dict):
-        cleaned = dict(insight)
+    narrative_data = turn.get("insight")
+    if isinstance(narrative_data, dict):
+        cleaned = dict(narrative_data)
         for field in ("narrative", "trend"):
-            if isinstance(insight.get(field), str):
-                cleaned[field] = period_safe_text(insight[field], warning)
-        if isinstance(insight.get("anomalies"), list):
-            cleaned["anomalies"] = [safe for a in insight["anomalies"]
+            if isinstance(narrative_data.get(field), str):
+                cleaned[field] = period_safe_text(narrative_data[field], warning)
+        if isinstance(narrative_data.get("anomalies"), list):
+            cleaned["anomalies"] = [safe for a in narrative_data["anomalies"]
                                     if isinstance(a, str) and (safe := period_safe_text(a, warning))]
         result["insight"] = cleaned
     return result
