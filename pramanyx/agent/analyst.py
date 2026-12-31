@@ -43,6 +43,7 @@ from typing import Any, Callable, Optional
 from pramanyx.agent import answer_now, deep_exhibits, followups
 from pramanyx.agent.tool_loop import LoopResult, LoopStep, ToolSpec, run_tool_loop
 from pramanyx.canvas.scope import held_to_its_canvas
+from pramanyx.kernel.stage_timer import stage
 
 logger = logging.getLogger(__name__)
 
@@ -1405,11 +1406,12 @@ _CONCLUDE_PARAMS = {
         "exhibits": {"type": "array", "description": (
             "The results the answer rests on, in the order the answer reaches them — each by the "
             "`result_id` its tool result carried, with the one-line claim the reader should take "
-            "from it. A result not cited here is kept behind Sources, not drawn."),
+            "from it. Use exactly the keys result and claim. Put the sentence in the claim value. "
+            "A result not cited here is kept behind Sources, not drawn."),
             "items": {"type": "object", "properties": {
                 "result": {"type": "string", "description": "The result_id."},
                 "claim": {"type": "string", "description": "State the leading value and how it compares, with a verb and numbers. No titles."}},
-                "required": ["result", "claim"]}},
+                "required": ["result", "claim"], "additionalProperties": False}},
         "next_questions": followups.PROBES,
         "figures": {"type": "array", "description": (
             "At most four figures the answer rests on, each a value read from a result: a short "
@@ -2953,8 +2955,9 @@ def _run_analyst(
         else:
             if standalone and current_agent() is None and resolved is None:
                 state["standalone_analyst"] = True
-            turn.merge(ada_intake(state, conn, **({"resolved_comparison": resolved} if resolved is not None else {})),
-                       tool="intake")
+            with stage("analyst.interpretation"):
+                turn.merge(ada_intake(state, conn, **({"resolved_comparison": resolved} if resolved is not None else {})),
+                           tool="intake")
         if turn.state.get("_intake_failed"):
             # Stopped here: the guards that keep a window inside the data and a month still
             # filling out of a comparison all live inside the spec, so a loop run without one cannot be
@@ -3083,7 +3086,8 @@ def _run_analyst(
                     if turn.intake.get("comparison_plan") and dialect == "duckdb":
                         from pramanyx.agent.comparison_plans import measure
                         try:
-                            guidance = measure(turn, sources, execute)
+                            with stage("analyst.comparison"):
+                                guidance = measure(turn, sources, execute)
                             if guidance:
                                 operation_guidance = guidance
                                 comparison_ready = True
@@ -3236,7 +3240,8 @@ def _run_analyst(
     report: Optional[dict] = period_report
     if report is None and turn.emitted_phases > 0:
         try:
-            synth = ada_synthesize(state, reader_note=reader_note) if reader_note else ada_synthesize(state)
+            with stage("analyst.synthesis"):
+                synth = ada_synthesize(state, reader_note=reader_note) if reader_note else ada_synthesize(state)
             report = synth.get("answer_report")
             state.update(synth)
             if report is not None:
@@ -3274,8 +3279,9 @@ def _run_analyst(
         report.update(early)
         # its figures written as every other answer writes them: "205 EUR" → "€205" (LuxExperience, 2026-11-30)
         from pramanyx.answer.written import written_report
-        written_report(report)
-        _money_units(report, eff_conn_id or "", (seed.get("scope_schema") if isinstance(seed, dict) else None) or schema_scope)
+        with stage("analyst.presentation"):
+            written_report(report)
+            _money_units(report, eff_conn_id or "", (seed.get("scope_schema") if isinstance(seed, dict) else None) or schema_scope)
         if not early and not format_update:
             from pramanyx.answer.scale import summary_with_scale
             if summary := summary_with_scale(question, report):
@@ -3294,8 +3300,9 @@ def _run_analyst(
             if questions:
                 report["follow_ups"] = questions
                 emit("followups", {"questions": questions})
-        emit("answer_report", {"answer_report": report, "investigation_id": inv_id or None,
-                               "query_mode": "investigate", "mode": "investigate", **early})
+        with stage("analyst.report_emit"):
+            emit("answer_report", {"answer_report": report, "investigation_id": inv_id or None,
+                                   "query_mode": "investigate", "mode": "investigate", **early})
     if persist and inv_id:
         try:
             from pramanyx.db.history import complete_investigation, fail_investigation
@@ -3345,6 +3352,7 @@ def _run_analyst(
     )
 
 
+@stage("analyst.receipt")
 def _write_report_receipt(report: dict, *, inv_id: str, connection_id: str, question: str, canvas_id: str,
                           emit: Optional[Emit], findings: Optional[list[dict]] = None) -> Optional[str]:
     """The deep report's Trust Receipt, as the graph path writes one — what books the report's headline and findings

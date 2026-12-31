@@ -216,3 +216,16 @@ def test_a_count_of_populated_money_fields_is_not_currency():
                                "COUNT(*) FILTER (WHERE price_usd IS NOT NULL) AS price_present, "
                                "SUM(price_usd) / COUNT(*) AS price_per_order FROM sales")
     assert units == {"rows_with_price": "count", "price_present": "count", "price_per_order": "currency:USD"}
+
+
+def test_projected_audit_counts_and_currency_before_a_denominator():
+    from pramanyx.agent.investigate import money_column_units
+    cols = ["missing_price_rows", "net_gbp_per_member", "price_per_member", "share_gbp_per_member"]
+    sql = """WITH audit AS (
+        SELECT COUNT(*) FILTER (WHERE price_gbp IS NULL) AS missing_price_rows,
+            SUM(price_gbp) AS price, COUNT(*) AS n FROM members
+    ) SELECT audit.missing_price_rows, price / n AS net_gbp_per_member,
+        price / n AS price_per_member, 0.5 AS share_gbp_per_member FROM audit"""
+    assert money_column_units(cols, sql) == {
+        "missing_price_rows": "count", "net_gbp_per_member": "currency:GBP", "price_per_member": "currency:GBP",
+    }

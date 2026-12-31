@@ -21,9 +21,16 @@ export const COMPACT = (v: string) =>
   ` : abs(${v}) >= 1e3 ? format(${v}/1e3,'.1f')+'K'` +
   ` : format(${v},'.4~r'))`;
 export const SI = (inner: string) => `replace(replace(${inner}, 'k', 'K'), 'G', 'B')`;
-// A caller-supplied format wins; the default SI goes through the app's compact form.
-export const SI_LABEL = (f: string, prefix: string) =>
-  `'${prefix}' + ` + (f === "~s" ? COMPACT("datum.value") : SI(`format(datum.value, '${f}')`));
+// Keep the sign before the currency, as in the table. Explicit formats
+// can request their own sign or parentheses and retain that choice.
+const literal = (s: string) => /['\\\n\r]/.test(s) ? JSON.stringify(s) : `'${s}'`;
+function figure(value: string, f: string, prefix: string) {
+  const unit = literal(prefix);
+  if (f !== "~s") return `${unit} + ${SI(`format(${value}, ${literal(f)})`)}`;
+  if (!prefix) return COMPACT(value);
+  return `(${value} < 0 ? '-' : '') + ${unit} + ${COMPACT(`abs(${value})`)}`;
+}
+export const SI_LABEL = (f: string, prefix: string) => figure("datum.value", f, prefix);
 export const SI_TEXT = (field: string, f: string, prefix: string) =>
-  `'${prefix}' + ` + (f === "~s" ? COMPACT(`datum['${field}']`) : SI(`format(datum['${field}'], '${f}')`));
+  figure(`datum[${literal(field)}]`, f, prefix);
 

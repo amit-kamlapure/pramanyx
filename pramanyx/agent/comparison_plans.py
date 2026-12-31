@@ -6,10 +6,12 @@ from decimal import Decimal
 import json
 import re
 
+from pramanyx.kernel.stage_timer import stage
 from pramanyx.agent import reassignment
 from pramanyx.agent.adjusted_amounts import checked_result, parse_day, validate_components
 
 
+@stage("analyst.sql_generation")
 def swing_queries(sources, current, earlier):
     """Retain both period receipts. Join by category, never position or rank."""
     if parse_day(earlier["end"]) >= parse_day(current["start"]):
@@ -38,6 +40,7 @@ FROM shifts ORDER BY category='Total', ABS(n1-n0) DESC, category"""
     return sql, left, right
 
 
+@stage("analyst.sql_generation")
 def mix_queries(sources, spec):
     """Direct standardization. Never turn an absent group's mean into zero."""
     group, stratum = spec["group"], spec["stratum"]
@@ -201,8 +204,11 @@ def measure(turn, sources, execute):
         grid = execute({"sql": sql})
         _values(grid)
         results.append(grid)
-    if not check(results):
-        return ""
+    with stage("analyst.reconciliation"):
+        if not check(results):
+            return ""
+    note += (" Describe changes with the measured statistic as the subject, including in the closing and captions. "
+             "Distinguish changes in rank from changes in amount. Do not imply that an entity caused a change.")
     question = getattr(turn, "state", {}).get("question", "")
     if plan["kind"] == "swing":
         from pramanyx.answer.calculation_steps import swing_steps

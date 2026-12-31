@@ -173,9 +173,23 @@ def _checks(columns: list[str]):
             and any(k.startswith("outgoing_retained_") for k in keys)):
         yield "driver", "Which pairs of groups account for the largest transfers of retained value?"
         yield "sensitivity", "How would the net changes differ if we compared gross amounts before deductions?"
-    if "mix" in tokens and tokens & {"rate", "rates", "within"}:
+    # Distinguish a single pooled mix from a change between periods.
+    # Shares within the pooled comparison alone establish no time trend.
+    pooled = "pooled_share_pct" in keys and "mix" in tokens
+    if pooled:
+        yield "sensitivity", "How do the adjustments change if we give each group equal weight?"
+    if "standardized_rank" in keys and "observed_rank" in keys:
+        yield "driver", "Which groups change rank the most, and which weights account for those shifts?"
+    # Use only the structure of the cited result. Never interpolate aliases
+    # or values from a row into an executable follow-up.
+    if "cohort" in tokens and "repeat" in tokens and tokens & {"rate", "pct", "percent"}:
+        yield "sensitivity", "How do the cohort rankings change if we halve the repeat window?"
+        if "retained" in tokens and "per" in tokens and tokens & {"orders", "purchases", "customers", "customer"}:
+            yield "driver", "How much of each cohort’s retained value comes from repeat purchases?"
+        return
+    if not pooled and "mix" in tokens and tokens & {"rate", "rates", "within"}:
         yield "sensitivity", "For groups present in both periods, how does the mix effect change using the later rates as the baseline?"
-    if tokens & {"rate", "rates", "share"} and tokens & {"weight", "mix", "within"}:
+    if not pooled and tokens & {"rate", "rates", "share"} and tokens & {"weight", "mix", "within"}:
         yield "driver", "Does the rate change persist if we keep only groups present in both periods?"
     if tokens & {"effect", "contribution"} and tokens & {"price", "volume", "value", "quantity"}:
         yield "sensitivity", "How do the contributions change if we reverse the order of the effects?"

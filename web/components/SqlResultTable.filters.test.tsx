@@ -455,3 +455,12 @@ describe("a table whose rows are picked (a dashboard's table that filters its pa
     expect(document.querySelector("tr[data-row-key][tabindex]")).toBeNull();
   });
 });
+
+it("keeps narrow percentage gaps and count controls next to monetary fields", () => {
+  render(<SqlResultTable columns={["team", "eligible_pct", "gap_pp", "empty_price_rows"]} name="signals"
+    columnUnits={{ empty_price_rows: "count" }}
+    rows={[["North", 65.438, -0.12, 3], ["West", 65.561, 0, 0]]} />);
+  const cells = Array.from(document.querySelectorAll("tbody tr")).map(tr =>
+    Array.from(tr.querySelectorAll("td")).map(c => c.textContent?.trim()));
+  expect(cells).toEqual([["North", "65.44%", "-0.12 pts", "3"], ["West", "65.56%", "+0.0 pts", "0"]]);
+});

@@ -49,7 +49,9 @@ export function supportingFigures({ columns, rows, row_count, column_units }: Re
   const fields = columns.map(c => field(c, units?.[c]));
   const names = fields.map(f => f?.name ?? "");
   if (names.includes("") || new Set(names).size !== names.length) return null;
-  const label = (i: number) => cleanLabel(names[i]).replace(/ Pct$/, fields[i]!.unit ? "" : " (%)");
+  const label = (i: number) => cleanLabel(names[i])
+    .replace(/ Pct$/, fields[i]!.unit ? "" : " (%)")
+    .replace(/ Pp$/, fields[i]!.unit === "pp" ? "" : " (pp)");
   const value = (i: number, r = 0) => display(rows[r][i], fields[i]!.unit, names[i]);
   const dimensions = columns.flatMap((_, i) => rows.every(r => decimal(r[i])) ? [] : [i]);
 

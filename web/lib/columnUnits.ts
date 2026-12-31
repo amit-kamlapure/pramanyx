@@ -60,7 +60,9 @@ export function percentScales(columns: readonly string[], rows: readonly (readon
  *  `value_effect`, `delta`, `diff`, `impact`. */
 const CHANGE_OF_MEASURE = /(?:^|_)(?:change|effect|delta|diff|difference|impact|gain|loss|variance)(?:_|$)/i;
 /** …unless it is a share or a rate of it, or counts things. */
-const NOT_IN_THE_MEASURES_UNIT = /pct|percent|share|rate|ratio|proportion|(?:of|to)_total|(?:^|_)(?:count|qty|quantity|n|num|orders?|items?|units?|users?|customers?|days?|hours?)(?:_|$)/i;
+// A check can reconcile counts or rates alongside money. Only an explicit
+// unit can establish that its residual is in the same currency.
+const NOT_IN_THE_MEASURES_UNIT = /pct|percent|share|rate|ratio|proportion|(?:^|[ _-])(?:reconciliation|check|control|residual|pp)(?:[ _-]|$)|(?:of|to)_total|(?:^|_)(?:count|qty|quantity|n|num|orders?|items?|units?|users?|customers?|days?|hours?)(?:_|$)/i;
 
 /**
  * A result's units, with each change of its measure in the measure's own unit. A price-volume split of revenue reads
@@ -88,22 +90,27 @@ export function measureUnits(columns: readonly string[], given: ColumnUnits | nu
  * a `sale_total` column read "264,747.2" with no sign); the grid's cells and an answer's figures read it here, so a
  * value is dollars in both or in neither.
  */
-export function unitWords(v: unknown, unit: string | null | undefined): string | null {
+export function unitWords(v: unknown, unit: string | null | undefined, opts?: { preservePrecision?: boolean }): string | null {
   if (!unit || v === null || v === undefined || typeof v === "boolean" || String(v).trim() === "") return null;
   const n = Number(v);
   if (isNaN(n)) return null;
   if (unit.toLowerCase().startsWith("currency:")) return formatMoney(n, currencySymbol(unit.slice("currency:".length).trim()));
+  // A table may be the only place to check a narrow margin between rows.
+  // Keep the usual tenth when exact, and preserve small nonzero rates.
+  const points = unit === "ratio" ? n * 100 : n;
+  const digits = opts?.preservePrecision && Math.abs(points * 10 - Math.round(points * 10)) > 1e-8
+    ? Math.min(6, Math.max(2, Math.ceil(-Math.log10(Math.abs(points))))) : 1;
   // a fraction said to be one (`ratio`): always ×100 — a change of 1.7 is +170%, never "1.7%" (2026-12-03: a category's
   // revenue up 170% read "1.7%" beside "36.7%" in the same column, its scale guessed cell by cell)
-  if (unit === "ratio") return pct(n, 1);
+  if (unit === "ratio") return pct(n, digits);
   // …and one already in points, as its column was read (`percentScales`): 0.957 is "1.0%", never "95.7%"
-  if (unit === PERCENT_POINTS) return `${n.toFixed(1)}%`;
+  if (unit === PERCENT_POINTS) return `${n.toFixed(digits)}%`;
   if (unit === "percent") return formatPercent(n, 1);
   // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
   // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
-  if (unit === "pp") return formatPoints(0, n / 100, 1);
+  if (unit === "pp") return formatPoints(0, n / 100, digits);
   // a plain number, said to be one: never taken for money by its name (2026-12-03: a scenario's "List price change (%)"
   // of 10 read "$10.00")
-  if (unit === "number") return formatTableNumber(n);
+  if (unit === "number" || unit === "count") return formatTableNumber(n);
   return null;
 }

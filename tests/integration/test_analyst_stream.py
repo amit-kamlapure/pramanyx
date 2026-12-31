@@ -80,6 +80,17 @@ def analyst_seams(monkeypatch):
 def test_deep_turn_streams_through_the_analyst(client, builtin_conn_id,
                                                analyst_seams, faux_llm, monkeypatch):
     from pramanyx.llm.faux import FauxToolCall
+    from pramanyx.obs import session_log
+
+    logged = []
+    emit = session_log.emit
+
+    def capture(*args, **kwargs):
+        if kwargs.get("name") == "ask.analyst":
+            logged.append(kwargs["payload"])
+        return emit(*args, **kwargs)
+
+    monkeypatch.setattr(session_log, "emit", capture)
 
     faux_llm.set_responses([
         FauxToolCall(payload={"dimension": "payment_method"}, name="decompose"),
@@ -110,6 +121,11 @@ def test_deep_turn_streams_through_the_analyst(client, builtin_conn_id,
     done = next(f for f in frames if f.get("type") == "done")
     assert done.get("body") == "analyst"
     assert done.get("stop_reason") == "answered"
+    assert len(logged) == 1
+    stages = logged[0]["stages_s"]
+    assert {"total", "interpretation", "planning", "conclusion", "synthesis", "presentation", "report_emit"} <= stages.keys()
+    assert all(isinstance(v, float) and 0 <= v <= stages["total"] for v in stages.values())
+    assert "context_s" in logged[0] and "stages_s" not in report
     # Frame order: every phase and step lands BEFORE the report; the report before done.
     assert max(i for i, t in enumerate(types) if t == "phase_complete") \
         < types.index("answer_report") < types.index("done")

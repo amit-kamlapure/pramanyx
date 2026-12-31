@@ -216,7 +216,7 @@ export function ResultFigure({
   const comparison = streaming || tableFirst || chartSettings ? null
     : chartConfig && (askedChart === "scatter" || sideBySide)
       ? pairedHint(grid, chartConfig, question)
-    : !explicitChart && !chartConfig?.x && !chartConfig?.y && !chartConfig?.filter ? comparisonChart(grid) : null;
+    : !explicitChart && !chartConfig?.x && !chartConfig?.y && !chartConfig?.filter ? comparisonChart(grid, question) : null;
   if (comparison) return (
     <div className="flex flex-col gap-1.5">
       <AnswerChartCard target="grid" {...comparison} title={sourceTitle} defaultShowLabels />

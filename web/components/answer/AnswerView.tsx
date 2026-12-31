@@ -220,7 +220,7 @@ export function AnswerView({
   // the results a figure may be read from, each with its units: a bare "65723.02" is written as its column is
   const cited = answer.exhibits.map((ex, i) => findings?.[i] ?? findingOf(ex, i));
   const visible = visibleResults(cited);
-  const plans = planExhibits(visible.map(({ grid, index }) => ({ grid, claim: answer.exhibits[index].claim })));
+  const plans = planExhibits(visible.map(({ grid, index }) => ({ grid, claim: answer.exhibits[index].claim })), answer.question);
   const figureResults = [
     ...cited.map(f => ({ columns: f.columns, rows: f.rows as unknown[][], units: measureUnits(f.columns, f.column_units) })),
     ...(answer.grid ? [{ columns: answer.grid.columns, rows: answer.grid.rows,

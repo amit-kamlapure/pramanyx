@@ -37,6 +37,63 @@ def test_exact_padded_decimal_is_evidence_but_a_neighbour_is_not():
     assert check_grounding("The cap was €2,023.768.", evidence)
 
 
+def test_percentage_scale_is_licensed_only_inside_a_proven_equation():
+    evidence = "site | attempts | successes | rate\nA | 179 | 42 | 23.46\nB | 277 | 31 | 11.191"
+    text = "The first rate was 42 ÷ 179 × 100 = 23.46%. The second was (31 / 277) * 100 ≈ 11.191%."
+    assert not check_grounding(text, evidence)
+    assert not check_grounding("The share was 217 / 1,240 x 100.0 = 17.5 percent.", "1240 | 217")
+    assert check_grounding(text + " There were 100 failures.", evidence)
+    assert check_grounding("The rate was 42 ÷ 179 × 100.", evidence)
+    assert check_grounding("The rate was 42 ÷ 179 × 100 = 23.46 points.", evidence)
+
+
+def test_a_percentage_equation_needs_the_exact_pair_and_precision_even_if_the_figures_appear():
+    evidence = "site | attempts | successes | rate\nA | 179 | 42 | 23.46\nB | 227 | 31 | 23.45\nC | 0 | 100 | 0"
+    for text in (
+        "42 ÷ 179 × 100 = 23.45%",        # wrong last digit, appears elsewhere
+        "42 ÷ 179 × 100 ≈ 23.460%",       # not correct at the stated precision
+        "42 ÷ 179 × 100 = −23.46%",       # wrong sign
+        "31 ÷ 179 × 100 = 17.32%",        # operands in different rows
+        "42 ÷ 0 × 100 = 0%",              # zero denominator
+        "42 ÷ 42 × 100 = 100%",           # only one cell with this value
+        "1 ÷ 179 × 100 ≈ 0.56%",          # invented small numerator
+    ):
+        assert check_grounding(text, evidence), text
+    assert not check_grounding("36 ÷ 36 × 100 = 100%", "36 | 36")
+    assert check_grounding("25 ÷ 2025 × 100 = 1.23%", "2025-01-01 | 25")
+    pivot = 'SQL: SELECT site, "2024", "2025" FROM visits\nsite | 2024 | 2025\n------------------\nEast | 3 | 9'
+    assert check_grounding("2024 / 2025 × 100 = 99.95%", pivot)
+    assert not check_grounding("3 / 9 × 100 = 33.33%", pivot)
+    for bad in ("1 + (42 / 179) × 100 = 23.46%", "42 / 179 × 100 = 23.46% + 2",
+                "The rate was 42 ÷ 179 × 100 = 23.45%, on £1.3M revenue."):
+        assert check_grounding(bad, "179 | 42")
+
+
+def test_category_negation_and_denied_inference_do_not_invert_the_answer():
+    rows = [["Priority service", 57.1], ["No priority service", 59.2]]
+    text = ("Priority service was not shown to improve renewal. "
+            "Renewal was highest without a priority service: 59.2% versus 57.1% with priority service.")
+    for order in (rows, rows[::-1]):
+        report = {"phases": [{"findings": [{"columns": ["service", "renewal_pct"], "rows": order}]}],
+                  "executive_summary": text}
+        assert not reconcile_with_tables(report)
+        assert report["executive_summary"] == text
+        for phrase in ("No priority service", "Without any priority service", "Without priority service"):
+            report["executive_summary"] = f"{phrase}: 57.1%."
+            fixes = reconcile_with_tables(report)
+            assert [(f["rows"], f["now"]) for f in fixes] == [("No priority service", "59.2%")]
+        report["executive_summary"] = "Priority service: 59.2%."
+        assert reconcile_with_tables(report)[0]["now"] == "57.1%"
+        report["executive_summary"] = "Service breakdown was not shown."
+        assert reconcile_with_tables(report)[0]["now"] == ""
+
+
+def test_a_negated_category_cannot_select_the_positive_row_in_an_incomplete_grid():
+    report = {"phases": [{"findings": [{"columns": ["coverage", "rate_pct"], "rows": [["Insurance", 35]]}]}],
+              "executive_summary": "Without insurance: 37%."}
+    assert not reconcile_with_tables(report)
+
+
 def test_rounding_residual_requires_quoted_total_and_both_operands_in_one_row():
     evidence = "15.87 | 7.23 | 23.11"
     text = "Together they reconcile to €23.11 before rounding, with displayed effects €0.01 below."

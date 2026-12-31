@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from pramanyx.kernel import stage_timer
 from pramanyx.llm.provider import LLMProvider, ToolTurn
 
 logger = logging.getLogger(__name__)
@@ -250,8 +251,16 @@ def _run_tool_loop(
             by_name = {t.name: t for t in tools}
             wire = [t.as_wire() for t in tools]
             menu = sorted(by_name)
+        started = time.monotonic()
         turn = _complete_patiently(provider, system, asked, wire, history, finish_now=finish_now,
                                    record=_record)
+        # Classify after the call. A tool name comes from the model, so
+        # never interpolate it (or the prompt) into a timing key.
+        choice = turn.tool_call.name if turn and turn.chose_tool else None
+        phase = ("sql_generation" if choice == "run_sql" else
+                 "conclusion" if choice == "conclude" or (turn and turn.text and not choice)
+                 else "planning")
+        stage_timer.record("analyst." + phase, time.monotonic() - started)
         if change_scope and change_scope():
             return LoopResult(answer=None, steps=steps, stop_reason="scope_changed")
         if turn is None:
@@ -403,7 +412,8 @@ def _run_tool_loop(
     # to read: it is asked once more for plain sentences, and a second one is no answer.
     try:
         for closing in (_FINAL_TURN, _FINAL_TURN + _IN_SENTENCES):
-            final = provider.complete_with_tools(system + "\n\n" + closing, asked, [], history=history or None)
+            with stage_timer.stage("analyst.conclusion"):
+                final = provider.complete_with_tools(system + "\n\n" + closing, asked, [], history=history or None)
             text = (final.text or "").strip()
             if text and not TOOL_MARKUP.search(text):
                 return LoopResult(answer=text, steps=steps, stop_reason="budget_answered")

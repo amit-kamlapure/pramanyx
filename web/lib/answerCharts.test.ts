@@ -6,6 +6,39 @@ const finding = {
   rows:[["S",5],["N",9]],
 };
 
+it("selects a single requested measure ahead of automatic pairs only when unambiguous and complete", () => {
+  const data = { columns: ["area", "before_cost", "after_cost", "wait_time", "sales_usd", "sales_eur"],
+    rows: [["E", 9, 7, 24, 10, 9], ["W", 8, 5, 15, 20, 18], ["Overall", 17, 12, null, 30, 27]] };
+  const question = "Graph the wait time by area.";
+  expect(comparisonChart(data, question)).toMatchObject({ columns: ["area", "wait_time"], rows: [["E", 24], ["W", 15]] });
+  for (const other of ["Compare wait time by area", "Do not plot wait time", "Plot wait time and sales", "Plot wait time, sales by area",
+    "Plot sales by area", "Plot wait time by week", "Plot wait time. Chart before cost."]) {
+    expect(comparisonChart(data, other)).toEqual(comparisonChart(data));
+  }
+  data.rows[1][3] = null;
+  expect(comparisonChart(data, question)).toEqual(comparisonChart(data));
+});
+
+it("keeps a point gap distinct from a percentage with unknown scale", () => {
+  const data = { columns: ["area", "response_gap_pp", "share_pct"], rows: [["E", -0.5, 0.4], ["W", 0, 0.8]] };
+  expect(comparisonChart(data, "Plot response gaps by area")).toMatchObject({
+    custom: { yTitle: "Response Gap (pp)" }, columnUnits: { response_gap_pp: "pp" },
+  });
+  const share = comparisonChart(data, "Plot share");
+  expect(share?.columns).toEqual(["area", "share_pct"]);
+  expect(share?.columnUnits).toEqual({});
+});
+
+it("keeps explicit units and the evidence for Viz's small-sample warning", () => {
+  const data = { columns: ["area", "response_rate", "surveys", "responses", "wait_time"],
+    rows: [["E", 0.5, 2, 1, 24], ["W", 0.25, 100, 25, 15]] };
+  expect(comparisonChart(data, "Plot response rates")).toMatchObject({
+    columns: ["area", "response_rate", "responses", "surveys"], columnUnits: { response_rate: "ratio" },
+  });
+  expect(comparisonChart({ ...data, column_units: { response_rate: "number" } }, "Plot response rates")
+    ?.columnUnits).toEqual({ response_rate: "number" });
+});
+
 it("plots signed changes with a redundant total marker but keeps real dimensions separate", () => {
   const data = {
     columns:["row_type","team","original_usd","new_usd","net_change_usd"],

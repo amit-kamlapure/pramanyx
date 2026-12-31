@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Loading } from "@/components/ui/states";
 import { Button } from "@/components/ui/button";
 import { getTraces, traceRunId, type TraceDetail, type TraceSummary } from "@/lib/api";
 import { formatCount } from "@/lib/format";
@@ -124,7 +125,7 @@ export function AnswerComparison({ run }: { run: TraceDetail }) {
         </p>
       </div>}
     </>}
-    {busy && <p role="status">Loading…</p>}
+    {busy && <Loading what="answers" />}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

@@ -409,3 +409,21 @@ def test_flag_fanout_says_so_for_a_door_that_runs_the_callers_exact_sql():
     assert flag_fanout(no_schema_read, "SELECT SUM(o_totalprice) FROM orders") is None   # no join: no schema read
     assert flag_fanout(_fanout_conn(), "SELECT SUM(o_totalprice) FROM orders o JOIN orders p ON o.o_orderkey = p.o_orderkey",
                        schema=_FANOUT_SCHEMA) is None
+
+
+def test_guarded_timing_distinguishes_repair_from_first_execution():
+    from pramanyx.kernel.stage_timer import collect
+
+    provider = _StubProvider(_GOOD)
+    with collect() as repaired:
+        result = execute_guarded(
+            _conn(), _BAD, query_id="timing", schema="orders(cust,camp,amt) campaigns(id,name)",
+            fix_prompt_template=_FIX_TEMPLATE, provider_factory=lambda role: provider,
+        )
+    assert result.error is None and provider.calls == 1
+    assert {"analyst.execution", "analyst.retry_execution", "analyst.sql_repair"} <= repaired.keys()
+    assert all(0 <= value <= repaired["analyst.guarded_sql"] for value in repaired.values())
+    with collect() as clean:
+        assert execute_guarded(_conn(), _GOOD, query_id="clean").error is None
+    assert "analyst.execution" in clean and "analyst.sql_repair" not in clean
+    assert "analyst.retry_execution" not in clean

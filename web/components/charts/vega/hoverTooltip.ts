@@ -57,7 +57,7 @@ export function hoverHead(x: unknown, gran: Gran | null, written?: DateFormat | 
 /** One value as the axis writes it: its format, a percent, or the app's own figure; a missing value is a dash. */
 export function hoverValue(n: number | null, meta: Pick<HoverMeta, "format" | "pct" | "prefix">): string {
   if (n === null || !Number.isFinite(n)) return "—";
-  if (meta.pct) return d3format(".1%")(n);
+  if (meta.pct) return d3format(meta.format || ".1%")(n);
   const fmt = meta.format && meta.format.trim() && meta.format !== "~s" ? meta.format : null;
   const body = fmt ? d3format(fmt)(n) : formatMetricValue(n);
   return `${meta.prefix}${body}`;

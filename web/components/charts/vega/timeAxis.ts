@@ -76,6 +76,6 @@ const DATE_FORMAT_D3: Record<DateFormat, string> = {
  */
 export function dateAxisAs(gran: Gran, values: unknown[], written?: DateFormat | null): Record<string, unknown> {
   if (!written || !DATE_FORMAT_D3[written]) return dateAxis(gran, values);
-  return { ...observedTicks(gran, values), labelFlush: false,
+  return { ...observedTicks(gran, values), labelFlush: false, format: DATE_FORMAT_D3[written],
            labelExpr: `utcFormat(datum.value, '${DATE_FORMAT_D3[written]}')` };
 }

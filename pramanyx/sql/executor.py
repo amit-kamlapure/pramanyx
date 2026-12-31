@@ -24,6 +24,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from pramanyx.kernel.stage_timer import stage
+
 if TYPE_CHECKING:
     from pramanyx.db.connection import DatabaseConnection
 
@@ -233,6 +235,7 @@ def _counted(fn):
 
 
 @_counted
+@stage("analyst.guarded_sql")
 def execute_guarded(
     conn: "DatabaseConnection",
     sql: str,
@@ -401,7 +404,8 @@ def execute_guarded(
     from pramanyx.telemetry import mlflow_tool_span
     with mlflow_tool_span("sql.execute", {"query_id": query_id, "sql": sql,
                                           "dialect": getattr(conn, "dialect", "")}):
-        result = conn.execute(query_id, sql)
+        with stage("analyst.execution"):
+            result = conn.execute(query_id, sql)
 
     def _policy_stop(res):
         # A refusal is final. For narrowed reads, the domain probes use internal
@@ -615,7 +619,8 @@ def execute_guarded(
                 with mlflow_tool_span("sql.execute.retry",
                                       {"query_id": query_id, "sql": _fixed,
                                        "dialect": getattr(conn, "dialect", "")}):
-                    _det_retry = conn.execute(query_id, _fixed)
+                    with stage("analyst.retry_execution"):
+                        _det_retry = conn.execute(query_id, _fixed)
                 if _policy_stop(_det_retry):
                     return _finish_policy(_det_retry if _det_retry.error else result)
                 # A repair the guard could not re-check is not a repair it confirmed (GM-4).
@@ -724,18 +729,20 @@ def execute_guarded(
                 metrics_section="",
                 error_diagnosis=_diag,
             )
-            fix = provider_factory("coder").complete(
-                system="Fix this SQL query. Return fixed_sql and a one-line explanation.",
-                user=fix_prompt,
-                response_model=_Fix,
-            )
+            with stage("analyst.sql_repair"):
+                fix = provider_factory("coder").complete(
+                    system="Fix this SQL query. Return fixed_sql and a one-line explanation.",
+                    user=fix_prompt,
+                    response_model=_Fix,
+                )
             # A repair is a new statement from a model that was not told the declared
             # filter — it takes the same guard the first one did, before it runs.
             fix.fixed_sql = _whole_days(_declared(fix.fixed_sql))
             with mlflow_tool_span("sql.execute.retry",
                                   {"query_id": query_id, "sql": fix.fixed_sql,
                                    "dialect": getattr(conn, "dialect", "")}):
-                retry = conn.execute(query_id, fix.fixed_sql)
+                with stage("analyst.retry_execution"):
+                    retry = conn.execute(query_id, fix.fixed_sql)
             if _policy_stop(retry):
                 return _finish_policy(retry if retry.error else result)
             # Accept the fix if: hard error resolved, OR zero-row and fix got rows.

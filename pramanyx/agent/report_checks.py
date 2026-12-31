@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from pramanyx.kernel.stage_timer import stage
+
 # Numbers as models write them: 1,234.56 · -18 · 406.08 · 67.6
 _NUM_RE = re.compile(r"[-+]?\d[\d,]*\.?\d*")
 _ISO_PERIOD = re.compile(r"\b((?:19|20)\d{2})-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?\b")
@@ -422,6 +424,48 @@ def _bare_num(f: float) -> str:
     return text or "0"
 
 
+_OPERAND = r"[+\-−]?(?:\d{1,3}(?:,\d{3}){1,12}|\d{1,38})(?:\.\d{1,38})?"
+_PERCENT_EQUATION = re.compile(
+    rf"(?<![\w.,+\-−])(?P<paren>\(\s*)?(?P<num>{_OPERAND})\s*[/÷]\s*(?P<den>{_OPERAND})"
+    rf"(?(paren)\s*\))\s*[×*x]\s*(?P<scale>100(?:\.0+)?)\s*[=≈]\s*(?P<pct>{_OPERAND})\s*(?:%|percent\b)",
+    re.I)
+_ARITHMETIC_OP = r"(?:[+\-−*/÷×=≈]|\bx\b)"
+
+
+def _percentage_checks(segment: str, evidence: str) -> dict[int, bool]:
+    """Verify a worked rate against a pair of distinct cells in one cited row.
+
+    Credit the conversion factor only at its own location. A coincidental
+    percentage elsewhere in the evidence cannot rescue incorrect arithmetic.
+    """
+    from fractions import Fraction
+
+    def number(token: str) -> Fraction:
+        return Fraction(token.replace(",", "").replace("−", "-"))
+
+    checks = {}
+    for equation in _PERCENT_EQUATION.finditer(segment):
+        a, b, pct = map(number, equation.group("num", "den", "pct"))
+        places = len(equation["pct"].partition(".")[2])
+        # A matching subexpression cannot certify a longer equation.
+        partial = (re.search(_ARITHMETIC_OP + r"\s*$", segment[:equation.start()], re.I)
+                   or re.match(r"\s*" + _ARITHMETIC_OP, segment[equation.end():], re.I))
+        valid = False
+        if not partial and b and abs(a * 100 / b - pct) <= Fraction(1, 2 * 10**places):
+            lines = evidence.splitlines()
+            for i, line in enumerate(lines):
+                if " | " not in line or (i + 1 < len(lines) and re.fullmatch(r"-+", lines[i + 1].strip())):
+                    continue  # The line above the rule names the columns, including numeric pivot headers.
+                cells = [number(c.strip()) for c in line.split(" | ") if re.fullmatch(_OPERAND, c.strip())]
+                if a in cells and b in cells and (a != b or cells.count(a) >= 2):
+                    valid = True
+                    break
+        if valid:
+            checks[equation.end("scale")] = True
+        checks[equation.end("pct")] = valid
+    return checks
+
+
 def _quotes_reconciled_count(segment: str, match: re.Match, counts: frozenset[tuple[str, str]]) -> bool:
     """Credit only a total stated with its measure. It cannot license other arithmetic."""
     before, after = segment[max(0, match.start() - 100):match.start()], segment[match.end():match.end() + 100]
@@ -462,6 +506,7 @@ def check_grounding(prose: str, evidence: str, *,
         return []
     # A dated observation can support its year label, but its day and month
     # cannot support counts or enter the arithmetic for a derived figure.
+    original_evidence = evidence
     evidence = _ISO_PERIOD.sub(r"\1", evidence)
     have = _evidence_number_set(evidence)
     vals = _evidence_values(evidence)
@@ -471,7 +516,9 @@ def check_grounding(prose: str, evidence: str, *,
     contexts: list[str] = []
     for original in _SENTENCE_RE.split(prose):
         segment = _ISO_PERIOD.sub(" ", original)
-        if _COMPACT_SUFFIX.search(segment):
+        compact = _COMPACT_SUFFIX.search(segment)
+        equations = _percentage_checks(segment, original_evidence) if "100" in segment else {}
+        if compact and not equations:
             continue
         # The grounded figures the sentence itself states are operands too: "rose by 1,117 (6,995 vs. 5,878)" derives
         # from the two it quotes, which a long evidence block can hold past the derivation's first values (theLook,
@@ -483,6 +530,15 @@ def check_grounding(prose: str, evidence: str, *,
             n = m.group(0)
             clean = _clean_number(n)
             f = _float_or_none(clean) if clean else None
+            if m.end() in equations:
+                if not equations[m.end()]:
+                    if n not in bad_figs:
+                        bad_figs.append(n)
+                    if original.strip() not in contexts:
+                        contexts.append(original.strip())
+                continue
+            if compact:
+                continue
             # A small WHOLE number is a rank, a count of segments or a list number —
             # coincidental and not worth a retry. A small figure written with decimals is a
             # measurement: "approximately 3.98 days across all centres" was an average the
@@ -801,6 +857,7 @@ def _closed(text: str) -> str:
     return t
 
 
+@stage("analyst.report_checks")
 def run_report_checks(synth: Any, question: str, evidence: str, phases: Any = None,
                       claim_type: str = "", *,
                       reconciled_counts: frozenset[tuple[str, str]] = frozenset()) -> list[str]:
@@ -887,6 +944,44 @@ def _cell_float(cell: Any) -> Optional[float]:
         return None
 
 
+_NEGATIVE_LABEL = re.compile(r"(?:no|without)[\s_]+(?:(?:an?|any)[\s_]+)?", re.I)
+
+
+def _named_labels(labels: list[str], clause: str) -> dict[str, int]:
+    """Bind whole category mentions. A positive label inside its opposite
+    cannot select a row, even if that opposite isn't in the table.
+    """
+    distinct = dict.fromkeys(labels)
+    negative: dict[str, list[str]] = {}
+    for label in distinct:
+        prefix = _NEGATIVE_LABEL.match(label)
+        if prefix:
+            negative.setdefault(label[prefix.end():], []).append(label)
+    mentions = []
+    for label in distinct:
+        if len(label) < 2 or _cell_float(label) is not None:
+            continue
+        pattern = r"(?<![\w-])" + r"[\s_]+".join(
+            re.escape(w).replace(r"\-", "[-–]") for w in label.split(" ")) + r"(?![\w-])"
+        for hit in re.finditer(pattern, clause, re.I):
+            prefix = re.search(r"\b" + _NEGATIVE_LABEL.pattern + "$", clause[:hit.start()], re.I)
+            if prefix:
+                # "without an X" can mean "No X" only when that row exists
+                # unambiguously. A literal match takes priority below.
+                opposite = negative.get(label, [])
+                mentions.append((prefix.start(), -hit.end(), False, opposite[0] if len(opposite) == 1 else ""))
+            else:
+                mentions.append((hit.start(), -hit.end(), True, label))
+    named = {}
+    last = 0
+    for start, neg_end, _, label in sorted(mentions, key=lambda x: (x[0], x[1], not x[2])):
+        if start >= last:
+            last = -neg_end
+            if label:
+                named[label] = len(clause) - last
+    return named
+
+
 class _Table:
     """One result table of the report, read once: its labels, its numbers, and which columns add up."""
 
@@ -956,15 +1051,7 @@ class _Table:
         end = len(clause)
         for i, labels in self.text.items():
             options: list[tuple[set[int], str, int]] = []
-            named: dict[str, int] = {}
-            for lab in dict.fromkeys(labels):
-                if len(lab) < 2 or _cell_float(lab) is not None:
-                    continue
-                pat = r"(?<![\w-])" + r"[\s_]+".join(
-                    re.escape(w).replace(r"\-", "[-–]") for w in lab.split(" ")) + r"(?![\w-])"
-                hits = [h.end() for h in re.finditer(pat, clause, re.I)]
-                if hits:
-                    named[lab] = end - hits[-1]
+            named = _named_labels(labels, clause)
             shown = {lab: str(self.rows[labels.index(lab)][i]).strip() for lab in named}     # as the table writes it
             for lab, dist in named.items():
                 options.append(({r for r, x in enumerate(labels) if x == lab}, shown[lab], dist))
@@ -1469,7 +1556,9 @@ def _said_fixes(fixes: list[dict]) -> str:
 # ── a claim that something is absent, read against the report's own tables ─────────────────────────────────────────
 #: Words that say a thing is not there: "not available in evidence", "not reported", "incomplete", "missing".
 _ABSENT_AFTER = re.compile(
-    r"\s*(?:\b(?:is|are|was|were)\s+)?(?:\b(?:not|n't)\s+(?:available|reported|provided|included|present|shown|given|"
+    # "Not shown to affect demand" denies an inference. A table containing
+    # the subject alone cannot establish that inference.
+    r"\s*(?:\b(?:is|are|was|were)\s+)?(?:\b(?:not|n't)\s+(?:available|reported|provided|included|present|shown(?!\s+to\b)|given|"
     r"visible|broken\s+down|in\s+(?:the\s+)?evidence)\b|\bunavailable\b|\bincomplete\b|\bmissing\b|\babsent\b)", re.I)
 #: The same said the other way round: "the evidence does not include a traffic-source split", "no channel breakdown".
 _ABSENT_BEFORE = re.compile(r"\b(?:(?:does|do|did)\s+not|doesn't|don't|didn't)\s+(?:contain|include|have|show|report|"

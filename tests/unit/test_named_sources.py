@@ -41,3 +41,23 @@ def test_explicit_multi_source_decomposition_only():
     assert requires_joined_split(formula, {"x.a": [], "x.b": []})
     assert not requires_joined_split(formula, {"x.a": []})
     assert not requires_joined_split("Why did revenue fall?", {"x.a": [], "x.b": []})
+
+
+def test_intake_keeps_typed_tables_join_notes_and_relevant_samples(monkeypatch):
+    from pramanyx.agent.named_sources import intake_schema
+
+    monkeypatch.setattr(security_sql, "schema_as_read", lambda cid, text: (text, {}))
+    schema = SCHEMA + """  city  VARCHAR  ~ e.g. 'Oslo'
+  label  VARCHAR  ~ e.g. 'Juniper'
+DETECTED JOIN PATHS
+  note  VARCHAR  ~ e.g. 'a rule'
+TABLE: store.sales_extra
+  tag  VARCHAR  ~ e.g. 'other'
+"""
+    question = ASK + " Include Oslo."
+    named = named_columns(question, schema, "test")
+    assert intake_schema(question, schema, named) == schema.replace("  ~ e.g. 'Juniper'", "").replace("  ~ e.g. 'other'", "")
+    # An unresolved or withheld source keeps ordinary intake unchanged.
+    assert intake_schema(question, schema, {}) == schema
+    monkeypatch.setattr(security_sql, "schema_as_read", lambda cid, text: (text, {"store.sales": ["hidden"]}))
+    assert intake_schema(question, schema, named_columns(question, schema, "test")) == schema

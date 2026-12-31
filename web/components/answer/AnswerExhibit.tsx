@@ -120,7 +120,13 @@ function hasPackedSeries(finding: ExhibitFinding) {
 // In a two-row comparison a single automatic axis can hide the baseline,
 // or select a count and omit the monetary amounts being reconciled.
 function needsComparisonGrid({ columns, rows, chart_type, chart_config, column_units, exhibit }: ExhibitFinding) {
-  if (chart_type !== "auto" || chart_config?.y || exhibit || rows.length !== 2 || columns.length < 3) return false;
+  if (chart_type !== "auto" || chart_config?.y || chart_config?.x || chart_config?.filter || exhibit || columns.length < 3) return false;
+  // Without an explicit or verified projection, do not let an automatic
+  // chart select the single audit value from the total row.
+  if (columns.some((c, i) => /(?:^|[ _])reconciliation(?:[ _]|$)/i.test(c) &&
+      rows.filter(r => r[i] != null && r[i] !== "NULL").length === 1 &&
+      rows.some(r => r[i] != null && r[i] !== "NULL" && r.some(v => /^(?:grand total|total|overall)$/i.test(String(v)))))) return true;
+  if (rows.length !== 2) return false;
   const missing = (v: unknown) => v == null || /^(?:null|n\/a|)$/i.test(String(v).trim());
   const money = (c: string) => column_units?.[c]?.startsWith("currency:");
   if (columns.filter(money).length >= 2 && columns.some((c, i) =>
@@ -129,7 +135,7 @@ function needsComparisonGrid({ columns, rows, chart_type, chart_config, column_u
     && missing(rows[0][i]) !== missing(rows[1][i]));
 }
 
-function planExhibit(finding: ExhibitFinding, claim: string, multiple?: boolean) {
+function planExhibit(finding: ExhibitFinding, claim: string, multiple?: boolean, question = "") {
   const hasData = finding.columns.length > 0 && finding.rows.length > 0;
   const packed = multiple && claim.trim() && finding.chart_type === "auto" && hasPackedSeries(finding);
   const hasChart = hasData && !packed && finding.chart_type !== "none" && finding.rows.length >= 2;
@@ -146,17 +152,17 @@ function planExhibit(finding: ExhibitFinding, claim: string, multiple?: boolean)
   const auto = automatic && !controlTable && !finding.trust_caveat;
   const comparison = auto ? periodComparison(finding) : null;
   const chart = automatic && !controlTable && !comparison && finding.row_count === finding.rows.length && !finding.chart_config?.filter
-    ? comparisonChart(finding) : null;
+    ? comparisonChart(finding, question) : null;
   const projected = auto || chart?.chartType === "grouped_bar" ? chart : null;
   return { hasData, packed, hasChart, oneRecord, caption, evidence, controlTable, auto, comparison, projected };
 }
 
 // Two cited grids can carry different checks beside the exact same plotted
 // series. Share only the automatic plot. Each claim, table and source stays.
-export function planExhibits(items: { grid: ExhibitFinding; claim: string }[]) {
+export function planExhibits(items: { grid: ExhibitFinding; claim: string }[], question = "") {
   const seen = new Set<string>();
   return items.map(({ grid, claim }) => {
-    const plan = planExhibit(grid, claim, items.length > 1);
+    const plan = planExhibit(grid, claim, items.length > 1, question);
     const key = plan.projected && JSON.stringify(plan.projected);
     const repeated = !!key && seen.has(key);
     if (key) seen.add(key);

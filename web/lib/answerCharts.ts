@@ -1,6 +1,7 @@
 import { cleanLabel } from "./format";
-import type { ColumnUnits } from "./columnUnits";
+import { percentScales, type ColumnUnits } from "./columnUnits";
 import { currencyFromColumn } from "./orgSettings";
+import { isIdLike, rateParts, TOO_FEW_TO_COMPARE } from "@/components/charts/columnRoles";
 
 type Grid = { columns: string[]; rows: unknown[][]; column_units?: ColumnUnits | null };
 const numeric = (v: unknown) => (typeof v === "number" || typeof v === "string") &&
@@ -32,10 +33,20 @@ function categories(grid: Grid, forPlot = false) {
   const { columns, rows } = grid;
   if (rows.length < 2 || rows.length > 100 || rows.some(r => r.length !== columns.length) ||
       new Set(columns.map(key)).size !== columns.length) return null;
-  const dims = columns.flatMap((name, i) => !(/(?:^|_)(?:controls|checks)$/.test(key(name)) &&
+  let dims = columns.flatMap((name, i) => !(/(?:^|_)(?:controls|checks)$/.test(key(name)) &&
       rows.filter(r => !missing(r[i])).length === 1 && rows.some(r => /^\{/.test(String(r[i])))) &&
     rows.some(r => !missing(r[i]) && !numeric(r[i])) &&
     rows.some(r => r[i] !== rows[0][i]) ? [i] : []);
+  if (forPlot && dims.length > 1) {
+    // A date or other metadata present only on the overall row is not a
+    // grouping field. Preserve it in the source and leave real splits alone.
+    const labels = dims.filter(i => rows.every(r => !missing(r[i])) &&
+      rows.filter(r => total.test(String(r[i]).trim())).length === 1);
+    if (labels.length === 1) {
+      const detail = rows.filter(r => !total.test(String(r[labels[0]]).trim()));
+      dims = dims.filter(i => detail.some(r => !missing(r[i])));
+    }
+  }
   let dim = dims[0];
   if (forPlot && dims.length === 2) {
     // A row type can repeat the total marker already in the category.
@@ -58,9 +69,31 @@ function categories(grid: Grid, forPlot = false) {
   return peers.length >= 2 && totals <= 1 && rows.length - peers.length - totals <= 1 ? { dim, peers } : null;
 }
 
+// Require one direct plotting instruction and a unique field. A measure
+// mentioned elsewhere in the question is not necessarily the requested plot.
+function requestedMeasure(question: string, columns: string[], dim: number) {
+  if (!question) return;
+  const requests = [...question.matchAll(/(?:^|[.!?,;:]|\b(?:please|then|and|also|can you|could you))\s*(?:plot|graph|chart|visuali[sz]e)\s+(?:the\s+)?([^.!?;:]+)/gi)];
+  if (requests.length !== 1) return;
+  const [what, by] = requests[0][1].split(/\s+(?:by|across|over)\s+/i);
+  if (by) {
+    const group = key(by.split(/\s+and\s+/i)[0].replace(/^the\s+/i, ""));
+    const dimension = key(columns[dim]);
+    if (dimension !== group && !dimension.endsWith("_" + group)) return;
+  }
+  const field = key(what);
+  const matches = columns.flatMap((column, i) => {
+    if (i === dim || isIdLike(column)) return [];
+    const name = key(column);
+    const stem = currencyFromColumn(name) ? name.slice(0, -4) : name.replace(/_(pct|percent|pp)$/, "");
+    return field === name || field === stem || field === stem + "s" ? [i] : [];
+  });
+  if (matches.length === 1) return matches[0];
+}
+
 /** Select only plottable columns. Exact figures and totals stay in the table.
  * The normal Viz store owns the spec, renderer, editor and preferences. */
-export function comparisonChart(grid: Grid) {
+export function comparisonChart(grid: Grid, question = "") {
   const groups = categories(grid, true);
   if (!groups) return null;
   const { dim, peers } = groups;
@@ -77,6 +110,48 @@ export function comparisonChart(grid: Grid) {
     chartType: indices.length === 2 ? "grouped_bar" : "bar",
     columnUnits: Object.fromEntries(indices.filter(i => unit(grid, i)).map(i => [grid.columns[i], unit(grid, i)])),
   });
+  let requested = requestedMeasure(question, grid.columns, dim);
+  // A comparison may carry dates and audit deltas on its total row.
+  // Prefer a single measured rate with an accompanying point difference
+  // over a sparse baseline gap or the check itself. Verify the parts.
+  if (requested === undefined && grid.rows.length > peers.length &&
+      !/\b(?:plot|graph|chart|visuali[sz]e)\b/i.test(question) &&
+      names.some((k, i) => /(?:^|_)reconciliation(?:_|$)/.test(k) && peers.every(r => missing(r[i])))) {
+    const rates = measures.filter(i => {
+      if (!/_(?:pct|percent)$/.test(names[i])) return false;
+      const stem = names[i].replace(/_(?:pct|percent)$/, "");
+      return names.some((k, j) => k.startsWith(stem + "_") &&
+        /^(?:gap|difference|diff|change|delta)_pp(?:_|$)/.test(k.slice(stem.length + 1)) && peers.some(r => numeric(r[j])));
+    });
+    if (rates.length === 1 && rateParts(grid.columns, peers, measures).some(p => p.rate === rates[0])) {
+      requested = rates[0];
+    }
+  }
+  if (requested !== undefined && measures.includes(requested)) {
+    const chart = series([requested]);
+    const field = grid.columns[requested];
+    const part = rateParts(grid.columns, peers, measures).find(p => p.rate === requested);
+    if (!chart.columnUnits[field]) {
+      const scale = part?.scaled ? "percent-points"
+        : part && peers.every(r => Number(r[requested]) >= 0 && Number(r[requested]) <= 1) ? "ratio"
+        : percentScales(chart.columns, chart.rows, null, /_(?:pct|percent)$/i)[field];
+      // With no unit or supporting parts, 0.5 pct could mean 0.5% or 50%.
+      // Leave ambiguous shorthand on the query's own numeric scale.
+      if (scale && (part || scale !== "ratio" || peers.some(r => Math.abs(Number(r[requested])) > 1))) {
+        chart.columnUnits[field] = scale;
+      }
+    }
+    // Keep the checked parts when Viz needs them to flag a small sample.
+    if (part && peers.some(r => Number(r[part.den]) < TOO_FEW_TO_COMPARE)) {
+      const fields = [dim, requested, part.num, part.den];
+      chart.columns = fields.map(i => grid.columns[i]);
+      chart.rows = peers.map(r => fields.map(i => r[i]));
+    }
+    if (chart.columnUnits[field] === "pp") {
+      return { ...chart, custom: { yTitle: cleanLabel(field).replace(/ Pp$/i, "") + " (pp)" } };
+    }
+    return chart;
+  }
   // An explicit swing can be accompanied by its directional components
   // and several reconciliation deltas. Keep those as table evidence.
   const changes = measures.filter(i => /(^|_)(shift|delta|change|difference|swing|adjustment)(_|$)/.test(names[i])

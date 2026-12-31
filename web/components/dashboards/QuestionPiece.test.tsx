@@ -64,7 +64,12 @@ describe("a question on a dashboard", () => {
       "Answered Fri 23 Oct at 09:07 UTC, for 2026-10-15 against 2026-10-14 (previous day).");
     expect(screen.getByTestId("answer-figures")).toHaveTextContent("$16,907.77Revenue, 15 Oct279 orders");
     expect(screen.getByTestId("question-why-lines")).toHaveTextContent("Outerwear & Coats at +$1,314.50 is the largest contributor");
-    expect(screen.getByTestId("answer-gaps")).toHaveTextContent("What it couldn't seeWhy Outerwear rose was not tested.");
+    // The shared answer view presents limitations as prose, without a second caption.
+    const gaps = within(screen.getByTestId("question-answer-view")).getByTestId("answer-gaps");
+    expect(gaps).toBeVisible();
+    expect(gaps.textContent).toBe(DAILY.latest!.gaps);
+    expect(screen.getByTestId("question-why-lines").compareDocumentPosition(gaps)
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByTestId("question-cost")).toHaveTextContent(
       "Each answer is a full agent run — about 6 min on this install, at least $0.38 · about 30 runs a month");
     expect(api.readQuestion).toHaveBeenCalledWith("aut-daily-1", undefined);
