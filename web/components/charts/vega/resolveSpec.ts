@@ -279,8 +279,9 @@ function rateFormat(rows: unknown[][], column: number, scaled: boolean, format?:
     const gap = sorted[i] - sorted[i - 1];
     if (gap < 10 ** -digits) digits = Math.min(6, Math.ceil(-Math.log10(gap)));
   }
-  const whole = sorted.every(p => Math.abs(p - Math.round(p)) < 1e-10);
-  return digits === 1 && !whole ? ".1%" : `.${digits}~%`;
+  // The table and the export contract both show at least one decimal
+  // for a column that only needs tenths.
+  return digits === 1 ? ".1%" : `.${digits}~%`;
 }
 
 /**

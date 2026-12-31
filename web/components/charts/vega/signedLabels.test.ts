@@ -160,13 +160,13 @@ it("keeps zero inside an otherwise negative plot", async () => {
   expect(labels[0].bounds.x2).toBeLessThanOrEqual(width);
 });
 
-it("respects small percentages already in points and leaves whole rates unpadded", async () => {
+it("respects small percentages in points and matches export precision on whole rates", async () => {
   const { labels } = await painted({ columns: ["team", "share"], columnUnits: { share: "percent-points" },
     rows: [["A", 0.123], ["B", 0.127], ["C", 0]] });
   expect(labels.map(l => l.text)).toEqual(["0.127%", "0.123%", "0%"]);
   const whole = await painted({ columns: ["team", "share"], columnUnits: { share: "ratio" },
     rows: [["A", 0.83], ["B", 0.48]] });
-  expect(whole.labels.map(l => l.text)).toEqual(["83%", "48%"]);
+  expect(whole.labels.map(l => l.text)).toEqual(["83.0%", "48.0%"]);
 });
 
 it("preserves close rates when the source provides more than two decimal places", async () => {
