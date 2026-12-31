@@ -14,7 +14,7 @@
  * which is precisely why a resolved chart cannot be persisted.
  */
 
-import { calendarBucket, cleanLabel, detectGranularity, fmtDate, monthsAsDates, type DateFormat } from "@/lib/format";
+import { calendarBucket, cleanLabel, detectGranularity, fmtDate, formatMoney, monthsAsDates, type DateFormat } from "@/lib/format";
 import { currencySymbol, effectiveCurrencySymbol, isMoneyColumn } from "@/lib/orgSettings";
 import { classifyColumns, isIdLike, isNumberPeriod, isNumeric, isPriorPeriodCol, isUngraphableGrid, percentRates, plottedMeasures,
          tooFewToCompare, uniqueLabelBand, CHANGE_METRIC_COL, HORIZONTAL_MAX_CATS, PERCENT_CHANGE_COL,
@@ -261,6 +261,28 @@ function axisTitle(explicit: string | null | undefined, field: string): string {
   return explicit && explicit.trim() ? explicit : cleanLabel(field);
 }
 
+// Keep ordinary rates concise. Preserve hundredths reported by the query,
+// and add digits when rounding would hide a difference or a nonzero rate.
+// Compare in percentage points regardless of the source column's scale.
+function rateFormat(rows: unknown[][], column: number, scaled: boolean, format?: string | null) {
+  if (format?.trim().endsWith("%")) return format.trim();
+  const points = new Set([0]);
+  let digits = 1;
+  for (const row of rows) {
+    const p = Number(row[column]) * (scaled ? 1 : 100);
+    if (!Number.isFinite(p)) continue;
+    points.add(p);
+    if (Math.abs(p * 10 - Math.round(p * 10)) > 1e-8) digits = 2;
+  }
+  const sorted = [...points].sort((a, b) => a - b);
+  for (let i = 1; i < sorted.length && digits < 6; i++) {
+    const gap = sorted[i] - sorted[i - 1];
+    if (gap < 10 ** -digits) digits = Math.min(6, Math.ceil(-Math.log10(gap)));
+  }
+  const whole = sorted.every(p => Math.abs(p - Math.round(p)) < 1e-10);
+  return digits === 1 && !whole ? ".1%" : `.${digits}~%`;
+}
+
 /**
  * Resolve one chart. Returns null where there is no honest chart to draw — the same
  * verdict the ECharts resolver reaches, so both engines refuse the same data.
@@ -434,10 +456,11 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   const ratePercent = percentRates(columns, rows, numericIdxs);
   const measureIsPercent = (col: string): boolean => {
     const unit = String(columnUnits?.[col] ?? "").toLowerCase();
-    return unit === "percent" || unit === "ratio" || (!unit && (ratePercent.has(col)
+    return unit === "percent" || unit === "percent-points" || unit === "ratio" || (!unit && (ratePercent.has(col)
       || (CHANGE_METRIC_COL.test(col) && PERCENT_CHANGE_COL.test(col))));    // `pct_change`, `growth_rate`
   };
   const percentAlreadyScaled = (col: string): boolean => {
+    if (String(columnUnits?.[col] ?? "").toLowerCase() === "percent-points") return true;
     if (!columnUnits?.[col] && ratePercent.has(col)) return ratePercent.get(col) === true;
     if (String(columnUnits?.[col] ?? "").toLowerCase() === "ratio") return false;     // a fraction said to be one, at any size
     const i = columns.indexOf(col);
@@ -579,6 +602,15 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
     };
   }
 
+  const pointGap = columnUnits?.[measure] === "pp";
+  const pct = measureIsPercent(measure);
+  const pctScaled = pct && percentAlreadyScaled(measure);
+  const rateDisplay = pct ? rateFormat(rows, columns.indexOf(measure), pctScaled, format)
+    : pointGap ? format?.trim() || ".6~f" : null;
+  const measureTitle = pct && !yTitle?.trim()
+    ? cleanLabel(measure).replace(/ Pct$/, " (%)").replace(/^Pct$/, "Percentage")
+    : pointGap && !yTitle?.trim() ? cleanLabel(measure).replace(/ Pp$/i, "") + " (pp)"
+    : axisTitle(yTitle, measure);
   // ---- line / multi-line ----------------------------------------------------------------
   if (type === "line" || type === "multi-line" || type === "multi_line" || type === "area") {
     // A trend's x is the DATE when there is one. `band` leads with the first CATEGORY,
@@ -591,9 +623,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
     // A series column (multi-line) or a single measure (line).
     const seriesCol = inferredSeries ?? (type.startsWith("multi") ? catCols.find((c) => c !== x) : undefined);
     const xValues = rows.map((r) => r[columns.indexOf(x)]);
-    const linePct = measureIsPercent(measure);
-    const lineScaled = linePct && percentAlreadyScaled(measure);
-    const lineField = lineScaled ? `${measure}__frac` : measure;
+    const lineField = pctScaled ? `${measure}__frac` : measure;
     const enc: Record<string, unknown> = {
       x: {
         field: x,
@@ -622,11 +652,11 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
       },
       // A percentage reads as one on a trend too: this axis ignored the unit the bar path
       // honours, so a rate's line read 0.07 … 0.12 beside a table saying 6.9% … 12.1%.
-      y: { field: lineField, type: "quantitative",
-           axis: valueAxis(axisTitle(yTitle, measure), linePct ? ".1%" : format) },
+      y: { field: lineField, type: "quantitative", ...(pct || pointGap ? { title: measureTitle } : {}),
+           axis: valueAxis(measureTitle, rateDisplay ?? format) },
     };
     const lineScale = valueScale(opts, rows.map((r) => Number(r[columns.indexOf(measure)])).filter(Number.isFinite)
-                                         .map((v) => (lineScaled ? v / 100 : v)));
+                                         .map((v) => (pctScaled ? v / 100 : v)));
     if (Object.keys(lineScale).length) (enc.y as Record<string, unknown>).scale = lineScale;
     const interpolate = opts.lineShape === "smooth" ? "monotone" : opts.lineShape === "step" ? "step-after" : null;
     // Several rows at one place and no series to tell them apart (2026-11-23: Color taken off a multi-line drew one line
@@ -644,16 +674,16 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
       : [lineField];
     const hover: HoverMeta = {
       x, gran: xIsDate ? detectGranularity(x, xValues) : null, series: seriesNames,
-      label: seriesCol ? null : axisTitle(yTitle, measure),
-      format: linePct ? null : (format && format.trim() ? format : null), pct: linePct,
-      prefix: linePct ? "" : moneyPrefix(measure),
+      label: seriesCol ? null : measureTitle,
+      format: rateDisplay ?? (format && format.trim() ? format : null), pct,
+      prefix: pct ? "" : moneyPrefix(measure),
       written: xIsDate ? dateFormat : null,
     };
     return {
       tier: 1, resolved: seriesCol ? "multi-line" : "line", defaultH: 300, xCategories: 0,
       spec: {
         ...base,
-        ...(lineScaled ? { transform: [...((base.transform as Record<string, unknown>[]) ?? []),
+        ...(pctScaled ? { transform: [...((base.transform as Record<string, unknown>[]) ?? []),
                                        { calculate: `datum['${measure}'] / 100`, as: lineField }] } : {}),
         usermeta: { hover },
         ...(repeated ? { title: { text: (base.title as string | undefined) ?? "Several rows share each place and nothing tells them apart: choose a Color to split them.",
@@ -689,7 +719,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
                 transform: [{ window: [{ op: "rank", as: "__last" }], sort: [{ field: x, order: "descending" }],
                               ...(seriesCol ? { groupby: [seriesCol] } : {}) },
                             { filter: "datum.__last === 1" },
-                            { calculate: linePct ? SI_TEXT(lineField, ".1%", "")
+                            { calculate: rateDisplay ? SI_TEXT(lineField, rateDisplay, "")
                                                  : SI_TEXT(lineField, valueFormat(format), moneyPrefix(measure)),
                               as: "__valueLabel" }],
                 mark: { type: "text", align: "left", baseline: "middle", dx: 6, fontSize: 11 },
@@ -710,13 +740,28 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   }
 
   // ---- bar (vertical and horizontal) ----------------------------------------------------
-  const pct = measureIsPercent(measure);
-  const pctScaled = pct && percentAlreadyScaled(measure);
   const valueField = pctScaled ? `${measure}__frac` : measure;
   // A change reads signed — rises and falls in the config's diverging pair. Over time it is one bar
   // per period, in time order, labelled as the table labels the period; a period with no change (the
   // month read only to give the next one its change) is no bar at all.
   const isChange = CHANGE_METRIC_COL.test(measure) && !isPriorPeriodCol(measure);
+  const prefix = pct ? "" : moneyPrefix(measure);
+  // Keep the value channel numeric. The hover and small amounts on the marks
+  // use the grid's rounding (including half cents), even on a compact axis.
+  // A transformed measure is calculated later by Vega and has no source cell.
+  function unusedField(name: string) {
+    while (columns.includes(name)) name += "_";
+    return name;
+  }
+  const amount = prefix && !tf && !format?.trim() ? unusedField("__money") : null;
+  if (amount) {
+    for (const row of data.values) {
+      const n = Number(row[measure]);
+      row[amount] = !isNumeric(row[measure]) ? null
+        : n !== 0 && Math.abs(n) < 0.005 ? `${n < 0 ? "-" : ""}${prefix}${Math.abs(n)}`
+        : formatMoney(n, prefix);
+    }
+  }
   const bandValues = rows.map((r) => r[columns.indexOf(band)]);
   const bandGran = dateCol && band === dateCol ? detectGranularity(band, bandValues) : null;
   const changeByPeriod = isChange && bandGran !== null && !labelledPeriod;
@@ -746,10 +791,6 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   // through an orientation flip. This form was the one literal-axis outlier (delta-bar,
   // waterfall and pareto already do this), and on a horizontal bar it swapped the two —
   // typing an X title retitled the measure and vice versa.
-  // Labels render OUTSIDE the mark (right of a horizontal bar, above a vertical one),
-  // so the longest bar's label walked off the plot into the legend gutter. When labels
-  // are on, the value scale gets headroom via Vega-Lite's own domainMax — the label
-  // then lands inside the plot by construction, whatever the data.
   /**
    * A rate over a handful of records is drawn faded, after the others, and cannot set the scale:
    * its bar stops at the edge the other rows set, labelled with its value and its count. On theLook's
@@ -757,34 +798,41 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
    * chart to 50% and flattened every comparable country into the bottom fifth of it.
    */
   const few = tooFewToCompare(columns, rows, numericIdxs, measure);
+  const chosenScale = valueScale(opts, rows.map((r) => Number(r[columns.indexOf(measure)])).filter(Number.isFinite)
+                                          .map((v) => (pctScaled ? v / 100 : v)));
   let labelHeadroom: { scale?: Record<string, unknown> } = {};
   let scaleMax = 0;
   let signedLabels = false;
   if (showLabels || few.rows.size) {
     const mi = columns.indexOf(measure);
     const vals = rows.filter((_, i) => !few.rows.has(i)).map((r) => Number(r[mi])).filter(Number.isFinite);
-    const mx = vals.length ? Math.max(...vals) : 0;
-    if (mx > 0) {
-      scaleMax = (pctScaled ? mx / 100 : mx) * 1.12;
-      labelHeadroom = { scale: { domainMax: scaleMax } };
-    }
-    const min = Math.min(0, ...vals);
-    if (showLabels && min < 0) {
-      signedLabels = true;
-      const domainMin = (pctScaled ? min / 100 : min) * 1.12;
-      labelHeadroom = { scale: { ...labelHeadroom.scale, domainMin } };
+    const max = Math.max(0, ...vals) / (pctScaled ? 100 : 1);
+    const min = Math.min(0, ...vals) / (pctScaled ? 100 : 1);
+    signedLabels = showLabels && min < 0;
+    scaleMax = max * 1.12;
+    // A fraction of the smaller extreme may be less than a pixel. Reserve
+    // room at both ends of a diverging plot. On a one-sided plot keep zero
+    // at the edge and extend just the far end to fit the horizontal text.
+    // Keep explicit scale bounds and the small-sample cap authoritative.
+    const automatic = !few.rows.size && !Object.keys(chosenScale).length;
+    if (automatic && signedLabels && max > 0) {
+      labelHeadroom = { scale: { padding: { expr: horizontal ? "min(84, width * 0.35)" : "min(16, height * 0.3)" } } };
+    } else {
+      const extend = (v: number) => automatic && horizontal
+        ? { expr: `${v} / (1 - min(0.5, 84 / max(width, 1)))` } : v * 1.12;
+      if (max > 0) labelHeadroom = { scale: { domainMax: extend(max) } };
+      if (signedLabels) labelHeadroom = { scale: { ...labelHeadroom.scale, domainMin: extend(min) } };
     }
   }
   const fewTest = few.rows.size && scaleMax > 0 ? `datum['${few.den}'] < ${TOO_FEW_TO_COMPARE}` : "";
   const barField = fewTest ? "__shown" : valueField;
-  const chosenScale = valueScale(opts, rows.map((r) => Number(r[columns.indexOf(measure)])).filter(Number.isFinite)
-                                          .map((v) => (pctScaled ? v / 100 : v)));
   if (Object.keys(chosenScale).length) labelHeadroom = { scale: { ...(labelHeadroom.scale ?? {}), ...chosenScale } };
   const valueEnc = { field: barField, type: "quantitative", ...labelHeadroom,
-                     axis: valueAxis(axisTitle(yTitle, measure),
-                                     pct ? ".1%" : format, pct ? "" : moneyPrefix(measure)) };
+                     ...(pct || pointGap ? { title: measureTitle } : {}),
+                     axis: valueAxis(measureTitle, rateDisplay ?? format, prefix) };
   const bandEnc = {
     field: changeByPeriod ? "__period" : band,
+    ...(pct || pointGap ? { title: axisTitle(xTitle, band) } : {}),
     type: (changeByPeriod || orderedBand ? "ordinal" : bandOnTime ? "temporal" : "nominal") as string,
     ...(Object.keys(bandScale).length ? { scale: bandScale } : {}),
     axis: {
@@ -812,6 +860,27 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   else if (inferredSeries) encoding.color = { field: inferredSeries, type: "nominal", sort: null };
   else if (isChange) encoding.color = { field: measure, type: "quantitative",
                                         scale: { type: "threshold", domain: [0], range: "diverging" }, legend: null };
+  if (amount) {
+    // Vega also uses the tooltip channels for accessible descriptions.
+    // Read each field once, with the same title and amount as on hover.
+    for (const channel of ["x", "y", "color"]) {
+      const field = encoding[channel] as Record<string, unknown> | undefined;
+      if (field) field.tooltip = false;
+    }
+    const color = encoding.color as { field?: string; type?: string } | undefined;
+    const categoryTitle = args.names?.labels?.[band] || bandEnc.axis.title;
+    const amountTitle = args.names?.labels?.[measure] || valueEnc.axis.title;
+    encoding.tooltip = [
+      { field: bandEnc.field, type: bandEnc.type, title: categoryTitle,
+        // A standalone tooltip field has no scale. Carry the calendar
+        // grain's UTC convention and the axis's date format explicitly.
+        ...(bandOnTime ? { format: (bandEnc.axis as { format?: string }).format,
+          ...(bandScale.type === "utc" ? { timeUnit: "utcyearmonthdate" } : {}) } : {}) },
+      { field: amount, type: "nominal", title: amountTitle === categoryTitle ? `${amountTitle} (${prefix.trim()})` : amountTitle },
+      ...(color?.field && color.field !== measure && color.field !== band
+        ? [{ field: color.field, type: color.type, title: cleanLabel(color.field) }] : []),
+    ];
+  }
 
   /**
    * The exhibit grammar, as encodings. `severity` ramps the measure through the config's
@@ -902,7 +971,12 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   if (showLabels) {
     // Labels inherit the series colour. Place them beyond the free end
     // of each bar so losses remain legible on diverging charts.
-    const negative = `datum[${JSON.stringify(barField)}] < 0`;
+    // With only losses the zero baseline is the far edge. Zero's own
+    // label must face the plot too, or it gets clipped.
+    const negative = `datum[${JSON.stringify(barField)}] ${scaleMax === 0 ? "<=" : "<"} 0`;
+    const text = unusedField("__valueLabel");
+    const compact = SI_TEXT(valueField, rateDisplay ?? valueFormat(format), prefix);
+    const label = amount ? `abs(datum[${JSON.stringify(valueField)}]) < 1000 ? datum.${amount} : ${compact}` : compact;
     const placement = signedLabels
       ? horizontal
         ? { align: { expr: `${negative} ? 'right' : 'left'` }, dx: { expr: `${negative} ? -5 : 5` } }
@@ -912,10 +986,8 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
       mark: { type: "text", baseline: "middle", ...placement },
       // A calculate rather than `format`, so the mark labels read in the same casing as the
       // axis beside them instead of 6.6k next to 6.6K.
-      transform: [{ calculate: withFewCount(pct ? SI_TEXT(valueField, ".1%", "")
-                                                : SI_TEXT(valueField, valueFormat(format), moneyPrefix(measure))),
-                    as: "__valueLabel" }],
-      encoding: { text: { field: "__valueLabel", type: "nominal" } },
+      transform: [{ calculate: withFewCount(label), as: text }],
+      encoding: { text: { field: text, type: "nominal" } },
     });
   }
 

@@ -61,3 +61,31 @@ def requires_joined_split(question: str, sources: dict) -> bool:
         re.search(r"\b(?:decompos\w+|\w+\s+effect)\b", question, re.I)
         and re.search(r"=\s*[^=\n]*[*/×+−-]", question)
     )
+
+
+def intake_schema(question: str, schema: str, sources: dict) -> str:
+    """Skip unrelated example values when every named source is resolved.
+
+    Only shorten the prompt. Keep types, names, joins, rules, the requested
+    tables' samples and any example matching words in the question. The full
+    scoped schema remains available for validation and discovery.
+    """
+    from pramanyx.db.schema_headers import TABLE_HEADER
+    from pramanyx.db.schema_render import SAMPLE_MARK, ends_column_block
+
+    if not sources or SAMPLE_MARK not in schema:
+        return schema
+    requested = {name.casefold() for name in sources}
+    terms = set(re.findall(r"\w+", question.casefold()))
+    lines = []
+    other = False
+    for line in schema.splitlines(keepends=True):
+        if header := TABLE_HEADER.match(line):
+            other = header[1].casefold() not in requested
+        elif ends_column_block(line):
+            other = False
+        elif other and SAMPLE_MARK in line and re.match(r"^  \w+  +\S+", line):
+            if terms.isdisjoint(re.findall(r"\w+", line.casefold())):
+                line = strip_value_samples(line)
+        lines.append(line)
+    return "".join(lines)

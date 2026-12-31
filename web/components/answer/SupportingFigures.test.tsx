@@ -109,3 +109,18 @@ it("keeps reference and difference rows below the groups, including nonzero mism
   expect(supportingFigures({...result,rows:[...rows.slice(0,-1),["South",0,-1,-8,null]]})).toBeNull();
   expect(supportingFigures({...result,rows:[["East",12,null,300,12.5],...rows.slice(1)]})).toBeNull();
 });
+
+it("keeps independent checks and percentage-point gaps distinct from the monetary measure", () => {
+  const units = { fees: "currency:GBP", net_reconciliation_delta: "currency:GBP" };
+  const result = {
+    columns: ["team", "fees", "active_reconciliation_delta", "gap_pp", "net_reconciliation_delta", "fee_delta_gbp"],
+    column_units: units, row_count: 2, rows: [["A", 250, 0, -0.12, 0, 2], ["B", 80, 1, 0, 0.02, -3]],
+  };
+  expect(supportingFigures(result)?.[0].rows).toEqual([
+    ["Fees", "£250.00", "£80.00"],
+    ["Active Reconciliation Delta", "0", "1"],
+    ["Gap (pp)", "-0.12", "0"],
+    ["Net Reconciliation Delta", "£0.00", "£0.02"],
+    ["Fee Delta", "£2.00", "-£3.00"],
+  ]);
+});

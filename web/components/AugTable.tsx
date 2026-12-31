@@ -132,7 +132,7 @@ const DIMENSION_KEY_COL = /(?<![a-z])(?:year|yr|yyyy|fy|quarter|qtr|month|week|w
 function cellText(col: string, v: unknown, unit?: string): { text: string; figure: boolean } {
   const s = String(v);
   // What the answer SAYS a column is comes before any guess from its name (`unitWords`, the one rule a figure reads too).
-  const said = unitWords(v, unit);
+  const said = unitWords(v, unit, { preservePrecision: true });
   if (said !== null) return { text: said, figure: true };
   // Percentage columns: stored ratio (|v|≤1) ×100, else already a percentage.
   if (SHARE_COL.test(col)) {

@@ -265,10 +265,53 @@ def test_a_change_across_a_period_is_descriptive_and_a_change_to_a_thing_is_not(
         == [("The promotion increased throughput across every centre.", "increased throughput")]
 
 
+@pytest.mark.parametrize("text", [
+    "An improved swing can mean a smaller loss.",
+    "A lower average can still rank higher.",
+    "The gap was concentrated in lower prices.",
+    "The increased wait time was recorded in both periods.",
+    "Both gained rank despite lower standardized averages.",
+    "Rank is relative: a lower average can still rank higher.",
+    "Volume rose amid lower margins.",
+    "Response times improved the most from January to March.",
+    "Waiting times decreased the least.",
+    "A ranking can improve even when the score falls.",
+])
+def test_change_modifiers_and_adverbs_are_descriptive(text):
+    from pramanyx.agent.claim_type import sentence_claims
+
+    assert not check_claim_type("descriptive", text)
+    assert not sentence_claims(text)
+
+
+@pytest.mark.parametrize(("text", "verb"), [
+    ("An improved process increased throughput.", "increased throughput"),
+    ("Despite lower costs, delays drove cancellations.", "drove"),
+    ("Discounts lower standardized prices.", "lower standardized"),
+    ("The policy improved the most expensive service.", "improved the most"),
+    ("Discounts increased the least profitable sales.", "increased the least"),
+    ("The policy improved even remote clinics.", "improved even"),
+    ("The new policy hurt the most in need of support.", "hurt the most"),
+    ("Price controls suppressed the most over time.", "suppressed the most"),
+    ("Teams A lower prices.", "lower prices"),
+    ("A lower price improved demand.", "improved demand"),
+    ("Plan A improved throughput.", "improved throughput"),
+    ("The consultants we worked with improved throughput.", "improved throughput"),
+    ("Throughput improved the most, but overtime lowered reliability.", "lowered reliability"),
+    ("An intervention can improve its relative position.", "improve its"),
+])
+def test_change_modifiers_preserve_real_and_ambiguous_predicates(text, verb):
+    from pramanyx.agent.claim_type import sentence_claims
+
+    assert check_claim_type("associational", text)
+    assert sentence_claims(text) == [(text, "causal", verb)]
+
+
 @pytest.mark.parametrize("limit", [
     "Use the comparison to see which rankings depend on the rule, not to decide where to increase spend.",
     "These results cannot determine whether to cut inventory.",
     "A snapshot can't show how much to raise prices.",
+    "The records do not justify revising shipping rules to lower delays.",
     "Never use this ranking to prescribe budgets. It cannot tell when to reduce staffing.",
 ])
 def test_a_denied_decision_is_not_a_causal_claim(limit):
@@ -281,6 +324,7 @@ def test_a_denied_decision_is_not_a_causal_claim(limit):
 @pytest.mark.parametrize("text", [
     "Use these findings to decide where to increase spend.",
     "We cannot determine whether to cut inventory, but discounts increased sales.",
+    "The records do not justify changing policy to improve service, but discounts increased sales.",
     "The campaign drove sales, not to decide where to increase spend.",
     "This is not to decide when to raise prices and boost revenue.",
     "This cannot show where to increase spend because discounts drove sales.",
@@ -290,3 +334,35 @@ def test_denied_decision_preserves_other_predicates(text):
 
     assert check_claim_type("associational", text)
     assert any(kind == "causal" for _, kind, _ in sentence_claims(text))
+
+
+@pytest.mark.parametrize("question", [
+    "Did a delay cause churn? Do not assume an experiment.",
+    "Don't assume the new policy caused the improvement.",
+    "Explain this without assuming causation.",
+    "Can we assume the treatment was randomised?",
+    "Assume no random assignment. Did cost cause the difference?",
+    "Assume equal prices, then determine whether cost caused the change.",
+    "Assume the promotion didn't cause the lift.",
+    "Never take it as given that price drives demand.",
+    "Given that costs vary, did higher costs cause delays?",
+])
+def test_no_causal_licence_without_an_affirmative_premise(question):
+    intake = _Intake(claim_type_suggestion="causal")
+    assert _stamp_claim_type(intake, question) == "associational"
+    assert "the user supplied" not in intake.intake_notes
+
+
+def test_causal_licence_records_only_the_users_own_premise():
+    intake = _Intake()
+    assert _stamp_claim_type(intake, "Assume assignment was randomized. Estimate the lift.") == "causal"
+    assert "Assume assignment was randomized" in intake.intake_notes
+    assert "Estimate the lift" not in intake.intake_notes
+
+
+def test_typographic_negation_preserves_the_next_affirmative_claim():
+    from pramanyx.agent.claim_type import sentence_claims
+    denied = "Delays weren’t shown to cause churn."
+    assert not sentence_claims(denied)
+    assert not check_claim_type("associational", denied)
+    assert check_claim_type("associational", denied + " Price drove churn.")

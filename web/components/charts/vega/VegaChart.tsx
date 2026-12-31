@@ -106,10 +106,17 @@ export function VegaChart({ spec, tier = 1, height = 300, className, onCompiled,
          * The cost is a recompile per resize instead of a signal update. That cost is
          * exactly what Phase 2 has to measure against ECharts' `resize()`.
          */
-        const render = () => {
+        // ResizeObserver reports the current size on observe, immediately
+        // after the first draw. Reuse that view only within this effect so
+        // a new spec, height or theme always starts a fresh draw.
+        let activeWidth = 0;
+        let attempt = 0;
+        const render = async () => {
           if (cancelled || !el.isConnected) return;
           const w = el.clientWidth;
-          if (w <= 0) return;
+          if (w <= 0 || w === activeWidth) return;
+          activeWidth = w;
+          const current = ++attempt;
           try {
             const fit = tier === 3 ? null : bandPaddingFor(w, bands ?? 0, barsPerBand ?? 1);
             const sized = withBandPadding({ ...spec, width: w, height }, fit);
@@ -179,14 +186,16 @@ export function VegaChart({ spec, tier = 1, height = 300, className, onCompiled,
               },
             });
 
-            void view.runAsync();
-            setError(null);
+            await view.runAsync();
+            if (!cancelled && current === attempt) setError(null);
           } catch (e: unknown) {
+            if (cancelled || current !== attempt) return;
+            activeWidth = 0; // a failed draw can retry at the same width
             setError(e instanceof Error ? e.message : String(e));
           }
         };
 
-        render();
+        void render();
         ro = new ResizeObserver(() => {
           cancelAnimationFrame(raf);
           raf = requestAnimationFrame(render);
@@ -206,12 +215,12 @@ export function VegaChart({ spec, tier = 1, height = 300, className, onCompiled,
     };
   }, [spec, tier, height, themeTick, bands, barsPerBand]);
 
-  if (error) {
-    return (
-      <div className={className} style={{ height }}>
-        <pre className="aug-fs-ui" style={{ whiteSpace: "pre-wrap", padding: "0.5rem", margin: 0 }}>{error}</pre>
-      </div>
-    );
-  }
-  return <div ref={containerRef} className={className} style={{ width: "100%", height }} />;
+  // Vega clears its host when constructing a view. Keep the error outside
+  // that host so React can remove it safely when the next draw succeeds.
+  return (
+    <div className={className} style={{ width: "100%", height, position: "relative" }}>
+      <div ref={containerRef} style={{ height, visibility: error ? "hidden" : undefined }} />
+      {error && <pre className="aug-fs-ui" style={{ position: "absolute", inset: 0, whiteSpace: "pre-wrap", padding: "0.5rem", margin: 0 }}>{error}</pre>}
+    </div>
+  );
 }

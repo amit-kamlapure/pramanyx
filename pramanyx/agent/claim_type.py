@@ -83,7 +83,26 @@ _NOT_AN_OBJECT = (
     r"|occurred|happened|appears?|appeared|seems?|seemed|looks?|tends?|remains|represents"
     r"|reflects|suggests|indicates|shows|means|implies|came|comes|went|goes"
     r"|\d|[-+$€£%]")
+# A change word can modify a noun ("an improved score", "despite lower
+# averages"). Exclude just that word at its position, leaving any predicate
+# in the same phrase visible ("an improved score drove sales"). Don't read
+# a bare A as an article here: "Plan A improved throughput" asserts a cause.
+_ATTRIBUTIVE_CHANGE = (
+    r"(?:(?<=\ban )|(?<=\bthe )|(?<=\bdespite )|(?<=\bamid ))"
+    r"(?:improved|increased|decreased|reduced|lowered|lower|worsened)\b"
+    # Only the adjective is grammatical after this article. Preserve a
+    # capital letter in a label like "Teams A lower prices".
+    r"|(?:(?<=^a )|(?<=(?-i:\ba ))|(?<=\bassociated with )|(?<=\bconcentrated in )"
+    r"|(?<=\bdistinguish )|(?<=\bdiffer from ))lower\b")
+# A change can also be intransitive. Restrict this reading to verbs that
+# describe a movement in the subject itself. Keep "hurt the most in need"
+# and other possible objects visible to the guard.
+_ADVERBIAL_CHANGE = (
+    r"(?:improv|increas|decreas)(?:e|es|ed|ing)\s+"
+    r"(?:the\s+(?:most|least)(?:[,.!?;:]|$|\s+(?:from|during|over|between|across)\s)"
+    r"|even\s+(?:when|if|though|as)\b)")
 _TRANSITIVE_CHANGE = (
+    rf"(?!(?:{_ATTRIBUTIVE_CHANGE}|{_ADVERBIAL_CHANGE}))"
     rf"(?:{_CHANGE_VERB})\s+"
     r"(?:(?:the|a|an|its|their|our|his|her|this|that|these|those|overall|total|average|mean"
     r"|median|net|gross|monthly|daily|weekly)\s+)?"
@@ -120,8 +139,9 @@ _DENIED_CAUSE = (
 # that infinitive, never the following object or a second predicate.
 _DENIED_DECISION = (
     r"\b(?:not|never|cannot|can['’]t|(?:does|do|did)n['’]t)\s+(?:to\s+)?"
-    r"(?:decide|determine|choose|recommend|show|tell)\s+"
-    r"(?:where|whether|when|how(?:\s+much)?)\s+to\s+"
+    r"(?:(?:decide|determine|choose|recommend|show|tell)\s+"
+    r"(?:where|whether|when|how(?:\s+much)?)"
+    r"|justify\s+(?:changing|altering|revising)\s+(?:\w+\s+)?(?:polic(?:y|ies)|rules?|procedures?))\s+to\s+"
     r"(?:increase|decrease|reduce|raise|lower|cut|boost|improve|lift)\b")
 _NEGATION_RE = re.compile(
     # The general pattern consumes up to the space BEFORE a terminal noun.
@@ -255,7 +275,7 @@ def sentence_claims(prose: str) -> list[tuple[str, str, str]]:
         return []
     out: list[tuple[str, str, str]] = []
     for sentence in _SENTENCE_RE.split(prose):
-        stripped = _NEGATION_RE.sub(" ", sentence)
+        stripped = _NEGATION_RE.sub(" ", sentence.replace("’", "'"))
         for name in ("causal", "predictive", "associational"):
             m = _VERBS_BY_TYPE[name].search(stripped)
             if m is None and name == "predictive":
@@ -283,7 +303,7 @@ def overreaching_sentences(prose: str, claim_type: str) -> list[tuple[str, str]]
     for sentence in _REPORT_UNIT_RE.split(prose):
         if _RELIABILITY_RE.search(sentence):
             continue
-        stripped = _NEGATION_RE.sub(" ", sentence)
+        stripped = _NEGATION_RE.sub(" ", sentence.replace("’", "'"))
         for _name, rx in forbidden:
             m = rx.search(stripped)
             if m:

@@ -129,7 +129,7 @@ function needsComparisonGrid({ columns, rows, chart_type, chart_config, column_u
     && missing(rows[0][i]) !== missing(rows[1][i]));
 }
 
-function planExhibit(finding: ExhibitFinding, claim: string, multiple?: boolean) {
+function planExhibit(finding: ExhibitFinding, claim: string, multiple?: boolean, question = "") {
   const hasData = finding.columns.length > 0 && finding.rows.length > 0;
   const packed = multiple && claim.trim() && finding.chart_type === "auto" && hasPackedSeries(finding);
   const hasChart = hasData && !packed && finding.chart_type !== "none" && finding.rows.length >= 2;
@@ -146,17 +146,17 @@ function planExhibit(finding: ExhibitFinding, claim: string, multiple?: boolean)
   const auto = automatic && !controlTable && !finding.trust_caveat;
   const comparison = auto ? periodComparison(finding) : null;
   const chart = automatic && !controlTable && !comparison && finding.row_count === finding.rows.length && !finding.chart_config?.filter
-    ? comparisonChart(finding) : null;
+    ? comparisonChart(finding, question) : null;
   const projected = auto || chart?.chartType === "grouped_bar" ? chart : null;
   return { hasData, packed, hasChart, oneRecord, caption, evidence, controlTable, auto, comparison, projected };
 }
 
 // Two cited grids can carry different checks beside the exact same plotted
 // series. Share only the automatic plot. Each claim, table and source stays.
-export function planExhibits(items: { grid: ExhibitFinding; claim: string }[]) {
+export function planExhibits(items: { grid: ExhibitFinding; claim: string }[], question = "") {
   const seen = new Set<string>();
   return items.map(({ grid, claim }) => {
-    const plan = planExhibit(grid, claim, items.length > 1);
+    const plan = planExhibit(grid, claim, items.length > 1, question);
     const key = plan.projected && JSON.stringify(plan.projected);
     const repeated = !!key && seen.has(key);
     if (key) seen.add(key);

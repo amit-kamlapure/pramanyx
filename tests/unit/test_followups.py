@@ -198,3 +198,25 @@ def test_matched_cohorts_do_not_imply_a_join_problem():
     assert report_questions("How did the rate change?", report) == []
     report["phases"][0]["findings"][0]["columns"] = ["unmatched_records", "multiple_matches"]
     assert len(report_questions("Use the transactions table only", report)) == 1
+
+
+def test_cohort_questions_use_cited_metrics_instead_of_assuming_incomplete_months():
+    from pramanyx.agent.followups import report_questions
+    report = _analysis()
+    finding = report["phases"][0]["findings"][0]
+    finding["columns"] = ["cohort_month", "repeat_rate", "incomplete_rows", "retained_per_customer"]
+    checks = report_questions("Compare cohorts", report)
+    assert len(checks) == 2 and "repeat window" in checks[0] and "retained" in checks[1]
+    finding["columns"] = ["cohort_week", "repeat_rate"]
+    assert report_questions("Compare cohorts", report) == checks[:1]
+    assert report_questions("No suggestions", report) == []
+
+
+def test_pooled_weights_do_not_imply_a_two_period_rate_change():
+    from pramanyx.agent.followups import report_questions
+    report = _analysis()
+    finding = report["phases"][0]["findings"][0]
+    finding["columns"] = ["pooled_share_pct", "mix_adjustment", "group_share_pct"]
+    checks = report_questions("Compare centres", report)
+    assert len(checks) == 1 and "equal weight" in checks[0]
+    assert "period" not in checks[0]

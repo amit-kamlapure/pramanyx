@@ -111,3 +111,23 @@ describe("the hover rule in a line chart's spec", () => {
     expect(cells).toBe(2);
   });
 });
+
+it("uses one percentage precision for the last label, points and hover without padding round ticks", async () => {
+  const args = { columns: ["month", "completion_pct"], rows: [["2025-02-01", 0.7844], ["2025-03-01", 0.7856]],
+    chartType: "line", showLabels: true, columnUnits: { completion_pct: "ratio" } };
+  const resolved = resolveVegaSpec(args)!;
+  const meta = hoverMetaOf(resolved.spec)!;
+  expect(meta.label).toBe("Completion (%)");
+  expect(hoverValue(0.7844, meta)).toBe("78.44%");
+  const view = new View(parse(vl.compile({ ...resolved.spec, width: 580, height: 300 } as never).spec), { renderer: "none" });
+  try {
+    const svg = await view.toSVG();
+    expect(svg).toContain(">78.56%</text>");
+    expect(svg).toContain("Completion (%): 78.44%");
+    expect(svg).toContain(">0%</text>");
+    expect(svg).toContain("Feb 2025");
+  } finally { view.finalize(); }
+  const edited = hoverMetaOf(resolveVegaSpec({ ...args, format: ".1%", yTitle: "Finished" })!.spec)!;
+  expect(edited.label).toBe("Finished");
+  expect(hoverValue(0.7844, edited)).toBe("78.4%");
+});

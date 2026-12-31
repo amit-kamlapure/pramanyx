@@ -9,6 +9,8 @@ import { QUERY_DEFAULT } from "@/lib/dashboards/queryShown";
 import * as api from "@/lib/api";
 import { Exhibit, planExhibits } from "./AnswerExhibit";
 import { ResultFigure } from "./ResultFigure";
+import { AnswerView } from "./AnswerView";
+import { EMPTY_ENVELOPE } from "@/lib/answerEnvelope";
 
 const card = vi.hoisted(() => vi.fn());
 vi.mock("@/components/charts/ResultChartCard", () => ({
@@ -28,6 +30,33 @@ const base = {
   title: "Cost", sql: "SELECT ...", finding_id: "f", interpretation: "", key_numbers: [],
   chart_type: "auto", is_significant: false,
 };
+
+it("plots the requested rate through the shared store while leaving the full result in both answer layouts", () => {
+  const question = "Compare costs and outcomes. Show the arithmetic, plot completion rates by month and discuss limitations.";
+  const grid = {
+    columns: ["term_month", "gross_cost_usd", "net_cost_usd", "completion_rate_pct", "enrolled", "graduates"],
+    rows: [["2025-04-01", "1100", "950", "75.25", "400", "301"], ["2025-05-01", "980", "810", "70", "100", "70"]],
+  };
+  const check = () => {
+    expect(current()).toMatchObject({ chartType: "bar", columns: ["term_month", "completion_rate_pct"],
+      rows: [["2025-04-01", 75.25], ["2025-05-01", 70]], columnUnits: { completion_rate_pct: "percent-points" } });
+    expect(screen.getByRole("table")).toHaveTextContent("950");
+  };
+  const { rerender } = render(<AnswerView answer={{ ...EMPTY_ENVELOPE, question,
+    exhibits: [{ claim: "Course results", chart: { chart_type: "auto", chart_config: {} }, grid, caveats: [] }] }} />);
+  check();
+  rerender(<ResultFigure {...grid} question={question} sql={null} chartType="auto" />);
+  check();
+});
+
+it("carries the percentage point title through measure switches", () => {
+  const finding = { ...base, columns: ["team", "response_gap_pp", "other_gap_pp"],
+    rows: [["East", -2, -1], ["West", 0, 0], ["Total", null, null]], row_count: 3 };
+  render(<Exhibit finding={finding} claim="Differences across teams" answer="" />);
+  expect(current()).toMatchObject({ custom: { yTitle: "Response gap (pp)" }, columnUnits: { response_gap_pp: "pp" } });
+  fireEvent.click(screen.getByRole("button", { name: "Other gap · pp" }));
+  expect(current().custom.yTitle).toBe("Other gap (pp)");
+});
 
 it("sends explicitly unstacked comparison series to the store without the reconciliation row", () => {
   render(<ResultFigure question="Compare gross and net cost" sql={null} chartType="stacked_bar"

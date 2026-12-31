@@ -5741,14 +5741,18 @@ async def _stream_analyst(
                 _memory = subject_prose + "\n\n" + _memory if _memory else subject_prose
             setup = {**(setup_timings or {}), "worker_wait_s": round(started - queued, 3),
                      "history_s": round(monotonic() - started, 3)}
-            result = run_analyst(
-                connection_id, question,
-                origin_finding=origin_finding,
-                extra_context=_memory or None, reader_note=reader_note,
-                session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope,
-                emit=_forward, on_step=_on_step, purpose=purpose, shape=shape, ask=ask, run_id=run_id,
-                allow_update=allow_update,
-            )
+            # Collect here, inside the worker. These timings are inclusive
+            # (guarded SQL contains execution and retries), not additive.
+            from pramanyx.kernel.stage_timer import collect, stage
+            with collect() as timings, stage("analyst.total"):
+                result = run_analyst(
+                    connection_id, question,
+                    origin_finding=origin_finding,
+                    extra_context=_memory or None, reader_note=reader_note,
+                    session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope,
+                    emit=_forward, on_step=_on_step, purpose=purpose, shape=shape, ask=ask, run_id=run_id,
+                    allow_update=allow_update,
+                )
         finally:
             clear_progress_sink(token)
             clear_chain_sink(chain_token)
@@ -5786,7 +5790,9 @@ async def _stream_analyst(
                      # The work before intake nothing recorded — schema, linking and
                      # catalog, in seconds (`analyst.build_analyst_context`).
                      "checked_comparison": getattr(result, "checked_comparison", False),
-                     "context_s": {**setup, **result.context_timings}},
+                     "context_s": {**setup, **result.context_timings},
+                     "stages_s": {k.removeprefix("analyst."): v for k, v in timings.items()
+                                  if k.startswith("analyst.")}},
         )
         return result
 

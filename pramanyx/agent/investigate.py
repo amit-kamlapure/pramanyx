@@ -752,8 +752,28 @@ def _drop_self_referential_segment(intake) -> Optional[str]:
 #: the user's, stated in the report as a premise — never something the model concluded. The
 #: model has no way to reach `causal` on observational data on its own, which is the point.
 _USER_CAUSAL_ASSUMPTION_RE = re.compile(
-    r"\b(?:assum(?:e|ing)|treat(?:ing)?\s+\w+\s+as\s+(?:the\s+)?caus|given\s+that\s+\w+\s+caus"
-    r"|take\s+it\s+as\s+given|suppose\s+that)\b[^.?!]*", re.I)
+    r"(?:^|[.!?]\s+)\s*(?:please\s+)?"
+    r"(?P<premise>(?:assum(?:e|ing)|treat(?:ing)?|given\s+that|take\s+it\s+as\s+given|suppose\s+that)"
+    r"\s+[^,;.?!\n]+)(?=[,;.]|$)", re.I)
+_CAUSAL_PREMISE = re.compile(
+    r"\b(?:caus(?:e[ds]?|al(?:ly)?|ation)|drove|drives?|led to|"
+    r"randomi[sz](?:ed|ation)|random(?:ly)? assign(?:ed|ment))\b", re.I)
+
+
+def _user_causal_assumption(question: str) -> str:
+    """Require an affirmative instruction and a causal premise in the same clause.
+
+    Asking *whether* something caused a change, denying an experiment, or
+    assuming e.g. a currency must not promote observational evidence.
+    """
+    for match in _USER_CAUSAL_ASSUMPTION_RE.finditer(question or ""):
+        premise = match["premise"].strip()
+        if re.search(r"\b(?:no|not|never|without|neither|whether|if|cannot|avoid|non)\b|n['’]t\b",
+                     premise, re.I):
+            continue
+        if _CAUSAL_PREMISE.search(premise):
+            return premise
+    return ""
 
 
 def _record_intake_note(intake, tag: str, reader_text: str, *, where: str = "front", **facts) -> None:
@@ -1179,15 +1199,11 @@ def _stamp_claim_type(intake, question: str) -> str:
     refused instead.
     """
     from pramanyx.agent.claim_type import resolve_claim_type
-    _assumption = ""
-    _m = _USER_CAUSAL_ASSUMPTION_RE.search(question or "")
-    if _m:
-        _assumption = _m.group(0).strip()
     claim_type, why = resolve_claim_type(
         cross_sectional=bool(getattr(intake, "cross_sectional", False)),
         has_time_axis=(getattr(intake, "date_column", "") or "").strip().upper() not in ("", "NONE"),
         intervention_column=(getattr(intake, "intervention_column", "") or ""),
-        user_assumption=_assumption,
+        user_assumption=_user_causal_assumption(question),
         declared=(getattr(intake, "claim_type_suggestion", "") or ""),
     )
     intake.claim_type_suggestion = claim_type
@@ -3468,8 +3484,32 @@ def _has_opportunity_number(f: dict) -> bool:
                for k in (f.get("key_numbers") or []))
 
 
+def _projected_calculation(tree, name: str):
+    """Follow simple column references to one unambiguous calculation."""
+    from sqlglot import exp
+    from sqlglot.errors import SqlglotError
+    from sqlglot.lineage import lineage
+
+    # A pass-through alias can repeat a name across SELECTs. Two
+    # projections of that name in the same SELECT are ambiguous.
+    try:
+        node = lineage(name, tree, trim_selects=False)
+    except (SqlglotError, ValueError, RecursionError):
+        return None
+    while isinstance(node.source, exp.Select):
+        if sum(s.alias_or_name.lower() == name for s in node.source.selects) != 1:
+            return None
+        expr = node.expression.unalias()
+        if not isinstance(expr, exp.Column):
+            return node.source, expr
+        if len(node.downstream) != 1:
+            return None
+        name, node = expr.name.lower(), node.downstream[0]
+    return None
+
+
 def _ranking_evidence(f: dict) -> dict:
-    """Exclude a proven sum-of-parts control from ranking tests only.
+    """Exclude proven reconciliation controls from ranking tests only.
 
     Some queries call the difference between buckets and their population a
     "change". Require the equation in SQL and independently check the visible
@@ -3483,37 +3523,66 @@ def _ranking_evidence(f: dict) -> dict:
             or any(len(r) != len(cols) or _as_float(r[idx]) != 0 for r in rows)
             or not any(_MEASURE_COL_RE.search(c) and not _CHANGE_COL_RE.search(c) for c in cols)):
         return f
+    from decimal import Decimal, InvalidOperation
     from sqlglot import exp, parse_one
     from sqlglot.errors import SqlglotError
     try:
         tree = parse_one(f["sql"])
     except (SqlglotError, ValueError, RecursionError):
         return f
-    expressions = [a.this for a in tree.find_all(exp.Alias) if a.alias.lower() == cols[idx]]
-    if len(expressions) != 1 or not isinstance(expressions[0], exp.Sub):
+
+    def duplicate_check(name, query, diff) -> bool:
+        # COUNT(*) minus a distinct count in a single aggregate row tests
+        # key uniqueness. Its zero can be repeated across a whole ranking.
+        # Neither a suggestive name nor a column of zeros proves the check.
+        if (not re.search(r"(?:^|_)check_(?:diff|delta)$", name) or query.args.get("group")
+                or not isinstance(diff.this, exp.Count) or not isinstance(diff.this.this, exp.Star)
+                or not isinstance(diff.expression, exp.Count) or diff.expression.expressions):
+            return False
+        keys = diff.expression.this
+        return (isinstance(keys, exp.Distinct) and len(keys.expressions) == 1
+                and isinstance(keys.expressions[0], exp.Column))
+
+    def balanced_parts(i, diff) -> bool:
+        left, right = diff.this.unnest(), diff.expression.unnest()
+        if isinstance(right, exp.Add):
+            left, right = right, left
+        if not isinstance(left, exp.Add) or not isinstance(right, exp.Column):
+            return False
+        terms = [*left.flatten(), right]
+        if any(not isinstance(t, exp.Column) or t.name.lower() not in cols for t in terms):
+            return False
+        operands = [cols.index(t.name.lower()) for t in terms]
+        if i in operands or len(set(operands)) != len(terms):
+            return False
+        try:
+            for row in rows:
+                *parts, whole = [Decimal(str(row[j])) for j in operands]
+                if not whole.is_finite() or sum(parts) != whole:
+                    return False
+        except InvalidOperation:
+            return False
+        return True
+
+    controls = set()
+    has_balance = False
+    for i, name in enumerate(cols):
+        if not _CHANGE_COL_RE.search(name) or any(_as_float(r[i]) != 0 for r in rows):
+            continue
+        calculation = _projected_calculation(tree, name)
+        if calculation is None or not isinstance(calculation[1], exp.Sub):
+            continue
+        query, diff = calculation
+        if duplicate_check(name, query, diff):
+            controls.add(i)
+        elif balanced_parts(i, diff):
+            controls.add(i)
+            has_balance = True
+    if idx not in controls:
         return f
-    left, right = expressions[0].this, expressions[0].expression
-    if isinstance(right, exp.Add):
-        left, right = right, left
-    if not isinstance(left, exp.Add) or not isinstance(right, exp.Column):
-        return f
-    terms = [*left.flatten(), right]
-    if any(not isinstance(t, exp.Column) or t.name.lower() not in cols for t in terms):
-        return f
-    operands = [cols.index(t.name.lower()) for t in terms]
-    if idx in operands or len(set(operands)) != len(terms):
-        return f
-    from decimal import Decimal, InvalidOperation
-    try:
-        for row in rows:
-            *parts, whole = [Decimal(str(row[i])) for i in operands]
-            if not whole.is_finite() or sum(parts) != whole:
-                return f
-    except InvalidOperation:
-        return f
-    # Single-row audit values cannot be a ranking either.
+    # A single-row audit value alongside a proven balance cannot rank groups.
     return {**f, "columns": [
-        "reconciliation" if i == idx or (_CHANGE_COL_RE.search(c) and
+        "reconciliation" if i in controls or (has_balance and _CHANGE_COL_RE.search(c) and
             sum(_as_float(r[i]) is not None for r in rows) < 2) else c
         for i, c in enumerate(cols)
     ]}
@@ -3879,6 +3948,13 @@ def money_column_units(columns, sql: str, confirmed_code: str = "") -> dict[str,
         for name in tagged["columns"]:
             if name not in units and _is_money_name(name):
                 units[name] = f"currency:{confirmed_code}"
+    # A currency token can precede the denominator ("net_usd_per_visit").
+    # Only carry a single, explicit code. A percentage remains a share.
+    for name in tagged["columns"]:
+        if not _SHARE_COL_RE.search(name) and "_per_" in name.lower():
+            code = _SRC_CURRENCY_RE.search(re.split("_per_", name, flags=re.I)[0])
+            if code:
+                units[name] = f"currency:{code[1].upper()}"
     # COUNT(amount) counts records. Its alias can name both the entity
     # and the measured field. Carry an explicit count unit so renderers
     # don't infer currency again from the alias. Leave ratios untouched.
@@ -3889,12 +3965,23 @@ def money_column_units(columns, sql: str, confirmed_code: str = "") -> dict[str,
             tree = parse_one(sql)
         except (SqlglotError, ValueError, RecursionError):
             return units
+        # A control CTE can project a count under a monetary alias. Only
+        # follow direct references to a count, never arbitrary arithmetic.
+        candidates = {a.alias.lower() for a in tree.find_all(exp.Alias)
+                      if isinstance(a.this, (exp.Count, exp.Filter))}
         for projection in getattr(tree, "selects", []):
+            name = projection.alias_or_name
+            if name not in units:
+                continue
             expression = projection.unalias()
+            if isinstance(expression, exp.Column) and expression.name.lower() in candidates:
+                source = _projected_calculation(tree, name.lower())
+                if source:
+                    expression = source[1]
             if isinstance(expression, exp.Filter):
                 expression = expression.this
-            if isinstance(expression, exp.Count) and projection.alias in units:
-                units[projection.alias] = "count"
+            if isinstance(expression, exp.Count):
+                units[name] = "count"
     return units
 
 
@@ -6828,6 +6915,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None, *, resolved
     intake = (resolved_comparison if amount_request and not
               (_frame_block or _pack_block or _loss_sig or state.get("origin_finding")) else None)
     component_intake = None
+    initial_prompt = prompt
     allocation_scope = {}
     if (state.get("standalone_analyst") and _capable and not
             (amount_request or _frame_block or _pack_block or _loss_sig or scan or origin_finding_section)):
@@ -6837,6 +6925,13 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None, *, resolved
                                                getattr(conn, "dialect", ""), lambda: _provider("coder"), events=events,
                                                allocation_scope=allocation_scope)
             intake = component_intake
+            from pramanyx.db.schema_render import SAMPLE_MARK
+            if intake is None and len(schema) >= 12000 and SAMPLE_MARK in schema:
+                from pramanyx.agent.named_sources import intake_schema, named_columns
+                sources = named_columns(question, schema, state.get("connection_id") or "")
+                compact = intake_schema(question, schema, sources)
+                if compact != schema and prompt.count(schema) == 1:
+                    initial_prompt = prompt.replace(schema, compact, 1)
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "Could not resolve component measures. Using full question intake.",
@@ -6858,7 +6953,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None, *, resolved
             from pramanyx.llm.provider import patiently
             intake: IntakeOutput = _intake_from(patiently(lambda: _provider("coder").complete(
                 system="You are a precise data analyst parsing a business question. Return a structured investigation specification.",
-                user=prompt,
+                user=initial_prompt if _attempt == 1 else prompt,
                 response_model=IntakeAsk,
             )))
             break

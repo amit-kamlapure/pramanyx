@@ -209,3 +209,16 @@ def test_accepted_questions_survive_history_without_exposing_raw_proposals():
     saved = {"type": "answer_report", "answer_report": rep}
     live = {"type": "followups", "questions": rep["follow_ups"]}
     assert fold_frames([live, saved]).follow_ups == fold_frames([saved]).follow_ups == [text]
+
+
+def test_exhibit_requires_the_claim_as_a_value_and_rejects_prose_as_a_key():
+    tool = next(t for t in analyst_tools(_turn(), session_id="s") if t.name == "conclude")
+    schema = tool.as_wire()["function"]["parameters"]["properties"]["exhibits"]["items"]
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == set(schema["properties"]) == {"result", "claim"}
+    item = GOOD["exhibits"][0]
+    malformed = {**GOOD, "exhibits": [{"result": item["result"], item["claim"]: " "}]}
+    turn = _turn()
+    assert "no claim" in conclude(turn, malformed)["refused"]
+    assert turn.conclusion is None
+    assert conclude(turn, GOOD)["concluded"]

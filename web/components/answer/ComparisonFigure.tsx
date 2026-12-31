@@ -23,6 +23,7 @@ export function ComparisonFigure({ story, findingId }: { story: ComparisonStory;
       <div style={{ overflowX: "auto" }}>
         <div style={{ minWidth: 340 }}>
           <AnswerChartCard target={findingId} key={measure.id} title={measure.title} {...comparisonData(story, measure)}
+            custom={!story.bridge && measure.unit === "pp" ? { yTitle: measure.title.replace(/ · pp$/, " (pp)") } : undefined}
             defaultShowLabels />
         </div>
       </div>

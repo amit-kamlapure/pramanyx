@@ -586,3 +586,20 @@ def test_a_conclusion_refused_twice_is_offered_a_third_time_and_never_told_to_gi
     assert len(seen) == 3 and result.stop_reason == "concluded"
     told = " ".join(str(m.get("content")) for c in faux.calls()[before:] for m in c.kwargs["messages"])
     assert STOP_AFTER_REFUSALS not in told
+
+
+def test_model_timings_use_fixed_categories_and_stay_in_the_current_turn(provider):
+    from pramanyx.kernel.stage_timer import collect
+
+    set_responses([
+        FauxToolCall(payload={}, name="unexpected_private_name"),
+        FauxToolCall(payload={"sql": "SELECT 1"}, name="run_sql"),
+        "done",
+    ])
+    with collect() as timings:
+        result = run_tool_loop(provider, "sys", "sensitive question", [_tool()], max_steps=4)
+    assert result.answer == "done"
+    assert set(timings) == {"analyst.planning", "analyst.sql_generation", "analyst.conclusion"}
+    assert all(isinstance(t, float) and t >= 0 for t in timings.values())
+    with collect() as other:
+        assert not other

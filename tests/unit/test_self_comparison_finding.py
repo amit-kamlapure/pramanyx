@@ -83,3 +83,70 @@ def test_balanced_parts_do_not_hide_varying_rates_or_mask_real_self_comparisons(
     result["rows"][1][-1] = None
     result["rows"][0][1] = 15
     assert not _finding_earns_place(result)
+
+
+def test_verified_duplicate_checks_do_not_become_ranking_measures():
+    from copy import deepcopy
+
+    from pramanyx.agent.investigate import _phases_cited, _prune_and_rank_phases, _one_phase_evidence
+
+    sql = """WITH controls AS (
+        SELECT COUNT(*) - COUNT(DISTINCT visit_id) AS visit_check_delta,
+               COUNT(*) - COUNT(DISTINCT ticket_id) AS ticket_check_diff FROM visits
+    ) SELECT site, response_rate, controls.* FROM rates CROSS JOIN controls"""
+    finding = {"finding_id": "observed", "sql": sql, "row_count": 2, "error": None,
+               "columns": ["site", "response_rate", "visit_check_delta", "ticket_check_diff"],
+               "rows": [["East", 16, 0, 0], ["West", 43, 0, 0]]}
+    original = deepcopy(finding)
+    other = {**finding, "finding_id": "other", "rows": [["North", 19, 0, 0], ["South", 37, 0, 0]]}
+    phases = _prune_and_rank_phases([{"phase_id": "p", "phase_name": "rates", "findings": [finding, other]}])
+    cited, _ = _phases_cited(phases, ["observed"])
+    assert cited[0]["findings"] == [original]
+    evidence = _one_phase_evidence(cited[0])
+    assert "West | 43 | 0 | 0" in evidence and "South" not in evidence
+
+    for invalid in (sql.replace("DISTINCT visit_id", "visit_id"),
+                    sql.replace("COUNT(*)", "COUNT(ticket_id)"),
+                    sql.replace("FROM visits", "FROM visits GROUP BY site"),
+                    sql.replace("controls.* FROM rates CROSS JOIN controls",
+                                "visit_check_delta, ticket_check_diff FROM rates"),
+                    sql.replace("DISTINCT ticket_id", "visit_id"),
+                    sql.replace("FROM visits", ", 0 AS visit_check_delta FROM visits")):
+        assert not _finding_earns_place({**finding, "sql": invalid})
+    assert not _finding_earns_place({**finding, "rows": [["East", 16, 0, 0], ["West", 16, 0, 0]]})
+    assert not _finding_earns_place({**finding, "_suppressed": True})
+    assert not _finding_earns_place({**finding, "columns": [*finding["columns"], "traffic_change"],
+                                    "rows": [row + [0] for row in finding["rows"]]})
+
+
+def test_mixed_controls_are_verified_independently_in_either_order():
+    import duckdb
+
+    duplicate = "controls.visit_check_delta AS visit_check_delta"
+    balance = "paid + free - visits AS bucket_change"
+    with duckdb.connect() as conn:
+        for projection in (f"{duplicate}, {balance}", f"{balance}, {duplicate}"):
+            sql = f"""WITH controls AS (
+                SELECT COUNT(*) - COUNT(DISTINCT visit_id) AS visit_check_delta
+                FROM (VALUES (1), (2)) AS events(visit_id)
+            ) SELECT site, response_rate, paid, free, visits, {projection}
+              FROM (VALUES ('East', 16, 1, 3, 4), ('West', 43, 2, 5, 7))
+                   AS rates(site, response_rate, paid, free, visits) CROSS JOIN controls"""
+            result = conn.sql(sql)
+            finding = {"sql": sql, "columns": result.columns, "rows": result.fetchall()}
+            columns = finding["columns"].copy()
+            assert _finding_earns_place(finding)
+            assert finding["columns"] == columns
+            assert _finding_earns_place({**finding, "sql": sql.replace(duplicate, "controls.*")})
+            aliases = ", ".join(f"{name} AS {name}" for name in columns)
+            passthrough = f"SELECT {aliases} FROM ({sql}) AS checked"
+            assert _finding_earns_place({**finding, "sql": passthrough})
+            # Neither proven control can excuse another unexplained zero.
+            for invalid in (sql.replace("DISTINCT visit_id", "visit_id"),
+                            sql.replace("paid + free - visits", "paid - paid"),
+                            sql.replace(duplicate, "0 AS visit_check_delta"),
+                            sql.replace(duplicate, f"{duplicate}, 0 AS visit_check_delta"),
+                            sql.replace(balance, f"{balance}, 0 AS bucket_change"),
+                            passthrough.replace("bucket_change AS bucket_change", "0 AS bucket_change"),
+                            passthrough.replace("visit_check_delta AS", "visit_check_delta * 0 AS")):
+                assert not _finding_earns_place({**finding, "sql": invalid})
