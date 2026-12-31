@@ -168,3 +168,20 @@ it("keeps an independent control alongside totals without plotting either as a p
   expect(current().rows.map((row: unknown[]) => row[0])).toEqual(["East", "East", "West", "West"]);
   expect(screen.getByRole("table")).toHaveTextContent("Control delta: sums minus overall");
 });
+
+it("keeps summary-only audit dates and residuals out of a measured rate comparison", () => {
+  const finding = { ...base, row_count: 3, columns: ["team", "attempts", "accepted", "success_pct",
+    "success_gap_pp_vs_control", "observed_through", "count_reconciliation_delta"],
+    rows: [["First", "150", "120", "80.00", "-10", "NULL", "NULL"],
+      ["Control", "200", "180", "90.00", "NULL", "NULL", "NULL"],
+      ["Total", "350", "300", "85.71", "NULL", "2024-02-29", "0"]] };
+  const { rerender } = render(<Exhibit finding={finding} claim="Compare success" answer="" />);
+  expect(current()).toMatchObject({ columns: ["team", "success_pct"], rows: [["First", 80], ["Control", 90]],
+    columnUnits: { success_pct: "percent-points" } });
+  expect(screen.getByRole("table")).toHaveTextContent("2024-02-29");
+  const inconsistent = { ...finding, rows: finding.rows.map(row => [...row]) };
+  inconsistent.rows[1][2] = "80";
+  rerender(<Exhibit finding={inconsistent} claim="Compare success" answer="" />);
+  expect(screen.queryByTestId("store-card")).toBeNull();
+  expect(screen.getByRole("table")).toHaveTextContent("Total");
+});

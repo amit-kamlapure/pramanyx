@@ -120,7 +120,13 @@ function hasPackedSeries(finding: ExhibitFinding) {
 // In a two-row comparison a single automatic axis can hide the baseline,
 // or select a count and omit the monetary amounts being reconciled.
 function needsComparisonGrid({ columns, rows, chart_type, chart_config, column_units, exhibit }: ExhibitFinding) {
-  if (chart_type !== "auto" || chart_config?.y || exhibit || rows.length !== 2 || columns.length < 3) return false;
+  if (chart_type !== "auto" || chart_config?.y || chart_config?.x || chart_config?.filter || exhibit || columns.length < 3) return false;
+  // Without an explicit or verified projection, do not let an automatic
+  // chart select the single audit value from the total row.
+  if (columns.some((c, i) => /(?:^|[ _])reconciliation(?:[ _]|$)/i.test(c) &&
+      rows.filter(r => r[i] != null && r[i] !== "NULL").length === 1 &&
+      rows.some(r => r[i] != null && r[i] !== "NULL" && r.some(v => /^(?:grand total|total|overall)$/i.test(String(v)))))) return true;
+  if (rows.length !== 2) return false;
   const missing = (v: unknown) => v == null || /^(?:null|n\/a|)$/i.test(String(v).trim());
   const money = (c: string) => column_units?.[c]?.startsWith("currency:");
   if (columns.filter(money).length >= 2 && columns.some((c, i) =>

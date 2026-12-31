@@ -56,6 +56,14 @@ it.each(["horizontal", "vertical"] as const)("places signed labels outside %s ba
   }
 });
 
+it.each([true, false])("reserves room for axis descenders with labels %s", (showLabels) => {
+  const { spec } = resolveVegaSpec({ chartType: "bar", showLabels,
+    columns: ["category", "earnings"], rows: [["A", 10], ["B", 20]] })!;
+  const compiled = compile({ ...spec, width: 380, height: 180 } as TopLevelSpec,
+    { config: buildVegaConfig(printVegaTokens()) }).spec;
+  expect(compiled.padding).toMatchObject({ bottom: 4, left: 3 });
+});
+
 const money = { columns: ["team", "delta"], columnUnits: { delta: "currency:GBP" } };
 it.each(["horizontal", "vertical"] as const)("keeps both ends inside a lopsided %s plot", async (orient) => {
   for (const sign of [1, -1]) {

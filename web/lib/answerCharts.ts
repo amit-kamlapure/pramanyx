@@ -33,10 +33,20 @@ function categories(grid: Grid, forPlot = false) {
   const { columns, rows } = grid;
   if (rows.length < 2 || rows.length > 100 || rows.some(r => r.length !== columns.length) ||
       new Set(columns.map(key)).size !== columns.length) return null;
-  const dims = columns.flatMap((name, i) => !(/(?:^|_)(?:controls|checks)$/.test(key(name)) &&
+  let dims = columns.flatMap((name, i) => !(/(?:^|_)(?:controls|checks)$/.test(key(name)) &&
       rows.filter(r => !missing(r[i])).length === 1 && rows.some(r => /^\{/.test(String(r[i])))) &&
     rows.some(r => !missing(r[i]) && !numeric(r[i])) &&
     rows.some(r => r[i] !== rows[0][i]) ? [i] : []);
+  if (forPlot && dims.length > 1) {
+    // A date or other metadata present only on the overall row is not a
+    // grouping field. Preserve it in the source and leave real splits alone.
+    const labels = dims.filter(i => rows.every(r => !missing(r[i])) &&
+      rows.filter(r => total.test(String(r[i]).trim())).length === 1);
+    if (labels.length === 1) {
+      const detail = rows.filter(r => !total.test(String(r[labels[0]]).trim()));
+      dims = dims.filter(i => detail.some(r => !missing(r[i])));
+    }
+  }
   let dim = dims[0];
   if (forPlot && dims.length === 2) {
     // A row type can repeat the total marker already in the category.
@@ -100,7 +110,23 @@ export function comparisonChart(grid: Grid, question = "") {
     chartType: indices.length === 2 ? "grouped_bar" : "bar",
     columnUnits: Object.fromEntries(indices.filter(i => unit(grid, i)).map(i => [grid.columns[i], unit(grid, i)])),
   });
-  const requested = requestedMeasure(question, grid.columns, dim);
+  let requested = requestedMeasure(question, grid.columns, dim);
+  // A comparison may carry dates and audit deltas on its total row.
+  // Prefer a single measured rate with an accompanying point difference
+  // over a sparse baseline gap or the check itself. Verify the parts.
+  if (requested === undefined && grid.rows.length > peers.length &&
+      !/\b(?:plot|graph|chart|visuali[sz]e)\b/i.test(question) &&
+      names.some((k, i) => /(?:^|_)reconciliation(?:_|$)/.test(k) && peers.every(r => missing(r[i])))) {
+    const rates = measures.filter(i => {
+      if (!/_(?:pct|percent)$/.test(names[i])) return false;
+      const stem = names[i].replace(/_(?:pct|percent)$/, "");
+      return names.some((k, j) => k.startsWith(stem + "_") &&
+        /^(?:gap|difference|diff|change|delta)_pp(?:_|$)/.test(k.slice(stem.length + 1)) && peers.some(r => numeric(r[j])));
+    });
+    if (rates.length === 1 && rateParts(grid.columns, peers, measures).some(p => p.rate === rates[0])) {
+      requested = rates[0];
+    }
+  }
   if (requested !== undefined && measures.includes(requested)) {
     const chart = series([requested]);
     const field = grid.columns[requested];

@@ -1028,9 +1028,13 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
                      ...(base.title ? { subtitle: `The ${keep.size} largest of ${data.values.length}` } : { fontSize: 11, fontWeight: "normal" }),
                      anchor: "start" } }
         : {};
+      // Vega's estimated title bounds can miss the browser's descenders
+      // by two pixels. Keep the titles inside the fitted SVG and exports.
+      const frame = { ...base, ...sorted, ...withTf, ...cutSaid,
+        padding: { top: 0, right: 0, bottom: 4, left: 3 } };
       return all.length > 1
-        ? { ...base, ...sorted, ...withTf, ...cutSaid, layer: all, encoding }
-        : { ...base, ...sorted, ...withTf, ...cutSaid, ...all[0], encoding };
+        ? { ...frame, layer: all, encoding }
+        : { ...frame, ...all[0], encoding };
     })(),
   };
 }
