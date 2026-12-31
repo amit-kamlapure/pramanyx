@@ -6,11 +6,12 @@ import { parseSamples, stats, usage, type Result } from "./answerCheckData";
 import AnswerChecks from "./AnswerChecks";
 
 const mocks = vi.hoisted(() => ({
-  send: vi.fn(), traces: vi.fn(), reference: vi.fn(), session: "",
+  chat: vi.fn(), send: vi.fn(), traces: vi.fn(), reference: vi.fn(), session: "",
 }));
 vi.mock("@/lib/usePramanyxChat", () => ({
-  usePramanyxChat: ({sessionId}:{sessionId:string}) => {
-    mocks.session = sessionId;
+  usePramanyxChat: (options:{sessionId:string}) => {
+    mocks.chat(options);
+    mocks.session = options.sessionId;
     return {messages: [], status: "ready", sendMessage:mocks.send};
   },
 }));
@@ -49,6 +50,9 @@ it("recovers only the matching completed session, never sends the control SQL to
   change(screen.getByLabelText("Question set"),{target:{value:JSON.stringify([{question,sql}])}});
   fireEvent.click(screen.getByText("Run 1 questions"));
   expect(mocks.send).toHaveBeenCalledTimes(1);
+  expect(mocks.chat).toHaveBeenCalledWith(expect.objectContaining({
+    connectionId: "c", sessionId: mocks.session, resume: false, body: { surface: "ask_panel" },
+  }));
   expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(sql);
   fireEvent.click(await screen.findByText("Recover saved answer"));
   const retry = await screen.findByText(/Retry recovery/);

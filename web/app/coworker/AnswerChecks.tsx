@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePramanyxChat } from "@/lib/usePramanyxChat";
+import { usePanelConversation } from "@/components/ChatPanel";
 import { newSessionId, projectThread } from "@/lib/chatTurn";
 import { doorFor } from "@/lib/chatDoors";
 import { getDatasets, getTraces, runWorkbenchQuery } from "@/lib/api";
@@ -15,8 +15,8 @@ import styles from "./AnswerChecks.module.css";
 function Attempt({conn,schema,question,finish}:{conn:string;schema:string;question:string;finish:(r:Result)=>void}) {
   const [id]=useState(newSessionId);
   const sent=useRef(0), ended=useRef(false), trace=useRef("");
-  const {messages,sendMessage,status,error}=usePramanyxChat({
-    connectionId:conn,sessionId:id,resume:false,body:{surface:"ask_panel"},
+  const {messages,sendMessage,status,error}=usePanelConversation({
+    connectionId:conn,sessionId:id,beside:true,
     onData:part=>{
       if(part.type==="data-route") trace.current=(part.data as {trace_id?:string}).trace_id||"";
     },

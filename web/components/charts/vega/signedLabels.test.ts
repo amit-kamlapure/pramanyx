@@ -186,6 +186,12 @@ it("preserves close rates when the source provides more than two decimal places"
   expect(bars[0].tooltip!["Start Month"]).toEqual("Feb 2025");
 });
 
+it("adds precision to inferred rates only when tenths hide a difference", async () => {
+  const grid = { columns: ["team", "attempts", "passes", "pass_rate"] };
+  const { labels } = await painted({ ...grid, rows: [["A", 10000, 1223, 0.1223], ["B", 10000, 1221, 0.1221], ["C", 5000, 450, 0.09]] });
+  expect(labels.map(l => l.text)).toEqual(["12.23%", "12.21%", "9%"]);
+});
+
 it("identifies point differences on hover without rescaling them", async () => {
   const { bars } = await painted({ columns: ["test_group", "success_gap_pp"],
     columnUnits: { success_gap_pp: "pp" }, rows: [["North", -0.23], ["West", 0]] });

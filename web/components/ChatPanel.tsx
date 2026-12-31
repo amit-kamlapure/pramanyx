@@ -15,7 +15,7 @@ import { projectThread, newSessionId, type PramanyxUIMessage, type ChatTurn } fr
 import { useExperience } from "@/lib/profiles";
 import { searchVisibility, useSearchVisibility } from "@/lib/searchVisibility";
 import { SelectField } from "@/components/ui/select";
-import { usePramanyxChat } from "@/lib/usePramanyxChat";
+import { usePramanyxChat, type UsePramanyxChatOptions } from "@/lib/usePramanyxChat";
 import { takeQueuedAsk, useQueuedAsk } from "@/lib/askPanel";
 import { changeable, setAskSubject, subjectBody, subjectKey, subjectWords, useAskSubject, usePageSubject } from "@/lib/askSubject";
 import { SHEET_FILES, SheetEntryView, SheetGrounding, SheetTurnFoot, useSheetEntries } from "@/components/ask/SheetAssist";
@@ -880,6 +880,27 @@ const ForecastEntry = lazy(() => import("@/components/aiFactory/ForecastEntry").
 const RelatedReviews = lazy(() => import("@/components/catalog/Fabric").then(m => ({ default: m.RelatedReviews })));
 const ReviewDialog = lazy(() => import("@/components/catalog/Fabric").then(m => ({ default: m.ReviewDialog })));
 
+/** Interactive turns and automatic answer checks use the same session,
+ * surface and reconnect rules. Only a restored thread can have a stream. */
+export function usePanelConversation({
+  connectionId, sessionId, resumeId, canvasId, beside, preferences, onData,
+}: Pick<UsePramanyxChatOptions, "connectionId" | "sessionId" | "onData"> & {
+  resumeId?: string | null;
+  canvasId?: string | null;
+  beside?: boolean;
+  preferences?: Record<string, unknown>;
+}) {
+  return usePramanyxChat({
+    connectionId, sessionId, onData,
+    resume: sessionId === resumeId,
+    body: {
+      ...(canvasId ? { canvas_id: canvasId } : {}),
+      ...(beside ? { surface: "ask_panel" } : {}),
+      ...(preferences ? { answer_preferences: preferences } : {}),
+    },
+  });
+}
+
 export function ChatPanel(props: Props) {
   const { ready, allows, scope } = useExperience();
   if (!ready) return null;
@@ -942,16 +963,8 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
 
   const {
     messages, sendMessage: sdkSend, setMessages, stop: sdkStop, status, error, clearError,
-  } = usePramanyxChat({
-    connectionId,
-    sessionId,
-    // A newly minted id has no stream. A late empty reconnect can race the first send.
-    resume: sessionId === resumeId,
-    body: {
-      ...(canvasId ? { canvas_id: canvasId } : {}),
-      ...(beside ? { surface: "ask_panel" } : {}),
-      ...(preferences ? { answer_preferences: preferences } : {}),
-    },
+  } = usePanelConversation({
+    connectionId, sessionId, resumeId, canvasId, beside, preferences,
     onData: useCallback((part: { type: string; data: unknown }) => {
       const payload = part.data;
       eventLogRef.current = [...eventLogRef.current.slice(-(MAX_LOG - 1)), {

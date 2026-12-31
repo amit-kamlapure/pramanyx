@@ -261,10 +261,10 @@ function axisTitle(explicit: string | null | undefined, field: string): string {
   return explicit && explicit.trim() ? explicit : cleanLabel(field);
 }
 
-// Keep ordinary rates concise. Preserve hundredths reported by the query,
+// Keep inferred rates concise. Preserve hundredths for declared units,
 // and add digits when rounding would hide a difference or a nonzero rate.
 // Compare in percentage points regardless of the source column's scale.
-function rateFormat(rows: unknown[][], column: number, scaled: boolean, format?: string | null) {
+function rateFormat(rows: unknown[][], column: number, scaled: boolean, declared: boolean, format?: string | null) {
   if (format?.trim().endsWith("%")) return format.trim();
   const points = new Set([0]);
   let digits = 1;
@@ -272,7 +272,7 @@ function rateFormat(rows: unknown[][], column: number, scaled: boolean, format?:
     const p = Number(row[column]) * (scaled ? 1 : 100);
     if (!Number.isFinite(p)) continue;
     points.add(p);
-    if (Math.abs(p * 10 - Math.round(p * 10)) > 1e-8) digits = 2;
+    if (declared && Math.abs(p * 10 - Math.round(p * 10)) > 1e-8) digits = 2;
   }
   const sorted = [...points].sort((a, b) => a - b);
   for (let i = 1; i < sorted.length && digits < 6; i++) {
@@ -606,7 +606,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   const pointGap = columnUnits?.[measure] === "pp";
   const pct = measureIsPercent(measure);
   const pctScaled = pct && percentAlreadyScaled(measure);
-  const rateDisplay = pct ? rateFormat(rows, columns.indexOf(measure), pctScaled, format)
+  const rateDisplay = pct ? rateFormat(rows, columns.indexOf(measure), pctScaled, !!columnUnits?.[measure], format)
     : pointGap ? format?.trim() || ".6~f" : null;
   const measureTitle = pct && !yTitle?.trim()
     ? cleanLabel(measure).replace(/ Pct$/, " (%)").replace(/^Pct$/, "Percentage")
