@@ -14,7 +14,7 @@
  * which is precisely why a resolved chart cannot be persisted.
  */
 
-import { cleanLabel, detectGranularity, fmtDate, monthsAsDates, type DateFormat } from "@/lib/format";
+import { calendarBucket, cleanLabel, detectGranularity, fmtDate, monthsAsDates, type DateFormat } from "@/lib/format";
 import { currencySymbol, effectiveCurrencySymbol, isMoneyColumn } from "@/lib/orgSettings";
 import { classifyColumns, isIdLike, isNumberPeriod, isNumeric, isPriorPeriodCol, isUngraphableGrid, percentRates, plottedMeasures,
          tooFewToCompare, uniqueLabelBand, CHANGE_METRIC_COL, HORIZONTAL_MAX_CATS, PERCENT_CHANGE_COL,
@@ -304,7 +304,14 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
    * drawn as an ordinal band: one even band per period, read below as numbers and in period order.
    */
   const numberPeriod = dateIdxs.length > 0 && isNumberPeriod(rows, dateIdxs[0]);
-  const timeCol = numberPeriod ? undefined : dateCol;
+  // Week ranges and fiscal labels are ordered categories. Feeding "14–20 Dec"
+  // to a UTC scale drops the marks and prints NaN on the axis.
+  const labelledPeriod = !!dateCol && !numberPeriod && rows.some(row => {
+    const value = row[dateIdxs[0]];
+    return typeof value === "string" && !!value.trim() && value !== "NULL" &&
+      !Number.isFinite(Date.parse(value));
+  });
+  const timeCol = numberPeriod || labelledPeriod ? undefined : dateCol;
   /**
    * An ID is numeric and is never the answer. `franchiseID` sorts ahead of `revenue` in
    * column order, so taking the first numeric column plotted the identifier and labelled the
@@ -440,6 +447,19 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   };
 
   const data = { values: toRecords(columns, rows) };
+  // Vega parses zone-less timestamps in local time. Keep calendar marks on
+  // their UTC ticks, including the first and last, without changing source rows.
+  if (timeCol) {
+    const grain = detectGranularity(timeCol, data.values.map(d => d[timeCol]));
+    if (grain !== "minute" && grain !== "hour") {
+      for (const record of data.values) {
+        const value = record[timeCol];
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}[ T]/.test(value)) continue;
+        const day = calendarBucket(value);
+        if (Number.isFinite(day.getTime())) record[timeCol] = day.toISOString().slice(0, 10);
+      }
+    }
+  }
   /**
    * A number period is read as a number — "2026" and 2026 are one year, and month 2 sorts before month 10 — and
    * its rows in period order, so a band that keeps data order and one that sorts its own domain agree, and a line
@@ -578,6 +598,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
       x: {
         field: x,
         type: xIsDate ? "temporal" : "ordinal",
+        ...(labelledPeriod && x === dateCol ? {sort: null} : {}),
         ...(xIsDate ? utcScale(detectGranularity(x, xValues)) : {}),
         // A month label without its year is ambiguous the moment a series crosses a year
         // boundary. Vega-Lite's temporal default drops the year; ECharts keeps it.
@@ -698,9 +719,10 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   const isChange = CHANGE_METRIC_COL.test(measure) && !isPriorPeriodCol(measure);
   const bandValues = rows.map((r) => r[columns.indexOf(band)]);
   const bandGran = dateCol && band === dateCol ? detectGranularity(band, bandValues) : null;
-  const changeByPeriod = isChange && bandGran !== null;
+  const changeByPeriod = isChange && bandGran !== null && !labelledPeriod;
   // A band of number periods: ordinal, in the period order the rows were put in above.
   const numberBand = numberPeriod && band === dateCol;
+  const orderedBand = numberBand || (labelledPeriod && band === dateCol);
   // A band on a time scale, with a date axis: a real date, unless it is a change's labelled periods.
   const bandOnTime = band === timeCol && !changeByPeriod;
   // A bar on a time scale takes its period (`timeBarFit`) — upright across the width, lying down along the height —
@@ -737,6 +759,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   const few = tooFewToCompare(columns, rows, numericIdxs, measure);
   let labelHeadroom: { scale?: Record<string, unknown> } = {};
   let scaleMax = 0;
+  let signedLabels = false;
   if (showLabels || few.rows.size) {
     const mi = columns.indexOf(measure);
     const vals = rows.filter((_, i) => !few.rows.has(i)).map((r) => Number(r[mi])).filter(Number.isFinite);
@@ -744,6 +767,12 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
     if (mx > 0) {
       scaleMax = (pctScaled ? mx / 100 : mx) * 1.12;
       labelHeadroom = { scale: { domainMax: scaleMax } };
+    }
+    const min = Math.min(0, ...vals);
+    if (showLabels && min < 0) {
+      signedLabels = true;
+      const domainMin = (pctScaled ? min / 100 : min) * 1.12;
+      labelHeadroom = { scale: { ...labelHeadroom.scale, domainMin } };
     }
   }
   const fewTest = few.rows.size && scaleMax > 0 ? `datum['${few.den}'] < ${TOO_FEW_TO_COMPARE}` : "";
@@ -756,7 +785,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
                                      pct ? ".1%" : format, pct ? "" : moneyPrefix(measure)) };
   const bandEnc = {
     field: changeByPeriod ? "__period" : band,
-    type: (changeByPeriod || numberBand ? "ordinal" : bandOnTime ? "temporal" : "nominal") as string,
+    type: (changeByPeriod || orderedBand ? "ordinal" : bandOnTime ? "temporal" : "nominal") as string,
     ...(Object.keys(bandScale).length ? { scale: bandScale } : {}),
     axis: {
       ...bandAxis(axisTitle(xTitle, band)),
@@ -871,9 +900,16 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
     return fewTest ? `(${label}) + (${fewTest} ? ' · n=' + datum['${few.den}'] : '')` : label;
   }
   if (showLabels) {
+    // Labels inherit the series colour. Place them beyond the free end
+    // of each bar so losses remain legible on diverging charts.
+    const negative = `datum[${JSON.stringify(barField)}] < 0`;
+    const placement = signedLabels
+      ? horizontal
+        ? { align: { expr: `${negative} ? 'right' : 'left'` }, dx: { expr: `${negative} ? -5 : 5` } }
+        : { align: "center", dy: { expr: `${negative} ? 8 : -8` } }
+      : { align: horizontal ? "left" : "center", dx: horizontal ? 5 : 0, dy: horizontal ? 0 : -8 };
     layers.push({
-      mark: { type: "text", align: horizontal ? "left" : "center", baseline: "middle",
-              dx: horizontal ? 5 : 0, dy: horizontal ? 0 : -8 },
+      mark: { type: "text", baseline: "middle", ...placement },
       // A calculate rather than `format`, so the mark labels read in the same casing as the
       // axis beside them instead of 6.6k next to 6.6K.
       transform: [{ calculate: withFewCount(pct ? SI_TEXT(valueField, ".1%", "")
@@ -897,7 +933,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
       // `order: "asc"` means the query asked for the BOTTOM of the ranking, so lead with the
       // row it led with instead of burying it at the far end.
       // a person's sort or top N (study R12) — a bar of categories only: dates and periods keep their order
-      const categorical = !bandOnTime && !numberBand && !changeByPeriod;
+      const categorical = !bandOnTime && !orderedBand && !changeByPeriod;
       const chosenOrder = categorical && opts.sort === "label"
         ? [...data.values].sort((a, b) => String(a[band] ?? "").localeCompare(String(b[band] ?? "")))
         : categorical && opts.sort === "value" ? orderedValues(measure, false) : null;
@@ -911,7 +947,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
         : ordered;
       // A band of number periods keeps period order, whichever way it lies and wherever a too-few row is.
       const sorted = periodRows ? { data: { values: periodRows } }
-        : numberBand ? {}
+        : orderedBand ? {}
         : horizontal || fewTest || chosenOrder || keep ? { data: { values: fewLast } } : {};
       // the largest N said on the chart, never implied: how many of how many
       const cutSaid = keep && keep.size < data.values.length

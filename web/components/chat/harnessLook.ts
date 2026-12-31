@@ -10,6 +10,7 @@ import type { AnswerSource } from "@/lib/answerSources";
 export interface HarnessLook {
   on: boolean;
   /** Opens what an answer stood on, inside the conversation's own space. */
+  openReceipt?: (receipt: string) => void;
   openSource?: (source: AnswerSource) => void;
 }
 

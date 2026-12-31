@@ -70,7 +70,7 @@ describe("the thinking row", () => {
     expect(screen.getAllByText("Analyzing intake…")).toHaveLength(1);
   });
 
-  it("keeps the tools called and the guards that intervened inside it", () => {
+  it("shows tools and keeps intervention counts out of the conversation", () => {
     const withTrails = turn({
       status: "loading", statusText: "Analyzing intake…", phases: [],
       converseSteps: [{ index: 0, tool: "run_sql", ok: true, detail: "", resultChars: 10 }],
@@ -82,7 +82,7 @@ describe("the thinking row", () => {
     expect(screen.queryByText(/guard fired/)).not.toBeInTheDocument();
     fireEvent.click(toggle());
     expect(row().getByText("1 step taken")).toBeInTheDocument();
-    expect(row().getByText("1 guard intervened")).toBeInTheDocument();
+    expect(row().queryByText("1 guard intervened")).not.toBeInTheDocument();
   });
 
   it("shows the conclusion that landed last while nothing more specific is running", () => {

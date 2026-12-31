@@ -193,10 +193,19 @@ export function toErrorDetail(p: Record<string, unknown>): ErrorDetail | null {
   };
 }
 
+export const DEEP_MODE = "investigate" as const;
+type ChatMode = "ask" | typeof DEEP_MODE;
+
+function applyReportIdentity(t: ChatTurn, d: Record<string, unknown>) {
+  t.queryMode = (d.query_mode as string) ?? DEEP_MODE;
+  t.statusText = null;
+  t.investigationId = (d.investigation_id as string) ?? t.investigationId;
+}
+
 export interface ChatTurn {
   id: string;
   question: string;
-  mode: "ask" | "investigate";
+  mode: ChatMode;
   status: "loading" | "done" | "error";
   guardReceipts: GuardReceipt[];
   /** VA-2 — delegated hops, in first-seen order. Empty for an undelegated turn. */
@@ -279,6 +288,7 @@ export interface ChatTurn {
   deepReport: AnswerReport | null;
   report: Record<string, unknown> | null;
   queryMode: string | null;
+  comparisonUnavailable?: boolean;
 
   // The answer's SQL came from the semantic compiler, adopted as written.
   compiled: CompiledFrame | null;
@@ -294,6 +304,8 @@ export interface ChatTurn {
   receiptId: string | null;
   publicReceiptId: string | null;
   /** The run behind this turn, known from the stream's first frame, while its report has not come yet. */
+  scopeControl?: string;
+  scopeClosed?: boolean;
   runHandle: string | null;
   /** What a report the person had answered early says of itself; null for one that ran its whole plan. */
   answeredEarly: string | null;
@@ -414,10 +426,8 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
       } } : {}),
       ...(d.decided_by === "conversation" ? { conversationDecided: true } : {}),
     };
-    // The router decided the depth — set the turn's effective mode so the
-    // existing renderers (quick vs investigate) work unchanged.
-    // A team returns a checked grid, not an investigation report.
-    t.mode = t.route.depth === "deep" && t.route.engine !== "team" && t.route.engine !== "metric_agent" ? "investigate" : "ask";
+    // Team and metric agents return a checked grid even at deep routing depth.
+    t.mode = t.route.depth === "deep" && t.route.engine !== "team" && t.route.engine !== "metric_agent" ? DEEP_MODE : "ask";
   },
   agent: (t, d) => {
     t.agent = {
@@ -535,6 +545,14 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
   },
   mode: (t, d) => { t.queryMode = (d.query_mode as string) ?? null; },
   status: (t, d) => {
+    if (typeof d.scope_control === "string") {
+      if (d.scope_control) t.scopeControl = d.scope_control;
+      t.scopeClosed = !d.scope_control;
+    }
+    if (d.replacing_scope) {
+      Object.assign(t, EMPTY_TURN, { id: t.id, question: t.question, mode: t.mode, startedAt: t.startedAt,
+        scopeControl: t.scopeControl, scopeClosed: true });
+    }
     // Defensive: declared in the vocabulary though the native stream spells its
     // progress via phase frames — a payload that names its text still lands.
     const text = String(d.text ?? d.status ?? d.message ?? "");
@@ -580,21 +598,18 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
   },
   overview_report: (t, d) => {
     // Leave `mode` untouched (route set it to "ask" for an overview depth) so the
-    // turn renders via the dedicated overview branch, not the investigate registry.
+    // dedicated overview view handles this turn.
     t.overviewReport = d.overview_report as OverviewReport;
     t.queryMode = "overview";
     t.statusText = null;
   },
   report: (t, d) => {
-    const qMode = (d.query_mode as string) ?? "investigate";
     projectCacheMeta(t, d);
     t.report = d.report as Record<string, unknown>;
-    t.queryMode = qMode;
-    t.statusText = null;
-    t.investigationId = (d.investigation_id as string) ?? t.investigationId;
+    applyReportIdentity(t, d);
     // For direct-routed agentic queries, surface the first query's SQL + results
     // so the turn renders like Quick mode (chart/table + SQL).
-    if (qMode === "direct" && Array.isArray(d.query_history) && (d.query_history as unknown[]).length > 0) {
+    if (t.queryMode === "direct" && Array.isArray(d.query_history) && (d.query_history as unknown[]).length > 0) {
       const q = (d.query_history as { sql: string; columns: string[]; rows: unknown[][] }[])[0];
       if (q.sql) t.sql = q.sql;
       if (q.columns?.length) t.columns = q.columns;
@@ -617,6 +632,7 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
     t.errorDetail = toErrorDetail(d);
   },
   done: (t, d) => {
+    if (d.stop_reason === "comparison_unavailable") t.comparisonUnavailable = true;
     if (typeof d.team_run === "string" && /^[a-f0-9]{32}$/.test(d.team_run)) t.teamRun = d.team_run;
     if (typeof d.stored_report_id === "string" && d.stored_report_id) t.storedReportId = d.stored_report_id;
     if (d.has_receipt) t.receiptId = (d.inv_id as string) ?? t.receiptId;
@@ -630,9 +646,7 @@ function projectDeepReport(t: ChatTurn, d: Payload) {
   const kept = (t.deepReport as { answered_early?: unknown } | null)?.answered_early;
   if (typeof kept === "string") t.answeredEarly = kept;
   t.reportStream = null;
-  t.queryMode = (d.query_mode as string) ?? "investigate";
-  t.statusText = null;
-  t.investigationId = (d.investigation_id as string) ?? t.investigationId;
+  applyReportIdentity(t, d);
 }
 
 function projectCacheMeta(t: ChatTurn, d: Payload) {
@@ -656,7 +670,7 @@ export interface ProjectTurnOptions {
   id?: string;
   /** The mode the client asked with — the reducer's ASK action carried it. A
    *  `route` part overrides it, exactly as the ROUTE action did. */
-  initialMode?: "ask" | "investigate";
+  initialMode?: ChatMode;
   /** True while this turn's assistant message is still streaming in. */
   streaming?: boolean;
   /** A transport-level failure for THIS turn (the SDK surfaces it as chat.error,
@@ -733,7 +747,7 @@ export function projectThread(
       assistantMsg,
       turn: projectTurn(question, assistantMsg, {
         id: userMsg.id,
-        initialMode: (userMsg.metadata as { mode?: "ask" | "investigate" } | undefined)?.mode ?? "ask",
+        initialMode: (userMsg.metadata as { mode?: ChatMode } | undefined)?.mode ?? "ask",
         streaming: last ? opts.streaming : false,
         transportError: last ? opts.transportError : null,
         timing: opts.timingFor?.(userMsg.id),
@@ -837,6 +851,10 @@ export function projectTurn(
       continue;
     }
 
+    if (name === "status" && data?.replacing_scope) {
+      channelText.clear();
+      hops.clear();
+    }
     if (project) project(t, data);
   }
 
@@ -860,6 +878,51 @@ export function projectTurn(
     // Terminal safety net: a settled headline whose data part never arrived
     // (a dropped tail) still shows the words the user watched stream in.
     t.headline = headlineText;
+  }
+
+  // Older servers issued a stopped report even when the only "row" was the
+  // intake description. Keep measured results, never render that shell as an answer.
+  const report = t.deepReport;
+  const outcome = report?.evidence_status ?? (report?.headline?.startsWith("Data unavailable — ") &&
+    report.executive_summary?.includes("No statement ran.") ? "not_queried" : undefined);
+  if (outcome) {
+    t.error = {
+      not_queried: "Coworker stopped before querying the source. No data was checked.",
+      failed: "The queries failed. Coworker couldn’t verify the answer.",
+      incomplete: "Some queries failed and the others returned no rows. The result is inconclusive.",
+      empty: "No rows matched the selected scope. Check the filters and dates before drawing a conclusion.",
+    }[outcome];
+    t.status = "error";
+    t.deepReport = t.report = t.envelope = t.reportStream = null;
+    t.answeredEarly = t.receiptId = t.publicReceiptId = null;
+    t.phases = [];
+    t.followups = [];
+    t.scopeClosed = true;
+    return t;
+  }
+  const stopped = report?.stopped || (t.answeredEarly?.startsWith("Stopped before") ? t.answeredEarly : "");
+  const failure = [stopped, t.answeredEarly, t.error, opts.transportError].filter(Boolean).join(" ");
+  const componentFailure = /cannot import name ['"]|no module named ['"]|(?:ModuleNotFoundError|ImportError):|could not load a required component/i.test(failure);
+  if (stopped || componentFailure) {
+    const measured = report?.phases?.some(p => p.phase_id !== "intake" && !["skipped", "failed"].includes(p.status)
+      && p.findings?.some(f => !f.error && (f.rows?.length || f.row_count > 0)));
+    t.status = "error";
+    t.scopeClosed = true;
+    t.answeredEarly = null;
+    t.reportStream = null;
+    if (!measured && stopped) {
+      t.deepReport = null;
+      t.phases = [];
+      t.receiptId = null;
+    }
+    if (componentFailure) {
+      t.error = "Coworker could not load a required component." + (/\b0 queries\b/.test(failure) ? " No query ran." : "");
+      t.errorDetail = { reason: "component_unavailable", recovery: "retry", retryable: true,
+        hint: "Retry after the service is restarted." };
+      if (t.deepReport) t.deepReport = { ...t.deepReport, stopped: t.error, answered_early: undefined };
+    } else {
+      t.error = t.error || stopped;
+    }
   }
 
   // Lifecycle. An `error` part already set status terminally; a transport-level

@@ -113,8 +113,11 @@ test("a deep answer is drawn from its envelope, in the card's order", { skip: wh
   assert.ok(card.hasAttribute("data-pramanyx-envelope") && card.hasAttribute("data-pramanyx-deep-report"));
   // drawn by the app's answer view (2026-11-30, the owner: one product, never a copy of one), in its order: what a deep
   // analysis adds — its bottom line and actions — in the place the app gives a report's evidence
+  // Caveats and gaps are separate prose sections in the shared view.
+  assert.equal(card.querySelector('[data-testid="answer-caveats"]')?.textContent, "October is partial.Bags is a new line.");
+  assert.equal(card.querySelector('[data-testid="answer-gaps"]')?.textContent, "Whether exchanges count.");
   const order = ["Returns rose to 9.2% in October", "Mostly in footwear", "9.2%Return rateOctober", "Exhibits",
-                 "Bottom lineFix the supplier.", "Recommended actions", "⚠ October is partial.⚠ Bags is a new line.", "What it couldn't seeWhether exchanges count.",
+                 "Bottom lineFix the supplier.", "Recommended actions", "October is partial.Bags is a new line.", "Whether exchanges count.",
                  "Follow-ups · 1"];
   const found = order.map((s) => at(sections, s));
   assert.ok(found.every((i) => i >= 0), `every section is drawn: ${JSON.stringify(sections)}`);
@@ -138,7 +141,7 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
   const { sections, view, html, card: rendered } = await draw("mcp__pramanyx__ask", result, ["1 source"]);
   assert.ok(view, "drawn by the app's answer view");
   for (const s of ["Most orders are shipped", "Counts items, not orders.", "Shipped leads with 40.", "2 rows",
-                   "What stands out•Returns are low.", "⚠ October is partial."]) {
+                   "What stands out•Returns are low.", "October is partial."]) {
     assert.ok(sections.some((x) => x.includes(s)), `${s} is drawn: ${JSON.stringify(sections)}`);
   }
   // what the platform found wrong is the app's amber line under the headline

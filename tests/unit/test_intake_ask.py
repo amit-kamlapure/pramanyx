@@ -100,3 +100,45 @@ def test_the_ask_names_the_model_only_judgments_once_each():
     guards across sections."""
     for phrase in ("verbatim", "cross_sectional", "intake_notes carries"):
         assert len(re.findall(re.escape(phrase), INTAKE_ASK)) == 1, phrase
+
+
+@pytest.mark.parametrize("first", ["baseline", "decompose", "cross_section", "graph"])
+def test_only_phase_planners_prepare_shared_definitions(intake, monkeypatch, first):
+    from pramanyx.agent import analyst, explore
+    from pramanyx.semantic import data_understanding
+
+    calls = []
+    plans = []
+
+    def ledger(state, sql_context):
+        calls.append((state["question"], sql_context))
+        return "sales = SUM(sale_price)"
+
+    def ground(conn, **kw):
+        calls.append(kw["schema"])
+        return NS(grounding_block=lambda: "trusted block", trusted_used=["trusted query"])
+
+    def plan(state, conn, **kwargs):
+        plans.append(state)
+        return {}
+
+    monkeypatch.setattr(explore, "build_analysis_ledger", ledger)
+    monkeypatch.setattr(data_understanding, "build_data_understanding", ground)
+    for name in ("ada_baseline", "ada_decompose", "ada_cross_section", "frame_breakdowns"):
+        monkeypatch.setattr(I, name, plan)
+    state = {"question": "What was revenue by status?", "schema_context": SCHEMA,
+             "connection_id": "", "scope_schema": "", "analyst_turn": first != "graph"}
+    turn = analyst.AnalystTurn("", object(), state)
+    turn.merge(I.ada_intake(state, conn=turn.conn), tool="intake")
+    if first != "graph":
+        assert calls == [] and not state["analysis_ledger"]
+        getattr(analyst, first)(turn, {"metric_sql": "COUNT(*)"})
+        analyst.baseline(turn, {})
+        assert plans[0]["_ada_intake"]["metric_sql"] == "COUNT(*)"
+        assert plans[-1]["_ada_intake"]["metric_sql"] == "SUM(sale_price)"
+        assert all(p["analysis_ledger"] == state["analysis_ledger"] for p in plans)
+        assert all(p["_ada_intake"]["data_understanding_block"] == "trusted block" for p in plans)
+    assert len(calls) == 2
+    assert calls[0] == (state["question"], turn.intake["sql_context"])
+    assert "sales = SUM(sale_price)" in calls[1] and calls[1].endswith(turn.intake["filtered_schema"])
+    assert turn.intake["trusted_used"] == ["trusted query"]

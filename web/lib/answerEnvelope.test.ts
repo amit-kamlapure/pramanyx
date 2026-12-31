@@ -87,6 +87,20 @@ describe("the envelope rides the turn", () => {
 });
 
 describe("caveats", () => {
+  it("keeps the settled Quick explanation's qualification without repeating it or reviving a previous draft", () => {
+    const envelope = readEnvelope(WIRE)!;
+    const note = "The final month is incomplete.";
+    const shown = (confidence: string, narrative = envelope.body) => unsaidCaveats(answerOfTurn({
+      ...EMPTY_TURN, id: "saved", question: envelope.question, mode: "ask", status: "done",
+      narrative: { narrative, confidence, anomalies: [], trend: "" },
+      envelope: { ...envelope, provenance: { ...envelope.provenance, mode: "converse" }, caveats: [] },
+    }));
+    expect(shown(note)).toEqual([note]);
+    expect(shown("high")).toEqual([]);
+    expect(shown("High confidence")).toEqual([]);
+    expect(shown(envelope.body)).toEqual([]);
+    expect(shown(note, "Discarded draft")).toEqual([]);
+  });
   it("are said once: one the headline already says is not repeated", () => {
     expect(unsaidCaveats({ headline: "Revenue rose — caution: March is a partial month.", body: "",
       caveats: ["March is a partial month", "Two stores reported late", "two stores reported late."] }))

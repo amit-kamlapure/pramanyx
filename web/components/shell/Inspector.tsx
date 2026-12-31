@@ -174,11 +174,11 @@ export function InspectorHost() {
   // A new thing opens on its own facet; the same thing again keeps the facet the reader was on.
   useEffect(() => {
     if (!subject) { lastKey.current = null; setFull(false); setHidden(false); return; }
+    setHidden(false); // Reopening the current tab also restores a tucked-away panel.
     if (subject.key !== lastKey.current) {
       lastKey.current = subject.key;
       const first = INSPECTOR_TABS.find(t => subject.tabs[t] != null) ?? "overview";
       setFacet(subject.tab && subject.tabs[subject.tab] != null ? subject.tab : first);
-      setHidden(false);   // something opened shows itself
     }
   }, [subject]);
   // Esc closes the tab in front — unless the reader is typing, or an overlay (a menu, a dialog) is open above the page.

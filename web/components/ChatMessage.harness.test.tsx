@@ -68,7 +68,7 @@ describe("an answer in the Ask panel", () => {
     expect(screen.queryByText("Evidence")).not.toBeInTheDocument();
   });
 
-  it("folds its follow-ups until opened; open, they hold the questions and what the answer can become", () => {
+  it("keeps suggested questions separate from actions on completed answers", () => {
     const onFollowUp = vi.fn(), onRegenerate = vi.fn();
     render(<HarnessContext.Provider value={{ on: true }}>
       <ChatMessage turn={{ ...TURN, followups: ["Break this out by type"] } as ChatTurn} connectionId="sheets"
@@ -80,11 +80,22 @@ describe("an answer in the Ask panel", () => {
     fireEvent.click(fold);
     fireEvent.click(screen.getByText("Break this out by type"));
     expect(onFollowUp).toHaveBeenCalledWith("Break this out by type");
-    const next = screen.getByRole("group", { name: "What this answer can become" });
+    expect(screen.queryByText("Pin to dashboard")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Answer actions" }));
+    const next = screen.getByRole("dialog", { name: "Answer actions" });
     expect(next).toHaveTextContent("Pin to dashboard");
+    for (const row of next.querySelectorAll("button")) {
+      expect(row).toHaveClass("rt-variant-ghost");
+      expect(row.style.justifyContent).toBe("flex-start");
+    }
     fireEvent.click(screen.getByText("↺ Ask again"));
     expect(onRegenerate).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/^More/)).not.toBeInTheDocument();
+  });
+
+  it.each(["loading", "error"] as const)("keeps actions off a %s turn even with results", status => {
+    inPanel({ ...TURN, status, receiptId: "r" } as ChatTurn);
+    expect(screen.queryByRole("button", { name: "Answer actions" })).toBeNull();
   });
 
   it("draws the deep analysis a conversation ran, though the turn was not asked as one (Agent on the person's dashboard)", () => {
@@ -114,4 +125,27 @@ describe("the time a finished turn took", () => {
     inPanel({ ...TURN, elapsedMs: 4_000, converseSteps: steps } as unknown as ChatTurn);
     expect(screen.getByText(/Completed in/)).toBeInTheDocument();
   });
+});
+
+it("keeps answer actions off a restored missing-value refusal", () => {
+  inPanel({...TURN, rows:[], columns:[], sql:"", headline:"“campaign or” is not present in this data."});
+  expect(screen.queryByRole("button", { name: "Answer actions" })).toBeNull();
+});
+
+it.each([true, undefined])("keeps a proposed comparison without results out of the action menu (calendar stop %s)", comparisonUnavailable => {
+  inPanel({ ...TURN, queryMode: "direct", comparisonUnavailable, investigationId: "no-data",
+    headline: "No complete day yet.", report: {headline:"No complete day yet."},
+    columns: [], rows: [], sql: "", followups: ["Compare the two full weeks?"] });
+  expect(screen.getByRole("button", {name:/Follow-ups/})).toBeVisible();
+  expect(screen.queryByTestId("turn-foot")).toBeNull();
+});
+
+it("a restored empty analysis can carry a run ID and a suggested date range without becoming a result", () => {
+  inPanel({...TURN, mode:"investigate", headline:null, rows:[], columns:[], sql:"",
+    investigationId:"stored", followups:["Compare the previous two weeks?"],
+    deepReport:{headline:"No complete day yet.", executive_summary:"", phases:[],
+      recommendations:[], attribution_waterfall:[], data_gaps:[], observation_period:"", comparison_basis:""}
+  } as unknown as ChatTurn);
+  expect(screen.getByRole("button", {name:/Follow-ups/})).toBeVisible();
+  expect(screen.queryByRole("button", {name:"Answer actions"})).toBeNull();
 });

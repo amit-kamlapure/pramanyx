@@ -28,7 +28,7 @@ export function sourcesOf(turn: ChatTurn): number {
   return turn.columns.length > 0 ? 1 : 0;
 }
 
-export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () => void }) {
+export function AnswerFoot({ turn, onSource, pdfInMenu }: { turn: ChatTurn; onSource?: () => void; pdfInMenu?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [noPdf, setNoPdf] = useState(false);
   const team = turn.route?.engine === "team" || answerOfTurn(turn).provenance.path.engine === "team";
@@ -65,7 +65,7 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
             <Icon name={copied ? "check" : "copy"} size={13} />
           </Button>
         )}
-        {!(team && !stored) && <Button variant="ghost" size="icon-xs" aria-label="Download as PDF" title="Download as PDF" data-testid="answer-pdf"
+        {!pdfInMenu && !(team && !stored) && <Button variant="ghost" size="icon-xs" aria-label="Download as PDF" title="Download as PDF" data-testid="answer-pdf"
           aria-expanded={stored ? undefined : noPdf}
           disabled={pending} aria-busy={pending} onClick={download}>
           <Icon name="download" size={13} />

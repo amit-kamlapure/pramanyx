@@ -56,6 +56,26 @@ export interface UsePramanyxChatOptions {
   resume?: boolean;
 }
 
+// Opening a saved thread asks for an interrupted run. A new question can
+// start while that GET is still pending. If the GET then attaches to the new
+// POST, the SDK displays two replies to one question. Only the POST owns it.
+class ConversationTransport extends DefaultChatTransport<PramanyxUIMessage> {
+  private sent = 0;
+
+  override sendMessages(options: Parameters<DefaultChatTransport<PramanyxUIMessage>["sendMessages"]>[0]) {
+    this.sent++;
+    return super.sendMessages(options);
+  }
+
+  override async reconnectToStream(options: Parameters<DefaultChatTransport<PramanyxUIMessage>["reconnectToStream"]>[0]) {
+    const before = this.sent;
+    const stream = await super.reconnectToStream(options);
+    if (before === this.sent) return stream;
+    void stream?.cancel().catch(() => {});
+    return null;
+  }
+}
+
 export function usePramanyxChat({
   connectionId,
   sessionId,
@@ -88,7 +108,7 @@ export function usePramanyxChat({
     () =>
       new Chat<PramanyxUIMessage>({
         id: sessionId,
-        transport: new DefaultChatTransport<PramanyxUIMessage>({
+        transport: new ConversationTransport({
           api: "/api/chat",
           // Sent alongside `messages` on every turn. `session_id` is what lets the
           // server rebuild the thread from its own store rather than trusting the

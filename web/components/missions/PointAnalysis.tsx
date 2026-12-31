@@ -14,7 +14,7 @@ export interface PointAnalysisActions {
   agents: CollabAgent[];
   team: boolean;
   busy: boolean;
-  run: (root:string, point:SelectedPoint, text:string, targets:string[]) => Promise<boolean>;
+  run: (root:string, point:SelectedPoint, text:string, targets:string[], checks?:boolean) => Promise<boolean>;
 }
 
 export const PointAnalysisContext = createContext<PointAnalysisActions | null>(null);
@@ -131,6 +131,13 @@ export function PointAnalysis({post,grid,selection,select}:{
         </SelectField>
       </label>}
     </div>
+    {team && !note && picked && base && analyst && analyst!=="coworker" && other && other!==analyst && <div className={ui.trace}>
+      <Button size="xs" variant="outline" onClick={()=>void run(post.reply_to || post.id,
+        {source:post.id,row:picked.i,column,baseline:base.i}, "", [analyst,other], true)}>
+        Request independent checks
+      </Button>
+      <span>First analyst checks campaign mix. Second checks attribution and coverage. Each posts a separate finding and receipt here.</span>
+    </div>}
     {picked && base && analyst && <div className={ui.trace}>
       <Button variant="outline" size="xs" onClick={()=>void send("Compare these saved values.")}>Compare saved values</Button>
       <span>Posts the difference in this thread without running a new query.</span>

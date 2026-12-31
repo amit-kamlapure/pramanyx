@@ -444,6 +444,28 @@ def periods_compared(question: str, clock: str = "", now: Optional[datetime] = N
     return None
 
 
+def matched_week(question: str, clock: str, now: Optional[datetime] = None
+                 ) -> Optional[tuple[date, date, date, date]]:
+    """A week-to-date diagnosis with no other baseline. Matched weekdays, end exclusive.
+
+    On Monday both windows are empty. Never substitute Sunday or use a complete
+    previous Monday against a Monday that is still in progress.
+    """
+    if not re.search(r"\bthis week\b", question, re.I):
+        return None
+    if (_COMPARED.search(question) or _BEFORE_IT.search(question)
+            or re.search(r"\b(?:20\d{2}|yoy|year.over.year|fiscal|so far today|including today|through today|"
+                         r"last|previous|prior|yesterday|today|target|budget|forecast)\b", question, re.I)):
+        return None
+    named = _spans_named(question, clock, now)
+    if len(named) != 1 or named[0][1] != "this week":
+        return None
+    start, tomorrow = named[0][2]
+    end = tomorrow - timedelta(days=1)
+    week = timedelta(days=7)
+    return start, end, start - week, end - week
+
+
 def _day_words(day: date) -> str:
     return f"{day.day} {day:%B %Y}"
 

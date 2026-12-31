@@ -193,6 +193,14 @@ def build_corrections_section(question: str, connection_id: str, max_corrections
     connection-graph slice is appended last. Both loops are always on (flag endgame
     Wave 5, 2026-08-06 — `closed_loop` and `graph.readback` hardwired) and data-gated:
     nothing stored and no graph ⇒ empty string (zero-cost, byte-identical)."""
+    rules = build_correction_rules(question, connection_id, max_corrections, org_id=org_id, agent_id=agent_id)
+    graph_section = _graph_prior_section(question, connection_id, org_id)
+    return rules + (graph_section + "\n" if graph_section else "")
+
+
+def build_correction_rules(question: str, connection_id: str, max_corrections: int = 3,
+                           *, org_id: str = "", agent_id: str = "") -> str:
+    """Resolved ambiguities and explicit corrections, independent of graph retrieval."""
     parts: list[str] = []
     resolutions: list = []
     corrections: list[dict] = []
@@ -211,10 +219,6 @@ def build_corrections_section(question: str, connection_id: str, max_corrections
     from pramanyx.semantic.ambiguity_ledger import build_resolution_block
     parts += [p for p in (build_resolution_block(resolutions),
                           _build_corrections_block(corrections)) if p]
-
-    graph_section = _graph_prior_section(question, connection_id, org_id)
-    if graph_section:
-        parts.append(graph_section)
 
     return ("\n".join(parts) + "\n") if parts else ""
 

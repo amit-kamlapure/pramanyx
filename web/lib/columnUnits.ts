@@ -34,6 +34,11 @@ export function percentScales(columns: readonly string[], rows: readonly (readon
   const out: ColumnUnits = { ...(given ?? {}) };
   columns.forEach((col, i) => {
     const said = given?.[col];
+    // A change in points is never a share, even when its name contains "rate".
+    if (!said && /(?:^|[ _])(?:pp|percentage_points)$/i.test(col)) {
+      out[col] = "pp";
+      return;
+    }
     if (said ? said !== "percent" : !named.test(col)) return;
     const values = rows.map(r => r[i]).filter(v => v !== null && v !== undefined && String(v).trim() !== "")
       .map(Number).filter(n => !isNaN(n));

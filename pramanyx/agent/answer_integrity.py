@@ -54,7 +54,8 @@ _COMPARISON = re.compile(
     r"peak\w*|trough|record (?:high|low)|rose|ris(?:e|es|ing)|grew|grown|growth|gained|jump\w*|"
     r"climb\w*|surg(?:e[ds]?|ing)|increas\w*|fell|fall\w*|declin\w*|decreas\w*|slip\w*|dip(?:s|ped|ping)?|drop\w*|"
     r"eased|slowed|rebound\w*|improv\w*|worsen\w*|doubled|halved|versus|vs|compared|outpac\w*|"
-    r"overtook|from\s+[^!?\n]{1,80}\s+to)\b", re.I,
+    r"overtook|outperform\w*|surpass\w*|recovered|recovery|slump\w*|change[ds]?|"
+    r"from\s+[^!?\n]{1,80}\s+to)\b", re.I,
 )
 _CAUTION = re.compile(
     r"\b(?:cannot|can't|shouldn't|should not|do not|don't|not directly|no evidence of|not evidence of|"
@@ -63,6 +64,7 @@ _CAUTION = re.compile(
 _CLOSED = re.compile(r"\b(?:completed|closed|finished) (?:days|weeks|months|quarters|periods)\b", re.I)
 _MONTH = re.compile(r"\b(?:" + "|".join(calendar.month_name[1:]) + r")\b", re.I)
 _QUARTER = re.compile(r"\bQ[1-4]\b", re.I)
+_QUARTER_NAMES = ("first", "second", "third", "fourth")
 
 
 def period_safe_text(text: str, caveat: str) -> str:
@@ -88,6 +90,10 @@ def period_safe_text(text: str, caveat: str) -> str:
             return True
         if re.search(rf"\b(?:{re.escape(current)}|latest|current|so far|in progress)\b", sentence, re.I):
             return False
+        if grain == "quarter" and _QUARTER.fullmatch(current):
+            ordinal = _QUARTER_NAMES[int(current[1]) - 1]
+            if re.search(rf"\b{ordinal}\s+quarter\b", sentence, re.I):
+                return False
         if grain == "quarter" and len(set(_QUARTER.findall(sentence.upper()))) >= 2:
             return True
         if grain == "month" and len(set(_MONTH.findall(sentence.upper()))) >= 2:
@@ -100,3 +106,61 @@ def period_safe_text(text: str, caveat: str) -> str:
         if kept:
             lines.append(" ".join(kept))
     return "\n".join(lines).strip()
+
+
+def period_headline(text: str, caveat: str, columns: list, rows: list) -> str:
+    """Replace a rejected comparison with a single verified, labelled count when available."""
+    safe = period_safe_text(text, caveat)
+    match = _OPEN_PERIOD.match(caveat or "")
+    if safe or not match:
+        return safe
+    grain, label = match.groups()
+    if len(columns) == 2 and re.fullmatch(r"(?:distinct|count)_[a-z_]+", str(columns[1])):
+        from pramanyx.sql.periods import parse_period
+        values = []
+        for row in rows:
+            if isinstance(row, dict):
+                row = [row.get(c) for c in columns]
+            if not isinstance(row, (list, tuple)) or len(row) != 2:
+                continue
+            period = parse_period(grain, row[0])
+            if period and period[2] == label:
+                values.append(str(row[1]))
+        if len(values) == 1 and re.fullmatch(r"\d{1,20}", values[0]):
+            metric = columns[1].removeprefix("count_").replace("_", " ")
+            return f"{label} so far — {int(values[0]):,} {metric}."
+    return caveat
+
+
+def period_safe_turn(turn: dict) -> dict:
+    """Apply today's presentation rules to a saved answer using its original cutoff.
+
+    The chat parts and the envelope can each be rendered independently. Leave
+    the archived report, evidence, and original guard receipts untouched.
+    """
+    env = turn.get("envelope")
+    if not isinstance(env, dict) or turn.get("kind") == "investigation":
+        return turn
+    warning = partial_period(env.get("caveats"))
+    if not warning:
+        return turn
+    grid = env.get("grid") or {}
+    columns = turn.get("columns") or grid.get("columns") or []
+    rows = turn.get("rows") or grid.get("rows") or []
+    result = {**turn, "envelope": dict(env)}
+    for part in (result, result["envelope"]):
+        if part.get("headline"):
+            part["headline"] = period_headline(part["headline"], warning, columns, rows)
+    if env.get("body"):
+        result["envelope"]["body"] = period_safe_text(env["body"], warning)
+    narrative_data = turn.get("insight")
+    if isinstance(narrative_data, dict):
+        cleaned = dict(narrative_data)
+        for field in ("narrative", "trend"):
+            if isinstance(narrative_data.get(field), str):
+                cleaned[field] = period_safe_text(narrative_data[field], warning)
+        if isinstance(narrative_data.get("anomalies"), list):
+            cleaned["anomalies"] = [safe for a in narrative_data["anomalies"]
+                                    if isinstance(a, str) and (safe := period_safe_text(a, warning))]
+        result["insight"] = cleaned
+    return result

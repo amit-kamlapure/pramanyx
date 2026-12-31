@@ -31,7 +31,7 @@ export const SHARE_COL = /(share|pct|percent|rate|ratio|proportion)/i;
 // Change / delta / period-over-period metric column names.
 // When ANY numeric column matches this pattern the question is a COMPARISON question
 // (MoM, YoY, delta, growth rate) — heatmap and stacked-bar are the wrong charts.
-export const CHANGE_METRIC_COL = /(change|delta|growth|mom|yoy|wow|qoq|pct_change|percent_change|_chg$|_diff$|vs_prev)/i;
+export const CHANGE_METRIC_COL = /(change|delta|growth|mom|yoy|wow|qoq|pct_change|percent_change|_chg$|_diff$|vs_prev|(?:^|_)(?:swing|adjustment)(?:_|$))/i;
 
 /** The period before's own value beside its series — a LAG column, `prev_month_revenue`. Its
  *  presence still signals a period-over-period query, but it is the series shifted by one row, not

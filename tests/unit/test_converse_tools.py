@@ -581,6 +581,42 @@ def test_a_single_direct_lookup_the_pipeline_answered_is_the_turns_answer(monkey
     assert out.answer == "801 orders were cancelled." and [s.tool for s in steps] == ["answer_question"]
 
 
+@pytest.mark.parametrize("issue", ["", "restricted", "caveat", "unreceipted", "partial", "warning"])
+def test_guarded_comparison_can_finish_without_requerying(monkeypatch, issue):
+    from pramanyx.agent import tool_loop
+    from pramanyx.routers import investigations as inv
+
+    def lookup(question, *args, emit, **kwargs):
+        cols = ["subset_users", "total_users", "subset_cost_gbp", "total_cost_gbp",
+                "subset_cost_per_user_gbp", "total_cost_per_user_gbp"]
+        rows = [[8, 20, 48, 200, 6, 10]]
+        emit("sql", {"sql": "SELECT ..."})
+        emit("columns", {"columns": cols, "doors": ["row-policy"] if issue == "restricted" else []})
+        emit("rows", {"rows": rows})
+        if issue != "unreceipted":
+            emit("receipt_id", {"receipt_id": "r1"})
+        if issue == "warning":
+            emit("inspect_warning", {"issues": ["scope"]})
+        emit("narrative", {"narrative": "No comparison." if issue == "partial" else
+                           "Cost averaged £6 per user versus £10 overall."})
+        return inv._AnswerCoreResult(outcome="answered", headline="8 users generated £48 in costs.",
+                                     sql="SELECT ...", columns=cols, rows=rows, row_count=1,
+                                     guard_receipts=[], caveats=["check scope"] if issue == "caveat" else [])
+
+    monkeypatch.setattr(inv, "answer_core", lookup)
+    monkeypatch.setattr(ct, "converse_system_prompt", lambda *a, **k: "")
+    monkeypatch.setattr(tool_loop, "run_tool_loop", lambda *a, **k: "continue")
+    frames = []
+    out = ct.converse("c1", "Compare cost per user with all users.", shape="describe",
+                      tool_emit=lambda k, p: frames.append((k, p)), provider=object())
+    cards = [p for k, p in frames if k == "answer_parts"]
+    if issue:
+        assert out == "continue" and not cards
+    else:
+        assert out.stop_reason == "answered" and len(out.steps) == 1
+        assert cards[0]["parts"][0]["facts"][-1]["value"] == "40.00% lower"
+
+
 def test_declined_lookup_is_not_executed_twice_in_one_turn(monkeypatch):
     from pramanyx.agent import tool_loop
 

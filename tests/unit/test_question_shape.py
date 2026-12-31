@@ -329,6 +329,9 @@ CHECKS = [
     "Does revenue in orders agree with order_items?",
     "Check whether every return has an order.",
     "Are any customer_ids null in orders?",
+    "Are all customer IDs non-null?",
+    "Verify that all account IDs are non-null and show the count.",
+    "Among non-null accounts, how many have missing values?",
     "Is it true that each session maps to one order?",
     "Verify the foreign keys between returns and orders",
 ]
@@ -342,6 +345,9 @@ def test_a_question_that_asks_to_verify_the_data_is_a_check(q):
 @pytest.mark.parametrize("q, shape", [
     ("Which customers joined in March?", "describe"),             # a verb, not a key
     ("How many orders did we have in March?", "describe"),
+    ("Among non-null account IDs, how much revenue came from repeat buyers?", "describe"),
+    ("Compare spend per member for non null member IDs.", "describe"),
+    ("Show total fees where vendor_id IS NOT NULL.", "describe"),
     ("Why are there orphan returns?", "diagnose"),                  # why outranks the check words
     ("Should we fix the duplicate keys?", "diagnose"),               # advice outranks them too
 ])
@@ -502,3 +508,9 @@ def test_a_column_that_repeats_a_label_is_no_ranking():
     state = {"investigation_phases": [{"findings": [{"columns": ["period", "traffic_source", "event_type", "events"],
                                                      "rows": rows}]}]}
     assert _ranked_headline(state) == ""
+
+
+def test_inference_caveat_preserves_the_measurement_request():
+    caveat = "Explain why this does not prove causation."
+    assert I.question_shape("Compare conversion rates by segment. " + caveat) == "describe"
+    assert I.question_shape("Compare segments. Why did conversion fall? " + caveat) == "diagnose"

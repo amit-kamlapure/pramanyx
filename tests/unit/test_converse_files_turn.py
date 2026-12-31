@@ -116,3 +116,99 @@ def test_filing_is_best_effort_and_never_costs_the_answer(offline, monkeypatch):
     assert [f["type"] for f in frames if f["type"] == "error"] == []
     assert next(f for f in frames if f["type"] == "headline")["headline"] == "Yes."
     assert next(f for f in frames if f["type"] == "done")["inv_id"] == ""
+
+
+@pytest.mark.parametrize("doors,already,expected", [
+    (["validated:duckdb"], False, True),
+    (["row-policy"], False, False),
+    ([], True, False),
+])
+def test_receipted_query_gets_context_once(offline, monkeypatch, doors, already, expected):
+    def run(conn, q, *, tool_emit, **kwargs):
+        tool_emit("sql", {"sql": "SELECT 2 AS subset_accounts, 5 AS total_accounts"})
+        tool_emit("columns", {"columns": ["subset_accounts", "total_accounts"], "doors": doors})
+        tool_emit("rows", {"rows": [[2, 5]]})
+        tool_emit("done", {"inv_id": "receipt-1", "has_receipt": True})
+        if already:
+            tool_emit("narrative", {"narrative": "This represents 40.0% of accounts."})
+        return _result("Two accounts qualified.")
+
+    monkeypatch.setattr("pramanyx.agent.converse_tools.converse", run)
+    monkeypatch.setattr(inv, "_conversation_followups", lambda *a: [])
+    frames = _drive("How many accounts qualified?")
+    headline = next(f["headline"] for f in frames if f["type"] == "headline")
+    assert ("40.0% of accounts" in headline) is expected
+
+
+def test_closing_comparison_replaces_repeated_sentence_but_keeps_context(offline, monkeypatch):
+    def run(conn, question, *, tool_emit, **kwargs):
+        tool_emit("sql", {"sql": "SELECT 80, 36"})
+        tool_emit("rows", {"rows": [[80, 36]]})
+        tool_emit("narrative", {"narrative": "The gap was $80 versus $36. Counts exclude returns."})
+        return _result("Average sales were $80 compared with $36.")
+
+    monkeypatch.setattr("pramanyx.agent.converse_tools.converse", run)
+    monkeypatch.setattr(inv, "_conversation_followups", lambda *a: [])
+    frames = _drive("Compare average sales", "quick-close")
+    assert [f["narrative"] for f in frames if f["type"] == "narrative"][-1] == "Counts exclude returns."
+
+
+def test_rechecked_answer_keeps_only_selected_comparison_and_one_reply(offline, monkeypatch):
+    from pramanyx.db.history import get_session_turns, save_chat_turn
+    sid = "quick-recheck"
+    q = "Compare the signup groups"
+    ids = []
+
+    def run(conn, question, *, tool_emit, **kwargs):
+        for n in (12, 36):
+            sql = f"SELECT {n} AS subset_users, 60 AS total_users"
+            key = save_chat_turn(question, conn, "intermediate", sql, session_id=sid)
+            ids.append(key)
+            tool_emit("sql", {"sql": sql})
+            tool_emit("columns", {"columns": ["subset_users", "total_users"]})
+            tool_emit("rows", {"rows": [[n, 60]]})
+            if n == 12:
+                tool_emit("narrative", {"narrative": "The first group accounted for 20%."})
+            tool_emit("done", {"inv_id": key, "has_receipt": True})
+        return _result("36 users qualified.")
+
+    async def ask():
+        stream = inv._stream_converse(q, "fixture", [], session_id=sid)
+        return [json.loads(c[6:]) async for c in inv.stream_with_envelope(
+            stream, question=q, conn_id="fixture", session_id=sid) if c.startswith("data: ")]
+
+    monkeypatch.setattr("pramanyx.agent.converse_tools.converse", run)
+    monkeypatch.setattr(inv, "_conversation_followups", lambda *a: [])
+    monkeypatch.setattr(inv, "_remember_answer", lambda *a: None)
+    for _ in range(2):
+        frames = asyncio.run(ask())
+        env = next(f["envelope"] for f in frames if f["type"] == "envelope")
+        assert "20%" not in env["body"] and env["body"].count("60.0%") == 1
+    assert {t["id"] for t in get_session_turns(sid)} == set(ids[1::2])
+    assert all(get_investigation(key) for key in ids)
+
+
+@pytest.mark.parametrize("replace_card", [False, True])
+def test_quick_comparison_respects_the_visible_fact_card(offline, monkeypatch, replace_card):
+    def run(conn, q, *, tool_emit, **kwargs):
+        tool_emit("sql", {"sql": "SELECT 2 AS subset_users, 10 AS total_users, "
+                                 "60 AS subset_revenue_usd, 200 AS total_revenue_usd"})
+        tool_emit("columns", {"columns": ["subset_users", "total_users", "subset_revenue_usd", "total_revenue_usd"]})
+        tool_emit("rows", {"rows": [[2, 10, 60, 200]]})
+        tool_emit("done", {"inv_id": "unit-test", "has_receipt": True})
+        tool_emit("answer_parts", {"parts": [{"kind": "fact_set", "facts": [
+            {"label": "Revenue per user", "value": "$30 for subscribers vs $20 overall"},
+            {"label": "Share of users", "value": "20%"},
+        ]}]})
+        if replace_card:
+            tool_emit("answer_parts", {"parts": [{"kind": "fact_set", "facts": [
+                {"label": "Total users", "value": "10"}]}]})
+        return _result("Two subscribers contributed $60.")
+
+    monkeypatch.setattr("pramanyx.agent.converse_tools.converse", run)
+    monkeypatch.setattr(inv, "_conversation_followups", lambda *a: [])
+    frames = _drive("How much revenue came from subscribers?")
+    answer = next(f["headline"] for f in frames if f["type"] == "headline")
+    assert ("per user" in answer) is replace_card
+    assert ("20.0% of users" in answer) is replace_card
+    assert "30.0% of revenue" in answer

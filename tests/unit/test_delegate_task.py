@@ -191,3 +191,34 @@ def test_a_broken_roster_never_breaks_the_prompt(monkeypatch):
                         lambda: (_ for _ in ()).throw(RuntimeError("store down")))
     prompt = ct.converse_system_prompt("c1")
     assert "Pramanyx's analyst" in prompt
+
+
+def test_separate_agent_assignments_and_receipts(monkeypatch):
+    agents = [_Agent("a", "Mix", connection_id="crm"), _Agent("b", "Coverage", connection_id="web")]
+    _roster(monkeypatch, agents)
+    import pramanyx.custom_agents as ca
+    import pramanyx.custom_agents.context as context
+    monkeypatch.setattr(ca, "get_agent", lambda aid: next(a for a in agents if a.id == aid))
+    monkeypatch.setattr(context, "activate_agent", lambda _: "active")
+    monkeypatch.setattr(context, "release_agent", lambda _: None)
+    calls = []
+
+    def answer(conn, task, emit, **kw):
+        calls.append((conn, task["question"]))
+        if conn == "crm":
+            emit("receipt_id", {"receipt_id": "r1"})
+        return {"headline": "A finding", "outcome": "answered"}
+
+    jobs = [dict(target=agent.id, question=agent.name + "?", constraints="Both weeks",
+                 expected_output="Counts", stop_condition="Missing mapping", evidence="own_binding")
+            for agent in agents]
+    task = dict(task="Compare", target_agents=["a", "b"], assignments=jobs)
+    frames = []
+    results = dt.delegate_task(task, ctx=DelegationContext(), answer=answer, emit=lambda *a: frames.append(a))
+    assert calls[0][0] == "crm" and "Coverage?" not in calls[0][1]
+    assert calls[1][0] == "web" and "Coverage?" in calls[1][1]
+    assert results[0]["verified"] and results[0]["receipt_id"] == "r1" and not frames
+    assert not results[1]["verified"] and "A finding" not in results[1]["response"]
+    jobs[1]["evidence"] = "foreign_receipt"
+    assert dt.delegate_task(task, ctx=DelegationContext(), answer=answer)[0]["refused"]
+    assert len(calls) == 2

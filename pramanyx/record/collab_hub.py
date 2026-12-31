@@ -99,7 +99,7 @@ def decorate(room, posts, channels, owners):
 class Change(mr.ChannelChange):
     destination: Literal["team", "private", "mission"]
     subject: str = Field(min_length=1, max_length=256)
-    action: Literal["read", "save", "follow", "mute", "edit", "policy"]
+    action: Literal["read", "save", "follow", "mute", "edit", "policy", "clarify"]
     post: str = Field(default="", max_length=100)
     active: bool | None = None
     version: str = Field(default="", max_length=100)
@@ -121,10 +121,10 @@ def manage(connection_id: str, body: Change, request: Request, response: Respons
     if (room.subject, room.audience) != (body.subject, body.audience):
         raise HTTPException(409, "Refresh this conversation.")
     key = room._channel_id(body.channel)
-    personal = body.action not in ("policy", "edit")
+    personal = body.action not in ("policy", "edit", "clarify")
     target = room.reader + ":" + key if personal else key
     with locked(room, "channel:" + target) as claim:
-        if body.action in ("read", "save", "follow"):
+        if body.action in ("read", "save", "follow", "clarify"):
             data = room.discussion(target=key + "." + body.post)
         else:
             data = room.discussion()
@@ -141,6 +141,20 @@ def manage(connection_id: str, body: Change, request: Request, response: Respons
             if channel["policy_id"] != body.version:
                 raise HTTPException(409, "Posting rules changed. Refresh first.")
             room._write(RULE, key, dict(mode=body.mode), key, claim=claim)
+        elif body.action == "clarify":
+            from pramanyx.rbac import Permission
+            from pramanyx.rbac.deps import require_permission
+            require_permission(Permission.RESOURCE_WRITE)(request)
+            check_post(room, body.channel)
+            if not post.get("needs_input") or post.get("clarification_for") != room.who:
+                raise HTTPException(409, "Only the requester can answer an open clarification.")
+            if not body.text:
+                raise HTTPException(422, "Write a clarification.")
+            # The channel lock above covers both the current request and the
+            # single sealed response. Never interpret a reply as an approval.
+            room._store("mission_post", "clarified-" + post["id"],
+                        dict(sender=room.who, text=body.text, channel=body.channel,
+                             reply_to=post["reply_to"], clarifies=post["id"]), room.subject, claim=claim)
         elif body.action == "edit":
             check_post(room, body.channel)
             if not post.get("editable") or not body.text:

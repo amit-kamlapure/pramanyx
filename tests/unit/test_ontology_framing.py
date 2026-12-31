@@ -570,3 +570,13 @@ def test_a_stage_word_alone_starts_from_the_type_that_reaches_what_the_question_
     # the stage's own type still starts a question whose properties it reaches
     assert frame_question("How many orders were shipped in 2024?", declared).start["entity"] == "Order"
     assert frame_question("Which payment method had the most shipped orders?", declared).start["entity"] == "Order"
+
+
+def test_missing_evidence_is_not_a_missed_delivery_promise(declared):
+    q = ("Verify whether the warehouse has a newsletter-specific attribution mapping for web sessions "
+         "in 14–20 Dec and 21–27 Dec 2026. Check email campaign, UTM, source/medium and CRM send keys "
+         "and join coverage, including non-converters. If a verified mapping exists, compare both session "
+         "conversion rates and explain the change by campaign mix and within-campaign performance. "
+         "Otherwise state precisely what is missing. Do not substitute all email.")
+    assert not any(o.kind == "promise" for o in frame_question(q, declared).outcomes)
+    assert frame_question("Which shipments missed the shipping deadline?", declared).outcomes

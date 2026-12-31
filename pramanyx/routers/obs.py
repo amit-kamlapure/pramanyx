@@ -603,6 +603,8 @@ def search_run_logs(q: str = "", level: Optional[str] = None, run_kind: Optional
 # clock, and it closes itself. See pramanyx/obs/prompt_window.py.
 
 class _OpenCaptureRequest(BaseModel):
+    question: Optional[str] = None
+    conn_id: str = ""
     calls: int = prompt_window.DEFAULT_CALLS
     minutes: int = prompt_window.DEFAULT_MINUTES
     opened_by: str = ""
@@ -809,9 +811,18 @@ def usage_summary(range: str = "24h", since: str = "", until: str = "",
 
 
 @router.get("/obs/prompt-capture")
-def prompt_capture_status():
+def prompt_capture_status(question_only: bool = False):
     """Is anything being recorded right now, and for how much longer?"""
+    if question_only:
+        return _question_capture("status")
     return prompt_window.status()
+
+
+def _question_capture(action: str, **kwargs):
+    try:
+        return prompt_window.question_window(action=action, **kwargs)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @router.post("/obs/prompt-capture")
@@ -819,13 +830,18 @@ def prompt_capture_open(body: _OpenCaptureRequest):
     """Open a capture window. Both bounds are clamped (see ``MAX_CALLS`` /
     ``MAX_MINUTES``) and reported back, so an operator always knows what they got
     rather than what they asked for."""
+    if body.question is not None:
+        return _question_capture("open", question=body.question, conn_id=body.conn_id,
+                                 calls=body.calls, minutes=body.minutes, reason=body.reason)
     return prompt_window.open_window(calls=body.calls, minutes=body.minutes,
                                      opened_by=body.opened_by, reason=body.reason)
 
 
 @router.delete("/obs/prompt-capture")
-def prompt_capture_close():
+def prompt_capture_close(question_only: bool = False):
     """Close the window now. Idempotent."""
+    if question_only:
+        return _question_capture("close")
     return prompt_window.close_window()
 
 

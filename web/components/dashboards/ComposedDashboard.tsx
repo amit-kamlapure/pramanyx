@@ -614,8 +614,15 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
   const asked = useContext(DataTabShown)?.page ?? null;
   // what a reader sets, under these tabs when the dashboard draws it here
   const readerHere = useContext(ReaderBarUnderPages);
-  const [took, setTook] = useState(0);
-  if (asked && asked.n !== took) { setTook(asked.n); if (tabs.some(t => t.name === asked.name)) setOpen(asked.name); }
+  // The binding writes to the parent store. Apply each Data tab request once,
+  // after render and before the previously selected page can paint.
+  const lastRequest = useRef<number | null>(null);
+  const requestedPage = asked && tabs.some(t => t.name === asked.name) ? asked.name : null;
+  useLayoutEffect(() => {
+    if (!asked || lastRequest.current === asked.n) return;
+    lastRequest.current = asked.n;
+    if (requestedPage !== null && requestedPage !== open) setOpen(requestedPage);
+  }, [asked, requestedPage, open, setOpen]);
   return (
     <Tabs value={shown} onValueChange={v => { if (v !== DATA_TAB) setOpen(String(v)); }}>
       <FullSize>

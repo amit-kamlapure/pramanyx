@@ -16,6 +16,7 @@
  * JSON and never as silence.
  */
 
+import { chartFreeProse } from "@/lib/answerCharts";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -50,7 +51,7 @@ function FactRows({ part }: { part: Extract<AnswerPart, { kind: "fact_set" }> })
             {f.label}
           </span>
           <span className="aug-text-sm min-w-0" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
-            {f.value}
+            {chartFreeProse(f.value)}
           </span>
           {/* the model's reading of a figure as a mark, never its word: "good" beside every revenue figure said nothing
               (2026-11-30); "info" and "neutral" are no reading at all */}
@@ -66,6 +67,7 @@ function FactRows({ part }: { part: Extract<AnswerPart, { kind: "fact_set" }> })
 
 function Section({ part }: { part: Extract<AnswerPart, { kind: "section" }> }) {
   const [open, setOpen] = useState(!part.collapsed);
+  if (!chartFreeProse(part.body)) return null;
   return (
     <div className="rounded-md" style={{ background: "var(--bg-2)" }}>
       <Button variant="plain" size="xs" onClick={() => setOpen(o => !o)}

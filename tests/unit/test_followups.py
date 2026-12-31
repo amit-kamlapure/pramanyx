@@ -135,3 +135,66 @@ def test_artifact_result_is_directly_splattable_into_the_user_block():
     so every key this returns must be a parameter that accepts."""
     art = artifact_from_history([_Rec(sql="SELECT a FROM t", columns=["a"], row_count=1)])
     followup_user("q", headline="h", **art)   # must not TypeError
+
+
+def _analysis(**overrides):
+    return {"exhibits": [{"finding_id": "a"}],
+            "phases": [{"findings": [{"finding_id": "a", "columns": ["region", "revenue"], "rows": [["West", 7]]}]}],
+            **overrides}
+
+
+def _proposal(text, lens="driver", result="a"):
+    return {"question": text, "lens": lens, "result": result}
+
+
+def test_questions_select_distinct_lenses_from_surviving_evidence():
+    from pramanyx.agent.followups import report_questions
+    driver = "Which region accounts for the largest revenue loss?"
+    trend = "Did revenue fall in the prior quarter too?"
+    choices = [_proposal(driver), _proposal("Which region was most affected by the decline?"),
+               _proposal(driver.lower(), "quality"), _proposal(trend, "trend"),
+               _proposal("Does revenue change if we exclude refunds?", "sensitivity"),
+               _proposal("How much revenue has no region?", "quality")]
+    assert report_questions("Why did revenue fall?", _analysis(), choices) == [
+        driver, trend, choices[4]["question"]]
+
+
+@pytest.mark.parametrize("override", [{"stopped": True}, {"answered_early": "yes"}, {"question_shape": "check"},
+                                      {"evidence_status": "incomplete"}, {"exhibits": [{"finding_id": ["a"]}]},
+                                      {"phases": []}])
+def test_incomplete_or_pruned_evidence_has_no_next_questions(override):
+    from pramanyx.agent.followups import report_questions
+    assert report_questions("Revenue?", _analysis(**override), [_proposal("Which region has the highest revenue?")]) == []
+
+
+def test_proposals_cannot_repeat_or_expose_unrelated_content():
+    from pramanyx.agent.followups import report_questions
+    question = "Which region has the highest revenue?"
+    repeated = "What share of revenue comes from the largest region?"
+    report = _analysis(recommendations=[{"action": repeated}])
+    for invalid in (None, {"result": {}}, _proposal(question), _proposal(repeated),
+                    _proposal("Why did revenue fall by 90%?"), _proposal("What is the distribution of leads?"),
+                    _proposal("Can you email the revenue report?"), _proposal("Which revenue comes from adhoc_1?"),
+                    _proposal("Which region drove the revenue loss?", result="pruned")):
+        assert report_questions(question, report, [invalid]) == []
+
+
+def test_fallback_uses_measured_structure_and_honours_opt_out():
+    from pramanyx.agent.followups import report_questions
+    report = _analysis()
+    finding = report["phases"][0]["findings"][0]
+    finding["columns"] = ["mix_pp", "within_pp", "rate"]
+    checks = report_questions("Explain the change", report)
+    assert len(checks) == 2 and "baseline" in checks[0] and "West" not in str(checks)
+    assert not report_questions("Table only", report)
+    for key, value in [("rows", []), ("error", "failed"), ("trust_caveat", "unconfirmed"), ("_hidden", True)]:
+        assert not report_questions("Explain", _analysis(phases=[{"findings": [{**finding, key: value}]}]))
+
+
+def test_matched_cohorts_do_not_imply_a_join_problem():
+    from pramanyx.agent.followups import report_questions
+    report = _analysis()
+    report["phases"][0]["findings"][0]["columns"] = ["matched_change_pp", "matched_rate"]
+    assert report_questions("How did the rate change?", report) == []
+    report["phases"][0]["findings"][0]["columns"] = ["unmatched_records", "multiple_matches"]
+    assert len(report_questions("Use the transactions table only", report)) == 1

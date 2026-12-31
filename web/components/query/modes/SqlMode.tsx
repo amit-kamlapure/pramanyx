@@ -615,7 +615,9 @@ export function SqlMode({
   // Document diagnostics cannot certify a fragment or each query in a script.
   const fullTarget = statementCount === 1 && target.length === 1 &&
     target[0].from === statements[0].from && target[0].to === statements[0].to;
-  const verdictView = verdict && (fullTarget || !verdict.passed) ? verdictChip(verdict) : null;
+  // Findings already appear in the gutter and the diagnostics panel.
+  const verdictView = verdict && (verdict.unchecked || (fullTarget && verdict.passed && !verdict.issue_count))
+    ? verdictChip(verdict) : null;
 
   // The page's title is the open tab's name (2026-11-10, the SQL Editor mockup); the start page has none.
   const titleName = active?.name;
@@ -767,7 +769,7 @@ export function SqlMode({
           </Button>
           <div style={{ flex: 1, minWidth: 0 }} />
           {/* The guard battery's own verdict, as a chip: green only when every guard ran and passed. */}
-          {verdictView && verdictView.text !== "Not all checked" && (!edStatus.problems || verdictView.tone !== "up") && (
+          {verdictView && (!edStatus.problems || verdictView.tone !== "up") && (
             <Chip tone={verdictView.tone} title={verdictView.title} testId="sql-verdict">{verdictView.text}</Chip>
           )}
           {/* The two side panes, as the mockup's toggles: the catalog at the left, the recent runs at the right. */}
@@ -885,13 +887,6 @@ export function SqlMode({
                   askForSql(connId, request, { sql: context, schema: defaultSchema, signal }) : undefined}
                 onStatus={setEdStatus}
               />
-              {verdict?.grain_warnings?.map(w => (
-                <div key={JSON.stringify([w.table, w.join_key])} role="status" className="aug-fs-chrome"
-                  style={{ padding: "6px 12px", borderTop: "1px solid var(--b1)", color: "var(--amb4)" }}>
-                  <strong>Check for double counting</strong> · {w.table} averages {w.ratio} rows per {w.join_key}.
-                  {" "}Group it by {w.join_key} before summing values from the other table.
-                </div>
-              ))}
               {/* The editor's foot (the mockup's): where the cursor is, the dialect, how many statements, what ⌘↵ runs,
                   and the linter's problems — said, so "No problems" is a reading, not an absence. */}
               <div data-testid="sql-editor-foot" className="aug-editor-foot aug-fs-xs">

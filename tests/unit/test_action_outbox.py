@@ -83,7 +83,7 @@ def test_a_call_that_did_not_go_out_goes_again_later_and_its_check_is_booked_whe
 
 
 def test_a_call_with_no_answer_is_checked_before_anything_is_sent_again(far_end):
-    far_end["answers"] = [KineticDispatchError("read timeout", cause="unknown")]
+    far_end["answers"] = [_unknown_timeout()]
     r = _press("ob-3")
     assert "may have landed" in r.verification["why"] and "before it sends anything again" in r.verification["why"]
     [send] = outbox.list_sends("ob-3")
@@ -93,13 +93,17 @@ def test_a_call_with_no_answer_is_checked_before_anything_is_sent_again(far_end)
     assert far_end["calls"] == 1                                          # the check found it: never sent twice
 
 
+def _unknown_timeout():
+    return KineticDispatchError("read timeout", cause="unknown")
+
+
 def test_an_unknown_call_its_check_does_not_find_is_sent_again_and_one_it_cannot_say_waits_for_a_person(far_end):
-    far_end["answers"] = [KineticDispatchError("read timeout", cause="unknown")]
+    far_end["answers"] = [_unknown_timeout()]
     _press("ob-4")
     far_end["check"] = "failed"
     [again] = outbox.work_once("w1", now=LATER)
     assert again.status == "delivered" and far_end["calls"] == 2 and again.attempts == 2
-    far_end.update(answers=[KineticDispatchError("read timeout", cause="unknown")], check="unavailable")
+    far_end.update(answers=[_unknown_timeout()], check="unavailable")
     _press("ob-5")
     [held] = outbox.work_once("w1", now=LATER)
     assert held.status == "dead" and "a person decides" in held.last_error and far_end["calls"] == 3
@@ -158,3 +162,13 @@ def test_a_writeback_that_fails_leaves_the_edits_and_every_other_call_undone(far
     assert far_end["calls"] == 1 and outbox.list_sends("ob-10") == []
     with pytest.raises(ValueError, match="at most one writeback"):
         _carrier(side_effects=[{"kind": "http", "config": {}, "lane": "writeback"}] * 2)
+
+
+def test_manual_retry_also_reconciles_unknown_delivery(far_end):
+    far_end.update(answers=[_unknown_timeout()], check="unavailable")
+    _press("ob-unknown")
+    [send] = outbox.list_sends("ob-unknown")
+    assert outbox.retry(send.id, by="ana").status == "dead"
+    far_end["check"] = "passed"
+    assert outbox.retry(send.id, by="ana").status == "delivered"
+    assert far_end["calls"] == 1

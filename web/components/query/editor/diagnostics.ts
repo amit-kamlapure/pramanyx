@@ -131,7 +131,7 @@ export function sqlDiagnostics(opts: {
   /** SE-4 H — read at lint time, like `getConn`: the guards cannot inspect a
    *  parameterised query without values, and would answer `unchecked`. */
   getParams?: () => Record<string, unknown>;
-  /** Notified with the authoritative verdict, for the "Checked — N notes" chip. */
+  /** Publishes validation state. The editor gutter and diagnostics panel hold the findings. */
   onVerdict?: (v: QueryValidation | null) => void;
 }) {
   // Cache the last server answer per exact document, so re-linting for an unrelated

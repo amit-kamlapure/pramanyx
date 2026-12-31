@@ -560,6 +560,12 @@ def test_month_and_weekday_names_are_not_entity_candidates():
         "How did the total Revenue compare between January 2023 and February 2023?") == ["January", "February"]
 
 
+def test_quarter_filters_do_not_create_absent_categories():
+    assert R._entity_candidates("Compare sales for calendar Q3 2025") == []
+    assert R._entity_candidates("Revenue for Nike in fiscal Q1 2024") == ["Nike"]
+    assert R._entity_candidates("Which buyers returned and how much revenue came from them?") == []
+
+
 def test_real_entities_beside_a_month_keep_their_place():
     assert R._entity_candidates("revenue for Nike in October") == ["Nike"]
     assert R._entity_candidates("sales for First Class in December") == ["First Class"]

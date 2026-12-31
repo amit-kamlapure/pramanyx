@@ -303,7 +303,11 @@ class EnvelopeFolder:
     # ── frames ──
     def feed(self, kind: str, payload: Any) -> None:
         p = payload if isinstance(payload, dict) else {}
-        if kind == "route":
+        if kind == "status" and p.get("replacing_scope") is True:
+            previous_id, path, steps = self._inv_id, self._path, self._steps
+            self.__init__(question=self.question, connection_id=self.connection_id, session_id=self.session_id)
+            self._inv_id, self._path, self._steps = previous_id, path, steps
+        elif kind == "route":
             depth = str(p.get("depth") or "")
             self._path = {k: v for k, v in {
                 "kind": str(p.get("question_shape") or ""), "depth": depth,
@@ -401,6 +405,8 @@ class EnvelopeFolder:
         this fold invented."""
         if not isinstance(rep, dict):
             return
+        if isinstance(rep.get("follow_ups"), list):
+            self._followups = _strs(rep["follow_ups"])[:3]
         if rep.get("headline"):
             self._headline, self._headline_final = str(rep["headline"]), True
         if rep.get("executive_summary"):

@@ -664,7 +664,10 @@ def cites_numbers(text: str) -> bool:
 #: A number as a FIGURE's value writes it: "€721,754.75", "1,242 vs 1,063", "60.6%", "0.16",
 #: "+$36.7K", "$175,966 → $212,664". Not a run of digits inside a word, a date or a range
 #: ("2026-07-13", "12-month"), and a four-digit year on its own is not a figure.
-_VALUE_NUM_RE = re.compile(r"(?<![\w.\-])[$€£]?\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmMbB])?(?![\w.\-])")
+_VALUE_NUM_RE = re.compile(
+    r"(?<![\w.+−\-])(?P<prefix>(?:[+−\-]\s?[$€£]?|[$€£]\s?[+−\-]?)?)\s?"
+    r"(?P<number>\d[\d,]*(?:\.\d+)?)\s?(?P<scale>[kKmMbB])?(?![\w.−\-])"
+)
 _MAGNITUDE_SUFFIX = {"k": 1e3, "m": 1e6, "b": 1e9}
 
 
@@ -672,13 +675,14 @@ def figure_numbers(text: str) -> list[tuple[str, float]]:
     """(token, value) for each number a figure's value states, abbreviations expanded (36.7K → 36,700)."""
     out: list[tuple[str, float]] = []
     for m in _VALUE_NUM_RE.finditer(text or ""):
-        raw, suf = m.group(1), (m.group(2) or "").lower()
-        if not suf and re.fullmatch(r"(?:19|20)\d\d", raw):
+        raw, suf = m["number"], (m["scale"] or "").lower()
+        if not m["prefix"] and not suf and re.fullmatch(r"(?:19|20)\d\d", raw):
             continue
         v = _safe_float(raw.replace(",", ""))
         if v is None:
             continue
-        out.append((m.group(0).strip(), v * _MAGNITUDE_SUFFIX.get(suf, 1.0)))
+        sign = -1 if "-" in m["prefix"] or "−" in m["prefix"] else 1
+        out.append((m.group(0).strip(), sign * v * _MAGNITUDE_SUFFIX.get(suf, 1.0)))
     return out
 
 

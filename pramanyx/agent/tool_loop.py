@@ -159,6 +159,7 @@ def _run_tool_loop(
     stop_check: Optional[Callable[[str], Optional[str]]] = None,
     preface: str = "",
     finish_now: Optional[Callable[[], bool]] = None,
+    change_scope: Optional[Callable[[], bool]] = None,
 ) -> LoopResult:
     """Run one converse turn to an answer, or until the budget runs out.
 
@@ -240,6 +241,8 @@ def _run_tool_loop(
 
     asked = f"{question}\n\n{preface}" if preface else question
     for call_index in range(budget):
+        if change_scope and change_scope():
+            return LoopResult(answer=None, steps=steps, stop_reason="scope_changed")
         if finish_now is not None and finish_now():
             break
         if len(tools) != len(by_name):
@@ -249,6 +252,8 @@ def _run_tool_loop(
             menu = sorted(by_name)
         turn = _complete_patiently(provider, system, asked, wire, history, finish_now=finish_now,
                                    record=_record)
+        if change_scope and change_scope():
+            return LoopResult(answer=None, steps=steps, stop_reason="scope_changed")
         if turn is None:
             break                 # the person asked for the answer while the provider was making us wait
 
@@ -382,6 +387,8 @@ def _run_tool_loop(
                 else SAME_CALL_AGAIN if same[key] >= SAME_CALLS_BEFORE_NOTE else "")
         history.extend(_exchange(call, payload + (f"\n\n[{note}]" if note else "") + _budget_note(len(steps), budget)))
 
+    if change_scope and change_scope():
+        return LoopResult(answer=None, steps=steps, stop_reason="scope_changed")
     # Budget spent — but the turn is rarely empty. Every result is still in `history`, and
     # the failure measured live was not "no answer exists", it was that nothing ever ASKED
     # for one: a Slack thread that had already shown the user a twelve-row table of daily

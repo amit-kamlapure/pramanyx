@@ -51,7 +51,7 @@ describe("a quick answer's anatomy", () => {
     expect(screen.queryByTestId("answer-computed-label")).toBeNull();          // "Remove the Computed label too" (2026-11-30)
     expect(screen.queryByText(/^Computed$/)).toBeNull();
     // the result is drawn before how it was answered, and that before the follow-ups
-    const order = ["answer-exhibit", "answer-how", "answer-onward"].map(id => screen.getByTestId(id));
+    const order = ["answer-exhibit", "answer-how", "turn-foot"].map(id => screen.getByTestId(id));
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("Explain the data")).not.toBeInTheDocument();
@@ -85,7 +85,7 @@ describe("a quick answer's anatomy", () => {
   it("opens the statement, as it ran, in the SQL Editor", () => {
     const openIn = vi.fn();
     render(<Theme><OpenInQueryProvider value={openIn}><ChatMessage turn={TURN} connectionId="c1" /></OpenInQueryProvider></Theme>);
-    fireEvent.click(screen.getByRole("button", { name: /^Follow-ups/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Answer actions" }));
     fireEvent.click(screen.getByTestId("answer-open-in-editor"));
     expect(openIn).toHaveBeenCalledWith(expect.objectContaining({ sql: TURN.sql, connId: "c1", mode: "sql" }));
   });

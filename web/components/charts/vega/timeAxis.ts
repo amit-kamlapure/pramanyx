@@ -4,7 +4,7 @@
  * and the stacked bar in `forms.ts` read it here, so a month reads the same under all three.
  */
 
-import { chartDateFormat, type DateFormat, type Gran } from "@/lib/format";
+import { calendarBucket, chartDateFormat, type DateFormat, type Gran } from "@/lib/format";
 
 /** One tick per period of the series' grain — a stride of periods past eighteen. `%b %Y` labels on
  *  the default ticks repeated a month ("Aug 2025 Aug 2025 Sep 2025 …") once a chart was wide enough
@@ -45,10 +45,21 @@ export function compactMonths(gran: Gran | null, values: unknown[]): Record<stri
  * A date axis for a series of `gran`: the grain's label format — with the year kept when the series crosses one, since a
  * bare month is ambiguous across a boundary — one tick per period, and compact months.
  */
+function observedTicks(gran: Gran, values: unknown[]) {
+  // Vega week ticks fall on Sunday, even when the warehouse starts weeks on Monday.
+  if (gran === "week") {
+    const dates = [...new Set(values.map(v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}[ T]/.test(v)
+      ? calendarBucket(v).getTime() : Date.parse(String(v))))].sort((a,b)=>a-b);
+    if (dates.length && dates.every(Number.isFinite))
+      return { values: dates.filter((_,i) => i % Math.ceil(dates.length / 18) === 0) };
+  }
+  return periodTicks(gran, new Set(values.map(String)).size);
+}
+
 export function dateAxis(gran: Gran, values: unknown[]): Record<string, unknown> {
   const multiYear = new Set(values.map((v) => String(v ?? "").slice(0, 4))).size > 1;
   return { format: chartDateFormat(gran, multiYear),
-           ...periodTicks(gran, new Set(values.map(String)).size),
+           ...observedTicks(gran, values),
            ...compactMonths(gran, values) };
 }
 
@@ -65,6 +76,6 @@ const DATE_FORMAT_D3: Record<DateFormat, string> = {
  */
 export function dateAxisAs(gran: Gran, values: unknown[], written?: DateFormat | null): Record<string, unknown> {
   if (!written || !DATE_FORMAT_D3[written]) return dateAxis(gran, values);
-  return { ...periodTicks(gran, new Set(values.map(String)).size), labelFlush: false,
+  return { ...observedTicks(gran, values), labelFlush: false,
            labelExpr: `utcFormat(datum.value, '${DATE_FORMAT_D3[written]}')` };
 }

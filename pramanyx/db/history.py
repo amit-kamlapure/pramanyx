@@ -541,7 +541,8 @@ def restate_chat_turn(inv_id: str, headline: str) -> bool:
 
 
 def attach_envelope(inv_id: str, envelope: dict | None, *, said: str = "", asked: str = "", took_ms: int = 0,
-                    steps: list | None = None) -> bool:
+                    steps: list | None = None, tool_rows: tuple[str, ...] = (),
+                    settled_narrative: dict | None = None) -> bool:
     """CP-4 — merge the folded answer envelope into a turn's ``report_json``, any kind.
 
     Written once, when the ask stream ends — the only moment every field exists (the
@@ -591,6 +592,8 @@ def attach_envelope(inv_id: str, envelope: dict | None, *, said: str = "", asked
             return False
     report = json.loads(row["report_json"] or "{}")
     report["envelope"] = envelope
+    if settled_narrative is not None:
+        report["insight"] = settled_narrative
     # What the reader saw, kept for a reload (2026-11-19): a conversation's answer arrives whole as its headline, many
     # lines long, while the row a tool filed holds that tool's headline, or the envelope's first sentence. And the
     # question in the person's own words, where the row was filed under a tool's (a deep analysis the conversation ran
@@ -609,6 +612,18 @@ def attach_envelope(inv_id: str, envelope: dict | None, *, said: str = "", asked
         "UPDATE investigations SET report_json = ? WHERE id = ?",
         (json.dumps(report), inv_id),
     )
+    # File the final answer and classify intermediate tool rows together.
+    # Their SQL and receipts stay available by id and in query history.
+    if tool_rows:
+        c.executemany(
+            """UPDATE investigations SET purpose = 'converse_step'
+               WHERE id = ? AND kind = 'chat' AND COALESCE(purpose, '') = ''
+                 AND status = 'complete' AND session_id != ''
+                 AND (session_id, connection_id, org_id, asked_by) IN
+                     (SELECT session_id, connection_id, org_id, asked_by
+                      FROM investigations WHERE id = ? AND kind = 'chat' AND status = 'complete')""",
+            [(key, inv_id) for key in set(tool_rows) if key and key != inv_id],
+        )
     c.commit()
     c.close()
     return True
@@ -973,6 +988,7 @@ def reconcile_orphaned_investigations() -> int:
 # would duplicate against the resume stream's synthesized turn.
 _THREAD_TURN_KINDS = ("(kind = 'chat' OR (kind = 'investigation'"
                       " AND status NOT IN ('running', 'paused')))")
+_VISIBLE_THREAD_TURNS = _THREAD_TURN_KINDS + " AND COALESCE(purpose, '') != 'converse_step'"
 
 
 def recent_executed_sql(connection_id: str = "", limit: int = 500) -> list[str]:
@@ -1040,7 +1056,7 @@ def get_session_turns(session_id: str) -> list[dict]:
         f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id, asked_by,
                   canvas_id, COALESCE(handed_to, '') AS handed_to, COALESCE(error, '') AS error
            FROM investigations
-           WHERE session_id = ? AND {_THREAD_TURN_KINDS}{_org}
+           WHERE session_id = ? AND {_VISIBLE_THREAD_TURNS}{_org}
            ORDER BY started_at ASC""",
         (session_id, *_op),
     ).fetchall()
@@ -1197,7 +1213,7 @@ def list_chat_sessions(connection_id: Optional[str] = None, *, limit: int = 30, 
                    MAX(started_at) AS last_at,
                    COUNT(*) AS turns
            FROM investigations
-           WHERE {_THREAD_TURN_KINDS} AND session_id IS NOT NULL AND session_id != ''
+           WHERE {_VISIBLE_THREAD_TURNS} AND session_id IS NOT NULL AND session_id != ''
                  {_conn_sql}{_org}
            GROUP BY session_id
            ORDER BY last_at DESC
@@ -1218,7 +1234,7 @@ def list_chat_sessions(connection_id: Optional[str] = None, *, limit: int = 30, 
         ).fetchone()
         first = c.execute(
             f"""SELECT question FROM investigations
-               WHERE session_id = ? AND {_THREAD_TURN_KINDS}{_org}
+               WHERE session_id = ? AND {_VISIBLE_THREAD_TURNS}{_org}
                ORDER BY started_at ASC LIMIT 1""",
             (d["session_id"], *_op),
         ).fetchone()

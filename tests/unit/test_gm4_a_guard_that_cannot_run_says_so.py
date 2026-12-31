@@ -538,3 +538,38 @@ def test_a_filter_repair_holds_only_without_a_finding_it_should_have_removed():
         "a repair that introduced a new absent value was adopted"
     assert not filter_repair_holds(before, GuardRun("filter-domain", findings=[w("Emea", suggestion="EMEA")]))
     assert not filter_repair_holds(before, GuardRun("filter-domain", unchecked=["the check failed: x"]))
+
+
+def test_cte_column_list_is_kept_for_join_and_filter_checks(shop):
+    sql = """WITH labels("order state") AS (VALUES ('Complete'), ('Shipped'))
+             SELECT o.order_id FROM labels l JOIN orders o ON l."order state" = o.status
+             WHERE l."order state" = 'Complete'"""
+    for check in (join_domain_check, filter_domain_check):
+        run = check(shop, sql)
+        assert not run.unchecked and not run.findings
+    wrong = join_domain_check(shop, sql.replace("o.status", "o.order_id"))
+    assert not wrong.unchecked and [w.overlap for w in wrong.findings] == [0.0]
+    missing = filter_domain_check(shop, sql.replace("= 'Complete'", "= 'Returned'"))
+    assert not missing.unchecked and missing.findings
+
+
+def test_cte_aliases_resolve_locally_even_when_both_join_expressions_repeat(shop):
+    sql = """WITH a AS (SELECT order_id AS k FROM orders),
+                  b AS (SELECT order_id AS k FROM items),
+                  c AS (SELECT country AS k FROM users),
+                  matched AS (SELECT x.k FROM a x JOIN b y ON x.k = y.k)
+             SELECT x.k FROM matched x JOIN c y ON x.k = y.k"""
+    run = join_domain_check(shop, sql)
+    assert not run.unchecked
+    assert [(w.table_a, w.table_b, w.overlap) for w in run.findings] == [("matched", "c", 0.0)]
+
+
+def test_sorted_inputs_do_not_turn_a_real_subset_into_a_domain_mismatch(shop):
+    # Neither side's first 100 rows match. Half of each complete set overlaps.
+    sql = """WITH a(k) AS (SELECT i FROM range(10000) t(i) ORDER BY i),
+                  b(k) AS (SELECT i FROM range(5000, 15000) t(i) ORDER BY i DESC)
+             SELECT count(*) FROM a JOIN b ON a.k = b.k"""
+    run = join_domain_check(shop, sql)
+    assert not run.unchecked and not run.findings
+    disjoint = join_domain_check(shop, sql.replace("5000, 15000", "10000, 20000"))
+    assert not disjoint.unchecked and [w.overlap for w in disjoint.findings] == [0.0]

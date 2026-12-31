@@ -36,6 +36,7 @@ const ALLOW_PREFIXES = [
 const ALLOW_EXACT = new Set([
   "--i", "--len", // stagger index / SVG draw length, set via inline style at use sites
   "--radius",      // shadcn bridge alias (defined in styles/tokens.css)
+  "--radix-popover-content-available-height", // supplied inline by Radix Popover.Content
 ]);
 
 function* walk(dir, exts) {

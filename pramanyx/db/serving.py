@@ -157,3 +157,25 @@ def warn_if_foreign(path: Path) -> bool:
         return True
     except Exception:                           # noqa: BLE001 — a warning must never break a store open
         return False
+
+
+def ensure_file_capacity() -> None:
+    """Reserve room for WAL handles, transient reads and sockets on small-limit hosts.
+
+    macOS GUI launches can inherit 256 descriptors. An exhausted API can
+    still listen but fail to open its workspace database. Only change this
+    serving process's soft limit, respecting the operator's hard ceiling.
+    """
+    if _WINDOWS:
+        return
+    import resource
+
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = 2048 if hard == resource.RLIM_INFINITY else min(2048, hard)
+        if soft != resource.RLIM_INFINITY and soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        if target < 512:
+            _LOG.warning("API file limit is %s. Concurrent workspace reads may fail.", target)
+    except (OSError, ValueError) as exc:
+        _LOG.warning("Could not reserve file handles for workspace reads: %s", exc)

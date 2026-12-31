@@ -37,9 +37,12 @@ function askedByWords(askedBy: string | undefined, people: People | null): strin
   return !who || who === people?.you ? "You asked" : `${who} asked`;
 }
 import { ErrorBoundary } from "./ErrorBoundary";
+import { UpdateAnalysis } from "@/components/chat/UpdateAnalysis";
 import { AnswerNow } from "@/components/chat/AnswerNow";
+import styles from "./chat/ConversationInspector.module.css";
+import { InspectorHost, InspectorProvider, useInspector } from "./shell/Inspector";
 import { useNarrowScreen } from "@/lib/useNarrowScreen";
-import { AnswerSources, SourceBeside } from "@/components/chat/AnswerSources";
+import { AnswerSources, SourceBeside, SourceContent } from "@/components/chat/AnswerSources";
 import { HarnessContext, type HarnessLook } from "@/components/chat/harnessLook";
 import { ConversationOf } from "@/components/chat/ContinueInCoworker";
 import type { AnswerSource } from "@/lib/answerSources";
@@ -883,7 +886,12 @@ export function ChatPanel(props: Props) {
   if (!allows("chat") || (props.canvasId && !allows("canvases")) || (props.initialAgentId && !allows("agentic-ops"))) {
     return <p className="aug-fs-sm p-3" style={{ color: "var(--t3)" }}>This conversation is unavailable in your profile.</p>;
   }
-  return <Conversation key={JSON.stringify([scope, props.canvasId, allows("agentic-ops"), allows("semantic")])} {...props} />;
+  const key = JSON.stringify([scope, props.connectionId, props.canvasId, allows("agentic-ops"), allows("semantic")]);
+  // Standalone Coworker is outside the platform shell. Use its Inspector, scoped
+  // to the active conversation, while leaving embedded Ask panels in their host.
+  return props.coworkerSubmit
+    ? <InspectorProvider key={key} pageKey={key}><Conversation {...props} /></InspectorProvider>
+    : <Conversation key={JSON.stringify([scope, props.canvasId, allows("agentic-ops"), allows("semantic")])} {...props} />;
 }
 
 function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, differentPageSource, address, harness = true, oneConversation = true, onSession, onLocalWork, onNew, takesQueued = false }: Props) {
@@ -1078,14 +1086,17 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
    *  under the starters rather than leaving a shorter list to look complete. */
   const [suggestionsMissing, setSuggestionsMissing] = useState("");
   const [showDebug, setShowDebug]   = useState(false);
+
   const narrowSource = useNarrowScreen();
+  const {inspect, close, closeAll} = useInspector();
   const [sourcePanel, setSourcePanel] = useState<SourcePanelData | null>(null);
-  // A Data Canvas: the page of what an answer stood on, beside the conversation. One panel at a time on that side.
+  // Embedded Ask retains its own overlay inside the parent page.
   const [sourcePage, setSourcePage] = useState<AnswerSource | null>(null);
   useEffect(() => {
     setSourcePanel(null);
     setSourcePage(null);
-  }, [connectionId, sessionId]);
+    if (coworkerSubmit) closeAll();
+  }, [connectionId, sessionId, coworkerSubmit, closeAll]);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const localWork = busy || !!input || !!attachedFile;
   useEffect(() => {
@@ -1606,13 +1617,48 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
     return () => resize.disconnect();
   }, [isEmpty]);
 
-  // The coworker's layout, for the parts of an answer that look different in it; what an answer stood on opens over the
-  // conversation, inside the panel
+  const openSource = useCallback((source: AnswerSource) => {
+    if (!coworkerSubmit) { setSourcePanel(null); setSourcePage(source); return; }
+    inspect({key: source.page || JSON.stringify([source.key, source.table]), title:source.label,
+      icon:source.kind === "document" ? "playbook" : "table",
+      kind:source.kind, bare:true, tabs:{overview:<div className={styles.content}><SourceContent source={source}/></div>}});
+  }, [coworkerSubmit, inspect]);
+
+  const openResult = (data:SourcePanelData, turnId:string) => {
+    if (!coworkerSubmit) { setSourcePage(null); setSourcePanel(data); return; }
+    const key = JSON.stringify(["result", turnId, data.findingId, data.title, data.sql, data.columns]);
+    const turn = data.turn;
+    inspect({key, title:data.title, kind:"Query result", icon:"table", bare:true, tabs:{
+      overview:<div className={styles.content} data-testid="result-source">
+        <SourcePanel inTab {...data} metricSource={turn?.envelope?.provenance.metricSource}
+          connectionId={connectionId} onClose={()=>close(key)}
+          foot={turn && <div className="flex flex-col gap-2">
+            {turn.publicReceiptId && connectionId &&
+              <AnswerSources receiptId={turn.publicReceiptId} connectionId={connectionId} onOpen={openSource} />}
+            <SourceFoot turn={turn} connectionId={connectionId} />
+          </div>} />
+      </div>,
+    }});
+  };
   const harnessLook = useMemo<HarnessLook>(() => ({
-    on: harness,
-    // an answer's sources open beside the conversation in either layout: the answer view draws them the same way
-    openSource: (s: AnswerSource) => { setSourcePanel(null); setSourcePage(s); },
-  }), [harness, setSourcePanel, setSourcePage]);
+    on:harness, openSource,
+    openReceipt: coworkerSubmit ? id => inspect({key:"receipt:"+id, kind:"Evidence", title:"Trust receipt", bare:true,
+      tabs:{overview:<div className={styles.content}><iframe className="w-full h-full border-0" title="Trust receipt"
+        src={"/receipt/"+encodeURIComponent(id)} /></div>}}) : undefined,
+  }), [harness, openSource, coworkerSubmit, inspect]);
+
+  function openLinkedSource(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+    if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin || anchor.hasAttribute("download")) return;
+    const kinds = new Map<string,AnswerSource["kind"]>([["documents","document"],["objects","object"],
+      ["ontology","object"],["metrics","metric"],["definitions","definition"],["sheets","sheet"]]);
+    const kind = kinds.get(anchor.pathname.split("/")[1]);
+    if (!kind || !anchor.pathname.split("/")[2]) return;
+    event.preventDefault();
+    const page = anchor.pathname + anchor.search + anchor.hash;
+    openSource({key:page, label:anchor.textContent?.trim() || kind, title:anchor.title, page, kind});
+  }
 
   // What the composer offers while a person writes (the panel's layout): the connection's tables and metrics to mention,
   // read only once a mention is started; its commands; and the questions already asked here.
@@ -1695,7 +1741,7 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
     onSend: () => sendFromComposer(),
     onLatestSource: !busy && last?.status === "done" && sourcesOf(last) > 0 ? () => {
       const data = sourceOf(last);
-      if (data) { setSourcePage(null); setSourcePanel(data); }
+      if (data) openResult(data, last.id);
     } : undefined,
     onStop: stop,
     onClear: clear,
@@ -1913,10 +1959,12 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
         </div>
       ) : (
         /* ── Active chat ── */
-        <div className="flex flex-1 min-h-0 overflow-hidden">
+        <div className={(coworkerSubmit ? styles.workspace : "") + " flex flex-1 min-h-0 overflow-hidden"}
+          onClickCapture={coworkerSubmit ? openLinkedSource : undefined}>
 
           {/* ── Chat column (scroll + floating input) ── */}
-          <div className="flex-1 min-h-0 overflow-hidden max-md:flex max-md:flex-col" style={{ position: "relative" }}>
+          <div className={(coworkerSubmit ? "aug-page-surface " : "") + "flex-1 min-w-0 min-h-0 overflow-hidden max-md:flex max-md:flex-col"}
+            style={{ position: "relative", background: "inherit", borderRadius: 0 }}>
 
             {/* Scrollable messages */}
             <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 h-full">
@@ -1974,7 +2022,7 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
                         onRegenerate={i === turns.length - 1 && turn.status !== "loading" && assistantMsg
                           ? () => askAgain(turn.question) : undefined}
                         onRunFresh={(q) => handleSend(q, "investigate", { skipCache: true })}
-                        onShowSource={data => { setSourcePage(null); setSourcePanel(data); }}
+                        onShowSource={data => openResult(data, turn.id)}
                         onDeeper={(q, insightId) => sendQuestion(q, "investigate", { insightId: insightId ?? undefined, deep: true })}
                         onExploreFact={(q, o) => { recordOverviewDrill(connectionId, { canvasId: canvasId ?? undefined, lens: o.lens, table: o.table }); sendQuestion(q, "investigate", { seedSql: o.seedSql, seedContext: o.seedContext, deep: true }); }}
                         // Wave R4 — the blessed recovery. Routed through the SAME handleSend
@@ -1987,7 +2035,12 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
                     </ErrorBoundary>
                     <SeparateSources turn={turn} names={connNames} />
                     <SheetTurnFoot turn={turn} doors={sheetDoors} asked={sheetAsked.has(i)} onPropose={proposeOnSheet} />
-                    {answerableRun(turn) && <AnswerNow key={answerableRun(turn)} runId={answerableRun(turn) as string} />}
+                    {turn.scopeControl && <UpdateAnalysis key={turn.scopeControl} run={turn.scopeControl}
+                      closed={!!turn.scopeClosed || turn.status !== "loading"}
+                      reviewable={turn.status === "done" && !!turn.deepReport?.rate_change &&
+                        !turn.deepReport.stopped && !turn.deepReport.answered_early && !turn.error}
+                      followUp={text => sendQuestion(turn.question + " " + text, "auto", { depth: "deep", skipCache: true })} />}
+                    {!turn.scopeClosed && answerableRun(turn) && <AnswerNow key={answerableRun(turn)} runId={answerableRun(turn) as string} />}
                     {turn.keepGoing && turn.status !== "loading" && i === turns.length - 1 && (
                       // the turn spent every step: it goes on from where it stopped, with what it already did
                       <Button size="xs" variant="outline" data-testid="keep-going" style={{ marginTop: 8 }}
@@ -2090,6 +2143,7 @@ function Conversation({ startPage, connectionId, canvasId, quickReads, restoreSe
 
           {/* Agent trace now renders inline within each assistant turn (ChatMessage). */}
 
+          {coworkerSubmit && <InspectorHost />}
           {sourcePage && <SourceBeside source={sourcePage} cover={narrowSource || (harness && beside)} onClose={() => setSourcePage(null)} />}
 
           {/* ── Source panel drawer (right side, pushes chat left) ── */}

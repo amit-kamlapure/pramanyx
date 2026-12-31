@@ -30,6 +30,7 @@ would present a spent one and end the session.
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import json
 import logging
@@ -672,6 +673,25 @@ class _ChunkStream(httpx.SyncByteStream):
         self._up.close()
 
 
+# Keep the translated request and the assembled public message together only
+# for the scoped trace. Headers, SSE internals and private reasoning never enter it.
+_exchange: contextvars.ContextVar[Optional[tuple]] = contextvars.ContextVar("plan_exchange", default=None)
+
+
+def take_exchange(response_id: str) -> Optional[tuple]:
+    pair = _exchange.get()
+    _exchange.set(None)
+    if pair is None:
+        return None
+    request, asm = pair
+    if not asm.done or asm.failed or asm.id != response_id:
+        return None
+    message = asm.completion()["choices"][0]["message"]
+    rest = {k: v for k, v in request.items() if k != "instructions"}
+    return (request.get("instructions", ""), json.dumps(rest, ensure_ascii=False),
+            json.dumps(message, ensure_ascii=False), asm.usage)
+
+
 class PlanTransport(httpx.BaseTransport):
     """An httpx transport for the OpenAI client: Chat Completions in, the plan's Responses API out.
 
@@ -711,6 +731,8 @@ class PlanTransport(httpx.BaseTransport):
                 up.close()
             return self._json(up.status_code, self._refusal(up.status_code, raw), request, rid)
         asm = _Assembly(str(body.get("model") or ""))
+        from pramanyx.obs import prompt_window
+        _exchange.set((rbody, asm) if prompt_window.for_question() else None)
         events = _sse_events(up.iter_lines(), deadline=time.monotonic() + CALL_DEADLINE_S)
         if not wants_stream:
             try:

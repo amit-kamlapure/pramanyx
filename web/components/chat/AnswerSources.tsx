@@ -133,9 +133,18 @@ export function SourceBeside({ source, onClose, cover = false }: {
         <span className="aug-fs-ui" title={source.label} style={{ flex: 1, minWidth: 0, color: "var(--t1)", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{source.label}</span>
         <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close" data-testid="source-beside-close" onClick={onClose}><Icon name="close" size={15} /></Button>
       </div>
-      {source.table
-        ? <TableSource connection={source.table.connection} name={source.table.name} schemaName={source.table.schemaName} />
-        : <iframe key={source.page} src={source.page} title={source.label} style={{ flex: 1, minHeight: 0, width: "100%", border: 0, background: "var(--bg-1)" }} />}
+      <SourceContent source={source} />
     </aside>
   );
+}
+
+
+/** The same permission check applies when a previously opened tab is reselected. */
+export function SourceContent({source}:{source:AnswerSource}) {
+  const {ready, allows} = useExperience();
+  if (!ready || !allows(sourceTools[source.kind])) return <p>Source unavailable.</p>;
+  return source.table
+    ? <TableSource connection={source.table.connection} name={source.table.name} schemaName={source.table.schemaName} />
+    : <iframe key={source.page} src={source.page} title={source.label}
+        style={{ flex: 1, minHeight: 0, width: "100%", height:"100%", border: 0, background: "var(--bg-1)" }} />;
 }

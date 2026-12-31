@@ -213,8 +213,15 @@ export function answerOfTurn(turn: ChatTurn): AnswerEnvelope {
   const path = pathOfRoute(turn.route);
   if (turn.envelope && turn.status !== "loading") {
     const env = turn.envelope;
+    // Quick's narrative can carry an interpretation limit in the confidence
+    // field. Only attach prose belonging to this exact settled explanation.
+    const note = typeof turn.narrative?.confidence === "string" ? turn.narrative.confidence.trim() : "";
+    const includeNote = env.provenance.mode === "converse" && !env.error && env.body.trim() &&
+      env.body.trim() === turn.narrative?.narrative?.trim() && /\s/.test(note) &&
+      !/^(?:very )?(?:low|medium|moderate|high) confidence[.!]?$/i.test(note);
     return {
       ...env,
+      caveats: includeNote ? [note, ...env.caveats] : env.caveats,
       // a fold that read no route frame (a turn carried by a job) still has the turn's
       provenance: { ...env.provenance, path: Object.keys(env.provenance.path).length ? env.provenance.path : path },
       follow_ups: env.follow_ups.length ? env.follow_ups : turn.followups,

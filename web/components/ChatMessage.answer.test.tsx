@@ -5,7 +5,7 @@
  * answer. A settled turn draws the stream's envelope; the analyst's concluded report keeps its exhibits; a report the
  * envelope does not map keeps its own body and ends as every answer ends — how it was answered, follow-ups, the foot.
  */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/charts/ResultChartCard", () => ({
@@ -100,10 +100,10 @@ describe("a settled quick answer", () => {
 });
 
 describe("the analyst's concluded answer in a conversation", () => {
-  it("keeps its figures, its exhibits, its next steps and the results it did not draw, and ends as every answer ends", () => {
+  it("omits the duplicate figure strip, keeps its exhibits, its next steps and the results it did not draw, and ends as every answer ends", () => {
     draw(DEEP, false);
-    expect(screen.getByTestId("answer-figures")).toHaveTextContent("$5K");
-    expect(screen.getByTestId("exhibit-a1")).toHaveTextContent("Coats lead the ten");
+    expect(screen.queryByTestId("answer-figures")).toBeNull();
+    expect(screen.getByTestId("exhibit-a1")).toHaveTextContent(/^Coats lead the ten/);
     expect(screen.getByText("1 of 2 results drawn")).toBeInTheDocument();
     expect(screen.getByText("Stock more coats")).toBeInTheDocument();
     expect(screen.getByTestId("uncited-results")).toHaveTextContent("1 not drawn");
@@ -142,4 +142,18 @@ describe("a report the envelope does not map", () => {
     expect(screen.getByRole("button", { name: /Follow-ups · 1/ })).toBeInTheDocument();
     expect(screen.getByTestId("turn-foot")).toBeInTheDocument();
   });
+});
+
+it("keeps both displayed and supporting queries under Sources in standalone Coworker", () => {
+  const show = vi.fn();
+  render(<HarnessContext.Provider value={{on:true, openReceipt:vi.fn()}}>
+    <ChatMessage turn={DEEP} connectionId="c1" onShowSource={show}/>
+  </HarnessContext.Provider>);
+  expect(screen.queryByText(/results drawn/)).toBeNull();
+  expect(screen.queryByTestId("answer-pdf")).toBeNull();
+  expect(screen.queryByTestId("uncited-results")).toBeNull();
+  fireEvent.click(screen.getByTestId("report-sources"));
+  expect(screen.getByRole("button", {name:"Result a1"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"Result a2"}));
+  expect(show).toHaveBeenCalledWith(expect.objectContaining({findingId:"a2",sql:"SELECT 1 -- a2",title:"Result a2"}));
 });

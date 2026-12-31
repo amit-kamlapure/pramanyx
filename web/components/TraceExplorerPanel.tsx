@@ -1,5 +1,7 @@
 "use client";
 
+import { traceForRun, traceRunId } from "@/lib/api";
+
 /**
  * CR1 — the trace waterfall: pick a run, see everything it did.
  *
@@ -11,7 +13,7 @@
  * evidence of a hang or cancel is the point of the log.
  *
  * The feedback tab closes the existing loop — `POST /verify/verdict` keyed by
- * the trace's investigation id — and then READS THE VERDICT BACK from
+ * the trace's run ID — and then READS THE VERDICT BACK from
  * /verify/verdicts (the CR1 gate: recorded, not just POSTed).
  */
 import type { TraceFilters } from "@/lib/api";
@@ -25,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { StatusChip } from "@/components/brief/StatusChip";
 import { ResizableSplit } from "@/components/ResizableSplit";
+import { TracePrompts } from "@/components/agentops/TracePrompts";
 import { TraceFlow } from "@/components/agentops/TraceFlow";
 import { originOf } from "@/components/agentops/RunNodes";
 import { TraceWaterfall } from "@/components/agentops/TraceWaterfall";
@@ -85,7 +88,7 @@ export function TraceExplorerPanel({ focusAnalysisId, focusTraceId }: {
     const request = ++requestId.current;
     setListBusy(true);
     getTraces({
-      ...(focusAnalysisId ? { investigation_id: focusAnalysisId } : {}),
+      ...(focusAnalysisId ? traceForRun(focusAnalysisId) : {}),
       ...filters,
       limit: pageSize,
       offset,
@@ -390,7 +393,7 @@ export function TraceView({ traceId, answer = "" }: {
     baseline={baseline} setBaseline={setBaseline} />;
 }
 
-type TraceTab = "flow" | "timeline" | "events" | "logs" | "feedback" | "checks" | "evaluate";
+type TraceTab = "prompts" | "flow" | "timeline" | "events" | "logs" | "feedback" | "checks" | "evaluate";
 
 function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }: {
   selected: string | null; runAnswer: string; tab: TraceTab; setTab: (tab: TraceTab) => void;
@@ -431,7 +434,7 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
   }, [selected]);
   useEffect(() => { loadDetail(); }, [loadDetail]);
 
-  const invId = detail?.measured ? detail.investigation_id : null;
+  const invId = detail?.measured ? traceRunId(detail) : null;
   // MI-3 — the SQL a verdict on this run is ABOUT. `tool_call` events carry the executed
   // statement as `payload.input`; MI-1's `audit_log.trace_id` is the durable twin of this,
   // but the events are already loaded here so no round trip is needed.
@@ -581,7 +584,7 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
               <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 2, alignSelf: "flex-start",
                 borderRadius: "var(--r-chip)",
                 background: "var(--bg-1)" }}>
-                {([["flow", "Flow"], ["evaluate", "Evaluate"], ["timeline", "Waterfall"], ["events", "Events"],
+                {([["flow", "Flow"], ["prompts", "Prompts"], ["evaluate", "Evaluate"], ["timeline", "Waterfall"], ["events", "Events"],
                    ["logs", "Logs"], ["checks", "Checks"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
                   <Button key={key} variant={tab === key ? "secondary" : "ghost"} aria-pressed={tab === key} size="xs"
                     onClick={() => setTab(key)}>{label}</Button>
@@ -589,7 +592,9 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
               </div>
             </div>
 
-            {tab === "evaluate" ? (
+            {tab === "prompts" ? (
+              <TracePrompts run={detail} />
+            ) : tab === "evaluate" ? (
               <TraceEvaluation key={detail.trace_id} traceId={detail.trace_id} selected={baseline} onSelect={setBaseline} />
             ) : tab === "checks" ? (
               <TraceChecks events={detail.events} />
@@ -867,9 +872,9 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
                         </StatusChip>
                         <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
                           textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {v.headline || v.note || v.investigation_id}
+                          {v.headline || v.note || traceRunId(v)}
                         </span>
-                        {v.investigation_id === invId && (
+                        {traceRunId(v) === invId && (
                           <StatusChip hue="info" strength="soft">this run</StatusChip>
                         )}
                         <span className="aug-fs-xs" style={{ color: "var(--t2)" }}>{relTime(v.created_at)}</span>

@@ -100,5 +100,9 @@ describe("the time a turn took", () => {
     rerender(panel());
     await act(async () => {});
     expect(screen.getByText(/Completed in 4\.0s/)).toBeInTheDocument();   // the server's measure of the run wins
+    chat.messages = [user, answer(true, { took_ms: 119_902 })];
+    rerender(panel());
+    await act(async () => {});
+    expect(screen.getByText(/Completed in 2m 0s/)).toBeInTheDocument();
   });
 });

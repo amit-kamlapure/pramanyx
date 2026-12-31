@@ -48,8 +48,7 @@ def list_outbox(connection_id: str = BUILTIN_ID, status: Optional[str] = Query(d
 
 @router.post("/actions/outbox/{send_id}/retry")
 def retry_send(send_id: str, connection_id: str = BUILTIN_ID):
-    """Arc OC-6 — a person sends a call that waits for them again, now. One whose fate was unknown is sent without a
-    check: the person decided."""
+    """Arc OC-6 — a person sends a call that waits for them again, now. An uncertain outcome must first be reconciled."""
     from pramanyx.actions import outbox
     send = outbox.get(send_id)
     if send is None or send.connection_id != connection_id:

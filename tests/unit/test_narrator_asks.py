@@ -96,7 +96,8 @@ def test_on_an_analyst_turn_the_narrator_prompt_carries_the_cited_rows_and_names
             seen["system"], seen["user"], seen["model"] = system, user, response_model
             return response_model(headline="August rose on Men", executive_summary="Men added 36,698.",
                                   total_change_label="", confidence="MEDIUM", confidence_justification="j",
-                                  recommendations=[], data_gaps=[])
+                                  recommendations=[{"action": "Check the mix", "owner": "Sales",
+                                                    "timeline": "Friday"}], data_gaps=[])
     monkeypatch.setattr(I, "_provider", lambda role: _Narrator())
     monkeypatch.setattr(I, "report_delta_emitter", lambda: None, raising=False)
     state = {"question": "Why did revenue change in August 2026 against July 2026?", "connection_id": "",
@@ -112,6 +113,9 @@ def test_on_an_analyst_turn_the_narrator_prompt_carries_the_cited_rows_and_names
     assert "212664" in seen["user"] and "135595" not in seen["user"]
     assert "Revenue change: new vs returning customers (decomp_2)" in seen["user"]
     assert "Men added $36.7K of the $49.0K" in seen["user"]
+    assert "Do not enumerate" in seen["system"]
+    assert report["recommendations"] == [{"action": "Check the mix", "owner": "", "timeline": "",
+                                          "expected_impact": ""}]
     assert seen["model"] is SynthesisAsk                      # descriptive licence: no waterfall asked
     assert "attribution_waterfall" not in seen["system"]
     assert report["attribution_waterfall"] == [] and report["plan_reconciliation"] is None

@@ -132,12 +132,17 @@ def test_a_claim_that_is_a_title_is_refused():
     measured — "Top 10 categories by revenue with order counts and AOV, last 6 months" — not
     with what it shows. The finding's own title restated is refused the same way."""
     for title in ("Top 10 categories by revenue with order counts and AOV, last 6 months, non-cancelled",
-                  "Revenue by category", "Top 10 ship countries by GMV, 2026-07-13 to 2026-10-12"):
+                  "Revenue by category", "Reduced costs by month", "Orders received by month", "Allocated credit by month", "Top 10 ship countries by GMV, 2026-07-13 to 2026-10-12"):
         out = conclude(_turn(), {**GOOD, "exhibits": [{"result": "adhoc_1_1", "claim": title}]})
         assert "reads as a title" in out["refused"], title
     # Predicates make a claim — a verb, a comparison, a stated change.
     for claim in ("Jeans lead Swim by $95.9K", "Jeans €213.2K vs Swim €117.3K", "Europe drove the gain, Asia offset it",
-                  "All categories grew; Jeans added the most", "Jeans +82% on Swim"):
+                  "All categories grew; Jeans added the most", "Jeans +82% on Swim",
+                  "Discounts reduced sales from €110 to €100", "Regions reconcile to the total",
+                  "Group sums match the overall amount", "Regions sum to €100",
+                  "Jeans finished ahead of Swim", "Europe received €110 in credit", "Europe sent 10 orders",
+                  "Shipping allocated €110", "Q1 reallocated €110 in credit",
+                  "Incoming orders totalled 120", "Costs totaled $110"):
         assert "concluded" in conclude(_turn(), {**GOOD, "exhibits": [{"result": "adhoc_1_1", "claim": claim}]}), claim
 
 
@@ -150,6 +155,16 @@ def test_a_figure_no_result_returned_is_refused_and_a_read_one_is_kept():
     for value in ("$213.2K", "213,177.98 vs 117,253.8", "+$95.9K", "$330.4K", "117,254"):
         out = conclude(_turn(), {**GOOD, "figures": [{"label": "f", "value": value}]})
         assert "concluded" in out, (value, out.get("refused"))
+
+
+def test_signed_figure_values_preserve_direction_and_exclude_dates():
+    from pramanyx.explorer.verify import figure_numbers, ungrounded_figure_numbers
+
+    assert figure_numbers("2026-07-13 12-month A-64 2025 12-24") == []
+    for value in ("-12345.67", "−€12,345.67", "€-12345.67", "-12.34567K"):
+        assert ungrounded_figure_numbers(value, [[[-12345.67]]]) == (1, [])
+        assert ungrounded_figure_numbers(value, [[[12345.67]]]) == (1, [value])
+    assert figure_numbers("-2026 vs +$36.7K") == [("-2026", -2026), ("+$36.7K", 36700)]
 
 
 def test_a_figure_without_a_number_is_refused():
@@ -178,3 +193,19 @@ def test_an_empty_draft_is_never_accepted_however_many_tries():
     for _ in range(CONCLUDE_TRIES + 1):
         assert "refused" in conclude(turn, {**GOOD, "answer": ""})
     assert turn.conclusion is None
+
+
+def test_accepted_questions_survive_history_without_exposing_raw_proposals():
+    from pramanyx.agent.followups import report_questions
+    from pramanyx.answer.envelope import fold_frames
+    turn = _turn()
+    text = "Which category drove the largest revenue increase?"
+    proposal = {"question": text, "result": "adhoc_1_1", "lens": "driver"}
+    out = conclude(turn, {**GOOD, "next_questions": [proposal, {**proposal, "question": "Export revenue"}]})
+    assert out["concluded"] and "next_questions" not in out
+    rep = {"phases": turn.state["investigation_phases"]}
+    _attach_conclusion(rep, turn.conclusion)
+    rep["follow_ups"] = report_questions(turn.state["question"], rep, turn.next_questions)
+    saved = {"type": "answer_report", "answer_report": rep}
+    live = {"type": "followups", "questions": rep["follow_ups"]}
+    assert fold_frames([live, saved]).follow_ups == fold_frames([saved]).follow_ups == [text]

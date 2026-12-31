@@ -247,6 +247,14 @@ import pytest  # noqa: E402
 
 from pramanyx.explorer.grounding import ungrounded_label_values  # noqa: E402
 
+
+def test_calendar_quarter_is_not_a_row_count():
+    rows = [["North", 79]]
+    for quarter in ("Q1", "q2", "Q3", "Q4"):
+        assert ungrounded_label_values(f"In {quarter} 2026, North leads.", rows) == []
+        assert ungrounded_label_values(f"North leads in {quarter}.", rows) == []
+        assert ungrounded_label_values(f"In {quarter}, North had 3 orders.", rows) == ["north=3"]
+
 _ROUTES = [["ZRH-LHR", 28], ["GVA-LHR", 42], ["ZRH-CDG", 35]]
 
 

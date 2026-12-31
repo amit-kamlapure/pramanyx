@@ -431,3 +431,34 @@ def test_incomplete_bucket_never_streams_or_saves_false_trend(quick, monkeypatch
     assert not [k for k, _ in quick.frames if k in ("narrative_delta", "insight_delta")]
     narrative = next(p for k, p in quick.frames if k == "narrative")
     assert "fell" not in narrative["narrative"] and not narrative["anomalies"] and not narrative["trend"]
+
+
+@pytest.mark.parametrize("mode", ["chat", "tool", "evaluation"])
+def test_missing_filter_does_not_file_a_tool_attempt_as_a_reply(quick, mode, monkeypatch):
+    save = Mock()
+    monkeypatch.setattr(inv, "save_chat_turn", save)
+    resolution = SimpleNamespace(feasibility="not_answerable", caveat="Unknown region", not_found=[])
+    monkeypatch.setattr("pramanyx.semantic.answer_resolution.resolve", lambda *a, **k: resolution)
+    result = inv._answer_core("List sales in North", quick.cid, [], skip_clarify=True,
+                              session_id="private35", frame_only=mode == "evaluation",
+                              persist_question="Which regions had sales?" if mode == "tool" else "",
+                              emit=lambda kind, payload: quick.frames.append((kind, payload)))
+    assert result.outcome == "abstained" and result.headline == "Unknown region"
+    assert not quick.calls
+    if mode == "chat":
+        save.assert_called_once()
+        assert save.call_args.kwargs["headline"] == result.headline
+    else:
+        save.assert_not_called()
+
+
+def test_comparison_is_in_the_live_narrative_and_saved_turn(quick):
+    quick.sql = """SELECT count(*) FILTER (WHERE region='West') AS subset_orders, count(*) AS total_orders,
+        sum(amount) FILTER (WHERE region='West') AS subset_sales_usd, sum(amount) AS total_sales_usd FROM sales"""
+    answer = quick.ask("How many West orders and how much in sales?")
+    assert answer.outcome == "answered" and answer.inv_id
+    narrative = next(data["narrative"] for kind, data in quick.frames if kind == "narrative")
+    assert "66.7% of orders" in narrative and "62.6% of sales" in narrative
+    assert "$43.50" in narrative and "$52.00" in narrative
+    assert history.get_chat_answer(answer.inv_id)["report"]["insight"]["narrative"] == narrative
+    assert len(quick.calls) == 1

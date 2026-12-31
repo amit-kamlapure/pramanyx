@@ -44,3 +44,52 @@ def test_a_failed_duplicate_is_kept_in_full():
     parts, info = EB.render_history([ok, bad], full_renderer=format_result_for_llm,
                                     collapse_duplicates=True)
     assert info["duplicates"] == 0 and "no such column: x" in parts[1]
+
+
+def test_new_snapshot_or_caveat_and_recovery_are_not_duplicates():
+    first = _result("H1", "SELECT x FROM t", error="read failed")
+    second = _result("H2", first.sql)
+    changed = _result("H3", first.sql)
+    changed.rows[0][2] = 17
+    warned = _result("H4", first.sql)
+    warned.caveats = ["Partial coverage"]
+    _, info = EB.render_history([first, second, changed, warned], full_renderer=format_result_for_llm)
+    assert info == {"full": 4, "duplicates": 0}
+
+
+def test_long_case_reference_comparison_and_revocation():
+    from decimal import Decimal
+    import pytest
+    from pramanyx.evals.evidence_recall import Reading, Scope, compare
+
+    scope = Scope("workspace", "analyst", "run", 4)
+    live = [scope]
+    rows = {str(i): f"{i}.002 " + "data " * 800 for i in range(12)}
+
+    def read(context, recall):
+        text = context["1"]
+        if text.startswith("["):
+            text = recall("1")
+        return Reading({"rate": Decimal(text.split()[0])}, frozenset({"1"}), frozenset({"limited"}))
+
+    assert not compare(scope, {"1": "1"}, lambda: scope, read)["eligible"]
+    result = compare(scope, rows, lambda: live[0], read)
+    assert result["accepted"] and result["compact"]["recalls"] == 1
+    assert result["original"]["latency_ns"] > 0 and result["exact_numbers"]
+
+    def wrong(context, recall):
+        if context["1"].startswith("["):
+            return Reading({"rate": Decimal("1.00")}, frozenset({"missing"}), frozenset())
+        return read(context, recall)
+
+    loss = compare(scope, rows, lambda: scope, wrong)
+    assert not loss["accepted"] and not loss["exact_numbers"]
+    assert loss["missing_citations"] == loss["unsupported_citations"] == 1
+
+    def revoked(context, recall):
+        if context["1"].startswith("["):
+            live[0] = None
+        return read(context, recall)
+
+    with pytest.raises(PermissionError):
+        compare(scope, rows, lambda: live[0], revoked)

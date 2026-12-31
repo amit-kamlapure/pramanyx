@@ -44,7 +44,8 @@ describe("a lean answer", () => {
     // the details open from "Evidence" under how it was answered (the one answer view, 2026-11-27), and what the answer
     // can become sits in its folded follow-ups
     expect(screen.getByRole("button", { name: "Evidence" })).toBeInTheDocument();
-    expect(screen.getByTestId("answer-onward")).toBeInTheDocument();
+    expect(screen.queryByTestId("answer-onward")).toBeNull();
+    expect(screen.getByRole("button", {name: "Answer actions"})).toBeInTheDocument();
   });
 
   it("still shows the result a withheld answer points at", () => {

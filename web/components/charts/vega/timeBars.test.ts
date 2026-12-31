@@ -49,6 +49,13 @@ const MONTHS = ["2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01", "2025-05
 const monthly = (ms: string[]) => ms.map((m, i) => [m, 120 + i * 9]);
 const centre = (b: Bar) => b.x + b.w / 2;
 
+it("keeps all four SQL quarter ticks at either end of a UTC axis", async () => {
+  const rows = monthly(["01", "04", "07", "10"].map(m => `2026-${m}-01 00:00:00`));
+  const { labels } = await painted({ columns: ["period", "distinct_orders"], rows, chartType: "line" });
+  expect(labels.map(l => l.text)).toEqual(expect.arrayContaining(["Jan 2026", "Apr 2026", "Jul 2026", "Oct 2026"]));
+  expect(rows[0][0]).toBe("2026-01-01 00:00:00");
+});
+
 describe("a bar over months", () => {
   it("is one bar per month as wide as a category's, not a 5px hairline", async () => {
     const { out, bars, plotW } = await painted({ columns: ["order_month", "revenue"], rows: monthly(MONTHS), chartType: "bar",

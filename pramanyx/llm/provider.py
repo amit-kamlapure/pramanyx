@@ -2293,7 +2293,11 @@ def _record_llm_call(*, backend: str, model: str, role: str,
     # window budget when it stores content, so calling it again for the export
     # path would charge two captures for one model call — and the number the
     # operator was shown would stop meaning what it says.
-    captured = session_log.capture_prompt(system, user, _response_text(output))
+    exchange = None
+    if backend == "chatgpt":
+        from pramanyx.llm.chatgpt_plan import take_exchange
+        exchange = take_exchange(getattr(raw, "id", ""))
+    captured = session_log.capture_prompt(system, user, _response_text(output), exchange=exchange)
     session_log.emit(
         session_log.LLM_CALL, name=model, ok=ok, duration_ms=round(ms, 1),
         error_class=error_class, provider=backend, model=model,
@@ -2323,7 +2327,7 @@ def _record_llm_call(*, backend: str, model: str, role: str,
             backend=backend, prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens, duration_ms=ms,
             temperature=temperature, error_class=error_class,
-            content=captured or None,
+            content=None if captured.get("local_capture") else captured or None,
             metadata={"role": role, "fallback": fallback, "streamed": streamed,
                       **({"retries": retries} if retries else {})},
         )
@@ -3551,7 +3555,7 @@ class LLMProvider:
             for chunk in stream:
                 usage = getattr(chunk, "usage", None) or usage
                 said = served_by(chunk, model)       # the model each chunk names — a door's note rides the last
-                if said != (model, None):
+                if backend == "chatgpt" or said != (model, None):
                     answered["by"] = chunk
                 if not (chunk.choices and chunk.choices[0].delta):
                     continue

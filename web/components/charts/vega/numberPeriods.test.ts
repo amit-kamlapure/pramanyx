@@ -162,3 +162,14 @@ describe("a real date stays on a time scale", () => {
     expect((out.spec.encoding as Record<string, Record<string, unknown>>).x.type).toBe("temporal");
   });
 });
+
+it.each(["line","bar"])("keeps labelled week ranges in query order on a %s", async chartType => {
+  const weeks = ["28 Dec–3 Jan","4–10 Jan"];
+  const { labels, path, bars } = await painted({columns:["week","sessions"],
+    rows:[[weeks[0],579],[weeks[1],501]], chartType});
+  expect(labels).toEqual(expect.arrayContaining(weeks));
+  expect(labels.join(" ")).not.toContain("NaN");
+  const marks = chartType === "line" ? path : bars;
+  expect(marks.map(m => m.datum.week)).toEqual(weeks);
+  expect(marks[0].x).toBeLessThan(marks[1].x);
+});

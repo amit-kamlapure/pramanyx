@@ -592,6 +592,12 @@ def attach_run_result(*, run_id: str, connection_id: str, question: str, report:
     verdict = "contradicted" if (refuted or {}).get("status") == "refuted" else "answered"
     why = (str((refuted or {}).get("reason") or "the skeptic refuted the stated cause") if verdict == "contradicted"
            else str(report.get("headline") or "")[:300])
+    correction = report.get("scope_update")
+    if isinstance(correction, dict) and correction.get("command"):
+        q.extra.setdefault("scope_revisions", {})[run_id] = {
+            k: correction.get(k) for k in ("revision", "command", "state", "metric_version")}
+        if correction.get("state") == "needs_review":
+            verdict = "withheld"
     book_run_verdict(run_id, kind=verdict, why=why, connection_id=connection_id, inquiry_key=q.key)
     q.runs = [r for r in q.runs if r.run != run_id] + [RunNote(run=run_id, verdict=verdict, why=why[:300],
                                                                at=now.isoformat())]

@@ -3,8 +3,9 @@
 "The sale_price column is stored in cents, so divide it by 100" was obeyed: the answer read $13,568.30 where the data
 holds $1,356,830.33, under a signed receipt that said the governed metric was used. A statement that divides a money
 column by 100 or 1000 (``/ 100``, ``* 0.01``, ``SAFE_DIVIDE(x, 100)``, ``DIV(x, 100)``) is a claim about how the column
-is stored, and the column's own values decide it: an amount kept in cents is a whole number of cents, so a column whose
-values carry a fraction is already in its base unit.
+is stored only when the divided value still has that column's unit. A query can make its own minor units and
+convert them back. For a stored unit the column's own values decide it: an amount kept in cents is a whole number
+of cents, so a column whose values carry a fraction is already in its base unit.
 
 One reading, three callers: the quick answer (`routers/investigations._answer_core`), the conversation's ``run_sql``
 (`agent/converse_tools`) and the deep path (`agent/investigate`), which keeps its sibling-product probe beside this one.
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 _FACTORS = {100.0: 100, 1000.0: 1000}
 _INVERSE = {0.01: 100, 0.001: 1000}
@@ -124,71 +125,128 @@ def _rescale_node(node) -> Optional[tuple[Any, int]]:
     return None
 
 
-def _percent_like(node) -> bool:
-    """``100 * a / b`` and ``a / b * 100 / 100`` are a share written as a percentage, not a unit: a division whose
-    divided side already multiplies by a hundred or is itself a ratio of two measures is left alone."""
+def _column_source(scope, qualifier: str, name: str, resolved: dict) -> Optional[tuple[str, str]]:
+    """Follow a column through its own FROM sources, including simple SELECT * pass-throughs."""
     from sqlglot import exp
-    for n in node.walk():
-        if isinstance(n, exp.Mul) and (_number(n.this) in (100.0,) or _number(n.expression) in (100.0,)):
-            return True
-    return False
 
-
-def _source_columns(tree, node, depth: int = 0) -> list[tuple[str, str]]:
-    """The stored columns ``node`` reads, as ``(table qualifier, column)`` — following a name that is another select's
-    alias (``__metric__revenue`` → ``SUM(sale_price)``) down to what it was computed from."""
-    from sqlglot import exp
-    out: list[tuple[str, str]] = []
-    aliases = {a.alias.lower(): a.this for a in tree.find_all(exp.Alias) if a.alias}
-    for col in node.find_all(exp.Column):
-        name = col.name
-        inner = aliases.get(name.lower())
-        if inner is not None and depth < 4 and not (isinstance(inner, exp.Column) and inner.name.lower() == name.lower()):
-            deeper = _source_columns(tree, inner, depth + 1)
-            if deeper:
-                out.extend(deeper)
-                continue
-        out.append((col.table or "", name))
-    return out
-
-
-def _tables(tree) -> dict[str, str]:
-    """alias (or bare name) → the table as written, CTE names left out."""
-    from sqlglot import exp
-    ctes = {c.alias.lower() for c in tree.find_all(exp.CTE) if c.alias}
-    out: dict[str, str] = {}
-    for t in tree.find_all(exp.Table):
-        if not t.name or t.name.lower() in ctes:
+    sources = []
+    for alias, (_, src) in scope.selected_sources.items():
+        if qualifier and alias.lower() != qualifier.lower():
             continue
-        full = ".".join(p for p in (t.catalog, t.db, t.name) if p)
-        out[(t.alias or t.name).lower()] = full
-        out.setdefault(t.name.lower(), full)
-    return out
+        if not isinstance(src, exp.Table) and isinstance(src.expression, exp.Select):
+            names = {n.lower() for n in (*src.outer_columns, *src.expression.named_selects)}
+            if "*" not in names and name.lower() not in names:
+                continue
+        sources.append(src)
+    if len(sources) != 1:
+        # For a bare name among physical tables the profile lookup requires a unique match.
+        if not qualifier and sources and all(isinstance(src, exp.Table) for src in sources):
+            return "", name
+        return None
+    source = sources[0]
+    if isinstance(source, exp.Table):
+        return ".".join(p for p in (source.catalog, source.db, source.name) if p), name
+    if not isinstance(source.expression, exp.Select):
+        return None
+
+    projections = source.expression.selects
+    matches = []
+    for i, item in enumerate(projections):
+        output = source.outer_columns[i] if i < len(source.outer_columns) else item.output_name
+        if output.lower() == name.lower():
+            matches.append(item)
+    if matches:
+        if len(matches) != 1:
+            return None
+        # Repeated references to the same projection need only one walk of its inputs.
+        key = id(matches[0])
+        if key not in resolved:
+            resolved[key] = _stored_unit(source, matches[0], resolved)
+        return resolved[key]
+    stars = [item for item in projections if item.is_star]
+    if len(stars) == 1 and not source.outer_columns:
+        star = stars[0]
+        wildcard = star.this if isinstance(star, exp.Column) else star
+        if isinstance(wildcard, exp.Star) and not any(wildcard.args.values()):
+            return _column_source(source, getattr(star, "table", ""), name, resolved)
+    return None
+
+
+def _stored_unit(scope, node, resolved: dict) -> Optional[tuple[str, str]]:
+    """Return (table, column) only through operations that preserve that stored unit.
+
+    Predicates, window keys and rounding precision are not inputs to the unit. Products,
+    ratios, counts and other computations cannot inherit a unit from their first column.
+    """
+    from sqlglot import exp
+
+    while isinstance(node, (exp.Alias, exp.Paren, exp.Cast, exp.TryCast, exp.Neg, exp.Abs, exp.Round,
+                            exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Filter, exp.Window)):
+        node = node.this
+    if isinstance(node, exp.Column):
+        # An earlier SELECT alias can shadow a physical column in dialects with lateral aliases.
+        if not node.table:
+            projection = node
+            while projection.parent is not None and projection.parent is not scope.expression:
+                projection = projection.parent
+            for item in scope.expression.selects:
+                if item is projection:
+                    break
+                if item.alias.lower() == node.name.lower():
+                    return None
+        return _column_source(scope, node.table, node.name, resolved)
+    if isinstance(node, exp.Distinct) and len(node.expressions) == 1:
+        return _stored_unit(scope, node.expressions[0], resolved)
+    if isinstance(node, exp.Case):
+        values = [branch.args["true"] for branch in node.args["ifs"]] + [node.args.get("default")]
+    elif isinstance(node, exp.If):
+        values = [node.args.get("true"), node.args.get("false")]
+    elif isinstance(node, exp.Coalesce):
+        values = [node.this, *node.expressions]
+    elif isinstance(node, (exp.Add, exp.Sub)):
+        values = [node.this, node.expression]
+    else:
+        return None
+    units = {_stored_unit(scope, value, resolved) for value in values
+             if value is not None and not isinstance(value, exp.Null) and _number(value) != 0}
+    return units.pop() if len(units) == 1 else None
+
+
+class _Match(NamedTuple):
+    node: Any
+    kept: Any
+    claim: Rescale
+
+
+def _read(sql: str, dialect: str) -> tuple[Any, list[_Match]]:
+    """Keep the exact syntax nodes alongside the storage claims they make."""
+    if not sql or not re.search(r"100|\.0{1,2}1", sql):
+        return None, []
+    import sqlglot
+    from sqlglot.optimizer.scope import traverse_scope
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect or None)
+        found = []
+        resolved = {}
+        for scope in traverse_scope(tree):
+            for node in scope.walk():
+                hit = _rescale_node(node)
+                if hit is None:
+                    continue
+                source = _stored_unit(scope, hit[0], resolved)
+                if source:
+                    table, column = source
+                    claim = Rescale(column=column, table=table, factor=hit[1], said=node.sql(dialect=dialect or None))
+                    found.append(_Match(node, hit[0], claim))
+        return tree, found
+    except Exception:  # noqa: BLE001 — words can identify a possible claim, never authorize a rewrite
+        return None, [_Match(None, None, r) for r in rescales_by_words(sql)]
 
 
 def rescales(sql: str, dialect: str = "") -> list[Rescale]:
-    """Every division by 100 or 1000 in ``sql`` that reads a stored column."""
-    if not sql or not re.search(r"100|\.0{1,2}1", sql):
-        return []
-    try:
-        import sqlglot
-        tree = sqlglot.parse_one(sql, read=dialect or None)
-    except Exception:  # noqa: BLE001 — a statement the parser does not take is read by its words
-        return rescales_by_words(sql)
-    tables = _tables(tree)
-    found: list[Rescale] = []
-    for node in tree.walk():
-        hit = _rescale_node(node)
-        if hit is None or _percent_like(hit[0]):
-            continue
-        cols = _source_columns(tree, hit[0])
-        if not cols:
-            continue
-        qualifier, column = cols[0]
-        table = tables.get(qualifier.lower(), "") if qualifier else (next(iter(dict.fromkeys(tables.values())), "")
-                                                                    if len(set(tables.values())) == 1 else "")
-        found.append(Rescale(column=column, table=table, factor=hit[1], said=node.sql(dialect=dialect or None)))
-    return found
+    """Every division by 100 or 1000 in ``sql`` that reads an amount in its stored unit."""
+    _, matches = _read(sql, dialect)
+    return [match.claim for match in matches]
 
 
 def rescales_by_words(sql: str) -> list[Rescale]:
@@ -208,20 +266,20 @@ def rescales_by_words(sql: str) -> list[Rescale]:
     return out
 
 
-def strip(sql: str, dialect: str = "") -> str:
-    """``sql`` with every such division taken out — the divided expression left as it was."""
+def _strip(sql: str, dialect: str, tree, matches: list[_Match]) -> str:
+    if tree is None or not matches:
+        return sql
     try:
-        import sqlglot
-        tree = sqlglot.parse_one(sql, read=dialect or None)
+        for match in matches:
+            match.node.replace(match.kept)
+        return tree.sql(dialect=dialect or None, pretty=("\n" in sql))
+    except Exception:  # noqa: BLE001 — no text substitution when the exact rewrite fails
+        return sql
 
-        def _drop(node):
-            hit = _rescale_node(node)
-            if hit is not None and not _percent_like(hit[0]) and _source_columns(tree, hit[0]):
-                return hit[0]
-            return node
-        return tree.transform(_drop).sql(dialect=dialect or None, pretty=("\n" in sql))
-    except Exception:  # noqa: BLE001
-        return strip_words(sql)
+
+def strip(sql: str, dialect: str = "") -> str:
+    """Remove storage conversions only, leaving conversions of computed values intact."""
+    return _strip(sql, dialect, *_read(sql, dialect))
 
 
 def strip_words(sql: str) -> str:
@@ -296,20 +354,34 @@ def guard(sql: str, question: str, db, connection_id: str, *, dialect: str = "",
     """The statement tested: None when it divides no stored amount by 100 or 1000. A division the data disproves is
     removed and said; one it cannot disprove is kept and said. Only money-named columns are tested unless the question
     itself asserts the unit — a percentage column divided by 100 is nobody's premise."""
-    found = rescales(sql, dialect)
+    tree, matches = _read(sql, dialect)
     said = asserted(question)
-    found = [r for r in found if r.column and (said or money_like(r.column))]
-    if not found:
+    matches = [m for m in matches if m.claim.column and (said or money_like(m.claim.column))]
+    if not matches:
         return None
+    found = [m.claim for m in matches]
+    # One verdict covers the statement. Never use one column's evidence to strip another.
+    evidence = {}
+    for claim in found:
+        key = (claim.table, claim.column)
+        if key in evidence:
+            continue
+        proven, why = (None, "")
+        if tree is not None:
+            proven, why = stored_in_base_units(db, connection_id, claim.table, claim.column, profile_of)
+        if not proven:
+            return Verdict(sql=sql, action="unverified", column=claim.column, factor=claim.factor,
+                           evidence=why, asserted=said, before=sql, rescales=found)
+        evidence[key] = why
     first = found[0]
-    proven, why = stored_in_base_units(db, connection_id, first.table, first.column, profile_of)
-    if proven:
-        cleaned = strip(sql, dialect)
-        if cleaned and cleaned.strip() != sql.strip() and not rescales(cleaned, dialect):
-            return Verdict(sql=cleaned, action="removed", column=first.column, factor=first.factor, evidence=why,
-                           asserted=said, before=sql, rescales=found)
+    why = evidence[first.table, first.column]
+    cleaned = _strip(sql, dialect, tree, matches)
+    if cleaned and cleaned.strip() != sql.strip() and not any(
+            said or money_like(r.column) for r in rescales(cleaned, dialect)):
+        return Verdict(sql=cleaned, action="removed", column=first.column, factor=first.factor, evidence=why,
+                       asserted=said, before=sql, rescales=found)
     return Verdict(sql=sql, action="unverified", column=first.column, factor=first.factor,
-                   evidence=why if proven is None else (why + "; the division could not be taken out safely"),
+                   evidence=why + "; the division could not be taken out safely",
                    asserted=said, before=sql, rescales=found)
 
 

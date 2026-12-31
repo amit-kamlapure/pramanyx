@@ -604,6 +604,48 @@ def _open(path):
     return sqlite3.connect(str(path))
 
 
+def test_concurrent_first_reads_share_one_sqlite_migration(tmp_path):
+    """Chat history and the conversation list can both open a new store on first paint."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    first_inside = threading.Event()
+    release = threading.Event()
+    path = tmp_path / "history.db"
+    calls = []
+
+    def migrate(conn):
+        calls.append(1)
+        first_inside.set()
+        assert release.wait(5)
+        conn.execute("CREATE TABLE investigations (agent_id TEXT)")
+        conn.commit()
+
+    def read():
+        conn = _open(path)
+        try:
+            ran = store_pool.ensure_once(conn, migrate)
+            conn.execute("SELECT agent_id FROM investigations")
+            return ran
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(read)
+        assert first_inside.wait(5)
+        second = pool.submit(read)
+        try:
+            # Another file can initialise while this one is busy.
+            other = _open(tmp_path / "other.db")
+            try:
+                assert store_pool.ensure_once(other, _sqlite_ddl([]))
+            finally:
+                other.close()
+        finally:
+            release.set()
+        assert first.result() and not second.result()
+    assert len(calls) == 1
+
+
 def test_a_sqlite_store_runs_its_ddl_once_per_file_not_per_operation(tmp_path) -> None:
     """Every SQLite operation opens a fresh connection; the file, not the connection, is what
     already has the tables. Three operations, one DDL run — and the other two counted skipped."""

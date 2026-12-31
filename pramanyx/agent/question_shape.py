@@ -148,6 +148,30 @@ _WIDE_MARKERS = (
 )
 
 
+def asks_for_comparison(question: str) -> bool:
+    """An independent comparison or breakdown can have a supporting verification clause.
+
+    Keep "show duplicate keys by source" a check, but let "verify the keys,
+    then show volume by source" retain its requested measurement.
+    """
+    for clause in re.split(r"[;!?\n]|[.,]\s+|\b(?:and|then|also)\b", question or "", flags=re.I):
+        if _ASKS_TO_VERIFY_RE.search(clause):
+            continue
+        if re.search(r"\b(?:compare|rank|break down)\b", clause, re.I):
+            return True
+        if (re.search(r"\b(?:show|give|display|calculate|compute|plot|visuali[sz]e|chart|what|how much)\b", clause, re.I)
+                and re.search(r"\b(?:by|for each|per|across|versus|vs|breakdown)\b", clause, re.I)):
+            return True
+    return False
+
+
+def asks_for_decomposition(question: str) -> bool:
+    """An explicit numerical breakdown is still required when a second clause checks data quality."""
+    return bool(re.search(r"\b(?:decompose|decomposition of|break down|split)\b"
+                          r"[^.!?\n]{0,85}\b(?:change|increase|decrease|decline|difference|delta|variance)\b",
+                          question or "", re.I))
+
+
 def is_diagnostic_question(q: str) -> bool:
     """Cross-sectional 'where/which is weakest / where are we losing money' — asks WHICH SEGMENT, so
     the investigation runs a dimensional weakness scan."""
@@ -271,15 +295,27 @@ def question_shape(question: str, *, default: Optional[str] = "diagnose") -> Opt
     keys?" fell to diagnose, and the intake invented a metric, a date and a window for it; the
     quick path answered the same question in one step with a verdict."""
     q = question or ""
+    # Asking for a caveat about inference does not ask for causal attribution.
+    # Only remove the caveat for routing. The analyst sees the full request.
+    if _ASKS_TO_READ_RE.search(q):
+        q = re.sub(r"\b(?:explain\s+)?why (?:this|that|it|the (?:comparison|difference|gap|association)) "
+                   r"(?:does not|doesn['’]t|cannot|can['’]t) (?:prove|establish|imply|show) "
+                   r"(?:causation|causality|a causal (?:effect|link|relationship))\b", "", q, flags=re.I)
     if _ASKS_WHY_RE.search(q):
         return "diagnose"
     if is_wide(q):
         return "survey"
     if _ASKS_ADVICE_RE.search(q) or is_diagnostic_question(q):
         return "diagnose"
-    if _ASKS_TO_VERIFY_RE.search(q):
-        return "check"
-    if _ASKS_TO_READ_RE.search(q):
+    if asks_for_decomposition(q):
+        return "describe"
+    # In a measurement request, a non-null filter defines the population.
+    # Keep other check words (including explicit requests to verify the filter).
+    read = _ASKS_TO_READ_RE.search(q)
+    check_text = re.sub(r"\b(?:non[-‑ ]|not\s+)null\b", " ", q, flags=re.I) if read else q
+    if _ASKS_TO_VERIFY_RE.search(check_text):
+        return "describe" if asks_for_comparison(check_text) else "check"
+    if read:
         return "describe"
     return default
 

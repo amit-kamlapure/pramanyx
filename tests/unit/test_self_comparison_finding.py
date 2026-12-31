@@ -57,3 +57,29 @@ def test_a_single_row_flat_period_is_a_fact_not_a_tautology():
 def test_legacy_measure_vocabulary_still_resolves():
     assert _measure_col_index(["city", "share_pct"]) == 1
     assert _measure_col_index(["city", "n"]) is None
+
+
+def test_control_totals_do_not_hide_a_real_group_difference():
+    for control in ["customer_reconciliation_delta", "recon_diff", "delta_residual", "adjustment_delta"]:
+        result = {"columns": ["region", "orders", "repeat_rate_pct", control],
+                  "rows": [["A", 70, 20, None], ["B", 30, 60, None], ["Total", 100, 32, 0]]}
+        assert _finding_earns_place(result)
+        if control != "adjustment_delta":
+            for row in result["rows"]:
+                row[-1] = 0
+            assert _finding_earns_place(result)
+
+
+def test_balanced_parts_do_not_hide_varying_rates_or_mask_real_self_comparisons():
+    result = {"columns": ["site", "visits", "paid", "free", "paid_rate_pct", "bucket_change", "overall_change"],
+              "rows": [["A", 10, 8, 2, 80, 0, 0], ["B", 20, 4, 16, 20, 0, None]],
+              "sql": "SELECT site, visits, paid, free, paid_rate_pct, paid + free - visits AS bucket_change FROM t"}
+    assert _finding_earns_place(result)
+    assert result["columns"][-2] == "bucket_change"
+    for expr in ("paid - free", "visits - visits", "paid + free - missing", "paid + paid - visits"):
+        assert not _finding_earns_place({**result, "sql": f"SELECT {expr} AS bucket_change FROM t"})
+    result["rows"][1][-1] = 0
+    assert not _finding_earns_place(result)
+    result["rows"][1][-1] = None
+    result["rows"][0][1] = 15
+    assert not _finding_earns_place(result)

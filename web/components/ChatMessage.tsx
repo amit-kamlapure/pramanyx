@@ -14,7 +14,7 @@ import { openInApp } from "@/lib/addressOnce";
 import { showRunFindings } from "@/lib/evidenceRun";
 import { BriefDetails, BriefDetailBlock } from "@/components/brief/Brief";
 import { CautionLine } from "@/components/chat/AnswerLead";
-import { Button } from "@/components/ui/button";
+import { Button, menuRowStyle } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ErrorState, Loading } from "@/components/ui/states";
 import { answersDeep, UNCERTAIN_RESULT, type ChatTurn, type CompiledFrame } from "@/lib/chatTurn";
@@ -22,10 +22,12 @@ import { BACKEND_LABEL } from "@/lib/llmMeta";
 import { validateQuery, annotateTable, proposeLearnedSkill, saveLearnedSkill, getGroundingContext, pinQueryToDashboard, type QueryValidation, type GroundingReceipt } from "@/lib/api";
 import { KeepOnDashboard } from "@/components/dashboards/KeepOnDashboard";
 import { InvestigationReportView, concludedAnswer, isConcluded } from "@/components/InvestigationReport";
+import { AnswerChartScope } from "@/components/answer/AnswerChartCard";
 import { AnswerView, type AnswerViewProps } from "@/components/answer/AnswerView";
 import {
   ResultFigure, fmt, inferSourceTitle, sortRowsForDisplay,
 } from "@/components/answer/ResultFigure";
+import { AnswerReview } from "@/components/chat/AnswerReview";
 import { AnswerFoot } from "@/components/chat/AnswerFoot";
 import { TeamReadings } from "@/components/chat/TeamReadings";
 import { CanvasChatDock } from "@/components/chat/CanvasChatDock";
@@ -36,7 +38,8 @@ import type { AnswerSource } from "@/lib/answerSources";
 import { OverviewReportView } from "@/components/OverviewReport";
 import { ThinkingTrace, latestThought, turnToTraceState } from "@/components/ThinkingTrace";
 import { DelegationTrail } from "@/components/DelegationTrail";
-import { GuardReceiptChain } from "@/components/GuardReceiptChain";
+import { withUniqueKeys } from "@/lib/listKeys";
+import { Popover } from "radix-ui";
 import { SqlView } from "@/components/query/SqlView";
 import { formatSql } from "@/lib/query/format";
 
@@ -88,9 +91,9 @@ function openAgentPage(agentId: string) {
 function formatElapsed(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  return `${m}m ${Math.round(s - m * 60)}s`;
+  if (s < 59.95) return `${s.toFixed(1)}s`;
+  const seconds = Math.round(s);
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 // Moved to `answer/ResultFigure` with the figure itself; still read from here.
@@ -98,6 +101,7 @@ export { inferSourceTitle };
 
 // ── Public types (re-imported by ChatPanel) ───────────────────────────────────
 export interface SourcePanelData {
+  findingId?: string;
   columns: string[];
   rows: unknown[][];        // already sorted for display
   sql: string | null;
@@ -331,9 +335,9 @@ function SqlBlock({ sql }: { sql: string }) {
 // ── Source panel (a table + expandable SQL) — exported so ───────────────────
 // ChatPanel can render it as a top-level right-side drawer.             ────────
 export function SourcePanel({
-  columns, rows, sql, title, onClose, connectionId, foot, metricSource,
+  columns, rows, sql, title, onClose, connectionId, foot, metricSource, inTab,
 }: {
-  metricSource?: MetricSource;
+  inTab?: boolean; metricSource?: MetricSource;
   columns: string[]; rows: unknown[][]; sql: string | null; title: string; onClose: () => void;
   /** Under the SQL, for a source opened from an answer's foot: why the number and how it was answered. */
   foot?: React.ReactNode;
@@ -371,7 +375,7 @@ export function SourcePanel({
   return (
     <div ref={panel} role="region" aria-label="Answer source" tabIndex={-1}
       onKeyDown={e => {
-        if (e.key === "Escape" && !e.defaultPrevented) {
+        if (!inTab && e.key === "Escape" && !e.defaultPrevented) {
           e.preventDefault();
           e.stopPropagation();
           onClose();
@@ -397,10 +401,10 @@ export function SourcePanel({
             </Button>
           )}
           {/* Close */}
-          <Button variant="ghost" size="icon-xs" onClick={onClose} title="Close"
+          {!inTab && <Button variant="ghost" size="icon-xs" onClick={onClose} title="Close"
             className="text-zinc-500 hover:text-zinc-300 hover:bg-zinc-700/60 dark:hover:bg-zinc-700/60">
             <Icon name="close" size={16} label="Close" />
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -645,7 +649,7 @@ function PlaybookRefs({ refs }: { refs: PlaybookRef[] }) {
 // At the user's word (2026-09-29, 2026-09-30) it is ONE row, closed, during the run and
 // after it. While the turn runs the row says only the latest thing the run is doing —
 // replaced as the next update arrives — and it ends as "Thought process". The steps, the
-// tools the model called, any delegation and the guards that intervened all sit inside it,
+// tools the model called and any delegation all sit inside it,
 // one click away; none of them is a row of its own, and the wait has no progress box.
 function InlineAgentTrace({ turn, onShowSource, incomplete }: {
   turn: ChatTurn; onShowSource?: (data: SourcePanelData) => void; incomplete: boolean;
@@ -705,7 +709,6 @@ function InlineAgentTrace({ turn, onShowSource, incomplete }: {
           <ThinkingTrace state={traceState} onShowSource={onShowSource} />
           <ToolTrail steps={turn.converseSteps} streaming={running} />
           <DelegationTrail hops={turn.delegations} streaming={running} />
-          <GuardReceiptChain receipts={turn.guardReceipts} streaming={running} />
         </div>
       )}
     </div>
@@ -768,7 +771,7 @@ function TurnActions({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+    <div className="flex flex-col gap-1 empty:hidden">
       {onOpenInEditor && (
         <Button
           variant="ghost"
@@ -776,7 +779,7 @@ function TurnActions({
           onClick={onOpenInEditor}
           data-testid="answer-open-in-editor"
           title="Open this answer's statement, as it ran, in a new SQL Editor tab — it is not run"
-          className="aug-pressable h-auto gap-1 px-2.5 py-[3px] aug-fs-sm font-normal text-zinc-400 hover:text-zinc-200 rounded-[var(--r-chip)] hover:bg-transparent dark:hover:bg-transparent"
+          style={menuRowStyle}
         >
           <Icon name="sql" size={13} className="shrink-0 text-zinc-500" />
           Open in SQL Editor
@@ -788,7 +791,7 @@ function TurnActions({
           size="xs"
           onClick={onDrill}
           title="Re-run this question as a full deep analysis"
-          className="aug-pressable h-auto gap-1 px-2.5 py-[3px] aug-fs-sm font-normal text-zinc-400 hover:text-zinc-200 rounded-[var(--r-chip)] hover:bg-transparent dark:hover:bg-transparent"
+          style={menuRowStyle}
         >
           {/* The same glyph the Deep analyses nav item wears, so the action and the
               destination read as the same thing. */}
@@ -803,7 +806,7 @@ function TurnActions({
           onClick={doPin}
           disabled={pin === "pinning"}
           title={pinMsg || "Pin this result to the dashboard (re-run through the guard battery first)"}
-          className="aug-pressable h-auto gap-1 px-2.5 py-[3px] aug-fs-sm font-normal text-zinc-400 hover:text-zinc-200 rounded-[var(--r-chip)] hover:bg-transparent dark:hover:bg-transparent"
+          style={menuRowStyle}
         >
           <Icon name="pin" size={13} className="shrink-0 text-zinc-500" />
           {pin === "pinning" ? "Pinning…" : pin === "error" ? "Retry pin" : "Pin to dashboard"}
@@ -869,7 +872,7 @@ function SqlAndEvidence({ turn, connectionId }: { turn: ChatTurn; connectionId?:
   );
 }
 
-/** What an answer can become, inside its folded follow-ups: open its statement, go deeper, pin it, keep its question on
+/** Actions on the finished answer: open its statement, go deeper, pin it, keep its question on
  *  a dashboard, save it as a skill, ask it again. */
 function TurnOnward({ turn, connectionId, deep, onDeeper, onRegenerate }: {
   turn: ChatTurn; connectionId?: string; deep: boolean;
@@ -886,9 +889,9 @@ function TurnOnward({ turn, connectionId, deep, onDeeper, onRegenerate }: {
           : undefined} />
       {/* the multi-format Export (PDF, spreadsheet, document, deck) the classic look carried, beside the run's doors —
           kept when the two looks became one view (a feature may move, never vanish) */}
-      <RunFoot turn={turn} connectionId={connectionId} className="flex flex-wrap items-center gap-2" />
+      <RunFoot turn={turn} connectionId={connectionId} className="flex flex-col gap-1" />
       {onRegenerate && (
-        <Button variant="ghost" size="xs" className="self-start" onClick={onRegenerate}
+        <Button variant="ghost" size="xs" style={menuRowStyle} onClick={onRegenerate}
           title="Ask this again in a new turn">↺ Ask again</Button>
       )}
     </>
@@ -897,22 +900,78 @@ function TurnOnward({ turn, connectionId, deep, onDeeper, onRegenerate }: {
 
 /** The answer's foot (2026-11-20, `chat/AnswerFoot`): the thumbs, then copy, its PDF and its source. Drawn by the answer
  *  itself, so every surface that shows an answer ends it the same way. */
-function TurnFoot({ turn, connectionId, onShowSource }: {
+/** One source list beside the completed answer. Keep data and documents in
+ * the same tab host, including results which have no chart in the answer. */
+function ReportSources({ turn, connectionId, onShowSource }: {
+  turn: ChatTurn; connectionId?: string; onShowSource: (data: SourcePanelData) => void;
+}) {
+  const {openSource, openReceipt} = useHarness();
+  const [open, setOpen] = useState(false);
+  const results = (turn.deepReport?.phases ?? [])
+    .filter(p => p.phase_id !== "intake" && p.status !== "skipped" && !p._hidden)
+    .flatMap(p => p.findings).filter(f => !f.error && f.columns.length && f.rows.length);
+  const proof = turn.publicReceiptId;
+  if (!results.length && !proof) return null;
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild>
+      <Button size="xs" variant="ghost" data-testid="report-sources">
+        {proof ? "Sources" : results.length === 1 ? "1 source" : results.length + " sources"}
+      </Button>
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Content aria-label="Answer sources" align="start" sideOffset={5} collisionPadding={12}
+        className="flex flex-col gap-1 overflow-auto p-2 shadow-lg [&_button]:justify-start [&_button]:text-left"
+        style={{background:"var(--bg-1)", color:"var(--t1)", border:"1px solid var(--b2)", borderRadius:"var(--r2)",
+          width:"min(380px, 90vw)", maxHeight:"var(--radix-popover-content-available-height)", zIndex:60}}>
+        {withUniqueKeys(results, f => f.finding_id).map(([key, f]) =>
+          <Button key={key} variant="ghost" size="sm" title={f.title} onClick={() => {
+            setOpen(false);
+            onShowSource({findingId:f.finding_id, columns:f.columns, rows:f.rows as unknown[][], sql:f.sql || null, title:f.title});
+          }}><Icon name="table" size={14}/><span className="truncate">{f.title}</span></Button>)}
+        {proof && connectionId && openSource &&
+          <AnswerSources receiptId={proof} connectionId={connectionId} onOpen={source => {setOpen(false); openSource(source);}}/>}
+        {proof && openReceipt && <Button size="sm" variant="ghost" onClick={() => {
+          setOpen(false); openReceipt(proof);
+        }}>Why this number</Button>}
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
+}
+
+function TurnFoot({ turn, connectionId, onShowSource, actions }: {
+  actions?: React.ReactNode;
   turn: ChatTurn; connectionId?: string; onShowSource?: (data: SourcePanelData) => void;
 }) {
+  const harness = useHarness();
   if (turn.status !== "done") return null;
+  const grouped = harness.openReceipt && isConcluded(turn.deepReport) && onShowSource;
   const runId = turn.investigationId;
   const historyId = runId || turn.receiptId;
   return (
     <div data-testid="turn-foot" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       {connectionId && turn.receiptId && <AnswerFeedback turn={turn} connectionId={connectionId} />}
-      <AnswerFoot turn={turn} onSource={onShowSource ? () => { const src = sourceOf(turn); if (src) onShowSource(src); } : undefined} />
-      {runId && connectionId && <DeepAnalysisPage connection={connectionId} runId={runId}/>}
-      {historyId && <Button variant="ghost" size="xs" title="Inspect this run in Answer history"
+      <AnswerFoot turn={turn} pdfInMenu={!!harness.openReceipt && !!actions && !!historyId} onSource={!grouped && onShowSource ? () => { const src = sourceOf(turn); if (src) onShowSource(src); } : undefined} />
+      {grouped && <ReportSources turn={turn} connectionId={connectionId} onShowSource={grouped} />}
+      {(actions || historyId) && <Popover.Root>
+        <Popover.Trigger asChild>
+          <Button size="icon-xs" variant="ghost" aria-label="Answer actions" title="Answer actions">
+            <Icon name="morev" size={16} />
+          </Button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content align="start" sideOffset={5} collisionPadding={12} aria-label="Answer actions"
+            className="flex flex-col gap-1 overflow-auto p-1.5 shadow-lg"
+            style={{ background: "var(--bg-1)", color: "var(--t1)", border: "1px solid var(--b2)",
+              borderRadius: "var(--r2)", width: "min(300px, 90vw)", maxHeight: "var(--radix-popover-content-available-height)", zIndex: 60 }}>
+            {actions}
+      {historyId && <Button variant="ghost" style={menuRowStyle} size="xs" title="Inspect this run in Answer history"
         onClick={() => {
           hideAskPanel();
           openInApp(`/?tab=recents&inspect_run=${encodeURIComponent(historyId)}`);
         }}>Run details</Button>}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>}
     </div>
   );
 }
@@ -1272,10 +1331,9 @@ export function ChatMessage({
     ? !!(turn.deepReport ?? turn.report)
     : turn.status === "done";
   const isDone = turn.status === "done" || hasResult;
-  // An Agent turn's process — its steps, the tools it called, any delegation, the guards
-  // that intervened — lives in its one thinking row; a turn without that row shows them itself.
+  // An Agent turn's process — its steps, the tools it called and any delegation — lives in its one thinking row; a turn without that row shows them itself.
   // In the coworker's layout every turn has that one row: what it is doing while it runs, and how long it took once done.
-  const hasWork = turn.converseSteps.length > 0 || turn.delegations.length > 0 || turn.guardReceipts.length > 0;
+  const hasWork = turn.converseSteps.length > 0 || turn.delegations.length > 0;
   const thinkingRow = harness.on
     ? turn.status === "loading" || deep || hasWork
     : deep && (turn.status === "loading" || isDone || turn.status === "error");
@@ -1289,9 +1347,30 @@ export function ChatMessage({
   const withheld = turn.guardReceipts.some(g => g.action === "withheld the answer");
   // The answer region: an overview whenever it is there, a quick answer (its scaffold while it runs), a deep one once done.
   const answerShown = !!turn.overviewReport || (!deep && (isDone || quickScaffold)) || (deep && isDone);
-  const view = turnAnswer(turn, { deep, lean, withheld, connectionId, openSource: harness.openSource, onShowSource,
+  const view = turnAnswer(turn, { deep, lean, withheld, connectionId, sourcesInFoot:!!harness.openReceipt && !!onShowSource, openSource: harness.openSource, onShowSource,
     onRunFresh, onExploreFact });
   const incomplete = missingReply(turn, view.answer);
+  // A report may arrive before the stream finishes. A clarification, refusal or
+  // partial result can also close normally without producing a reusable answer.
+  // A saved direct report can predate the stop reason and carry a run ID
+  // despite having only a heading and a suggestion for a different period.
+  const proposal = view.answer.follow_ups.length > 0 && !turn.overviewReport &&
+    !turn.rows.length && !view.answer.grid?.rows.length && !view.answer.exhibits.length &&
+    !turn.deepReport?.phases?.some(p => p.findings?.some(f => !f.error && f.rows?.length)) &&
+    (turn.queryMode === "direct" || !!turn.investigationId || turn.route?.engine === "analyst") &&
+    !turn.sql && !turn.deepReport?.executive_summary?.trim() && !view.answer.body.trim();
+  const complete = turn.status === "done" && !incomplete && !withheld && !turn.error &&
+    !turn.comparisonUnavailable && !proposal &&
+    !(turn.queryMode === "final_text" && !turn.rows.length && !turn.publicReceiptId && !turn.deepReport) &&
+    !(!turn.rows.length && /^“.+?” is not present in this data\./.test(turn.headline ?? "")) &&
+    !turn.clarify && !turn.escalate && !turn.keepGoing && !turn.answeredEarly &&
+    !turn.deepReport?.stopped && turn.deepReport?.scope_update?.state !== "needs_review" && !turn.deepReport?.answered_early &&
+    !turn.guardReceipts.some(g => g.action === "not_answered") &&
+    !!(turn.overviewReport || turn.deepReport?.headline || view.answer.headline.trim() || view.answer.body.trim() ||
+      view.answer.grid?.rows.length || view.answer.exhibits.length || view.answer.parts?.length || turn.rows.length);
+  const chartId = turn.publicReceiptId || turn.receiptId || turn.investigationId;
+  const chartScope = complete && chartId && (view.answer.exhibits.length || view.answer.grid || turn.deepReport?.rate_change)
+    ? JSON.stringify(["coworker", connectionId, chartId]) : undefined;
   // Show streaming deep analysis phases even while still loading (not for direct/explore routes)
   const showStreamingBody = deep && turn.status === "loading" && turn.phases.length > 0
     && turn.queryMode !== "direct";
@@ -1374,10 +1453,7 @@ export function ChatMessage({
              Renders nothing when nothing was delegated (most turns) ── */}
       {!thinkingRow && <DelegationTrail hops={turn.delegations} streaming={turn.status === "loading"} />}
 
-      {/* ── B2: guard interventions as a Chain of Thought — both modes; renders
-             nothing when no guard fired (most turns) ── */}
       {turn.compiled && <CompiledBadge compiled={turn.compiled} />}
-      {!thinkingRow && <GuardReceiptChain receipts={turn.guardReceipts} streaming={turn.status === "loading"} />}
 
       {/* ── Loading state ── */}
       {turn.status === "loading" && (
@@ -1460,7 +1536,7 @@ export function ChatMessage({
            at the user's word (2026-09-29): each query in the trace opens its own SQL and
            rows in the right panel, which already says which tables an answer read. ── */}
       {isDone && !incomplete && deep && !harness.on && turn.elapsedMs != null && (
-        <p className="aug-fs-xs text-zinc-500 mb-3">Completed in {formatElapsed(turn.elapsedMs)}</p>
+        <p className="aug-fs-xs text-zinc-500 mb-3">{endedIn(turn)} {formatElapsed(turn.elapsedMs)}</p>
       )}
 
       {/* Idea 5 — a later re-check found a number in this answer has moved. */}
@@ -1473,32 +1549,33 @@ export function ChatMessage({
            is drawn by its own organ in the body's place, and ends as every answer ends. ── */}
       {!collapsed && incomplete && <MissingReply turn={turn} error={view.answer.error} />}
       {!collapsed && answerShown && !incomplete && (
-        <AnswerView
-          layout="compact"
-          answer={view.answer}
-          findings={view.findings}
-          resultsTotal={view.resultsTotal}
-          live={quickScaffold ? { headline: turn.headline == null ? turn.headlineStream : null,
-                                  body: turn.narrative == null ? turn.narrativeStream : null, pending: true } : undefined}
-          animate={turn.startedAt > 0}
-          standsOut={!deep ? (turn.narrative?.anomalies ?? []).filter(Boolean) : []}
-          showGrid={!lean || withheld}
-          gridNote={turn.fromCache ? ["kept from a past deep analysis"] : []}
-          alert={view.alert}
-          bodyNote={view.bodyNote}
-          meta={view.meta}
-          drawn={view.drawn}
-          evidence={view.evidence}
-          how={view.how}
-          onward={isDone && !lean ? (
-            <TurnOnward turn={turn} connectionId={connectionId} deep={deep} onDeeper={onDeeper} onRegenerate={onRegenerate} />
-          ) : undefined}
-          sourceInFooter={!!onShowSource && turn.status !== "error" && turn.columns.length > 0}
-          foot={<TurnFoot turn={turn} connectionId={connectionId} onShowSource={onShowSource} />}
-          connectionId={connectionId}
-          onShowSource={onShowSource}
-          onFollowUp={onFollowUp}
-        />
+        <AnswerChartScope scope={chartScope}>
+          <AnswerView
+            layout="compact"
+            answer={view.answer}
+            findings={view.findings}
+            resultsTotal={view.resultsTotal}
+            live={quickScaffold ? { headline: turn.headline == null ? turn.headlineStream : null,
+                                    body: turn.narrative == null ? turn.narrativeStream : null, pending: true } : undefined}
+            animate={turn.startedAt > 0}
+            standsOut={!deep ? (turn.narrative?.anomalies ?? []).filter(Boolean) : []}
+            showGrid={!lean || withheld}
+            gridNote={turn.fromCache ? ["kept from a past deep analysis"] : []}
+            alert={view.alert}
+            bodyNote={view.bodyNote}
+            meta={view.meta}
+            drawn={view.drawn}
+            evidence={view.evidence}
+            how={view.how}
+            sourceInFooter={!!onShowSource && complete && turn.columns.length > 0}
+            foot={complete && <TurnFoot turn={turn} connectionId={connectionId} onShowSource={onShowSource}
+              actions={!lean && (turn.receiptId || deep || turn.sql || onRegenerate || onDeeper) ?
+                <TurnOnward turn={turn} connectionId={connectionId} deep={deep} onDeeper={onDeeper} onRegenerate={onRegenerate} /> : undefined} />}
+            connectionId={connectionId}
+            onShowSource={onShowSource}
+            onFollowUp={onFollowUp}
+          />
+        </AnswerChartScope>
       )}
     </div>
   );
@@ -1518,7 +1595,7 @@ interface TurnAnswerParts {
 
 /** What the one answer view is handed for a turn: the answer object, and what the turn knows beyond it, by its place. */
 function turnAnswer(turn: ChatTurn, o: {
-  deep: boolean; lean: boolean; withheld: boolean; connectionId?: string;
+  deep: boolean; lean: boolean; withheld: boolean; connectionId?: string; sourcesInFoot?: boolean;
   openSource?: (source: AnswerSource) => void;
   onShowSource?: (data: SourcePanelData) => void;
   onRunFresh?: (q: string) => void;
@@ -1554,15 +1631,15 @@ function turnAnswer(turn: ChatTurn, o: {
   }
   if (o.deep) {
     if (isConcluded(turn.deepReport)) {
-      const c = concludedAnswer(turn.deepReport, { onShowSource: o.onShowSource });
+      const c = concludedAnswer(turn.deepReport, { onShowSource: o.onShowSource, sourcesInFoot:o.sourcesInFoot });
       const path = Object.keys(told.provenance.path).length ? told.provenance.path : c.answer.provenance.path;
       return {
         ...c,
-        answer: { ...c.answer, question: turn.question, follow_ups: told.follow_ups,
+        answer: { ...c.answer, figures: [], question: turn.question, follow_ups: told.follow_ups,
                   provenance: { ...told.provenance, confidence: c.answer.provenance.confidence, path } },
         alert: fromCache,
         evidence: c.evidence || playbook ? <>{c.evidence}{playbook}</> : undefined,
-        how: c.how || how ? <>{c.how}{how}</> : undefined,
+        how: o.sourcesInFoot ? c.how : c.how || how ? <>{c.how}{how}</> : undefined,
       };
     }
     return { answer: around, alert: fromCache, evidence: playbook, how,
@@ -1615,7 +1692,10 @@ function RunFoot({ turn, connectionId, className, exported = true }: {
   return (
     <div className={className}>
       {run && connectionId && <RunDoors invId={run} connectionId={connectionId} question={turn.question} />}
-      {exported && <ExportButton invId={handle} />}
+      {run && connectionId && turn.deepReport?.rate_change &&
+        <AnswerReview run={run} corrected={turn.deepReport.scope_update?.state === "applied" &&
+          turn.deepReport.scope_update.instruction.startsWith("Exclude ")} />}
+      {exported && <ExportButton invId={handle} inline />}
     </div>
   );
 }
@@ -1627,12 +1707,12 @@ function RunDoors({ invId, connectionId, question }: { invId: string; connection
   if (!ready) return null;
   return (
     <>
-      <DeepAnalysisPage connection={connectionId} runId={invId}/>
-      {allows("dashboards") && <KeepOnDashboard connectionId={connectionId} question={question} runId={invId} />}
+      <DeepAnalysisPage menuRow connection={connectionId} runId={invId}/>
+      {allows("dashboards") && <KeepOnDashboard menuRow connectionId={connectionId} question={question} runId={invId} />}
       {allows("ontology") && <SaveAsSkillButton invId={invId} connectionId={connectionId} />}
       {/* the run's findings, to confirm, dispute or mark as needing context — the Evidence tab a past run's own panel had
           (2026-11-30), opened on the Evidence page held to this run */}
-      {allows("record") && <Button size="xs" variant="secondary" data-testid="run-findings" onClick={() => showRunFindings(invId, question)}
+      {allows("record") && <Button size="xs" variant="ghost" style={menuRowStyle} data-testid="run-findings" onClick={() => showRunFindings(invId, question)}
         title="This run's findings, each with the query behind it — confirm, dispute, or say it needs context">
         Findings to review
       </Button>}
@@ -1665,7 +1745,7 @@ function SaveAsSkillButton({ invId, connectionId }: { invId: string; connectionI
       onClick={save}
       disabled={state === "saving"}
       title={msg || "Crystallize this deep analysis into a reusable, governed skill (Ontology ▸ Learned skills)"}
-      className="h-auto px-2.5 py-1 aug-fs-xs font-normal text-violet-400 hover:text-violet-300 rounded hover:bg-transparent dark:hover:bg-transparent"
+      style={menuRowStyle}
     >
       {state === "saving" ? "Saving…" : state === "error" ? "Retry — not skill-worthy?" : "Save as a skill"}
     </Button>

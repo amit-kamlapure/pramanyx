@@ -12422,6 +12422,7 @@ export interface SessionEvent {
   payload: Record<string, unknown> | null;
   /** Set only when the row carries prompt CONTENT (obs.prompt_capture was on). */
   content_captured?: boolean;
+  credentials_masked?: number;
 }
 
 /**
@@ -12457,6 +12458,8 @@ export interface TraceSummary {
   conn_id: string | null;
   ok: boolean | null;
   duration_ms: number | null;
+  before_intake_ms?: number | null;
+  model_ms?: number | null;
   /** Absent on a run recorded before the index carried these. */
   user_id?: string | null;
   ended_at?: string | null;
@@ -12500,6 +12503,15 @@ export type TraceList = {
 /** Everything the trace index can be narrowed by. Applied server-side, over the whole
  *  scan window — narrowing a page in the browser looks the same to a reader and answers
  *  a different question. */
+/** Keep the persisted run identifier at the trace API boundary. */
+export function traceRunId(row: Pick<TraceSummary, "investigation_id">) {
+  return row.investigation_id;
+}
+
+export function traceForRun(id: string) {
+  return { investigation_id: id };
+}
+
 export interface TraceFilters {
   limit?: number;
   offset?: number;
@@ -14210,4 +14222,44 @@ export async function renameCatalog(id: string, expected: string, label: string)
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expected, label }),
   });
   if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "Could not rename the catalog."));
+}
+
+export type ScopeUpdate = {
+  state: "open" | "queued" | "checking" | "withdrawn" | "closed" | "applied" | "needs_review" | "interrupted";
+  revision: number; metric: string; periods: string[]; dimensions: string[];
+  command?: string; dimension?: string; value?: string; reason?: string; source?: string; action?: "exclude" | "format";
+};
+export type ScopeCommand = {
+  command: string; revision: number; action: "exclude" | "withdraw" | "format"; dimension?: string; value?: string;
+};
+
+export async function analysisScope(run: string, command?: ScopeCommand): Promise<ScopeUpdate> {
+  const res = await fetch(`${getApiBase()}/investigations/${encodeURIComponent(run)}/scope`, {
+    cache: "no-store",
+    ...(command ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) } : {}),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "Could not check the analysis. Refresh to check its status."));
+  return res.json();
+}
+
+type DeliveryDecision = {
+  actor: string; recipient: string; trigger: string; rule: string; delegator?: string;
+  allowed: boolean; requires_approval: boolean; reason: string; checks: Record<string,string>;
+};
+export type ComparisonReview = {
+  channels?: {id:string; name:string}[]; text?:string; revision?:string; review_key?:string; can_save?:boolean;
+  snapshot?: Extract<import("./record").SharedAnalysis, {snapshot:unknown}>["snapshot"];
+  manual?:DeliveryDecision; scheduled?:DeliveryDecision; post?:string;
+  draft?: {metric:string; dimension:string; parameters:string[]; source_receipt:string; operation:string;
+    example:{rates:number[]}; studio_rule:{goal:string}; evaluation:{flagged:boolean}};
+};
+export async function reviewComparison(run:string, action:"inspect"|"preview"|"draft"|"share",
+  destination = "", confirm = ""): Promise<ComparisonReview> {
+  const res = await fetch(getApiBase() + "/investigations/" + encodeURIComponent(run) + "/review", {
+    cache:"no-store", method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,destination,confirm}),
+  });
+  const data = await res.json().catch(()=>null);
+  if (!res.ok || !data) throw new Error(fastApiError(data ?? {}, "The review is unavailable. Reopen this answer."));
+  return data;
 }

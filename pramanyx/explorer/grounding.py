@@ -313,7 +313,11 @@ def _counts_at(window: str) -> list[tuple[str, int, int]]:
         tok, end = m.group(0), m.end()
         if re.match(r"\s*%", window[end:]) or re.match(r"\s*(?:x\b|×|times\b|-?fold\b)", window[end:], re.I):
             continue                   # a share or a ratio, never a row's count
-        if re.fullmatch(r"(19|20)\d\d", tok) or window[end:end + 1] in ("-", "/") or window[max(0, m.start() - 1):m.start()] in ("-", "/"):
+        # Q1–Q4 are calendar labels, including at the end of a clause.
+        # Leave standalone small counts eligible for the row check.
+        if tok.rstrip(",") in {"1", "2", "3", "4"} and re.search(r"\bq$", window[:m.start()], re.I):
+            continue
+        if re.fullmatch(r"(19|20)\d\d", tok.rstrip(",")) or window[end:end + 1] in ("-", "/") or window[max(0, m.start() - 1):m.start()] in ("-", "/"):
             continue
         scale = _SCALE_RE.match(window[end:])
         if scale:

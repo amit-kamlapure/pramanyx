@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { Button, menuRowStyle } from "@/components/ui/button";
 import { DEEP_RUN_KIND, getRunRecord, getRunsPage, type RunListRow, type RunReport } from "@/lib/api";
 import { useSearchVisibility } from "@/lib/searchVisibility";
 import type { PageSeed } from "./PageEditor";
@@ -28,13 +28,13 @@ export function analysisSeed(row: RunListRow, report: RunReport): PageSeed {
   };
 }
 
-type Props = {connection:string; runId?:string; parentId?:string};
+type Props = {menuRow?:boolean; connection:string; runId?:string; parentId?:string};
 export function DeepAnalysisPage(props:Props) {
   const access = useSearchVisibility();
   const [open, show] = useState(false);
   if (!access.can("documents") || !access.can("recents") || !access.write) return null;
   return <>
-    <Button size="xs" variant="ghost" onClick={() => show(true)}>{props.runId ? "Create page" : "From deep analysis"}</Button>
+    <Button size="xs" variant="ghost" style={props.menuRow ? menuRowStyle : undefined} onClick={() => show(true)}>{props.runId ? "Create page" : "From deep analysis"}</Button>
     {open && <Dialog open onOpenChange={show}>
       <DialogContent maxWidth="960px" aria-describedby={undefined} onInteractOutside={e=>e.preventDefault()}>
         <DialogTitle>Page from deep analysis</DialogTitle>

@@ -123,7 +123,16 @@ class AgentChat(PrivateChannel):
         return super().save(change)
 
 
+CHECKS = {
+    "mix": ("Separate mix shifts from changes within groups. Return the two weighted effects in "
+            "percentage points with a receipt. Stop if counts or definitions cannot be reconciled."),
+    "coverage": ("Check denominator coverage, unmatched keys and duplicate matches including non-converters. "
+                 "Return counts with a receipt. Stop if attribution cannot be verified."),
+}
+
+
 class Question(ChannelChange):
+    check: Literal["mix", "coverage"] | None = None
     point: investigation.Point | None = None
     destination: Literal["team", "mission", "private"]
     subject: str = Field(min_length=1, max_length=128)
@@ -261,14 +270,20 @@ async def ask(connection_id: str, body: Question, request: Request, response: Re
     posts = [p for p in discussion["posts"] if p.get("channel", "General") == body.channel]
     if body.reply_to:
         room._reply_root(MissionPost(kind="message", **body.model_dump(include={"channel", "audience", "text", "reply_to"})))
+    if body.check and (body.destination != "team" or not body.point or body.point.baseline is None
+                       or target["id"] == AUTO or not target.get("bound") or question == investigation.COMPARE):
+        raise HTTPException(422, "Choose a registered agent and two shared values.")
     history = history_for(posts, body.reply_to, connection_id, dm)
     evidence = None
     if body.point:
         evidence = investigation.resolve_point(posts, body.reply_to, body.point, connection_id)
         if question == investigation.COMPARE and body.point.baseline is None:
             raise HTTPException(422, "Choose a comparison point.")
-        # Specialists evaluate the same evidence independently.
+        # Agents evaluate the same evidence independently.
         history = [investigation.context(evidence)]
+        if body.check:
+            question = (question + " Use only the selected periods and the same approved definition on this "
+                        "connection. " + CHECKS[body.check])
     source = next((p for p in posts if dm and body.reply_to and p.get("origin")
                    and p.get("answer_to") == body.reply_to and p.get("agent") == target["id"]), None)
     if body.reply_to and not history:
@@ -308,7 +323,7 @@ async def _respond(room, key, claim, body, target, choices, question, req, reque
     existing = room.ledger.artifact_latest(room._prefix("mission_post") + key)
     if existing:
         sent = room._read("mission_post", existing)
-        if sent.get("point") != (body.point.model_dump() if body.point else None):
+        if sent.get("check") != body.check or sent.get("point") != (body.point.model_dump() if body.point else None):
             raise HTTPException(409, "Request already used for another point.")
         if (sent["text"], sent["channel"], sent.get("reply_to", ""), sent["ask_connection"], sent.get("addressed")) != (
                 body.text, body.channel, body.reply_to, connection_id, target["id"]):
@@ -326,6 +341,8 @@ async def _respond(room, key, claim, body, target, choices, question, req, reque
             post["reply_to"] = body.reply_to
         if body.point:
             post.update(point=body.point.model_dump(), evidence=evidence)
+            if body.check:
+                post.update(check=body.check, constraints=CHECKS[body.check])
         message_id = room._write("mission_post", key, post, room.subject, claim=claim)
         buzz.changed(room.scope)
     comparison = evidence and question == investigation.COMPARE
@@ -369,8 +386,14 @@ async def _respond(room, key, claim, body, target, choices, question, req, reque
         if investigation.resolve_point(latest, body.reply_to, body.point, connection_id) != evidence:
             raise HTTPException(409, "Evidence changed. Reopen the chart.")
         result["method"] = "calculation" if comparison else "breakdown" if dimension else "analysis"
+    if body.check:
+        result.update(check=body.check)
+        if not result.get("receipt") and not result.get("failed"):
+            result.update(unverified=True, text="No verified receipt was returned for this check.")
     if not isinstance(current, AgentChat):
         result.pop("metric_binding", None)
+        if result.get("clarifying") and not result.get("failed") and not body.point:
+            result["clarification_for"] = room.who
     reply = dict(result, sender="agent:" + selected["name"], channel=body.channel,
                  reply_to=body.reply_to or message_id, answer_to=message_id, agent=selected["id"],
                  routed=body.target == AUTO and selected["id"] != AUTO)

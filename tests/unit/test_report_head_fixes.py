@@ -207,3 +207,12 @@ def test_a_rate_metrics_rate_columns_read_as_percent():
     g = {"columns": ["category", "return_rate"], "rows": [["Jeans", 0.094]]}
     _apply_percent_formatting(g, False)
     assert "column_units" not in g                      # not a rate metric: nothing changes
+
+
+def test_a_count_of_populated_money_fields_is_not_currency():
+    from pramanyx.agent.investigate import money_column_units
+    units = money_column_units(["rows_with_price", "price_present", "price_per_order"],
+                               "SELECT COUNT(price_usd) AS rows_with_price, "
+                               "COUNT(*) FILTER (WHERE price_usd IS NOT NULL) AS price_present, "
+                               "SUM(price_usd) / COUNT(*) AS price_per_order FROM sales")
+    assert units == {"rows_with_price": "count", "price_present": "count", "price_per_order": "currency:USD"}

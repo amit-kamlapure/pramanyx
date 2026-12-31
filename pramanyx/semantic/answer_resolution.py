@@ -365,7 +365,7 @@ _COMPUTE_WORDS = frozenset({
 #: typed to filter by. A closed class of grammar, like "the": a window it heads is dropped, so it can only turn an
 #: abstention into an answer. (theLook's sheet, 2026-11-17: "plotting each city at its latitude and longitude" was
 #: declined with `“its latitude” is not present in this data` on a sheet whose columns are latitude and longitude.)
-_REFERRING = frozenset({"its", "their", "his", "her", "our", "your", "my", "this", "that", "these", "those"})
+_REFERRING = frozenset({"its", "their", "them", "his", "her", "our", "your", "my", "this", "that", "these", "those"})
 
 #: Month and weekday names, with their usual abbreviations — a TIME reference first, and
 #: only sometimes a value. The capitalised-noun rule and the preposition rule both swept
@@ -440,6 +440,8 @@ def _split_candidates(question: str) -> tuple[list[str], list[str]]:
     out, seen = [], set()
     calendar: list[str] = []
     for c in cands:
+        if re.fullmatch(r"(?:calendar|fiscal)\s+q[1-4]", c, re.I):
+            continue
         raw_words = [w.lower().strip(".'&-") for w in c.split()]
         head = raw_words[0] if raw_words else ""
         if head in _STOP or head in _REFERRING or len(head) < 3 or head in seen:

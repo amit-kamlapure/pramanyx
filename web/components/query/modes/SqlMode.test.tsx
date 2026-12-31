@@ -55,7 +55,10 @@ vi.mock("@/lib/query/parserClient", () => ({
   validateSql: async () => [],
   isMetadataStatement: () => false,
 }));
-vi.mock("@/components/query/editor/diagnostics", () => ({ sqlDiagnostics: () => [] }));
+const diagnostics = vi.hoisted(() => ({ onVerdict: (_verdict: unknown) => {} }));
+vi.mock("@/components/query/editor/diagnostics", () => ({
+  sqlDiagnostics: (options: typeof diagnostics) => { diagnostics.onVerdict = options.onVerdict; return []; },
+}));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, i) => ({ index: i, start: i * 30, size: 30, key: i })),
@@ -115,6 +118,16 @@ beforeEach(() => {
   api.listSavedQueries.mockResolvedValue([]);
   api.getMonitors.mockResolvedValue([]);
   api.runWorkbenchQuery.mockResolvedValue(result());
+});
+
+it("keeps advisory join checks in diagnostics without duplicate inline notices", () => {
+  mount();
+  fireEvent.click(screen.getByTestId("query-start-new"));
+  fireEvent.change(editor(), { target: { value: "select * from sales" } });
+  act(() => diagnostics.onVerdict({ passed: false, issue_count: 1, unchecked: false,
+    grain_warnings: [{ table: "sales", ratio: 1.88, join_key: "id" }] }));
+  expect(screen.getByRole("button", { name: "Open SQL diagnostics" })).toBeVisible();
+  expect(screen.queryByText(/Check for double counting|Checked — 1 note/)).toBeNull();
 });
 
 describe("with no query tab open, the editor area is the start page", () => {

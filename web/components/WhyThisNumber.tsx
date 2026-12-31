@@ -11,6 +11,7 @@
  * Reusable by any surface that can hand it a receipt id (chat today; ResultFigure / KPI tiles /
  * briefing figures once those stamp one).
  */
+import { useHarness } from "@/components/chat/harnessLook";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnswerComparison, BookedResult } from "./AnswerComparison";
@@ -732,6 +733,7 @@ export function TrustReceiptPage({ receiptId }: { receiptId: string }) {
 }
 
 export function WhyThisNumber({ receiptId }: { receiptId: string }) {
+  const {openReceipt} = useHarness();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   // The result's stacking context can put even a fixed drawer behind the top bar.
@@ -746,7 +748,7 @@ export function WhyThisNumber({ receiptId }: { receiptId: string }) {
       {/* The link alone (the user, 2026-09-30): the row of receipt chips under every answer
           is gone — metrics, guards, readings and sources are all in the drawer it opens. */}
       <div style={{ display: "flex", alignItems: "center", marginTop: 6 }}>
-        <Button ref={trigger} size="xs" variant="ghost" onClick={() => setOpen(true)}
+        <Button ref={trigger} size="xs" variant="ghost" onClick={() => openReceipt ? openReceipt(receiptId) : setOpen(true)}
           style={{ color: "var(--t3)" }} aria-label="Why this number — open the Trust Receipt">
           Why this number →
         </Button>
